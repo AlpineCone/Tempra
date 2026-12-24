@@ -35,6 +35,7 @@ struct Options
     bool isDynamic = false;
     bool isSelfContained = false; ///< Whether nothing comes from the system where the program is built.
     bool hasConsole = true;
+    bool isForEditor = false; ///< Whether someone wants to read the comments of C headers.
 };
 
 /// Prints an error. Always returns false.

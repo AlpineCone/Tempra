@@ -47,7 +47,7 @@ TypeTable::TypeTable(uint16_t pointerBits)
     builtins.emplace("str", text);
 }
 
-const Type* TypeTable::builtin(std::string_view name, Type type)
+const Type* TypeTable::builtin(std::string_view name, Type type) const
 {
     type.name = name;
     const Type* made = arena.create<Type>(type);
@@ -55,7 +55,7 @@ const Type* TypeTable::builtin(std::string_view name, Type type)
     return made;
 }
 
-const Type* TypeTable::find(std::string_view name)
+const Type* TypeTable::find(std::string_view name) const
 {
     if (const auto found = builtins.find(name); found != builtins.end())
     {
@@ -84,7 +84,7 @@ const Type* TypeTable::find(std::string_view name)
         {.kind = isFloat ? TypeKind::Float : TypeKind::Integer, .bits = static_cast<uint16_t>(bits), .isSigned = !isFloat && !isUnsigned});
 }
 
-const Type* TypeTable::integer(uint32_t bits, bool isSigned)
+const Type* TypeTable::integer(uint32_t bits, bool isSigned) const
 {
     return find(std::format("{}{}", isSigned ? "int" : "uint", bits));
 }

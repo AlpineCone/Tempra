@@ -79,7 +79,6 @@ Expr* Checker::checkCall(const CallExpr& node, const Type* wanted)
         {
             return callValue(node, memberByName(name->name, name->arguments, false, rangeOf(name)));
         }
-        noteMethod(name->name, *candidates.functions[0]);
         const bool isStatic = std::ranges::all_of(candidates.functions, &Function::isStatic);
         if (!isStatic && findLocal("this") != nullptr)
         {
@@ -97,7 +96,6 @@ Expr* Checker::checkCall(const CallExpr& node, const Type* wanted)
     {
         return callValue(node, checkValue(node.callee, nullptr));
     }
-    noteSymbol(name->name, *symbol, found != symbols().end() ? module : coreModuleOf(name->name.text));
     candidates.functions = symbol->functions;
     return callBest(std::move(candidates), node, wanted);
 }
@@ -154,7 +152,6 @@ Expr* Checker::checkMemberCall(const CallExpr& node, const MemberExpr& member, c
             error(candidates.range, "{} has no static method '{}'", quoted(type), member.name.text);
             return callValue(node, errorExpr(range));
         }
-        noteMethod(member.name, *candidates.functions[0]);
         return callBest(std::move(candidates), node, wanted);
     }
     const bool isBase = as<BaseExpr>(member.base) != nullptr;
@@ -188,7 +185,6 @@ Expr* Checker::checkMemberCall(const CallExpr& node, const MemberExpr& member, c
     {
         return callValue(node, memberOf(base, member.name, member.arguments, rangeOf(&member)));
     }
-    noteMethod(member.name, *candidates.functions[0]);
     candidates.self = base;
     candidates.isVirtual = !isBase;
     return callBest(std::move(candidates), node, wanted);
@@ -226,6 +222,12 @@ Checker::Candidates Checker::findExtensions(Expr* base, const MemberExpr& member
         group.push_back(function);
     }
     result.receiver = base;
+    if (const Type* text = base->type; text == types.text || text == coreType("string"))
+    {
+        // Those that are only for texts are most likely meant, which matters while a call is not finished.
+        std::ranges::stable_partition(
+            readers, [](const Function* function) { return as<SliceType>(function->declaration->parameters[0].type) == nullptr; });
+    }
     // One for exactly this type is better than one for all that work like slices.
     std::vector<Function*> own;
     std::ranges::copy_if(result.functions, std::back_inserter(own),
@@ -327,6 +329,17 @@ Expr* Checker::callBest(Candidates candidates, const CallExpr& node, const Type*
         given.push_back(candidates.receiver);
     }
     std::vector<Function*>& functions = candidates.functions;
+    const auto note = [&](const Function& picked)
+    {
+        if (noted != nullptr && picked.kind == FunctionKind::Plain)
+        {
+            noteUse(candidates.range, definitionOf(picked));
+        }
+    };
+    if (functions.size() == 1)
+    {
+        note(*functions[0]);
+    }
     if (functions.size() == 1 && functions[0]->isTemplate && candidates.written.size() == functions[0]->declaration->generics.size())
     {
         Function* function = withArguments(*functions[0], candidates.written, candidates.range);
@@ -344,10 +357,12 @@ Expr* Checker::callBest(Candidates candidates, const CallExpr& node, const Type*
     given = checkEarly(node, candidates.receiver);
     if (std::ranges::any_of(given, [](const Expr* value) { return value != nullptr && value->kind == ExprKind::Error; }))
     {
+        note(*functions[0]);
         return errorExpr(range);
     }
     Function* function = functions.size() == 1 ? inferArguments(*functions[0], node, candidates.written, wanted, given)
                                                : pickOverload(candidates, node, wanted, given);
+    note(function != nullptr ? *function : *functions[0]);
     return function != nullptr ? callFunction(*function, candidates, node, given) : errorExpr(range);
 }
 

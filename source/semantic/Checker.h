@@ -322,6 +322,10 @@ private:
     void suggestNames(Suggestions::Place place, const Type* wanted);
     void suggestSymbols(Module& where, bool onlyPublic);
     void suggestMethods(const TypeInfo& info, bool wantsSelf);
+    /// The functions that can be called on a value of this type as if they were methods.
+    void suggestExtensions(const Type* type);
+    /// Whether a value may be what the first parameter of such a function wants, judged by how that is written.
+    bool mayStandFor(const Function& function, const Node* wanted, const Type* type);
     void suggestVariants(const Type* type);
     void suggestFields(const StructInfo& info, Suggestions::Place place);
     /// Suggests what may come after the dot.
@@ -931,7 +935,7 @@ private:
     /// Declares the names that a case gives to the data of a variant.
     void bindData(const Pattern& pattern, int index, SwitchState& state, Expr* subject, std::vector<SwitchBinding>& bindings);
     /// The simplest value of a type, as it can be written.
-    static std::string emptyValue(const Type* type);
+    std::string emptyValue(const Type* type);
     void checkCoverage(const SwitchState& state, SourceRange range);
     /// Gives all arms that have a value one type.
     const Type* joinArms(List<SwitchBranch> branches, const Type* wanted, SourceRange range);

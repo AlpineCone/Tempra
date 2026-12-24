@@ -124,8 +124,8 @@ public:
     const Type* text; ///< `str`, which is `[]char8`.
 
     /// A built-in type by name, or null.
-    const Type* find(std::string_view name);
-    const Type* integer(uint32_t bits, bool isSigned);
+    const Type* find(std::string_view name) const;
+    const Type* integer(uint32_t bits, bool isSigned) const;
 
     const Type* pointer(const Type* target, bool isMutable, Ownership ownership = Ownership::Borrowed);
     const Type* slice(const Type* element, bool isMutable, Ownership ownership = Ownership::Borrowed);
@@ -145,14 +145,15 @@ public:
     const Type* withOwnership(const Type* type, Ownership ownership);
 
 private:
-    Arena arena;
-    std::map<std::string_view, const Type*> builtins;
+    // Numbers of any width are made when somebody asks for them.
+    mutable Arena arena;
+    mutable std::map<std::string_view, const Type*> builtins;
     using Key = std::tuple<TypeKind, bool, Ownership, const Type*, uint64_t>;
     std::map<Key, const Type*> compound;
     std::map<std::tuple<const Type*, std::vector<const Type*>, std::vector<PassMode>, Ownership>, const Type*> functions;
     std::map<std::pair<const Type*, const Type*>, const Type*> results;
 
-    const Type* builtin(std::string_view name, Type type);
+    const Type* builtin(std::string_view name, Type type) const;
     const Type* unique(TypeKind kind, bool isMutable, Ownership ownership, const Type* element, uint64_t length);
 };
 

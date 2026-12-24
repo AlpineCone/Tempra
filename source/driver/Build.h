@@ -3,6 +3,7 @@
 #include "c/Headers.h"
 #include "driver/Options.h"
 #include "middle/Analyze.h"
+#include "semantic/Index.h"
 #include "semantic/Module.h"
 
 namespace tempra
@@ -16,6 +17,12 @@ struct Analysis
     std::unique_ptr<Headers> headers;
     Middle middle;
 };
+
+/// Reads the files of a program. Returns false if the first one cannot be read.
+bool readProgram(const Options& options, const FileReader& read, Analysis& analysis);
+
+/// Looks for errors in a program that was read. They are in its modules.
+void checkProgram(Analysis& analysis, Index* index = nullptr);
 
 /// Reads and checks a program, and prints what is wrong with it.
 bool analyze(const Options& options, Analysis& analysis);

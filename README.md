@@ -99,6 +99,10 @@ void main()
 }
 ```
 
+## Editors
+
+`tempra language-server` speaks the Language Server Protocol, so every editor that knows it can complete code, explain names and keywords, find and rename everything in all files of a project, fix common mistakes, and show errors while you write. Names from C headers work like all others, with the comments of the header.
+
 ## Building the compiler
 
 It needs CMake 3.25, a compiler for C++23, and LLVM with Clang and LLD as static libraries from [LlvmClangLldPackage](https://github.com/AlpineJoyrider/LlvmClangLldPackage/releases). Unpack one of those and name its folder in `CMAKE_PREFIX_PATH`. On Windows with ARM64, use clang-cl.

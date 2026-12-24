@@ -120,25 +120,39 @@ bool finish(const Options& options, const std::string& object, const llvm::Tripl
 
 } // namespace
 
-bool analyze(const Options& options, Analysis& analysis)
+bool readProgram(const Options& options, const FileReader& read, Analysis& analysis)
 {
-    if (!loadModules(options.source, readFile, analysis.set, options.package))
+    if (!loadModules(options.source, read, analysis.set, options.package))
     {
-        return fail("cannot read '" + options.source + "'");
+        return false;
     }
     const llvm::Triple triple(tripleOf(options));
     analysis.program.hasFloat128 = triple.isOSLinux();
     analysis.program.target = namesOf(options.target, triple);
     analysis.headers = std::make_unique<Headers>(cOptions(options), analysis.program);
-    // Broken syntax would only lead to more errors about the same places.
-    if (!analysis.set.hasSyntaxErrors())
-    {
-        analysis.headers->read(analysis.set);
-        check(analysis.set, *analysis.headers, analysis.program);
-    }
+    return true;
+}
+
+void checkProgram(Analysis& analysis, Index* index)
+{
+    analysis.headers->read(analysis.set);
+    check(analysis.set, *analysis.headers, analysis.program, index);
     if (!analysis.set.hasErrors())
     {
         analyze(analysis.program, analysis.middle);
+    }
+}
+
+bool analyze(const Options& options, Analysis& analysis)
+{
+    if (!readProgram(options, readFile, analysis))
+    {
+        return fail("cannot read '" + options.source + "'");
+    }
+    // Broken syntax would only lead to more errors about the same places.
+    if (!analysis.set.hasSyntaxErrors())
+    {
+        checkProgram(analysis);
     }
     std::cerr << analysis.set.render();
     return !analysis.set.hasErrors();

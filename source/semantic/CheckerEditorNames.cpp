@@ -98,7 +98,7 @@ void Checker::noteArgument(const Name& name, const GenericArgument& argument)
 
 Definition Checker::definitionOf(const Function& method)
 {
-    return {.kind = NameKind::Method,
+    return {.kind = method.owner != nullptr ? NameKind::Method : NameKind::Function,
         .name = std::string(method.name),
         .module = method.module,
         .range = placeOf(method.name, method.module),
@@ -240,6 +240,80 @@ void Checker::suggestMethods(const TypeInfo& info, bool wantsSelf)
     }
 }
 
+bool Checker::mayStandFor(const Function& function, const Node* wanted, const Type* type)
+{
+    if (const auto* slice = as<SliceType>(wanted))
+    {
+        // Nobody sorts the letters of a text.
+        const bool isText = type == types.text || type == coreType("string");
+        if (slice->isMutable && (isText || (type->is(TypeKind::Slice) && !type->isMutable)))
+        {
+            return false;
+        }
+        const Type* item = type->isRow() || type->is(TypeKind::Slice) ? type->element : itemOf(type);
+        return item != nullptr && mayStandFor(function, slice->element, item);
+    }
+    const auto* named = as<NamedType>(wanted);
+    if (named == nullptr)
+    {
+        return false;
+    }
+    const std::string_view name = named->path.back().text;
+    if (name == "str")
+    {
+        const Type* item = type->is(TypeKind::Slice) ? type->element : itemOf(type);
+        return item == types.char8;
+    }
+    if (const auto* structure = type->is(TypeKind::Struct) ? as<StructDecl>(type->structure->origin) : nullptr)
+    {
+        if (structure->name.text == name)
+        {
+            return true;
+        }
+    }
+    const auto generic =
+        std::ranges::find(function.declaration->generics, name, [](const GenericParameter& each) { return each.name.text; });
+    if (generic == function.declaration->generics.end())
+    {
+        return type->name == name;
+    }
+    return std::ranges::all_of(generic->bounds,
+        [&](const Node* bound)
+        {
+            const auto* simple = as<NamedType>(bound);
+            if (simple == nullptr || !simple->arguments.empty())
+            {
+                return true;
+            }
+            const Visit visit(*this, function.module, nullptr);
+            const Type* interface = resolveBound(bound);
+            return interface == nullptr || implements(type, *interface->info);
+        });
+}
+
+void Checker::suggestExtensions(const Type* type)
+{
+    std::set<std::string_view> known;
+    for (const Definition& each : noted->suggestions.items)
+    {
+        known.insert(each.name);
+    }
+    for (const auto& [name, functions] : extensions)
+    {
+        for (Function* function : functions)
+        {
+            const bool isNear = function->module == module || function->module == &set.core ||
+                std::ranges::any_of(module->imports, [&](const auto& each) { return each.second == function->module; });
+            if (isNear && !known.contains(name) && isVisible(function->access, *function->module) &&
+                mayStandFor(*function, function->declaration->parameters[0].type, type))
+            {
+                noted->suggestions.items.push_back(definitionOf(*function));
+                break;
+            }
+        }
+    }
+}
+
 void Checker::suggestVariants(const Type* type)
 {
     noted->suggestions.place = Suggestions::Place::Member;
@@ -319,6 +393,10 @@ void Checker::suggestMembers(const MemberExpr& node)
     for (uint64_t i = 0; type->is(TypeKind::Vector) && i < std::min<uint64_t>(type->length, 4); ++i)
     {
         add(std::string_view("xyzw").substr(i, 1), type->element);
+    }
+    if (!type->isError())
+    {
+        suggestExtensions(type);
     }
 }
 

@@ -32,6 +32,7 @@ void main()
 {
     val p = Point(1, 2); //! too many arguments
     print("x"); //! no 'print' takes these arguments
+    _ = "text".find(); //! no 'find' takes these arguments
     val q = Point(1);
     q.x = 4; //! 'q' is immutable
     var a = 5;

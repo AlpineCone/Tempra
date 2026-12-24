@@ -263,7 +263,10 @@ Checker::Symbol* Checker::findIn(Module& other, const Name& name)
         error(rangeOf(name), "the module '{}' has no '{}'", other.name, name.text);
         return nullptr;
     }
-    noteSymbol(name, found->second, &other);
+    if (found->second.functions.size() < 2)
+    {
+        noteSymbol(name, found->second, &other); // A call finds out which one of several is meant.
+    }
     if (other.isHeader && (vouchers.contains({module, &other}) || vouchers.contains({nullptr, &other})))
     {
         const Symbol& symbol = found->second;

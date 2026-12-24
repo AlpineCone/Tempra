@@ -273,7 +273,7 @@ std::string Checker::emptyValue(const Type* type)
     case TypeKind::Optional: return "null";
     case TypeKind::Slice: return type->element != nullptr && type->element->is(TypeKind::Character) ? "\"\"" : "[]";
     case TypeKind::Enum: return type->enumeration->variants.empty() ? "" : std::format(".{}", type->enumeration->variants[0].name);
-    case TypeKind::Struct: return toString(type) + " {}";
+    case TypeKind::Struct: return type == coreType("string") ? "\"\"" : toString(type) + " {}";
     default: return "null";
     }
 }

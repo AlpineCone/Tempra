@@ -36,27 +36,6 @@ bool isImportName(std::string_view name)
     return isPlainName(name) && !name.contains('-') && !llvm::isDigit(name[0]) && keywordKind(name) == TokenKind::Name && name != "std";
 }
 
-/// The folder with `project.tempra` that a folder belongs to, if there is one.
-std::optional<fs::path> findProject(const fs::path& start)
-{
-    std::error_code failure;
-    fs::path folder = fs::absolute(start, failure).lexically_normal();
-    while (!failure)
-    {
-        if (fs::is_regular_file(folder / "project.tempra", failure))
-        {
-            return folder;
-        }
-        if (!folder.has_relative_path())
-        {
-            break;
-        }
-        failure.clear();
-        folder = folder.parent_path();
-    }
-    return std::nullopt;
-}
-
 /// Turns what `std.projects` wrote about a project into the project.
 class ProjectReader
 {
@@ -364,6 +343,31 @@ bool writeFile(const fs::path& path, std::string_view text)
 
 } // namespace
 
+std::optional<fs::path> findProject(const fs::path& start)
+{
+    std::error_code failure;
+    fs::path folder = fs::absolute(start, failure).lexically_normal();
+    while (!failure)
+    {
+        if (fs::is_regular_file(folder / "project.tempra", failure))
+        {
+            return folder;
+        }
+        if (!folder.has_relative_path())
+        {
+            break;
+        }
+        failure.clear();
+        folder = folder.parent_path();
+    }
+    return std::nullopt;
+}
+
+bool loadProject(const fs::path& folder, const TargetOptions& target, ProjectGraph& graph)
+{
+    return readProject(folder, target, graph.project) && addPackages(target, graph);
+}
+
 bool openProject(const fs::path& start, const TargetOptions& target, ProjectGraph& graph)
 {
     const std::optional<fs::path> folder = findProject(start);
@@ -371,7 +375,7 @@ bool openProject(const fs::path& start, const TargetOptions& target, ProjectGrap
     {
         return fail("give a Tempra file, or go to a folder with a 'project.tempra'; 'tempra new <folder>' makes one");
     }
-    return readProject(*folder, target, graph.project) && addPackages(target, graph);
+    return loadProject(*folder, target, graph);
 }
 
 Options optionsFor(const Options& options, const ProjectGraph& graph, const ProjectOutput& output)

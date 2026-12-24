@@ -16,12 +16,14 @@ option(TEMPRA_SANITIZE "Build with the address and undefined-behavior sanitizers
 
 add_library(tempraSyntax STATIC
   source/syntax/Comments.cpp
+  source/syntax/Declarations.cpp
   source/syntax/Dump.cpp
   source/syntax/Format.cpp
   source/syntax/Lexer.cpp
   source/syntax/Parser.cpp
   source/syntax/Token.cpp
   source/syntax/Walk.cpp
+  source/text/CommentText.cpp
   source/text/Diagnostics.cpp
   source/text/SourceFile.cpp)
 target_include_directories(tempraSyntax PUBLIC source)
@@ -99,6 +101,13 @@ if(LLVMClangStatic_FOUND)
     source/driver/Format.cpp
     source/driver/Options.cpp
     source/driver/Project.cpp
+    source/server/Answers.cpp
+    source/server/Explanations.cpp
+    source/server/Keywords.cpp
+    source/server/LanguageServer.cpp
+    source/server/Messages.cpp
+    source/server/Suggestions.cpp
+    source/server/Workspace.cpp
     source/middle/Analyze.cpp
     source/middle/Builder.cpp
     source/middle/Glue.cpp
@@ -165,4 +174,5 @@ if(LLVMClangStatic_FOUND)
   add_test(NAME run COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.py" $<TARGET_FILE:tempra>)
   add_test(NAME projects COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/projects.py" $<TARGET_FILE:tempra>)
   add_test(NAME format COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/format.py" $<TARGET_FILE:tempra>)
+  add_test(NAME languageServer COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/languageServer.py" $<TARGET_FILE:tempra> 25 1)
 endif()

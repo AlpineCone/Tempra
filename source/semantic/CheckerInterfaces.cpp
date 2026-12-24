@@ -533,6 +533,20 @@ std::string Checker::describe(const Function& function)
 
 std::string Checker::signatureOf(const Function& function)
 {
+    if (function.isTemplate)
+    { // Its types are only names yet, so it is shown as it was written.
+        const FunctionDecl& declaration = *function.declaration;
+        const std::vector<Token>& tokens = function.module->tree.source.tokens;
+        const uint32_t end = declaration.body != nullptr ? declaration.body->firstToken : declaration.endToken - 1;
+        const Node* const result = declaration.result;
+        std::string text(function.file->text(
+            {tokens[result != nullptr ? result->firstToken : declaration.name.token].range.begin, tokens[end - 1].range.end}));
+        for (size_t line = text.find('\n'); line != std::string::npos; line = text.find('\n'))
+        {
+            text.replace(line, std::min(text.find_first_not_of(" \r\n", line), text.size()) - line, " ");
+        }
+        return text;
+    }
     std::string text = std::format("{}{}{} {}(", function.isStatic ? "static " : "", function.isUnsafe ? "unsafe " : "",
         function.type != nullptr ? toString(function.result) : "!" + toString(function.success), function.name);
     for (size_t i = 0; i < function.parameters.size(); ++i)

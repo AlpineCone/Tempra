@@ -58,7 +58,13 @@ struct ProjectGraph
     std::deque<Package> packages; ///< The first one is the project.
 };
 
-/// Reads the project that the folder belongs to, for one target. Prints what is wrong with it.
+/// The folder with `project.tempra` that a folder belongs to, if there is one.
+std::optional<std::filesystem::path> findProject(const std::filesystem::path& start);
+
+/// Reads the project in a folder, for one target. Prints what is wrong with it.
+bool loadProject(const std::filesystem::path& folder, const TargetOptions& target, ProjectGraph& graph);
+
+/// The same for the project that a folder belongs to.
 bool openProject(const std::filesystem::path& start, const TargetOptions& target, ProjectGraph& graph);
 
 /// What the command line and the project ask for together.

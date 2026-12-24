@@ -51,7 +51,8 @@ COptions cOptions(const Options& options)
         .sysroot = options.sysroot,
         .includePaths = options.includePaths,
         .defines = options.defines,
-        .isSelfContained = options.isSelfContained};
+        .isSelfContained = options.isSelfContained,
+        .keepsComments = options.isForEditor};
 }
 
 std::string fullTriple(const std::string& name)
