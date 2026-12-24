@@ -1,0 +1,21 @@
+// Several functions can stand for the same one in C, each with its own parameters and result.
+import std.console;
+
+extern "C"
+{
+    @name("labs")
+    int64 amountOf(int64 number);
+    @name("labs")
+    int64 amountOfFirst(int64 number, int64 ignored);
+    @name("labs")
+    ?raw *void nowhere(?raw *void place);
+}
+
+void main()
+{
+    val nothing = unsafe nowhere(null);
+    console.printLine("{unsafe amountOf(-3)} {unsafe amountOfFirst(-4, 5)} {nothing == null}");
+}
+
+// prints:
+// 3 4 true

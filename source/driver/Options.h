@@ -51,7 +51,7 @@ bool readFile(const std::string& path, std::string& text);
 /// Whether the name of a file has one of these endings.
 bool hasEnding(const std::string& path, std::initializer_list<std::string_view> endings);
 
-/// `x64-windows` and the like, or a triple as other compilers use it.
+/// `x64-windows` or `windows-x64` and the like, or a triple as other compilers use it.
 std::string fullTriple(const std::string& name);
 
 /// Decides where the C library comes from. Everything else has to be known before.

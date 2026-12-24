@@ -577,7 +577,8 @@ void Generator::call(const Call& call, const Action& action)
     }
     case CallKind::Direct:
         signature = signatureOf(*call.function);
-        target = codeOf(*call.function);
+        // Two functions with the same name in C can have different parameters, as with 'objc_msgSend'.
+        target = {lower(signature), codeOf(*call.function)};
         typeInC = call.function->isExtern && !call.function->isBridge ? call.function->type : nullptr;
         break;
     case CallKind::Pointer:

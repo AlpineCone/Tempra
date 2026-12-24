@@ -57,7 +57,11 @@ COptions cOptions(const Options& options)
 
 std::string fullTriple(const std::string& name)
 {
-    const auto [processor, system] = llvm::StringRef(name).split('-');
+    auto [processor, system] = llvm::StringRef(name).split('-');
+    if (system == "x64" || system == "arm64")
+    {
+        std::swap(processor, system); // 'windows-x64' means the same as 'x64-windows'.
+    }
     const std::string architecture =
         llvm::StringSwitch<std::string>(processor).Case("x64", "x86_64").Case("arm64", "aarch64").Default(processor.str());
     const std::string rest = llvm::StringSwitch<std::string>(system)
