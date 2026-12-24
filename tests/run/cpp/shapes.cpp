@@ -86,6 +86,10 @@ int parse(const std::string& text)
     {
         throw 7;
     }
+    if (text[0] < '0' || text[0] > '9')
+    {
+        throw std::out_of_range("no number: " + text);
+    }
     return std::stoi(text);
 }
 

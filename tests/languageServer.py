@@ -502,6 +502,44 @@ def test_c(folder):
     expect("the server ends", editor.close() == 0)
 
 
+def test_cpp(folder):
+    editor = Editor()
+    (folder / "zoo.hpp").write_text("#include <vector>\nnamespace zoo\n{\n/// Anything that eats.\nclass Animal\n{\npublic:\n    explicit Animal(int age) : age(age) {}\n    virtual ~Animal() = default;\n"
+                                    "    /// How old it is.\n    int years() const { return age; }\n    void feed(int amount, double share = 1);\n    void feed(const char* name);\n    static int count();\n"
+                                    "private:\n    void hide();\n    int age;\n};\nenum class Kind { Small, Large };\nconstexpr int limit = 5;\n"
+                                    "/// Adds two.\nint add(int a, int b);\ndouble add(double a, double b);\ntemplate <typename T> struct Cage { T content; int size() const; };\n}\n", encoding="utf-8")
+    path = folder / "cpp.tempra"
+    places = editor.open(path, 'import cpp "zoo.hpp" as z;\n\nvoid main() {\n    var a = new z.zoo.An<1>imal(3);\n    _ = a.ye<2>ars();\n    _ = z.zoo.ad<3>d(1, <4>2);\n    a.fe<5>ed(1, 2.0);\n    z.<6>\n}\n')
+    found = editor.at("hover", path, places["1"])
+    text = found["contents"]["value"]
+    expect("hover over a C++ class", all(each in text for each in ("class Animal", "Anything that eats.", "int years() const;")) and "hide" not in text, text)
+    found = editor.at("hover", path, places["2"])
+    text = found["contents"]["value"]
+    expect("hover over a method of C++", "int32 years()" in text and "int years() const" in text and "How old it is." in text, text)
+    found = editor.at("definition", path, places["2"])
+    expect("definition of a method of C++", found and found["uri"].endswith("zoo.hpp") and found["range"]["start"]["line"] == 10, found)
+    found = editor.at("hover", path, places["3"])
+    text = found["contents"]["value"]
+    expect("hover over a function of C++", "int32 add(int32 a, int32 b)" in text and "float64 add(float64 a, float64 b)" in text and "Adds two." in text, text)
+    found = editor.at("signatureHelp", path, places["4"])
+    labels = [each["label"] for each in found["signatures"]]
+    expect("parameters of a function of C++", "int32 add(int32 a, int32 b)" in labels and len(labels) == 2 and found["activeParameter"] == 1, found)
+    found = editor.at("hover", path, places["5"])
+    expect("all methods with a name", found["contents"]["value"].count(") var") == 3, found)
+    found = {each["label"]: each["kind"] for each in editor.at("completion", path, places["6"])["items"]}
+    expect("a namespace of C++", found.get("zoo") == 9, sorted(found))
+    for code, wanted, unwanted in (("z.zoo.|", "Animal Kind limit add Cage", "zoo main vector"), ("a.|", "years feed", "hide count age view"),
+                                   ("z.zoo.Kind.|", "Small Large", "Animal"), ("z.zoo.Animal.|", "count", "years hide"), ("list.|", "size push_back view clear", "_M_impl")):
+        path = folder / "more.tempra"
+        places = editor.open(path, 'import cpp "zoo.hpp" as z;\nimport cpp "vector" as v;\n\nvoid main() {\n    var a = new z.zoo.Animal(3);\n    var list = new v.std.vector<int32>();\n    ' + code.replace("|", "<1>") + '\n}\n')
+        items = {each["label"]: each for each in editor.at("completion", path, places["1"])["items"]}
+        expect(f"suggestions for '{code}'", set(wanted.split()) <= items.keys() and not set(unwanted.split()) & items.keys(), sorted(items))
+        for name in wanted.split():
+            details = editor.ask("completionItem/resolve", items[name]) if name in items else None
+            expect(f"details of {name}", details and "```" in details["documentation"]["value"], details)
+    expect("the server ends", editor.close() == 0)
+
+
 KEYWORDS = [  # A program with a '|', names that must be suggested there, and names that must not be.
     ("struct Old {}\n\npublic |\n\nvoid main() {}\n", "struct class enum interface union function int32 Old open\u00a0class", "public test main if return"),
     ("public s|", "struct str string", "public return"),
@@ -722,7 +760,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(2**31)
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name).resolve()
-        for test in (test_names, test_suggestions, test_problems, test_c, test_keywords, test_project, test_projects, lambda each: test_broken(each, rounds, seed)):
+        for test in (test_names, test_suggestions, test_problems, test_c, test_cpp, test_keywords, test_project, test_projects, lambda each: test_broken(each, rounds, seed)):
             try:
                 test(folder)
             except (Failure, queue.Empty) as problem:

@@ -55,6 +55,10 @@ Definition Checker::definitionOf(std::string_view name, const Symbol& symbol, Mo
         made.kind = NameKind::Function;
         made.function = symbol.functions[0];
         made.type = symbol.functions[0]->type;
+        if (symbol.functions[0]->declaration == nullptr)
+        {
+            made.overloads = symbol.functions;
+        }
     }
     else if (symbol.global != nullptr || symbol.value != nullptr)
     {
@@ -67,6 +71,11 @@ Definition Checker::definitionOf(std::string_view name, const Symbol& symbol, Mo
         made.kind = NameKind::Module;
         const auto target = where->imports.find(symbol.import);
         made.target = target != where->imports.end() ? target->second : nullptr;
+    }
+    else if (symbol.scope != nullptr && symbol.type == nullptr)
+    {
+        made.kind = NameKind::Module;
+        made.target = symbol.scope;
     }
     else if (symbol.generic != nullptr)
     {
@@ -98,12 +107,23 @@ void Checker::noteArgument(const Name& name, const GenericArgument& argument)
 
 Definition Checker::definitionOf(const Function& method)
 {
-    return {.kind = method.owner != nullptr ? NameKind::Method : NameKind::Function,
+    Definition made{.kind = method.owner != nullptr ? NameKind::Method : NameKind::Function,
         .name = std::string(method.name),
         .module = method.module,
         .range = placeOf(method.name, method.module),
         .type = method.type,
         .function = &method};
+    if (method.owner == nullptr && method.module != nullptr && method.module->isCpp)
+    {
+        const auto all = headers.find(*method.module, method.name);
+        made.overloads = all ? all->functions : made.overloads;
+    }
+    if (method.owner != nullptr && method.declaration == nullptr)
+    {
+        const auto all = method.owner->methods.find(method.name);
+        made.overloads = all != method.owner->methods.end() ? all->second : made.overloads;
+    }
+    return made;
 }
 
 void Checker::noteMethod(const Name& name, const Function& method)
@@ -375,6 +395,10 @@ void Checker::suggestMembers(const MemberExpr& node)
     {
         resolveStruct(*type->structure);
         suggestFields(*type->structure, Suggestions::Place::Member);
+    }
+    if (type->is(TypeKind::Struct) && type->structure->isCpp)
+    {
+        headers.addAllMethods(*type->structure);
     }
     if (const TypeInfo* info = infoOf(type))
     {

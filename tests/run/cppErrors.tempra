@@ -42,7 +42,7 @@ CppError!int32 twice(str text)
 // 12
 // error: nothing to parse
 // error: something that is no std::exception
-// error: stoi
+// error: no number: abc
 // 42 0
 // 16.0
 // 64.0 2

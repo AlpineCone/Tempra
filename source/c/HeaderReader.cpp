@@ -1133,13 +1133,14 @@ std::optional<Headers::Description> HeaderReader::describe(const Module& header,
         }
         return result;
     };
-    const auto found = names.find(name);
-    const Names all = found != names.end() ? found->second : Names{};
-    const clang::NamedDecl* declaration = isReachable(header, all.ordinary) ? all.ordinary
-        : isReachable(header, all.tag)                                      ? all.tag
-                                                                            : nullptr;
+    const std::vector<const clang::NamedDecl*> all = declarationsOf(header, name);
+    const clang::NamedDecl* const declaration = all.empty() ? nullptr : all[0];
     if (declaration == nullptr)
     {
+        if (std::ranges::find(roots, &header) == roots.end())
+        {
+            return std::nullopt; // A namespace has no macros.
+        }
         clang::Preprocessor& preprocessor = compiler->getPreprocessor();
         const clang::MacroInfo* macro = preprocessor.getMacroInfo(preprocessor.getIdentifierInfo(llvm::StringRef(name)));
         if (macro == nullptr)
@@ -1175,6 +1176,8 @@ std::optional<Headers::Description> HeaderReader::describe(const Module& header,
     {
         tag = nullptr; // Such as a pointer to one.
     }
+    const auto* generic = llvm::dyn_cast<clang::ClassTemplateDecl>(declaration);
+    tag = generic != nullptr ? generic->getTemplatedDecl() : tag;
     const clang::TagDecl* definition = tag != nullptr ? tag->getDefinition() : nullptr;
     if (definition != nullptr)
     {
@@ -1196,15 +1199,29 @@ std::optional<Headers::Description> HeaderReader::describe(const Module& header,
         }
         const std::string known =
             alias != nullptr && definition->getName().empty() ? alias->getNameAsString() : definition->getNameAsString();
+        if (generic != nullptr)
+        {
+            llvm::raw_string_ostream stream(result.declaration);
+            generic->getTemplateParameters()->print(stream, ast(), policy);
+            stream << "\n";
+        }
         result.declaration += insideOf(*definition, known, policy, commentOf);
     }
     else
     {
-        llvm::raw_string_ostream stream(result.declaration);
-        declaration->print(stream, policy);
-        if (result.declaration.starts_with("extern "))
+        // C++ can have several functions with one name.
+        constexpr size_t most = 8;
+        for (const clang::NamedDecl* each : llvm::ArrayRef(all).take_front(most))
         {
-            result.declaration.erase(0, 7);
+            std::string text;
+            llvm::raw_string_ostream stream(text);
+            each->print(stream, policy);
+            text.erase(0, text.starts_with("extern ") ? 7 : 0);
+            result.declaration += (result.declaration.empty() ? "" : "\n") + text;
+        }
+        if (all.size() > most)
+        {
+            result.declaration += std::format("\n// and {} more", all.size() - most);
         }
     }
 
@@ -1258,10 +1275,14 @@ std::string HeaderReader::insideOf(const clang::TagDecl& definition, const std::
     };
     if (const auto* record = llvm::dyn_cast<clang::RecordDecl>(&definition))
     {
-        const bool isKnown = !record->isInvalidDecl();
+        const bool isKnown = !record->isInvalidDecl() && !record->isDependentContext();
         const clang::ASTRecordLayout* layout = isKnown ? &ast().getASTRecordLayout(record) : nullptr;
         for (const clang::FieldDecl* field : record->fields())
         {
+            if (field->getAccess() == clang::AS_private || field->getAccess() == clang::AS_protected)
+            {
+                continue;
+            }
             std::string code = field->getNameAsString();
             field->getType().getAsStringInternal(code, policy);
             std::string text;
@@ -1277,6 +1298,18 @@ std::string HeaderReader::insideOf(const clang::TagDecl& definition, const std::
             const std::string comment = about(field);
             add(code + ";", text + (text.empty() || comment.empty() ? "" : ". ") + comment);
         }
+        for (const clang::Decl* member : record->decls())
+        {
+            const auto* named = llvm::dyn_cast<clang::NamedDecl>(member);
+            if (named != nullptr && !named->isImplicit() && named->getAccess() == clang::AS_public &&
+                llvm::isa<clang::FunctionDecl, clang::FunctionTemplateDecl>(named))
+            {
+                std::string code;
+                llvm::raw_string_ostream stream(code);
+                named->print(stream, policy);
+                add(code + ";", about(named));
+            }
+        }
     }
     else if (const auto* list = llvm::dyn_cast<clang::EnumDecl>(&definition))
     {
@@ -1290,31 +1323,62 @@ std::string HeaderReader::insideOf(const clang::TagDecl& definition, const std::
         "}";
 }
 
-std::vector<std::string> HeaderReader::list(const Module& header)
+std::vector<const clang::NamedDecl*> HeaderReader::declarationsOf(const Module& header, std::string_view name)
 {
-    std::vector<std::string> result;
+    const auto found = names.find(name);
+    const Names all = found != names.end() ? found->second : Names{};
+    std::vector<const clang::NamedDecl*> result{all.ordinary, all.tag};
+    std::erase_if(result, [&](const clang::NamedDecl* each) { return !isReachable(header, each); });
+    return result;
+}
+
+std::vector<const clang::NamedDecl*> HeaderReader::declarationsIn(const Module& header)
+{
+    std::vector<const clang::NamedDecl*> result;
+    for (const auto& [name, all] : names)
+    {
+        for (const clang::NamedDecl* each : std::initializer_list<const clang::NamedDecl*>{all.ordinary, all.tag})
+        {
+            if (isReachable(header, each))
+            {
+                result.push_back(each);
+            }
+        }
+    }
+    return result;
+}
+
+std::vector<Headers::Listed> HeaderReader::list(const Module& header)
+{
+    using Kind = Headers::Listed::Kind;
+    std::vector<Headers::Listed> result;
     if (!isRead)
     {
         return result;
     }
-    for (const auto& [name, all] : names)
+    for (const clang::NamedDecl* each : declarationsIn(header))
     {
-        if (isReachable(header, all.ordinary) || isReachable(header, all.tag))
-        {
-            result.emplace_back(name);
-        }
+        const clang::NamedDecl* const meant = each->getUnderlyingDecl();
+        const auto* variable = llvm::dyn_cast<clang::VarDecl>(meant);
+        const Kind kind = llvm::isa<clang::FunctionDecl, clang::FunctionTemplateDecl>(meant)            ? Kind::Function
+            : llvm::isa<clang::TypeDecl, clang::ClassTemplateDecl, clang::TypeAliasTemplateDecl>(meant) ? Kind::Type
+            : llvm::isa<clang::NamespaceDecl, clang::NamespaceAliasDecl>(meant)                         ? Kind::Scope
+            : variable != nullptr && !variable->getType().getNonReferenceType().isConstQualified()      ? Kind::Variable
+                                                                                                        : Kind::Constant;
+        result.emplace_back(each->getNameAsString(), kind);
     }
+    const bool isScope = std::ranges::find(roots, &header) == roots.end();
     const clang::Preprocessor& preprocessor = compiler->getPreprocessor();
     for (const auto& [name, state] : preprocessor.macros())
     {
-        const clang::MacroInfo* macro = preprocessor.getMacroInfo(name);
+        const clang::MacroInfo* macro = isScope ? nullptr : preprocessor.getMacroInfo(name);
         if (macro != nullptr && Probe::isExpression(*macro) && isReachable(header, macro->getDefinitionLoc()))
         {
-            result.emplace_back(view(name->getName()));
+            result.emplace_back(name->getName().str(), Kind::Constant);
         }
     }
-    std::ranges::sort(result);
-    const auto rest = std::ranges::unique(result);
+    std::ranges::stable_sort(result, {}, &Headers::Listed::name);
+    const auto rest = std::ranges::unique(result, {}, &Headers::Listed::name);
     result.erase(rest.begin(), rest.end());
     return result;
 }

@@ -343,11 +343,20 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     suggested = {view, found.items};
     if (found.header != nullptr)
     {
-        for (std::string& name : view->analysis.headers->list(*found.header))
+        for (Headers::Listed& each : view->analysis.headers->list(*found.header))
         {
-            if (!name.starts_with("__") || (*text)[begin] == '_')
+            using Kind = Headers::Listed::Kind;
+            // C and C++ keep such names for themselves.
+            const bool isInner =
+                each.name.starts_with("__") || (each.name.size() > 1 && each.name[0] == '_' && llvm::isUpper(each.name[1]));
+            if (!isInner || (*text)[begin] == '_')
             {
-                suggested.items.push_back({.kind = NameKind::Global, .name = std::move(name), .module = found.header});
+                const NameKind kind = each.kind == Kind::Function ? NameKind::Function
+                    : each.kind == Kind::Type                     ? NameKind::Type
+                    : each.kind == Kind::Scope                    ? NameKind::Module
+                                                                  : NameKind::Global;
+                suggested.items.push_back(
+                    {.kind = kind, .name = std::move(each.name), .module = found.header, .isMutable = each.kind == Kind::Variable});
             }
         }
     }

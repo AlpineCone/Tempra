@@ -332,8 +332,8 @@ std::string Answers::codeOf(const View& view, const Definition& definition, Expl
     {
     case NameKind::Module:
         return definition.target == nullptr ? "import " + definition.name
-            : definition.target->isHeader   ? std::format("import c \"{}\"", definition.target->name)
-                                            : "import " + definition.target->name;
+            : definition.target->isHeader ? std::format("import {} \"{}\"", definition.target->isCpp ? "cpp" : "c", definition.target->name)
+                                          : "import " + definition.target->name;
     case NameKind::Local:
     case NameKind::Parameter:
         addTypes(view, definition.type, explanation.links);
@@ -622,7 +622,29 @@ Answers::Explanation Answers::describe(const View& view, const Definition& defin
 {
     const bool isC = definition.module != nullptr && definition.module->isHeader;
     Explanation result;
-    result.text = inFence(codeOf(view, definition, result), isC ? "c" : "tempra");
+    if (!definition.overloads.empty())
+    {
+        // How to call it from here comes before what C++ says about it.
+        constexpr size_t most = 8;
+        std::string all;
+        for (size_t i = 0; i < std::min(definition.overloads.size(), most); ++i)
+        {
+            const Function& each = *definition.overloads[i];
+            all += (i > 0 ? "\n" : "") + resultOf(each) + definition.name + "(";
+            for (const std::string& parameter : parametersOf(each))
+            {
+                all += (all.ends_with('(') ? "" : ", ") + parameter;
+            }
+            all += each.self != nullptr && each.self->mode == PassMode::Change ? ") var" : ")";
+        }
+        const size_t rest = definition.overloads.size() - std::min(definition.overloads.size(), most);
+        result.text = inFence(all + (rest > 0 ? std::format("\n// and {} more", rest) : ""), "tempra") + "\n\n";
+        if (!describeInC(view, definition))
+        {
+            return result; // This compiler adds it to the class.
+        }
+    }
+    result.text += inFence(codeOf(view, definition, result), !isC ? "tempra" : definition.module->isCpp ? "cpp" : "c");
 
     const bool isValue = definition.kind == NameKind::Global || definition.kind == NameKind::Field || definition.kind == NameKind::Local ||
         definition.kind == NameKind::Parameter;

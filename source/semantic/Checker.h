@@ -310,7 +310,7 @@ private:
     Definition definitionOf(std::string_view name, const Symbol& symbol, Module* where);
     void noteSymbol(const Name& name, const Symbol& symbol, Module* where);
     void noteArgument(const Name& name, const GenericArgument& argument);
-    static Definition definitionOf(const Function& method);
+    Definition definitionOf(const Function& method);
     void noteMethod(const Name& name, const Function& method);
     static Definition definitionOf(const Field& field, const TypeInfo& info);
     void noteField(const Name& name, const Field& field, const TypeInfo& info);

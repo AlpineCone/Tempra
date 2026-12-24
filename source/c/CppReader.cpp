@@ -155,15 +155,15 @@ std::string CppReader::nameOf(const clang::CXXRecordDecl& record)
     std::string name = record.getIdentifier() != nullptr ? record.getName().str()
         : alias != nullptr                               ? alias->getName().str()
                                                          : "unnamed struct";
-    if (const auto* made = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(&record))
+    if (const auto* special = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(&record))
     {
         if (viewOf(ast().getCanonicalTagType(&record)).value_or(View{}).isOwner)
         {
             return "string";
         }
         // Arguments that are the usual ones say nothing.
-        const llvm::ArrayRef<clang::TemplateArgument> all = made->getTemplateArgs().asArray();
-        const clang::TemplateParameterList& parameters = *made->getSpecializedTemplate()->getTemplateParameters();
+        const llvm::ArrayRef<clang::TemplateArgument> all = special->getTemplateArgs().asArray();
+        const clang::TemplateParameterList& parameters = *special->getSpecializedTemplate()->getTemplateParameters();
         const size_t least = std::min<size_t>(std::max(parameters.getMinRequiredArguments(), 1U), all.size());
         const bool hasPack = parameters.hasParameterPack();
         name += "<" + argumentsOf(hasPack ? all : all.take_front(least), false) + ">";
@@ -179,7 +179,15 @@ std::string CppReader::nameOf(const clang::CXXRecordDecl& record)
     return name;
 }
 
-const Module* CppReader::scopeModule(clang::DeclContext& context, const std::string& name)
+void CppReader::index()
+{
+    HeaderReader::index();
+    parser = std::make_unique<clang::Parser>(compiler->getPreprocessor(), sema(), false);
+    parser->EnterScope(clang::Scope::DeclScope);
+    sema().getCurScope()->setEntity(ast().getTranslationUnitDecl());
+}
+
+Module* CppReader::scopeModule(clang::DeclContext& context, const std::string& name)
 {
     clang::DeclContext* const whole = context.getPrimaryContext();
     Module*& module = scopeModules[{root, whole}];
@@ -207,6 +215,76 @@ std::optional<CSymbol> CppReader::find(const Module& where, std::string_view nam
     return scope != scopes.end() ? lookUp(*scope->second.context, *root, name) : HeaderReader::find(where, name);
 }
 
+std::vector<const clang::NamedDecl*> CppReader::declarationsOf(const Module& where, std::string_view name)
+{
+    const auto scope = scopes.find(&where);
+    const Module& header = scope != scopes.end() ? *scope->second.header : where;
+    clang::DeclContext& context = scope != scopes.end() ? *scope->second.context : *ast().getTranslationUnitDecl();
+    const clang::Sema::ContextRAII change(sema(), ast().getTranslationUnitDecl());
+    std::vector<const clang::NamedDecl*> result;
+    for (const clang::Sema::LookupNameKind kind : {clang::Sema::LookupOrdinaryName, clang::Sema::LookupTagName})
+    {
+        clang::LookupResult all(sema(), &ast().Idents.get(llvm::StringRef(name)), end(), kind);
+        all.suppressDiagnostics();
+        sema().LookupQualifiedName(all, &context);
+        for (const clang::NamedDecl* each : all)
+        {
+            const clang::NamedDecl* const found = each->getUnderlyingDecl();
+            const bool isKnown = std::ranges::find(result, found) != result.end();
+            if (!isKnown && (context.isRecord() || isReachable(header, found) || isReachable(header, each)))
+            {
+                result.push_back(found);
+            }
+        }
+    }
+    return result;
+}
+
+std::vector<const clang::NamedDecl*> CppReader::declarationsIn(const Module& where)
+{
+    const auto scope = scopes.find(&where);
+    const Module& header = scope != scopes.end() ? *scope->second.header : where;
+    std::vector<const clang::NamedDecl*> result;
+    const std::function<void(const clang::DeclContext&)> add = [&](const clang::DeclContext& context)
+    {
+        for (const clang::Decl* decl : context.decls())
+        {
+            const auto* named = llvm::dyn_cast<clang::NamedDecl>(decl);
+            const auto* space = llvm::dyn_cast<clang::NamespaceDecl>(decl);
+            const auto* list = llvm::dyn_cast<clang::EnumDecl>(decl);
+            if (llvm::isa<clang::LinkageSpecDecl>(decl) || (space != nullptr && (space->isInline() || space->isAnonymousNamespace())) ||
+                (list != nullptr && !list->isScoped()))
+            {
+                add(*llvm::cast<clang::DeclContext>(decl)); // Its names count as names around it.
+            }
+            const auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(decl);
+            const bool needsObject = llvm::isa<clang::FieldDecl, clang::IndirectFieldDecl>(decl) ||
+                (method != nullptr && !method->isStatic()) || (context.isRecord() && llvm::isa<clang::FunctionTemplateDecl>(decl));
+            const bool isHidden = decl->getAccess() == clang::AS_private || decl->getAccess() == clang::AS_protected;
+            if (named != nullptr && named->getIdentifier() != nullptr && !named->isImplicit() && !needsObject && !isHidden &&
+                !llvm::isa<clang::UsingDecl, clang::UsingDirectiveDecl, clang::CXXDeductionGuideDecl>(decl) &&
+                (context.isRecord() || isReachable(header, named->getLocation())))
+            {
+                result.push_back(named);
+            }
+        }
+    };
+    if (scope == scopes.end())
+    {
+        add(*ast().getTranslationUnitDecl());
+    }
+    else if (const auto* space = llvm::dyn_cast<clang::NamespaceDecl>(scope->second.context))
+    {
+        // It can be opened many times.
+        std::ranges::for_each(space->redecls(), [&](const clang::NamespaceDecl* part) { add(*part); });
+    }
+    else
+    {
+        add(*scope->second.context);
+    }
+    return result;
+}
+
 std::optional<CSymbol> CppReader::findDeclared(const Module& header, std::string_view name)
 {
     return lookUp(*ast().getTranslationUnitDecl(), header, name);
@@ -232,7 +310,7 @@ std::optional<CSymbol> CppReader::lookUp(clang::DeclContext& context, const Modu
             if (isClass || isReachable(header, found) || isReachable(header, *each))
             {
                 result = result ? std::move(result) : CSymbol{};
-                addDeclaration(*result, *found, context, isClass && each.getAccess() != clang::AS_public);
+                addDeclaration(*result, *found, isClass && each.getAccess() != clang::AS_public);
             }
         }
     }
@@ -246,7 +324,7 @@ std::optional<CSymbol> CppReader::lookUp(clang::DeclContext& context, const Modu
     return result;
 }
 
-void CppReader::addDeclaration(CSymbol& symbol, clang::NamedDecl& found, clang::DeclContext& context, bool isHidden)
+void CppReader::addDeclaration(CSymbol& symbol, clang::NamedDecl& found, bool isHidden)
 {
     const auto take = [&](CSymbol other)
     {
@@ -370,7 +448,6 @@ void CppReader::addDeclaration(CSymbol& symbol, clang::NamedDecl& found, clang::
         addFunctions(callee, functions, problem);
     }
     take({.functions = functions, .problem = problem});
-    static_cast<void>(context);
 }
 
 CSymbol CppReader::variable(const clang::VarDecl& variable)
@@ -515,7 +592,9 @@ StructInfo& CppReader::structBehind(const clang::RecordDecl& declaration)
     const auto* definition = llvm::cast<clang::CXXRecordDecl>(record);
     info.isForeign = info.isCpp = true;
     info.isUnion = declaration.isUnion();
-    info.module = current;
+    info.module = declaration.getDefinition() != nullptr && root != nullptr
+        ? scopeModule(*declaration.getDefinition(), declaration.getName().str())
+        : current;
     info.isPlaced = true;
     info.defaults = info.bases = info.conformance = State::Done;
     info.slotsDone = true;
@@ -884,7 +963,10 @@ Function& CppReader::newFunction(std::string_view name, StructInfo* owner, const
 {
     Function& function = program.functions.emplace_back();
     function.name = program.texts.emplace_back(name);
-    function.module = current;
+    auto* around = origin != nullptr
+        ? llvm::dyn_cast<clang::NamespaceDecl>(const_cast<clang::DeclContext*>(origin->getDeclContext())->getRedeclContext())
+        : nullptr;
+    function.module = owner != nullptr ? owner->module : around != nullptr ? scopeModule(*around, around->getName().str()) : current;
     function.owner = owner;
     function.access = Access::Public;
     function.signature = function.check = State::Done;
@@ -1218,6 +1300,38 @@ void CppReader::addMethods(StructInfo& info, std::string_view name)
     }
 }
 
+void CppReader::addAllMethods(StructInfo& info)
+{
+    complete(info);
+    if (!isRead || info.isOpaque)
+    {
+        return;
+    }
+    std::set<std::string> all = {"view", "varView", "clone", "value", "call", "assign"};
+    const auto addNames = [&](const clang::CXXRecordDecl& record)
+    {
+        for (const clang::Decl* decl : record.decls())
+        {
+            const clang::Decl* const meant =
+                llvm::isa<clang::UsingShadowDecl>(decl) ? llvm::cast<clang::NamedDecl>(decl)->getUnderlyingDecl() : decl;
+            const auto* named = llvm::dyn_cast<clang::NamedDecl>(meant);
+            if (llvm::isa<clang::FunctionDecl, clang::FunctionTemplateDecl>(meant) && named->getIdentifier() != nullptr &&
+                decl->getAccess() == clang::AS_public)
+            {
+                all.insert(named->getName().str());
+            }
+        }
+        return true;
+    };
+    const clang::CXXRecordDecl& record = *classes.at(&info)->getDefinition();
+    addNames(record);
+    record.forallBases([&](const clang::CXXRecordDecl* base) { return addNames(*base); });
+    for (const std::string& name : all)
+    {
+        addMethods(info, name);
+    }
+}
+
 bool CppReader::addNamed(StructInfo& info, const clang::CXXRecordDecl& record, std::string_view name, std::vector<Function*>& functions)
 {
     clang::LookupResult all(sema(), &ast().Idents.get(llvm::StringRef(name)), end(), clang::Sema::LookupOrdinaryName);
@@ -1430,13 +1544,13 @@ QualType CppReader::resultOf(clang::BinaryOperatorKind kind, QualType type)
     auto* left = new (ast()) clang::OpaqueValueExpr(end(), type.withConst(), clang::VK_LValue);
     auto* right = new (ast()) clang::OpaqueValueExpr(end(), type.withConst(), clang::VK_LValue);
     const clang::UnresolvedSet<1> nothing;
-    const clang::ExprResult made = sema().CreateOverloadedBinOp(end(), kind, nothing, left, right);
-    if (made.isInvalid() || trap.hasErrorOccurred() || made.get() == nullptr)
+    const clang::ExprResult combined = sema().CreateOverloadedBinOp(end(), kind, nothing, left, right);
+    if (combined.isInvalid() || trap.hasErrorOccurred() || combined.get() == nullptr)
     {
         return {};
     }
-    const QualType found = made.get()->getType();
-    return made.get()->isLValue() ? ast().getLValueReferenceType(found) : found;
+    const QualType found = combined.get()->getType();
+    return combined.get()->isLValue() ? ast().getLValueReferenceType(found) : found;
 }
 
 void CppReader::addBetweenEqualTypes(
@@ -1639,7 +1753,7 @@ CSymbol CppReader::instantiate(const Module& where, const clang::NamedDecl& gene
                 found != nullptr)
             {
                 CSymbol more;
-                addDeclaration(more, *found, *found->getDeclContext(), false);
+                addDeclaration(more, *found, false);
                 result.functions.insert(result.functions.end(), more.functions.begin(), more.functions.end());
                 problem = more.problem.empty() ? problem : more.problem;
             }

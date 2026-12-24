@@ -36,11 +36,11 @@ public:
     /// Reads the headers of this language.
     void read(ModuleSet& set);
     virtual std::optional<CSymbol> find(const Module& header, std::string_view name);
-    virtual std::optional<Headers::Description> describe(const Module& header, std::string_view name);
+    std::optional<Headers::Description> describe(const Module& header, std::string_view name);
     /// A struct, union or enum with everything in it.
     std::string insideOf(const clang::TagDecl& definition, const std::string& name, const clang::PrintingPolicy& policy,
         const std::function<std::string(const clang::Decl*)>& commentOf);
-    virtual std::vector<std::string> list(const Module& header);
+    std::vector<Headers::Listed> list(const Module& header);
     /// `isWanted` tells whether the program calls the bridge with a name.
     virtual std::unique_ptr<llvm::Module> makeBridges(llvm::LLVMContext& context, bool isOptimized, const std::string& more,
         bool usesHeaders, const std::function<bool(const std::string&)>& isWanted, std::string& problem);
@@ -97,7 +97,8 @@ protected:
     /// The line of the import that brought a place in a header.
     std::optional<size_t> importOf(const clang::SourceManager& manager, clang::SourceLocation place) const;
 
-    void index();
+    /// Prepares what is needed once everything was read.
+    virtual void index();
 
     /// Compiles code that Clang adds to the program.
     std::unique_ptr<llvm::Module> compileText(llvm::LLVMContext& context, bool isOptimized, const std::string& text, std::string& problem);
@@ -143,6 +144,11 @@ protected:
     std::optional<CSymbol> find(const Module& header, std::string_view name, int depth);
 
     /// Finds something that is not a macro.
+    /// What has a name in a header, with the most important one first.
+    virtual std::vector<const clang::NamedDecl*> declarationsOf(const Module& header, std::string_view name);
+    /// Everything that a header has a name for.
+    virtual std::vector<const clang::NamedDecl*> declarationsIn(const Module& header);
+
     virtual std::optional<CSymbol> findDeclared(const Module& header, std::string_view name);
 
     /// The name that a macro stands for, if it is nothing but a name, maybe in parentheses.

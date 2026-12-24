@@ -40,9 +40,16 @@ struct Definition
     const Type* type = nullptr; ///< Of a value, or the type itself. May be null.
     const Module* target = nullptr; ///< What an import leads to.
     const Function* function = nullptr;
+    std::vector<Function*> overloads{}; ///< All functions of C++ that have this name.
     bool isMutable = false;
     List<GenericParameter> generics{}; ///< Of a type with parameters.
 };
+
+/// The types and names of the parameters of a function.
+std::vector<std::string> parametersOf(const Function& function);
+
+/// What is in front of the name of a function.
+std::string resultOf(const Function& function);
 
 /// A place where a name is written.
 struct NameUse

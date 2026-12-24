@@ -112,6 +112,15 @@ template <typename T, int size> struct Box
     T items[size];
     int count() const { return size; }
     T first() const { return items[0]; }
+    auto all() const
+    {
+        T sum{};
+        for (const T& each : items)
+        {
+            sum += each;
+        }
+        return sum;
+    }
 };
 
 template <typename T> T largest(T a, T b)

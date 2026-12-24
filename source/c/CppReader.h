@@ -3,6 +3,7 @@
 #include "c/HeaderReader.h"
 
 #include <clang/AST/DeclCXX.h>
+#include <clang/Parse/Parser.h>
 #include <clang/Sema/Sema.h>
 
 namespace tempra
@@ -30,6 +31,9 @@ public:
     void addMethods(StructInfo& info, std::string_view name);
     void addConstructors(StructInfo& info);
 
+    /// Adds the methods with any name.
+    void addAllMethods(StructInfo& info);
+
     /// What a class like `std::vector` has next to each other in memory. Null for other classes.
     const Headers::Items* itemsOf(const StructInfo& info);
 
@@ -48,6 +52,8 @@ public:
 protected:
     bool isCpp() const override { return true; }
 
+    std::vector<const clang::NamedDecl*> declarationsOf(const Module& where, std::string_view name) override;
+    std::vector<const clang::NamedDecl*> declarationsIn(const Module& where) override;
     std::optional<CSymbol> findDeclared(const Module& header, std::string_view name) override;
     const Type* map(clang::QualType type, std::string& problem) override;
     const Type* sizeType(clang::QualType type) override;
@@ -143,9 +149,11 @@ private:
     std::string nameOf(const clang::CXXRecordDecl& record);
     std::string argumentsOf(llvm::ArrayRef<clang::TemplateArgument> arguments, bool isForCpp);
 
-    const Module* scopeModule(clang::DeclContext& context, const std::string& name);
+    void index() override;
+
+    Module* scopeModule(clang::DeclContext& context, const std::string& name);
     std::optional<CSymbol> lookUp(clang::DeclContext& context, const Module& header, std::string_view name);
-    void addDeclaration(CSymbol& symbol, clang::NamedDecl& found, clang::DeclContext& context, bool isHidden);
+    void addDeclaration(CSymbol& symbol, clang::NamedDecl& found, bool isHidden);
     CSymbol variable(const clang::VarDecl& variable);
 
     void fillClass(StructInfo& info, const clang::CXXRecordDecl& record);
@@ -182,6 +190,9 @@ private:
     bool throws(const clang::FunctionDecl& function);
     std::string write(const Bridge& bridge);
     std::string writeCatch();
+
+    /// Reads nothing more, but gives templates that are made later a scope to be in.
+    std::unique_ptr<clang::Parser> parser;
 
     /// `CppError`, once a function gives one.
     const Type* errorType = nullptr;

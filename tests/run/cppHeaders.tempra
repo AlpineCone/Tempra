@@ -30,27 +30,27 @@ float64 sizes(*x.shapes.Shape a)
 void objects()
 {
     {
-        var s = new Square(3);
-        c.printLine("{s.area()} {x.shapes.count} {s.tagOf()}");
-        s.grow(2);
-        s.grow(1, 2);
-        _ = s.tag(4).tag(5);
-        c.printLine("{s.area()} {s.tagOf()} {s.width()}");
-        s.rename("big one");
-        str name = unsafe s.name();
-        c.printLine(name);
-        c.printLine(unsafe s.shortName());
-        val t = s.twice();
-        c.printLine("{t.area()} {sizes(t)} {x.shapes.total(s, t)} {x.shapes.count}");
-        str other = unsafe t.name();
-        c.printLine(other);
-        val copied = new Square(s);
-        c.printLine("{copied.area()} {x.shapes.count} {s.color}");
-        own *x.shapes.Shape any = s.clone();
-        c.printLine("{any.area()} {x.shapes.count}");
-        unsafe { s.width() = 100; }
-        c.printLine("{s.area()}");
-    }
+    var s = new Square(3);
+    c.printLine("{s.area()} {x.shapes.count} {s.tagOf()}");
+    s.grow(2);
+    s.grow(1, 2);
+    _ = s.tag(4).tag(5);
+    c.printLine("{s.area()} {s.tagOf()} {s.width()}");
+    s.rename("big one");
+    str name = unsafe s.name();
+    c.printLine(name);
+    c.printLine(unsafe s.shortName());
+    val t = s.twice();
+    c.printLine("{t.area()} {sizes(t)} {x.shapes.total(s, t)} {x.shapes.count}");
+    str other = unsafe t.name();
+    c.printLine(other);
+    val copied = new Square(s);
+    c.printLine("{copied.area()} {x.shapes.count} {s.color}");
+    own *x.shapes.Shape any = s.clone();
+    c.printLine("{any.area()} {x.shapes.count}");
+    unsafe { s.width() = 100; }
+    c.printLine("{s.area()}");
+}
     c.printLine("{x.shapes.count}");
     val g = x.shapes.greet("Ada");
     c.printLine("{g.size()} {unsafe x.shapes.lengthOf("four")}");
@@ -90,7 +90,7 @@ void library()
     unsafe { ages["Ada"] = 36; }
     c.printLine("{ages.size()} {unsafe ages.at("Ada")} {ages.count("Bob")}");
     val box = x.shapes.Box<int32, 3> { items = [7, 8, 9] };
-    c.printLine("{box.count()} {box.first()} {x.shapes.largest<int32>(3, 9)}");
+    c.printLine("{box.count()} {box.first()} {box.all()} {x.shapes.largest<int32>(3, 9)}");
     var text = new s.std.string("abc");
     _ = text.append("def");
     c.printLine("{text} {text.size()} {text == text} {text.substr(1, 2)}");
@@ -132,5 +132,5 @@ void main()
 // 16.0 square
 // 25.0
 // 1 36 0
-// 3 7 9
+// 3 7 24 9
 // abcdef 6 true bc

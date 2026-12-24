@@ -215,13 +215,13 @@ json::Value Answers::locationOf(const View& view, const Definition& definition)
         return json::Object{
             {"uri", addressOf(path)}, {"range", json::Object{{"start", positionToJson(position)}, {"end", positionToJson(position)}}}};
     };
-    if (definition.kind == NameKind::Module && definition.target != nullptr)
-    {
-        return definition.target->isHeader ? inHeader(definition.target->headerPath, {}) : locationOf(*definition.target, {});
-    }
     if (const auto known = describeInC(view, definition))
     {
         return inHeader(known->path, known->place);
+    }
+    if (definition.kind == NameKind::Module && definition.target != nullptr)
+    {
+        return definition.target->isHeader ? inHeader(definition.target->headerPath, {}) : locationOf(*definition.target, {});
     }
     if (definition.module == nullptr || definition.module->file == nullptr)
     {
@@ -672,19 +672,25 @@ json::Value Answers::signature(const std::string& path, EditorPosition position)
     {
         add("", textsOf(variant->payload, false), documentationBefore(*tree, variant->firstToken).text, true);
     }
+    else if (definition->type != nullptr && definition->type->is(TypeKind::Struct) && definition->type->structure->isCpp)
+    {
+        for (const Function* each : definition->type->structure->constructors)
+        {
+            add(resultOf(*each), parametersOf(*each), "", false);
+        }
+    }
     else if (definition->function != nullptr)
     {
-        std::vector<std::string> parameters;
-        for (const Local* each : definition->function->parameters)
-        {
-            parameters.push_back(toString(each->type) + (each->name.empty() ? "" : " " + std::string(each->name)));
-        }
-        if (definition->function->isVariadic)
-        {
-            parameters.emplace_back("...");
-        }
         Explanation ignored;
-        add(toString(definition->function->result) + " ", parameters, documentationOf(*view, *definition, ignored), true);
+        const std::string documentation = documentationOf(*view, *definition, ignored);
+        for (const Function* each : definition->overloads)
+        {
+            add(resultOf(*each), parametersOf(*each), documentation, each == definition->function);
+        }
+        if (definition->overloads.empty())
+        {
+            add(resultOf(*definition->function), parametersOf(*definition->function), documentation, true);
+        }
     }
     else if (definition->type != nullptr && isCallable(definition->type))
     {

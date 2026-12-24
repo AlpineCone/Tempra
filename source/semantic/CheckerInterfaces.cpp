@@ -547,15 +547,10 @@ std::string Checker::signatureOf(const Function& function)
         }
         return text;
     }
-    std::string text = std::format("{}{}{} {}(", function.isStatic ? "static " : "", function.isUnsafe ? "unsafe " : "",
-        function.type != nullptr ? toString(function.result) : "!" + toString(function.success), function.name);
-    for (size_t i = 0; i < function.parameters.size(); ++i)
+    std::string text = resultOf(function) + std::string(function.name) + "(";
+    for (const std::string& parameter : parametersOf(function))
     {
-        const Local& parameter = *function.parameters[i];
-        const bool showsOwner = parameter.mode == PassMode::Take && !parameter.type->isOwned();
-        text += i == 0 ? "" : ", ";
-        text += parameter.mode == PassMode::Change ? "var " : showsOwner ? "own " : "";
-        text += std::format("{} {}", toString(parameter.type), parameter.name);
+        text += (text.ends_with('(') ? "" : ", ") + parameter;
     }
     text += ")";
     const PassMode receiver = function.self != nullptr ? function.self->mode : PassMode::Read;

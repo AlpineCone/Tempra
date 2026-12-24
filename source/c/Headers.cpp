@@ -34,7 +34,7 @@ std::optional<Headers::Description> Headers::describe(const Module& header, std:
     return readerOf(header).describe(header, name);
 }
 
-std::vector<std::string> Headers::list(const Module& header)
+std::vector<Headers::Listed> Headers::list(const Module& header)
 {
     return readerOf(header).list(header);
 }
@@ -62,6 +62,11 @@ void Headers::addMethods(StructInfo& info, std::string_view name)
 void Headers::addConstructors(StructInfo& info)
 {
     cpp->addConstructors(info);
+}
+
+void Headers::addAllMethods(StructInfo& info)
+{
+    cpp->addAllMethods(info);
 }
 
 const Headers::Items* Headers::itemsOf(const StructInfo& info)

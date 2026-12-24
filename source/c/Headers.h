@@ -73,8 +73,24 @@ public:
 
     std::optional<Description> describe(const Module& header, std::string_view name);
 
-    /// All names that a header or one that it includes declares.
-    std::vector<std::string> list(const Module& header);
+    /// A name in a header, and what it is at first glance.
+    struct Listed
+    {
+        enum class Kind : uint8_t
+        {
+            Constant,
+            Variable,
+            Function,
+            Type,
+            Scope, ///< A namespace of C++.
+        };
+        std::string name;
+        Kind kind = Kind::Constant;
+    };
+
+    /// All names that a header or one that it includes declares, or that a namespace or
+    /// class of C++ has.
+    std::vector<Listed> list(const Module& header);
 
     /// C functions which this compiler cannot call directly are called through functions that
     /// Clang makes, together with those in `text`. All functions of C++ are called that way.
@@ -96,6 +112,8 @@ public:
     /// Adds the methods with a name, or the operators that start with a token.
     void addMethods(StructInfo& info, std::string_view name);
     void addConstructors(StructInfo& info);
+    /// Adds the methods with any name, for an editor that shows them all.
+    void addAllMethods(StructInfo& info);
     /// Null if the class is not like a list.
     const Items* itemsOf(const StructInfo& info);
     /// Whether an argument of a template is a type, and not a number.

@@ -3,6 +3,38 @@
 namespace tempra
 {
 
+std::vector<std::string> parametersOf(const Function& function)
+{
+    std::vector<std::string> result;
+    // The memory for an object that a function of C++ makes is nothing to write.
+    for (const Local* parameter : std::span(function.parameters).subspan(function.made != nullptr ? 1 : 0))
+    {
+        const bool showsOwner = parameter->mode == PassMode::Take && !parameter->type->isOwned();
+        const char* const mode = parameter->mode == PassMode::Change ? "var " : showsOwner ? "own " : "";
+        result.push_back(mode + toString(parameter->type) + (parameter->name.empty() ? "" : " ") + std::string(parameter->name));
+    }
+    if (function.isVariadic)
+    {
+        result.emplace_back("...");
+    }
+    return result;
+}
+
+std::string resultOf(const Function& function)
+{
+    std::string text = std::string(function.isStatic ? "static " : "") + (function.isUnsafe ? "unsafe " : "");
+    if (function.kind == FunctionKind::Constructor && function.declaration == nullptr)
+    {
+        return text;
+    }
+    if (function.made != nullptr)
+    {
+        text += function.isFallible ? toString(function.result->failure) + "!" : "";
+        return text + "own *" + toString(function.made) + " ";
+    }
+    return text + (function.type != nullptr ? toString(function.result) : "!" + toString(function.success)) + " ";
+}
+
 const Definition* Index::define(Definition definition)
 {
     const auto [found, isNew] = known.try_emplace({definition.module, definition.range.begin, definition.name}, nullptr);
