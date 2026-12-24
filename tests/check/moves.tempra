@@ -1,0 +1,218 @@
+// Who has a value, and since when.
+
+struct Pair
+{
+    public string first;
+    public string second;
+}
+
+struct Handle
+{
+    string name;
+    int32 number;
+
+    public this(int32 number)
+    {
+        this.name = "handle";
+        this.number = number;
+    }
+
+    ~this()
+    {
+        number = 0;
+    }
+
+    public string release() own
+    {
+        discard this;
+        return name;
+    }
+
+    public string bad() own
+    {
+        return name; //! 'name' cannot be taken out, because the destructor needs it
+    }
+}
+
+struct Half
+{
+    string a;
+    string b;
+
+    public this(bool isGood)
+    {
+        a = "a";
+        if (isGood)
+        {
+            b = "b";
+        }
+    } //! the constructor does not always set 'b'
+
+    public this(int32 number)
+    {
+        use(b); //! 'b' is used before the constructor has set it
+        a = "a";
+        b = "b";
+    }
+}
+
+class Node
+{
+    public string text;
+    public ?own *Node next;
+
+    public this(own string text)
+    {
+        this.text = text;
+        next = null;
+    }
+}
+
+void take(own string text)
+{
+}
+
+void use(string text)
+{
+}
+
+void twice(own string text)
+{
+    take(text);
+    take(text); //! 'text' was given away in line 81
+}
+
+void sometimes(own string text, bool isLast)
+{
+    if (isLast)
+    {
+        take(text);
+    }
+    use(text); //! 'text' was given away in line 89
+}
+
+void sometimesGood(own string text, bool isLast)
+{
+    if (isLast)
+    {
+        take(text);
+        return;
+    }
+    use(text);
+}
+
+void again(own string text)
+{
+    for (i in 0..3)
+    {
+        take(text); //! 'text' is given away here again and again
+    }
+}
+
+void back()
+{
+    var string text = "a";
+    for (i in 0..3)
+    {
+        take(text);
+        text = "b";
+    }
+    use(text);
+}
+
+void borrowed(string text)
+{
+    take(text); //! 'text' belongs to the caller and cannot be given away
+}
+
+void changed(var string text)
+{
+    take(text); //! 'text' belongs to the caller and cannot be given away
+    text = "b";
+}
+
+void parts(own Pair pair)
+{
+    take(pair.first);
+    use(pair.second);
+    use(pair.first); //! 'pair.first' was given away in line 136
+}
+
+void partsAgain()
+{
+    var pair = Pair { first = "a", second = "b" };
+    take(pair.first);
+    pair.first = "c";
+    take(pair.second);
+    use(pair.first);
+}
+
+void whole(Pair pair)
+{
+}
+
+void wholeAfterPart(own Pair pair)
+{
+    take(pair.second);
+    whole(pair); //! 'pair.second' was given away in line 156
+}
+
+void late(bool isLong)
+{
+    string text;
+    if (isLong)
+    {
+        text = "long";
+    }
+    else
+    {
+        text = "short";
+    }
+    use(text);
+    int32 number;
+    if (isLong)
+    {
+        number = 4;
+    }
+    val sum = number + 1; //! 'number' may have no value here
+    int32 once;
+    once = 1;
+    once = 2; //! 'once' may have a value already, and cannot change
+}
+
+void pointers(own *Node node)
+{
+    take(node.text);
+    val next = node.next;
+    use(node.text); //! 'node.text' was given away in line 185
+}
+
+void swapped(own *Node node)
+{
+    var mine = node;
+    take(mine.text);
+    mine.text = "new";
+    use(mine.text);
+}
+
+void lists([]string texts, own Handle handle)
+{
+    take(texts[0]); //! an element cannot be taken out of its list like this
+    take(handle.release());
+    use(handle.release()); //! 'handle' was given away in line 201
+}
+
+void nullable(own ?Pair pair)
+{
+    if (pair != null)
+    {
+        take(pair.first); //! cannot be taken out of a value that may be null
+        whole(pair);
+        val inside = pair;
+        take(inside.first);
+    }
+}
+
+void main()
+{
+}

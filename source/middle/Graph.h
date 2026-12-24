@@ -78,6 +78,7 @@ struct Operand
     const Expr* constant = nullptr;
     Place place;
     const Type* type = nullptr;
+    bool isUnchecked = false; ///< Move: the program says that this is right, in `unsafe`.
 };
 
 enum class ValueKind : uint8_t

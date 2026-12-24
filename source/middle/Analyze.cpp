@@ -1,5 +1,7 @@
 #include "middle/Analyze.h"
 
+#include "middle/Moves.h"
+
 namespace tempra
 {
 
@@ -26,6 +28,10 @@ void analyze(Program& program, Middle& middle)
             auto made = Builder(program, middle.properties, middle.graphs).build(function);
             middle.graphs[&function] = std::move(made);
         }
+    }
+    for (auto& [function, graph] : middle.graphs)
+    {
+        checkMoves(program, middle.properties, *graph);
     }
 }
 

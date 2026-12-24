@@ -54,6 +54,7 @@ if(LLVMClangStatic_FOUND)
     source/middle/Builder.cpp
     source/middle/Glue.cpp
     source/middle/Graph.cpp
+    source/middle/Moves.cpp
     source/middle/Properties.cpp
     source/middle/Writer.cpp
     source/semantic/Checker.cpp

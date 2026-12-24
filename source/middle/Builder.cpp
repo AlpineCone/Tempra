@@ -583,7 +583,8 @@ void Builder::compute(const Place& target, const Expr& expr)
         use({.kind = properties.isCopyable(expr.type) ? Operand::Kind::Copy : Operand::Kind::Move,
             .constant = nullptr,
             .place = source,
-            .type = expr.type});
+            .type = expr.type,
+            .isUnchecked = true});
         break;
     }
     case ExprKind::MoveInto:

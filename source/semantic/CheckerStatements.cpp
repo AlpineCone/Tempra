@@ -514,6 +514,11 @@ Stmt* Checker::checkDiscard(SourceRange range)
             "'discard this;' stands in a method that ends with 'own', of a type with a destructor, and leaves that destructor out");
         return nullptr;
     }
+    if (function->owner->type->structure->isOpen)
+    {
+        errorWithHint(range, "the destructor of an open class cannot be left out", "the object may be one of a class that derives from it");
+        return nullptr;
+    }
     return makeStmt(StmtKind::Discard, range);
 }
 
