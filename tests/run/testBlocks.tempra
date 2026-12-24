@@ -1,0 +1,61 @@
+// The 'test' blocks of a program run with 'tempra test'.
+
+enum Problem
+{
+    Wrong,
+}
+
+int32 add(int32 a, int32 b)
+{
+    return a + b;
+}
+
+Problem!int32 broken()
+{
+    fail .Wrong;
+}
+
+test "adds"
+{
+    expect(add(1, 2) == 3);
+}
+
+test "wrong"
+{
+    expect(add(1, 2) == 4);
+    expect(add(1, 2) > 4 || false);
+    expect("a" == "b");
+}
+
+test "fails"
+{
+    _ = try broken();
+}
+
+test "stops"
+{
+    panic("no");
+}
+
+test "adds again"
+{
+    expect(add(2, 2) == 4);
+}
+
+// tests: 5 tests, 3 failed
+// reports:
+// testBlocks.tempra:25:5: expected add(1, 2) == 4
+//     left:  3
+//     right: 4
+// testBlocks.tempra:26:5: expected add(1, 2) > 4 || false
+// testBlocks.tempra:27:5: expected "a" == "b"
+//     left:  a
+//     right: b
+// failed: wrong
+//
+// the test ended with the error Problem.Wrong
+// failed: fails
+//
+// testBlocks.tempra:37:5: the program stopped: no
+// the test stopped the program
+//

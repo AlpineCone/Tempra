@@ -39,6 +39,7 @@ struct TargetOptions
     OutputKind kind = OutputKind::Executable;
     bool checksOverflow = true;
     bool hasDebugInfo = false;
+    bool runsTests = false; ///< Whether the program runs its tests instead of `main`.
 };
 
 /// Whether programs for this target run without an operating system.

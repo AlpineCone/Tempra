@@ -11,7 +11,7 @@ Checker::Symbol* Checker::coreSymbol(std::string_view name)
 {
     Symbols& core = symbolsOf[&set.core];
     const auto found = core.find(name);
-    if (found != core.end() && found->second.access == Access::Public)
+    if (found != core.end() && isVisible(found->second.access, set.core))
     {
         return &found->second;
     }
@@ -101,8 +101,8 @@ Expr* Checker::describeType(const Type* type, SourceRange range)
         known = makeGlobal("typeInfo",
             structExpr(coreType("TypeInfo"),
                 {kind, textExpr(toString(type), types.text, {}), numberExpr(layout.size, types.usize),
-                    numberExpr(layout.alignment, types.usize), numberExpr(type->bits, types.find("uint32")), listExpr(fieldType, fields), listExpr(variantType, variants),
-                    booleanExpr(isCopyable(type), {})}));
+                    numberExpr(layout.alignment, types.usize), numberExpr(type->bits, types.find("uint32")), listExpr(fieldType, fields),
+                    listExpr(variantType, variants), booleanExpr(isCopyable(type), {})}));
     }
     Expr* expr = make(ExprKind::Global, known->type, range);
     expr->global = known;

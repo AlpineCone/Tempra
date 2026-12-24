@@ -10,7 +10,7 @@ extern "C"
 }
 
 /// What was written behind the name of the program. 'main' gets it if it has a parameter.
-own []string startArguments()
+internal own []string startArguments()
 {
     var arguments = List<string>();
     comptime if (target.system == .Windows)

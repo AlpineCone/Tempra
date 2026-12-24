@@ -23,6 +23,9 @@ bool analyze(const Options& options, Analysis& analysis);
 /// Builds what the options ask for.
 bool build(Options& options);
 
+/// Runs the tests of a program and of the files that it imports. Returns 1 if one failed.
+int test(Options& options);
+
 /// Builds a program and runs it. Returns its exit code.
 int buildAndRun(Options& options);
 

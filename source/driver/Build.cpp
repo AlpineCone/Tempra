@@ -165,7 +165,14 @@ bool build(Options& options)
     {
         return false;
     }
-    if (options.target.kind == OutputKind::Executable && analysis.program.main == nullptr && !hasNoSystem(triple))
+    if (options.target.runsTests)
+    {
+        if (analysis.program.tests.empty())
+        {
+            return fail("'" + options.source + "' and the files that it imports have no tests");
+        }
+    }
+    else if (options.target.kind == OutputKind::Executable && analysis.program.main == nullptr && !hasNoSystem(triple))
     {
         return fail("'" + options.source + "' has no function 'main'");
     }
@@ -203,40 +210,150 @@ bool build(Options& options)
     return finish(options, object, target->getTargetTriple());
 }
 
-int buildAndRun(Options& options)
+namespace
 {
-    const llvm::Triple triple(tripleOf(options));
-    const llvm::Triple own(llvm::sys::getDefaultTargetTriple());
-    const bool isPossible = !options.runner.empty() ||
-        (triple.getArch() == own.getArch() && triple.getOS() == own.getOS() && triple.isAndroid() == own.isAndroid());
-    if (!isPossible)
-    {
-        fail("the program is for another system, so name an emulator with '--runner'");
-        return 1;
-    }
-    if (!makeTemporaryFile(triple.isOSWindows() ? "exe" : "", options.output))
-    {
-        return 1;
-    }
-    const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(options.output); });
-    if (!build(options))
-    {
-        return 1;
-    }
-    std::string program = options.output;
-    std::vector<llvm::StringRef> command;
+
+/// Finds out how to start a program that was built. `command` gets what stands before its
+/// arguments.
+bool findRunner(const Options& options, std::string& program, std::vector<llvm::StringRef>& command)
+{
+    program = options.output;
     if (!options.runner.empty())
     {
         const llvm::ErrorOr<std::string> found = llvm::sys::findProgramByName(options.runner);
         if (!found)
         {
-            fail("'" + options.runner + "' was not found");
-            return 1;
+            return fail("'" + options.runner + "' was not found");
         }
         program = *found;
         command.push_back(options.runner);
     }
     command.push_back(options.output);
+    return true;
+}
+
+bool canRun(const Options& options)
+{
+    const llvm::Triple triple(tripleOf(options));
+    const llvm::Triple own(llvm::sys::getDefaultTargetTriple());
+    return !options.runner.empty() ||
+        (triple.getArch() == own.getArch() && triple.getOS() == own.getOS() && triple.isAndroid() == own.isAndroid()) ||
+        fail("the program is for another system, so name an emulator with '--runner'");
+}
+
+struct TestCount
+{
+    size_t good = 0;
+    size_t bad = 0;
+    std::optional<size_t> running; ///< The test that did not end.
+};
+
+/// "3" is a test that was started, and "3 1" one that ended well.
+TestCount countTests(llvm::StringRef lines)
+{
+    TestCount count;
+    while (!lines.empty())
+    {
+        const auto [line, others] = lines.split('\n');
+        const auto [number, state] = line.trim('\r').split(' ');
+        if (state.empty())
+        {
+            count.bad += count.running ? 1 : 0;
+            size_t value = 0;
+            count.running = number.getAsInteger(10, value) ? 0 : value;
+        }
+        else
+        {
+            count.running.reset();
+            ++(state == "1" ? count.good : count.bad);
+        }
+        lines = others;
+    }
+    return count;
+}
+
+} // namespace
+
+int test(Options& options)
+{
+    options.target.runsTests = true;
+    if (options.programArguments.size() > 1)
+    {
+        fail("give only one part of the names of the tests to run");
+        return 2;
+    }
+    std::string progress;
+    const llvm::scope_exit cleanup(
+        [&]
+        {
+            llvm::sys::fs::remove(options.output);
+            llvm::sys::fs::remove(progress);
+        });
+    if (!canRun(options) || !makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output) ||
+        !makeTemporaryFile("txt", progress) || !build(options))
+    {
+        return 1;
+    }
+    std::string program;
+    std::vector<llvm::StringRef> before;
+    if (!findRunner(options, program, before))
+    {
+        return 1;
+    }
+    // A test that stops the program is known from the file with the progress. The program is
+    // started again then for the tests behind that one.
+    TestCount count;
+    size_t first = 0;
+    while (true)
+    {
+        std::string problem;
+        const std::string start = std::to_string(first);
+        std::vector<llvm::StringRef> command = before;
+        command.insert(command.end(), {start, progress});
+        command.insert(command.end(), options.programArguments.begin(), options.programArguments.end());
+        const int result = llvm::sys::ExecuteAndWait(program, command, std::nullopt, {}, 0, 0, &problem);
+        std::string lines;
+        if (!readFile(progress, lines))
+        {
+            fail("the tests could not be run" + (problem.empty() ? "" : ": " + problem));
+            return 1;
+        }
+        count = countTests(lines);
+        if (!count.running)
+        {
+            if (result != 0)
+            {
+                fail("the program with the tests stopped" + (problem.empty() ? "" : ": " + problem));
+                return 1;
+            }
+            break;
+        }
+        std::cerr << "the test stopped the program\n\n";
+        first = *count.running + 1;
+    }
+    const size_t sum = count.good + count.bad;
+    if (sum == 0)
+    {
+        fail("no test has '" + options.programArguments[0] + "' in its name");
+        return 1;
+    }
+    std::cout << sum << (sum == 1 ? " test, " : " tests, ") << count.bad << " failed\n";
+    return count.bad == 0 ? 0 : 1;
+}
+
+int buildAndRun(Options& options)
+{
+    if (!canRun(options) || !makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output))
+    {
+        return 1;
+    }
+    const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(options.output); });
+    std::string program;
+    std::vector<llvm::StringRef> command;
+    if (!build(options) || !findRunner(options, program, command))
+    {
+        return 1;
+    }
     command.insert(command.end(), options.programArguments.begin(), options.programArguments.end());
     std::string problem;
     const int result = llvm::sys::ExecuteAndWait(program, command, std::nullopt, {}, 0, 0, &problem);

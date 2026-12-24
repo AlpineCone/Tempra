@@ -49,6 +49,12 @@ extern "C"
 
 // ------------------------------------------------------------ this program
 
+/// What was written behind the name of the program, as 'main([]string arguments)' gets it.
+public own []string arguments()
+{
+    return startArguments();
+}
+
 /// Ends the program now. Nothing after this runs, not even what 'defer' says. The code is
 /// 0 if all went well.
 public never exit(int32 code)

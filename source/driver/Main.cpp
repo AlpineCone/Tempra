@@ -17,6 +17,8 @@ constexpr std::string_view usage = R"(Usage: tempra <command> [options] <file>
 Commands:
   build    Compile a program, together with C and C++ files, objects and libraries
   run      Compile a program and run it; what follows the file is for the program
+  test     Run the tests of a program and of what it imports; a word after the file chooses
+           those with it in their names
   check    Only look for errors
   graph    Show a function as the compiler sees it: tempra graph <file> <function>
 
@@ -55,7 +57,7 @@ int main(int count, char** values)
     llvm::sys::PrintStackTraceOnErrorSignal(count > 0 ? values[0] : "");
     const std::string_view command = count > 1 ? values[1] : "";
     std::vector<std::string> arguments(values + std::min(count, 2), values + count);
-    const bool isKnown = command == "build" || command == "run" || command == "check" || command == "graph";
+    const bool isKnown = command == "build" || command == "run" || command == "test" || command == "check" || command == "graph";
     if (!isKnown || arguments.empty())
     {
         std::fputs(usage.data(), command == "help" || command == "--help" ? stdout : stderr);
@@ -68,13 +70,17 @@ int main(int count, char** values)
         arguments.pop_back();
     }
     Options options;
-    if (!parseOptions(arguments, command == "run", options))
+    if (!parseOptions(arguments, command == "run" || command == "test", options))
     {
         return 2;
     }
     if (command == "graph")
     {
         return showGraph(options, shown);
+    }
+    if (command == "test")
+    {
+        return test(options);
     }
     if (command == "check")
     {

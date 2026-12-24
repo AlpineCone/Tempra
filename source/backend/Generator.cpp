@@ -41,13 +41,13 @@ Generator::Generator(
 std::unique_ptr<llvm::Module> Generator::run()
 {
     startDebugInfo();
-    const bool isProgram = program.main != nullptr &&
+    const bool isProgram = (program.main != nullptr || options.runsTests) &&
         (options.kind == OutputKind::Executable || options.kind == OutputKind::Object || options.kind == OutputKind::Assembly ||
             options.kind == OutputKind::Intermediate);
     for (const Function& function : program.functions)
     {
         const bool isReal = !function.isTemplate && !function.isAbstract && (function.body != nullptr);
-        if (isReal && (function.isExported || (isProgram && &function == program.main)))
+        if (isReal && (function.isExported || (isProgram && !options.runsTests && &function == program.main)))
         {
             codeOf(function);
         }
@@ -662,11 +662,20 @@ void Generator::defineStart()
         problem = "a function has the name 'main' in C, which belongs to the start of the program";
         return;
     }
-    llvm::Function* main = codeOf(*program.main);
     start = llvm::Function::Create(llvm::FunctionType::get(builder.getInt32Ty(), {builder.getInt32Ty(), pointerType}, false),
         llvm::GlobalValue::ExternalLinkage, "main", *module);
     prepare(*start);
     begin(*start);
+    builder.CreateStore(code->getArg(0), globalOf(program.coreGlobal("startCount")));
+    builder.CreateStore(code->getArg(1), globalOf(program.coreGlobal("startValues")));
+    if (options.runsTests)
+    {
+        runTests();
+        builder.CreateRet(builder.getInt32(0));
+        finishFunction();
+        return;
+    }
+    llvm::Function* main = codeOf(*program.main);
     const Type* type = program.main->result;
     const Signature signature = signatureOf(*program.main);
     std::optional<Spot> to;
@@ -674,8 +683,6 @@ void Generator::defineStart()
     {
         to = slotFor(type);
     }
-    builder.CreateStore(code->getArg(0), globalOf(program.coreGlobal("startCount")));
-    builder.CreateStore(code->getArg(1), globalOf(program.coreGlobal("startValues")));
     std::vector<Code*> arguments;
     if (!program.main->parameters.empty())
     {
@@ -693,7 +700,10 @@ void Generator::defineStart()
     }
     if (type->is(TypeKind::Result))
     {
-        leaveIfFailed(type, to->address);
+        BasicBlock* ended = block("ended");
+        printFailure(type, to->address, "error: ", ended);
+        builder.CreateRet(builder.getInt32(1));
+        builder.SetInsertPoint(ended);
         to = at(*to, layouts.resultOffset(type, 0), type->element);
         type = type->element;
     }
@@ -702,12 +712,46 @@ void Generator::defineStart()
     finishFunction();
 }
 
-void Generator::leaveIfFailed(const Type* type, Code* result)
+void Generator::runTests()
+{
+    uint64_t number = 0;
+    for (const Function* test : program.tests)
+    {
+        const Spot name = slotFor(program.types.text);
+        builder.CreateStore(text(test->name), name.address);
+        const Type* usize = program.types.usize;
+        builder.CreateStore(size(test->name.size()), at(name, sizeOf(usize), usize).address);
+        BasicBlock* chosen = block("chosen");
+        BasicBlock* ended = block("ended");
+        BasicBlock* next = block("next");
+        const Spot isWanted = slotFor(program.types.boolean);
+        callFunction(codeOf(*program.startTest), signatureOf(*program.startTest), {size(number++), carry(name)}, &isWanted);
+        builder.CreateCondBr(load(isWanted), chosen, next);
+        builder.SetInsertPoint(chosen);
+        const Spot hasFailed = slotFor(program.types.boolean);
+        store(builder.getFalse(), hasFailed);
+        const Spot result = slotFor(test->result);
+        callFunction(codeOf(*test), signatureOf(*test), {}, &result);
+        if (test->result->is(TypeKind::Result))
+        {
+            printFailure(test->result, result.address, "the test ended with the error ", ended);
+            store(builder.getTrue(), hasFailed);
+        }
+        builder.CreateBr(ended);
+        builder.SetInsertPoint(ended);
+        callFunction(codeOf(*program.endTest), signatureOf(*program.endTest), {carry(name), load(hasFailed)}, nullptr);
+        builder.CreateBr(next);
+        builder.SetInsertPoint(next);
+    }
+}
+
+/// Goes on in `ended` if there was no error. Behind this, the error is printed.
+void Generator::printFailure(const Type* type, Code* result, std::string_view before, BasicBlock* ended)
 {
     const Type* failure = type->failure;
     const Spot whole{result, type, alignmentOf(type)};
     BasicBlock* failed = block("failed");
-    BasicBlock* ended = block("ended");
+    BasicBlock* printed = block("printed");
     builder.CreateCondBr(load(at(whole, layouts.resultOffset(type, 2), program.types.boolean)), failed, ended);
     builder.SetInsertPoint(failed);
     Code* tag = load(at(whole, layouts.resultOffset(type, 1), failure->enumeration->tag));
@@ -718,12 +762,12 @@ void Generator::leaveIfFailed(const Type* type, Code* result)
         builder.CreateCondBr(builder.CreateICmpEQ(tag, llvm::ConstantInt::get(context, *variant.value)), match, other);
         builder.SetInsertPoint(match);
         const Type* origin = variant.origin != nullptr ? variant.origin : failure;
-        print(std::format("error: {}.{}\n", origin->name, variant.name));
-        builder.CreateRet(builder.getInt32(1));
+        print(std::format("{}{}.{}\n", before, origin->name, variant.name));
+        builder.CreateBr(printed);
         builder.SetInsertPoint(other);
     }
-    builder.CreateRet(builder.getInt32(1));
-    builder.SetInsertPoint(ended);
+    builder.CreateBr(printed);
+    builder.SetInsertPoint(printed);
 }
 
 /// Writes a text to the error output.

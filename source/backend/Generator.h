@@ -152,8 +152,8 @@ private:
     /// Makes an instruction out of a function of `std.atomics`. Returns false for all others.
     bool defineAtomic(const Function& function);
     void defineStart();
-    /// Leaves `main` with 1 and prints the error if there is one.
-    void leaveIfFailed(const Type* type, Code* result);
+    void runTests();
+    void printFailure(const Type* type, Code* result, std::string_view before, BasicBlock* ended);
     void print(std::string_view message);
     llvm::FunctionCallee writeFunction();
 

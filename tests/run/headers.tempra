@@ -86,7 +86,7 @@ void main()
     console.printLine("{shapes.side_sign(shapes.SIDE_LEFT)} {shapes.side_sign(shapes.SIDE_RIGHT)} {shapes.SIDE_RIGHT}");
 
     // Pointers.
-    console.printLine("{stdio.stdout != null}");
+    console.printLine("{unsafe stdio.stdout != null}");
     val handle = unsafe shapes.handle_open("handle");
     if (handle != null)
     {

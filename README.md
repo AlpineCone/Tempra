@@ -2,9 +2,18 @@
 
 Tempra is a programming language with the look of C++ and C#, and the memory safety of Rust without lifetime names. Its compiler is one program that needs nothing else: it brings along LLVM, Clang for C and C++ code, and the linker.
 
-> Tempra is at its beginning. The syntax of the whole language is designed and the parser reads it, but the compiler cannot build programs yet.
+> Tempra is at its beginning, and things still change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64. Headers of C can be imported directly. The import of C++ headers, project files, the language server and the IDE are still to come.
 
 ```tempra
+import std.console;
+import std.files;
+
+public enum LoadError
+{
+    NotFound,
+    BadLine(usize index),
+}
+
 public struct Inventory
 {
     Map<string, int32> counts;
@@ -12,24 +21,31 @@ public struct Inventory
     public LoadError!this(str path)
     {
         val text = files.readText(path) catch (_) fail .NotFound;
-        var counts = Map<string, int32>();
+        counts = Map<string, int32>();
         for (i, line in text.lines())
         {
             val cut = line.find(':') ?? fail .BadLine(i);
-            val amount = line[cut + 1..].parse<int32>() catch (_) fail .BadLine(i);
+            val amount = line[cut + 1..].trim().parse<int32>() catch (_) fail .BadLine(i);
             counts.set(string(line[..cut]), amount);
         }
-        this.counts = counts;
     }
 
-    public ?int32 find(str name) { return counts.get(name); }
-    public void add(own string name, int32 amount) var { *counts.getOrAdd(name, 0) += amount; }
+    public int32 countOf(str name)
+    {
+        return *(counts.get(name) ?? return 0);
+    }
+
+    public void add(own string name, int32 amount) var
+    {
+        *counts.getOrAdd(name, 0) += amount;
+    }
 }
 
 !void main()
 {
     var inventory = try Inventory("stock.txt");
     inventory.add("apples", 3);
+    console.printLine("There are {inventory.countOf("apples")} apples.");
 }
 ```
 
@@ -45,12 +61,37 @@ Three words carry most of the language, and mean the same on variables, paramete
 | `*T`, `*var T`, `own *T` | A borrowed pointer to read, a borrowed pointer to write, and one that owns a value on the heap |
 | `E!T` | A value or an error. There are no exceptions |
 
-## Building the compiler
-
-It needs CMake 3.25 and a compiler for C++23.
+## Using it
 
 ```
-cmake -S . -B build
+tempra run stock.tempra                             Build and run
+tempra test stock.tempra                            Run its `test "..." { }` blocks
+tempra build -O2 stock.tempra -o stock              Build an executable
+tempra build -O2 --target arm64-windows stock.tempra    The same for another system
+tempra build main.tempra shapes.c -lm               Together with C and C++ files
+```
+
+`tempra help` lists the rest. The library has modules for files, paths, programs, time, threads, atomic values, random numbers and mathematics so far; see [library/std](library/std). Text, lists, maps and sets are always there.
+
+A header of C needs no bindings:
+
+```tempra
+import c "sqlite3.h" as sqlite;
+import std.console;
+
+void main()
+{
+    val version = unsafe sqlite.sqlite3_libversion_number();
+    console.printLine("SQLite {version}");
+}
+```
+
+## Building the compiler
+
+It needs CMake 3.25, a compiler for C++23, and LLVM with Clang and LLD as static libraries from [LlvmClangLldPackage](https://github.com/AlpineJoyrider/LlvmClangLldPackage/releases). Unpack one of those and name its folder in `CMAKE_PREFIX_PATH`. On Windows with ARM64, use clang-cl.
+
+```
+cmake -S . -B build -DCMAKE_PREFIX_PATH=<folder of the package>
 cmake --build build
 ctest --test-dir build
 ```

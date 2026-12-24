@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds and runs programs, without optimization and with it. The comment at the
 end of each program says what it prints, after `// prints:`. A program that has to
-stop says so with `// stops: line: text`. `// with: file` names C code that belongs to it."""
+stop says so with `// stops: line: text`. `// with: file` names C code that belongs to it. `// tests: 5 tests, 3 failed` says how its
+tests end, and the lines after `// reports:` what they write to the error output."""
 
 import concurrent.futures
 import pathlib
@@ -33,9 +34,23 @@ def additions(path: pathlib.Path) -> list[pathlib.Path]:
     return [path.parent / line.removeprefix("// with: ") for line in lines if line.startswith("// with: ")]
 
 
+def runTests(compiler: str, path: pathlib.Path, level: str, text: str) -> list[str]:
+    wanted, reports = text.split("// tests: ", 1)[1].split("\n// reports:\n")
+    done = subprocess.run([compiler, "test", level, path.name], cwd=path.parent, capture_output=True, text=True, encoding="utf-8", timeout=300)
+    problems = []
+    if done.stdout.strip() != wanted:
+        problems.append(f"{path.name} {level}: '{done.stdout.strip()}' and not '{wanted}'\n{done.stderr}")
+    elif [line.rstrip() for line in done.stderr.splitlines()] != [line.removeprefix("//").strip(" ") if line == "//" else line.removeprefix("// ") for line in reports.splitlines()]:
+        problems.append(f"{path.name} {level}: reports something else\n{done.stderr}")
+    return problems
+
+
 def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
     name = f"{path.name} {level}"
-    output, stop = expectations(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    if "\n// tests: " in text:
+        return runTests(compiler, path, level, text)
+    output, stop = expectations(text)
     with tempfile.TemporaryDirectory() as folder:
         program = pathlib.Path(folder) / "program.exe"
         try:
