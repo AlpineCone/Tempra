@@ -8,177 +8,235 @@ public enum Icon
     Close,
     Right, // Something that can be opened.
     Down,
+    Up,
     Folder,
+    OpenFolder,
+    NewFolder,
     File,
+    NewFile,
+    Code, // A file in Tempra.
+    Project,
+    Save,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Trash,
+    Settings,
+    Refresh,
+    Plus,
+    Minus,
+    Check,
+    Clean,
+    Bulb,
     Play,
+    Stop,
+    Pause,
     Hammer,
+    Test,
+    Bug,
+    StepOver,
+    StepInto,
+    StepOut,
+    Back,
+    Forward,
     Search,
     Error,
     Warning,
     Hint,
     Dot,
-    Up,
-    Menu,
-    Bug,
-    StepOver,
-    StepInto,
-    StepOut,
+    Ring,
+    Panel,
+}
+
+/// A picture as in SVG: 'M' goes to a point, 'L' draws a line, 'Q' a curve, and 'Z' goes back
+/// to where it started.
+ref struct Drawing
+{
+    str path;
+    bool isFilled = false;
+}
+
+Drawing drawingOf(Icon icon)
+{
+    return switch (icon)
+    {
+        .Close => Drawing { path = "M4 4L12 12M12 4L4 12" },
+        .Right => Drawing { path = "M6 4L10 8L6 12" },
+        .Down => Drawing { path = "M4 6L8 10L12 6" },
+        .Up => Drawing { path = "M4 10L8 6L12 10" },
+        .Folder => Drawing { path = "M2 13L2 3.5L6 3.5L7.5 5.5L14 5.5L14 13Z" },
+        .OpenFolder => Drawing { path = "M2 13L2 3.5L6 3.5L7.5 5.5L13 5.5L13 7.5M2 13L4.2 7.5L15 7.5L12.8 13Z" },
+        .NewFolder => Drawing { path = "M2 13L2 3.5L6 3.5L7.5 5.5L14 5.5L14 8M2 13L8 13M11.5 9.5L11.5 14.5M9 12L14 12" },
+        .File => Drawing { path = "M9 2L4 2L4 14L12 14L12 5ZM9 2L9 5L12 5" },
+        .NewFile => Drawing { path = "M9 2L4 2L4 14L8 14M9 2L12 5L12 7M9 2L9 5L12 5M11.5 9.5L11.5 14.5M9 12L14 12" },
+        .Code => Drawing { path = "M8 1.8L13.6 5L13.6 11L8 14.2L2.4 11L2.4 5ZM5.4 5.6L10.6 5.6M8 5.6L8 11" },
+        .Project => Drawing { path = "M2.5 2.5L7 2.5L7 7L2.5 7ZM9 9L13.5 9L13.5 13.5L9 13.5ZM9 2.5L13.5 2.5L13.5 7L9 7ZM2.5 9L7 9L7 13.5L2.5 13.5Z" },
+        .Save => Drawing { path = "M2.5 2.5L11 2.5L13.5 5L13.5 13.5L2.5 13.5ZM5 2.5L5 6L10 6L10 2.5M4.5 13.5L4.5 9L11.5 9L11.5 13.5" },
+        .Undo => Drawing { path = "M6 3L2.5 6.5L6 10M2.5 6.5L9.5 6.5Q13.5 6.5 13.5 10Q13.5 13 9.5 13L7 13" },
+        .Redo => Drawing { path = "M10 3L13.5 6.5L10 10M13.5 6.5L6.5 6.5Q2.5 6.5 2.5 10Q2.5 13 6.5 13L9 13" },
+        .Cut => Drawing { path = "M4 2.5L10 11M12 2.5L6 11M6 12.5Q6 14 4.3 14Q2.8 14 2.8 12.5Q2.8 11 4.3 11Q6 11 6 12.5ZM13.2 12.5Q13.2 14 11.7 14Q10 14 10 12.5Q10 11 11.7 11Q13.2 11 13.2 12.5Z" },
+        .Copy => Drawing { path = "M5.5 5.5L13.5 5.5L13.5 13.5L5.5 13.5ZM5.5 10.5L2.5 10.5L2.5 2.5L10.5 2.5L10.5 5.5" },
+        .Paste => Drawing { path = "M5.5 3L3 3L3 14L13 14L13 3L10.5 3M5.5 2L10.5 2L10.5 4.5L5.5 4.5Z" },
+        .Rename => Drawing { path = "M3 13L3.6 10.2L11 2.8L13.2 5L5.8 12.4ZM9.5 4.3L11.7 6.5" },
+        .Trash => Drawing { path = "M2.5 4L13.5 4M6 4L6 2L10 2L10 4M4 4L4.7 14L11.3 14L12 4M6.6 6.5L6.8 11.5M9.4 6.5L9.2 11.5" },
+        .Settings => Drawing { path = "M2.5 5L8 5M11 5L13.5 5M9.5 3.3L9.5 6.7M2.5 11L5 11M8 11L13.5 11M6.5 9.3L6.5 12.7" },
+        .Refresh => Drawing { path = "M13 8Q13 13 8 13Q3 13 3 8Q3 3 8 3Q11 3 12.7 5.5M13 2.5L13 6L9.5 6" },
+        .Plus => Drawing { path = "M8 3L8 13M3 8L13 8" },
+        .Minus => Drawing { path = "M3 8L13 8" },
+        .Check => Drawing { path = "M2.5 8.5L6.3 12.2L13.5 4" },
+        .Clean => Drawing { path = "M2.5 4L13.5 4M5 8L13.5 8M2.5 12L10 12" },
+        .Bulb => Drawing { path = "M6 11.5L6 10Q3.5 8.5 3.5 6Q3.5 1.8 8 1.8Q12.5 1.8 12.5 6Q12.5 8.5 10 10L10 11.5ZM6.3 14L9.7 14" },
+        .Play => Drawing { path = "M4 2.5L13 8L4 13.5Z", isFilled = true },
+        .Stop => Drawing { path = "M3.5 3.5L12.5 3.5L12.5 12.5L3.5 12.5Z", isFilled = true },
+        .Pause => Drawing { path = "M4 3L6.8 3L6.8 13L4 13ZM9.2 3L12 3L12 13L9.2 13Z", isFilled = true },
+        .Hammer => Drawing { path = "M2.5 13.5L8.5 7.5M6 4.5L11.5 10L13.8 7.7L9.5 3.4Q7.6 2 5 3Z" },
+        .Test => Drawing { path = "M6 2L6 6.5L2.8 12.5Q2.3 14 4 14L12 14Q13.7 14 13.2 12.5L10 6.5L10 2M4.8 2L11.2 2M4.6 9.8L11.4 9.8" },
+        .Bug => Drawing { path = "M8 5Q11.5 5 11.5 9.5Q11.5 14 8 14Q4.5 14 4.5 9.5Q4.5 5 8 5ZM8 5L8 14M5.6 5.4Q5.6 2.6 8 2.6Q10.4 2.6 10.4 5.4M4.6 7.5L2 5.8M4.5 10L1.5 10M4.9 12L2.4 13.8M11.4 7.5L14 5.8M11.5 10L14.5 10M11.1 12L13.6 13.8" },
+        .StepOver => Drawing { path = "M2 9Q3 4 8 4Q12 4 13.2 8M13.8 4.4L13.3 8.2L9.6 7.4M6.5 12.5L9.5 12.5" },
+        .StepInto => Drawing { path = "M8 2L8 10M4.8 7L8 10.2L11.2 7M4 13.5L12 13.5" },
+        .StepOut => Drawing { path = "M8 10.5L8 2.5M4.8 5.7L8 2.5L11.2 5.7M4 13.5L12 13.5" },
+        .Back => Drawing { path = "M13 8L3 8M7 4L3 8L7 12" },
+        .Forward => Drawing { path = "M3 8L13 8M9 4L13 8L9 12" },
+        .Search => Drawing { path = "M11 6.8Q11 11 6.8 11Q2.5 11 2.5 6.8Q2.5 2.5 6.8 2.5Q11 2.5 11 6.8ZM10 10L14 14" },
+        .Error => Drawing { path = "M14 8Q14 14 8 14Q2 14 2 8Q2 2 8 2Q14 2 14 8ZM5.8 5.8L10.2 10.2M10.2 5.8L5.8 10.2" },
+        .Warning => Drawing { path = "M8 2L14.5 13.5L1.5 13.5ZM8 6.5L8 9.5M8 11.3L8 12" },
+        .Hint => Drawing { path = "M14 8Q14 14 8 14Q2 14 2 8Q2 2 8 2Q14 2 14 8ZM8 7.3L8 11.4M8 4.6L8 5.3" },
+        .Dot => Drawing { path = "M11.5 8Q11.5 11.5 8 11.5Q4.5 11.5 4.5 8Q4.5 4.5 8 4.5Q11.5 4.5 11.5 8Z", isFilled = true },
+        .Ring => Drawing { path = "M11.5 8Q11.5 11.5 8 11.5Q4.5 11.5 4.5 8Q4.5 4.5 8 4.5Q11.5 4.5 11.5 8Z" },
+        .Panel => Drawing { path = "M2 3L14 3L14 13L2 13ZM2 9L14 9" },
+    };
 }
 
 /// Draws an icon in this size.
 public raster.Mask draw(Icon icon, usize size)
 {
-    var pen = Pen { area = raster.Raster(size + 1, size + 1), scale = cast<float32>(size) / 16 };
-    switch (icon)
+    val drawing = drawingOf(icon);
+    var pen = Pen { area = raster.Raster(size + 1, size + 1), scale = cast<float32>(size) / 16, isFilled = drawing.isFilled };
+    var usize place = 0;
+    while (place < drawing.path.length)
     {
-        .Close =>
-        {
-            pen.line([4.5, 4.5, 11.5, 11.5]);
-            pen.line([11.5, 4.5, 4.5, 11.5]);
-        }
-        .Right => pen.line([6.5, 4.5, 10, 8, 6.5, 11.5]),
-        .Down => pen.line([4.5, 6.5, 8, 10, 11.5, 6.5]),
-        .Up => pen.line([4.5, 9.5, 8, 6, 11.5, 9.5]),
-        .Folder => pen.line([2, 4, 2, 12.5, 14, 12.5, 14, 5.5, 8, 5.5, 6.5, 3.5, 2, 3.5, 2, 5]),
-        .File => pen.line([4, 2.5, 4, 13.5, 12.5, 13.5, 12.5, 6, 9, 2.5, 3.5, 2.5]),
-        .Play => pen.fill([5, 3, 13, 8, 5, 13]),
-        .Bug =>
-        {
-            pen.circle(8, 9, 3.6);
-            pen.line([8, 5.5, 8, 12.5]);
-            pen.line([5.8, 3, 7, 5.2]);
-            pen.line([10.2, 3, 9, 5.2]);
-            pen.line([1.8, 9, 4.4, 9]);
-            pen.line([11.6, 9, 14.2, 9]);
-            pen.line([2.8, 13.4, 5.2, 11.6]);
-            pen.line([13.2, 13.4, 10.8, 11.6]);
-        }
-        .StepOver =>
-        {
-            pen.line([2.5, 9, 3.5, 6, 6, 4, 9, 4, 11.5, 5.8, 13, 8.5]);
-            pen.line([13.4, 4.8, 13, 8.5, 9.4, 7.8]);
-            pen.disk(8, 12, 1.6);
-        }
-        .StepInto =>
-        {
-            pen.line([8, 2, 8, 9]);
-            pen.line([5, 6, 8, 9, 11, 6]);
-            pen.disk(8, 12.6, 1.6);
-        }
-        .StepOut =>
-        {
-            pen.line([8, 2.5, 8, 9.5]);
-            pen.line([5, 5.5, 8, 2.5, 11, 5.5]);
-            pen.disk(8, 12.6, 1.6);
-        }
-        .Hammer =>
-        {
-            pen.line([3, 13, 9, 7]);
-            pen.line([6.5, 4.5, 11.5, 9.5]);
-            pen.line([8, 3, 13, 8]);
-        }
-        .Search =>
-        {
-            pen.circle(7, 7, 4);
-            pen.line([10, 10, 13.5, 13.5]);
-        }
-        .Error =>
-        {
-            pen.circle(8, 8, 5.5);
-            pen.line([6, 6, 10, 10]);
-            pen.line([10, 6, 6, 10]);
-        }
-        .Warning =>
-        {
-            pen.line([8, 2.5, 14, 13, 2, 13, 8, 2.5]);
-            pen.line([8, 6.5, 8, 9.5]);
-            pen.line([8, 10.8, 8, 11.8]);
-        }
-        .Hint =>
-        {
-            pen.circle(8, 8, 5.5);
-            pen.line([8, 7.5, 8, 11]);
-            pen.line([8, 4.8, 8, 5.9]);
-        }
-        .Dot => pen.disk(8, 8, 3.5),
-        .Menu =>
-        {
-            pen.line([3, 4.5, 13, 4.5]);
-            pen.line([3, 8, 13, 8]);
-            pen.line([3, 11.5, 13, 11.5]);
-        }
+        val end = place + 1 + (drawing.path[place + 1..].findWhere((letter) => letter.isLetter()) ?? drawing.path.length - place - 1);
+        pen.draw(drawing.path[place], numbersIn(drawing.path[place + 1..end]));
+        place = end;
     }
+    pen.finish();
     return pen.area.finish();
+}
+
+List<float32> numbersIn(str text)
+{
+    var numbers = List<float32>();
+    for (word in text.words())
+    {
+        numbers.add(word.parse<float32>() catch (_) 0);
+    }
+    return numbers;
 }
 
 struct Pen
 {
     raster.Raster area;
     float32 scale;
+    bool isFilled;
+    shapes.Point start = shapes.Point { x = 0, y = 0 };
+    shapes.Point here = shapes.Point { x = 0, y = 0 };
+    List<shapes.Point> outline = []; // Of what gets filled.
 
-    /// Goes from point to point. The numbers are 'x' and 'y' of each.
-    void line([]float32 numbers) var
+    void draw(char8 what, []float32 numbers) var
     {
-        for (i in 1..numbers.length / 2)
+        switch (what)
         {
-            stroke(numbers[i * 2 - 2], numbers[i * 2 - 1], numbers[i * 2], numbers[i * 2 + 1]);
+            'M' =>
+            {
+                finish();
+                here = shapes.Point { x = numbers[0], y = numbers[1] };
+                start = here;
+                outline.add(here);
+            }
+            'L' => lineTo(shapes.Point { x = numbers[0], y = numbers[1] }),
+            'Q' =>
+            {
+                val from = here;
+                val steps = 8;
+                for (i in 1..=steps)
+                {
+                    val t = cast<float32>(i) / cast<float32>(steps);
+                    val rest = 1 - t;
+                    lineTo(shapes.Point
+                    {
+                        x = rest * rest * from.x + 2 * rest * t * numbers[0] + t * t * numbers[2],
+                        y = rest * rest * from.y + 2 * rest * t * numbers[1] + t * t * numbers[3],
+                    });
+                }
+            }
+            else => lineTo(start),
+        }
+    }
+
+    void lineTo(shapes.Point next) var
+    {
+        if (isFilled)
+        {
+            outline.add(next);
+        }
+        else if (next != here)
+        {
+            stroke(here.x, here.y, next.x, next.y);
+        }
+        here = next;
+    }
+
+    /// Fills the outline that ends here.
+    void finish() var
+    {
+        val points = exchange(var outline, []);
+        if (isFilled && points.length > 2)
+        {
+            var scaled = List<shapes.Point>();
+            for (point in points)
+            {
+                scaled.add(shapes.Point { x = point.x * scale, y = point.y * scale });
+            }
+            area.addLine(scaled);
         }
     }
 
     void stroke(float32 x1, float32 y1, float32 x2, float32 y2) var
     {
+        // Lines of less than a pixel would be hard to see.
+        val half = max(1.25 * scale, 1) / 2 / scale;
         // All of these turn the same way, so they add up where two meet.
         val length = math.hypot(x2 - x1, y2 - y1);
-        val alongX = (x2 - x1) / length * halfWidth;
-        val alongY = (y2 - y1) / length * halfWidth;
-        fill([
+        val alongX = (x2 - x1) / length * half;
+        val alongY = (y2 - y1) / length * half;
+        val corners = [
             x1 - alongX - alongY, y1 - alongY + alongX,
             x2 + alongX - alongY, y2 + alongY + alongX,
             x2 + alongX + alongY, y2 + alongY - alongX,
             x1 - alongX + alongY, y1 - alongY - alongX,
-        ]);
-    }
-
-    void circle(float32 x, float32 y, float32 radius) var
-    {
-        fill(roundPoints(x, y, radius + halfWidth));
-        // This one turns the other way, and so it takes away what is inside.
-        val inner = roundPoints(x, y, radius - halfWidth);
-        var points = List<float32>();
-        for (i in 0..inner.length / 2)
-        {
-            val from = inner.length - 2 - i * 2;
-            points.addAll(inner[from..from + 2]);
-        }
-        fill(points);
-    }
-
-    void disk(float32 x, float32 y, float32 radius) var
-    {
-        fill(roundPoints(x, y, radius));
-    }
-
-    void fill([]float32 numbers) var
-    {
+        ];
         var points = List<shapes.Point>();
-        for (i in 0..numbers.length / 2)
+        for (i in 0..4)
         {
-            points.add(shapes.Point { x = numbers[i * 2] * scale, y = numbers[i * 2 + 1] * scale });
+            points.add(shapes.Point { x = corners[i * 2] * scale, y = corners[i * 2 + 1] * scale });
         }
         area.addLine(points);
     }
 }
 
-float32 halfWidth = 0.65;
-
-List<float32> roundPoints(float32 x, float32 y, float32 radius)
+test "icons are not empty"
 {
-    var points = List<float32>();
-    for (i in 0..32)
+    for (icon in [Icon.Play, .Trash, .Search, .Hammer, .Ring])
     {
-        val angle = cast<float32>(math.pi) * 2 * cast<float32>(i) / 32;
-        points.add(x + radius * angle.cos());
-        points.add(y + radius * angle.sin());
+        val mask = draw(icon, 16);
+        var usize covered = 0;
+        for (pixel in mask.pixels)
+        {
+            covered += if (pixel > 100) 1 else 0;
+        }
+        expect(covered > 20 && covered < 200);
     }
-    return points;
 }

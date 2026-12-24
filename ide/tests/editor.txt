@@ -1,7 +1,7 @@
 # Writes and changes a program in a real window, as a person would. Run it with tests/editor.sh.
 expect void main()
 wait 1000
-click 900 301
+click total +=
 expectProblems 0
 
 # Typing, with brackets and suggestions.
@@ -28,37 +28,103 @@ type ine("large");
 expectProblems 0
 
 # Saving puts it in order.
-key ctrl+s
+press Save
 expect     if (total > 3)
 expect         console.printLine("large");
 
 # A mistake is shown, and undone.
 type wrong
 expectProblems 1
-key ctrl+backspace
+press Show problems
+rest wrong
+expectHover not a statement
+picture problems.png
+press Undo
 expectProblems 0
+press Close this part
+
+# Names explain themselves, and lead to each other.
+rest makeShapes
+expectHover makeShapes(int32 count)
+click makeShapes
+press Code
+press Go to declaration
+expectFile shapes.tempra
+menuOf Shape
+press Find all uses
+wait 1500
+expectSeen public List<Shape> makeShapes(int32 count)
 
 # Another name, in all files.
-key ctrl+p
-type shapes
-key enter
-expect public struct Shape
-key ctrl+f
-type makeShapes
-key escape
-wait 200
-key f2
-wait 2000
+menuOf makeShapes
+press Rename everywhere…
+expectSeen New name
+key ctrl+a
 type createShapes
-key enter
+press Rename
 expect createShapes(int32 count)
-key ctrl+tab
+press main.tempra
 expect shapes.createShapes(3)
 
+# Finding and replacing.
+press Edit
+press Replace…
+type large
+press Replace with
+type huge
+press Replace all
+expect console.printLine("huge");
+press Close these fields
+press Edit
+press Find in all files…
+type createShapes
+expectSeen val list = shapes.createShapes(3);
+press Replace with
+type makeShapes
+press Replace all of them
+expect shapes.makeShapes(3)
+press File
+press Save all
+
+# Everything can be reached by its name.
+press Go to file or name
+type makeSh
+expectSeen makeShapes
+key enter
+expectFile shapes.tempra
+press main.tempra
+
 # It runs.
-key f5
+press Run
 expectOutput The area of all 3 shapes is 14.00
-expectOutput large
+expectOutput huge
+expectMessage done
 picture editor.png
 wait 300
+
+# A program that asks something.
+press main.tempra
+key ctrl+a
+type import std.console;
+key enter
+type void main() { console.printLine("hello {console.readLine() ?? "nobody"}"); }
+expect console.printLine("hello {console.readLine() ?? "nobody"}"); }
+press Run
+press Type something for the program, and press Enter
+type Ada
+key enter
+expectOutput hello Ada
+expectMessage done
+
+# Nothing gets lost without a question.
+click void main
+key end
+type  // more
+press Menu File
+press Quit
+expectSeen Do not save
+press Cancel
+press Close main.tempra
+press Do not save
+expectGone Tab main.tempra
 close

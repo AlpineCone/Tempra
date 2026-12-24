@@ -2,38 +2,87 @@
 expect void main()
 wait 1000
 
-# A breakpoint with a key, and one with a click next to the number of the line.
-click 900 259
-key f9
-click 246 301
-key ctrl+f5
+# Breakpoints next to the numbers of the lines.
+line 11
+press Debug
 expectStop 11
 expectVariable total = 0
 expectVariable list = List<Shape>, length 3
 
 # Into a function and back.
-key f11
+press Into the function
 expectStop 10
-key shift+f11
+press Out of the function
 expectStop 11
-key f10
+press Next line
 expectStop 9
 expectVariable total = 1
 
 # What is open stays open.
-click 250 706
+press list
 expectVariable [0] = 
-key f5
+press Continue
 expectStop 11
 expectVariable [0] = 
 
-# Without the first breakpoint, it goes to the second one.
-click 246 259
-key f5
+# A value that somebody watches, and another value for a variable.
+press Watch a value, such as: total + count
+type total * 2
+key enter
+expectVariable total * 2 = 2
+rest total +=
+hold 0 0
+press total
+press Give it another value
+type 100
+key enter
+expectVariable total = 100
+expectVariable total * 2 = 200
+
+# Without the breakpoint in the loop, it goes to the one behind it.
+line 11
+line 13
+press Continue
 expectStop 13
-expectVariable total = 14
+expectVariable total = 113
 picture debugging.png
 wait 200
-key f5
-expectOutput The area of all 3 shapes is 14.00
+press Continue
+expectOutput The area of all 3 shapes is 113.00
+
+expectSeen Debug
+
+# One that only writes something, and one with a condition.
+line 13
+click total +=
+press Menu Run
+press Print a message here…
+type total is {total}
+press Set
+click console.printLine("The
+press Menu Run
+press Stop only if…
+type total == 14
+press Set
+wait 100
+press Debug
+expectOutput total is 5
+expectStop 13
+expectVariable total = 14
+press Stop
+expectSeen Debug
+
+# To a line without a breakpoint.
+press Menu Run
+press Remove all breakpoints
+click var total
+line 7
+press Debug
+expectStop 7
+click for (
+press Menu Run
+press Run to this line
+expectStop 9
+press Stop
+expectSeen Debug
 close

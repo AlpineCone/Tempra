@@ -1,6 +1,5 @@
 // The editor as a whole: what is open, and what each command does.
 import commands;
-import debugger;
 import debugging.session;
 import drawing.canvas;
 import drawing.shapes;
@@ -8,7 +7,11 @@ import jobs;
 import language.addresses;
 import language.client;
 import language.messages;
+import pages.dialogs;
+import pages.settingsPage;
+import programs;
 import projectFiles;
+import remembered.settings;
 import std.files;
 import std.paths;
 import text.documents;
@@ -23,11 +26,12 @@ import views.panel;
 import views.picker;
 import views.rows;
 import views.suggestions;
-import views.targets;
 import views.textView;
 import views.variables;
+import views.widgets;
 import views.words;
 import window;
+import workspace;
 
 /// What was asked about a file, and in which state it was then.
 internal struct Question
@@ -41,6 +45,9 @@ internal struct Hover
 {
     internal words.Words words;
     internal places.Place place;
+    internal ?panel.Goal goal = null; // Where it is declared.
+    internal bool hasProblem = false; // Which there may be fixes for.
+    internal float32 scroll = 0;
 }
 
 internal struct Signature
@@ -54,39 +61,103 @@ internal struct RenameInput
     internal field.Field input;
 }
 
+/// The fields above the text to find something in it and to replace that.
 internal struct FindBar
 {
-    internal field.Field input = field.Field {};
-    internal bool isForAllFiles = false; // Whether Enter searches in all files.
+    internal field.Field wanted = field.Field {};
+    internal field.Field replacement = field.Field {};
+    internal bool isOpen = false;
+    internal bool replaces = false;
+    internal bool distinguishesCase = false;
 }
 
-/// Where the typed letters go.
-internal enum Focus
-{
-    Text,
-    Find,
-}
-
-internal enum Dragging
+/// What is open in front of the rest until somebody clicks elsewhere.
+internal enum Popup
 {
     Nothing,
-    Text(places.Span start, uint32 clicks),
-    ScrollBar,
-    TreeEdge,
-    PanelEdge,
+    Menu(commands.Menu menu),
+    Modes,
+    Projects,
+}
+
+/// How a program is built.
+internal enum Mode
+{
+    Debug,
+    Fast,
+    Fastest,
+    Smallest,
+
+    internal str title()
+    {
+        return switch (this)
+        {
+            .Debug => "Debug",
+            .Fast => "Fast",
+            .Fastest => "Fastest",
+            .Smallest => "Smallest",
+        };
+    }
+
+    internal str about()
+    {
+        return switch (this)
+        {
+            .Debug => "Builds quickly, and finds the most mistakes (-O0)",
+            .Fast => "For people who use the program (-O2)",
+            .Fastest => "Takes more time and space to be faster (-O3)",
+            .Smallest => "As few bytes as possible (-Oz)",
+        };
+    }
+
+    internal str option()
+    {
+        return switch (this)
+        {
+            .Debug => "-O0",
+            .Fast => "-O2",
+            .Fastest => "-O3",
+            .Smallest => "-Oz",
+        };
+    }
+}
+
+internal []Mode modes = [Mode.Debug, .Fast, .Fastest, .Smallest];
+
+internal Mode modeCalled(str title)
+{
+    for (mode in modes)
+    {
+        if (mode.title() == title)
+        {
+            return mode;
+        }
+    }
+    return .Debug;
+}
+
+/// What is selected while the mouse is held.
+internal struct Selecting
+{
+    internal places.Span start;
+    internal uint32 clicks;
 }
 
 public struct App
 {
     internal window.Window frame;
-    internal canvas.Canvas screen;
-    internal look.Look look;
-    internal bool isDark = true;
-    internal float32 fontSize = 14;
+    internal widgets.Interface ui;
+    internal settings.Settings settings;
+    internal string settingsFolder; // Empty if nothing should be remembered.
     internal string compiler;
-    internal string folder;
     internal ?client.Client server = null;
     internal Map<int64, Question> questions = Map<int64, Question>();
+
+    /// The open projects, and which one of them is built and runs.
+    internal List<string> folders = [];
+    internal usize chosenProject = 0;
+    internal List<string> rememberedAs = []; // How they are in the list for the next time.
+    internal Mode mode = .Debug;
 
     internal List<textView.TextView> views = [];
     internal usize current = 0;
@@ -94,41 +165,61 @@ public struct App
     internal List<panel.Goal> past = [];
     internal List<panel.Goal> future = [];
 
-    internal fileTree.FileTree tree;
+    internal fileTree.FileTree tree = fileTree.FileTree {};
     internal rows.Rows treeRows = rows.Rows {};
     internal bool showsTree = true;
-    internal float32 treeWidth = 230;
+    internal bool needsReveal = false; // Whether the file that is visible has to be visible in the tree.
     internal panel.Panel panel = panel.Panel {};
     internal bool showsPanel = false;
-    internal float32 panelHeight = 200;
     internal Map<string, List<messages.Problem>> problems = Map<string, List<messages.Problem>>();
 
-    internal Focus focus = .Text;
+    internal Popup popup = .Nothing;
+    internal shapes.Point popupPlace = shapes.Point { x = 0, y = 0 };
+    internal dialogs.Dialog dialog = .Nothing;
+    internal dialogs.State asked = dialogs.State {};
+    internal settingsPage.State settingsState = settingsPage.State {};
+    /// The file, folder or project that a menu or dialog is about.
+    internal string subject = "";
+    /// The line that the menu next to the numbers is about.
+    internal usize chosenLine = 0;
+
     internal ?picker.Picker picker = null;
-    internal ?FindBar finder = null;
+    internal FindBar finder = FindBar {};
     internal suggestions.Suggestions suggestions = suggestions.Suggestions {};
     internal ?places.Place suggestionsAt = null; // Where the word starts that suggestions were asked for.
     internal ?Signature signature = null;
     internal ?Hover hover = null;
+    internal List<Hover> earlierHovers = []; // Where a way back from a link leads.
+    internal shapes.Area hoverArea = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
+    internal int64 linkQuestion = 0;
+    /// Where an explanation is about to be shown, and what stands above the words of the server.
+    internal places.Place hoverPlace = places.Place { line = 0, column = 0 };
+    internal string hoverStart = "";
+    internal ?shapes.Point restsAt = null; // Where the pointer is on the text.
     internal ?RenameInput renaming = null;
     internal List<messages.Action> fixes = [];
 
     internal ?session.Session session = null; // A program in the debugger.
     internal variables.Variables variables = variables.Variables {};
-    internal usize shownFrame = 0;
+    /// The variable that gets another value, and the field for it.
+    internal ?usize changing = null;
+    internal rows.Rows breakpointRows = rows.Rows {};
+    internal field.Field newValue = field.Field {};
     internal bool debugsAfterBuild = false;
     /// The breakpoints of files that are not open, by path.
-    internal Map<string, List<places.Place>> closedBreakpoints = Map<string, List<places.Place>>();
+    internal Map<string, List<editing.Breakpoint>> closedBreakpoints = Map<string, List<editing.Breakpoint>>();
+    /// Where the program should stop once.
+    internal ?panel.Goal stopOnce = null;
     internal ?jobs.Job job = null;
     internal string jobTitle = "";
+    internal string runsIn = ""; // The project whose program that is.
+    internal field.Field programInput = field.Field {};
     internal string message = "";
     internal uint64 messageUntil = 0;
     internal uint32 searchNumber = 0;
+    internal bool isSearching = false;
 
-    /// What a click hits, from the last picture. The later ones are above the others.
-    internal List<targets.Spot> spots = [];
-    internal Dragging dragging = .Nothing;
-    internal shapes.Point pointer = shapes.Point { x = -1, y = -1 };
+    internal ?Selecting selecting = null;
     internal shapes.Area textArea = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
 
     // Times in milliseconds at which something is due, or 0.
@@ -139,19 +230,21 @@ public struct App
     internal uint64 caretMovedAt = 0;
     internal int64 formatThenSave = 0; // The question that the file waits for before it is saved.
     internal bool needsPicture = true;
-    internal bool isCaretVisible = true;
     internal bool isFocused = true;
     internal bool isClosing = false;
     internal string pictureName = ""; // Where the next picture is saved, for tests.
 
-    public Error!this(str compiler, str folder)
+    public Error!this(str compiler, str settingsFolder)
     {
         this.compiler = string(compiler);
-        this.folder = string(folder);
-        frame = window.Window("Tempra", 1360, 860) catch (error) fail .Window(error);
-        screen = canvas.Canvas(frame.makeRenderer() catch (error) fail .Window(error)) catch (_) fail .Font;
-        look = look.Look(theme.dark, 1, 14);
-        tree = fileTree.FileTree(folder);
+        this.settingsFolder = string(settingsFolder);
+        settings = loadSettings(settingsFolder);
+        frame = window.Window("Tempra", settings.windowWidth, settings.windowHeight) catch (error) fail .Window(error);
+        val screen = canvas.Canvas(frame.makeRenderer() catch (error) fail .Window(error)) catch (_) fail .Font;
+        ui = widgets.Interface(screen, look.Look(theme.Theme(settings.palette, settings.colors), 1, 14, 1.5));
+        // A font that is gone is like none.
+        _ = ui.screen.useFont(.Code, settings.codeFont);
+        _ = ui.screen.useFont(.Words, settings.wordsFont);
         startServer();
         setLook();
         setTitle();
@@ -159,7 +252,7 @@ public struct App
 
     void startServer() var
     {
-        server = client.Client(compiler, folder) catch (_) null;
+        server = client.Client(compiler) catch (_) null;
         if (server == null)
         {
             say("'{compiler}' did not start, so there is no help with the code");
@@ -168,8 +261,15 @@ public struct App
 
     internal void setLook() var
     {
-        look = look.Look(if (isDark) theme.dark else theme.light, frame.scale(), fontSize);
+        val colors = theme.Theme(settings.palette, settings.colors);
+        ui.look = look.Look(colors, frame.scale() * settings.scale, settings.fontSize, settings.lineSpacing);
         needsPicture = true;
+    }
+
+    /// The folder of the chosen project, or an empty text if none is open.
+    internal str folder()
+    {
+        return if (chosenProject < folders.length) folders[chosenProject] else "";
     }
 
     /// Shows a message at the bottom for some seconds.
@@ -227,6 +327,7 @@ public struct App
         }
         setMarks(var opened);
         opened.file.breakpoints = closedBreakpoints.remove(path) ?? [];
+        opened.isReadOnly = isLibraryFile(path);
         views.add(opened);
         show(views.length - 1);
         return true;
@@ -236,7 +337,7 @@ public struct App
     {
         current = index;
         closePopups();
-        focus = .Text;
+        ui.focused = 0;
         refreshAt = window.now();
         caretMoved();
         setTitle();
@@ -249,18 +350,22 @@ public struct App
         }
     }
 
-    internal bool needsReveal = false;
+    /// A file outside of all projects, such as one of the standard library, is only for reading.
+    bool isLibraryFile(str path)
+    {
+        return !folders.isEmpty && path.endsWith(".tempra") && projectFiles.ownerOf(path, folders) == null;
+    }
 
     internal void setTitle() var
     {
-        val name = paths.fileName(folder);
+        val name = paths.fileName(folder());
         if (current < views.length)
         {
             frame.setTitle("{views[current].title()} – {name} – Tempra");
         }
         else
         {
-            frame.setTitle("{name} – Tempra");
+            frame.setTitle(if (name == "") string("Tempra") else "{name} – Tempra");
         }
         needsPicture = true;
     }
@@ -296,7 +401,7 @@ public struct App
     }
 
     /// The same if the server knows the file.
-    ?panel.Goal asked()
+    ?panel.Goal questionPlace()
     {
         val isKnown = current < views.length && views[current].file.language == .Tempra && server != null;
         return if (isKnown) here() else null;
@@ -336,12 +441,7 @@ public struct App
         if (views[index].file.document.isChanged)
         {
             show(index);
-            var items = List<picker.Item>();
-            items.add(picker.Item { name = string("Save it and close it"), choice = .SaveAndClose });
-            items.add(picker.Item { name = string("Close it without saving"), choice = .CloseWithoutSaving });
-            items.add(picker.Item { name = string("Leave it open"), choice = .Nothing });
-            picker = picker.Picker(.CloseFile, items);
-            needsPicture = true;
+            this.ask(.CloseChanged, "");
             return;
         }
         dropFile(index);
@@ -350,7 +450,10 @@ public struct App
     internal void dropFile(usize index) var
     {
         var gone = views.removeAt(index);
-        closedBreakpoints.set(gone.path.clone(), exchange(var gone.file.breakpoints, []));
+        if (!gone.file.breakpoints.isEmpty)
+        {
+            closedBreakpoints.set(gone.path.clone(), exchange(var gone.file.breakpoints, []));
+        }
         if (server != null && gone.file.language == .Tempra)
         {
             server.close(gone.path);
@@ -361,22 +464,12 @@ public struct App
     /// Leaves, or asks first if there are changes.
     internal void close() var
     {
-        var bool hasChanges = false;
-        for (each in views)
+        if (views.any((each) => each.file.document.isChanged))
         {
-            hasChanges = hasChanges || each.file.document.isChanged;
-        }
-        if (!hasChanges)
-        {
-            isClosing = true;
+            this.ask(.LeaveChanged, "");
             return;
         }
-        var items = List<picker.Item>();
-        items.add(picker.Item { name = string("Save all and leave"), choice = .SaveAndClose });
-        items.add(picker.Item { name = string("Leave without saving"), choice = .CloseWithoutSaving });
-        items.add(picker.Item { name = string("Stay"), choice = .Nothing });
-        picker = picker.Picker(.CloseEditor, items);
-        needsPicture = true;
+        isClosing = true;
     }
 
     // ------------------------------------------------------------------- saving
@@ -384,8 +477,8 @@ public struct App
     /// Formats the visible file and saves it.
     void save() var
     {
-        val place = asked();
-        if (place != null && server != null)
+        val place = questionPlace();
+        if (settings.options.formatsOnSave && place != null && server != null)
         {
             formatThenSave = server.askFormat(place.path);
             remember(formatThenSave);
@@ -400,6 +493,11 @@ public struct App
     internal bool write(usize index) var
     {
         val shown = &var views[index];
+        if (shown.isReadOnly)
+        {
+            say("'{paths.fileName(views[index].path)}' is only for reading");
+            return false;
+        }
         files.writeText(shown.path, shown.file.document.fileText()) catch (error)
         {
             val path = shown.path.clone();
@@ -458,28 +556,50 @@ public struct App
     {
         needsPicture = true;
         hover = null;
+        if (!canDo(command))
+        {
+            return;
+        }
         switch (command)
         {
-            .ShowCommands => showCommands(),
-            .OpenFile => showFiles(),
-            .FindSymbol =>
+            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .UseProject, .BreakpointCondition, .BreakpointMessage, .About =>
+                this.openDialogFor(command),
+            .Settings =>
             {
-                picker = picker.Picker(.AllNames, []);
-                searchNames();
+                closePopups();
+                dialog = .Settings;
             }
+            .CloseProject => this.closeProject(""),
+            .CloseThisProject => this.closeProject(this.projectOfSubject()),
+            .ChooseProject => this.chooseProjectOf(subject.clone()),
+            .BuildProject =>
+            {
+                this.chooseProjectOf(subject.clone());
+                this.start("build", "Building");
+            }
+            .TestProject =>
+            {
+                this.chooseProjectOf(subject.clone());
+                this.start("test", "Testing");
+            }
+            .CopyPath => window.copyText(if (target.system == .Windows) subject.replace("/", "\\") else subject.clone()),
+            .ShowInSystem => window.openInSystem(if (files.isFolder(subject)) subject.view() else paths.folder(subject)),
+            .ShowCommands => showCommands(),
+            .GoTo => showNames(),
             .ListSymbols => askNames(),
             .GoToLine => picker = picker.Picker(.Line, []),
-            .NewFile => picker = picker.Picker(.NewFile, []),
             .Save => save(),
             .Leave => close(),
             .SaveAll => _ = writeAll(),
             .CloseFile => closeFile(current),
+            .CloseOthers => closeOthers(),
             .NextFile => show(if (views.length == 0) 0 else (current + 1) % views.length),
             .PreviousFile => show(if (views.length == 0) 0 else (current + views.length - 1) % views.length),
-            .Find => showFinder(),
+            .Find => showFinder(false),
+            .Replace => showFinder(true),
             .FindNext => findNext(false),
             .FindPrevious => findNext(true),
-            .FindInFiles => findInFiles(),
+            .FindInFiles => showSearch(),
             .Suggest => askSuggestions(),
             .ShowParameters => askSignature(),
             .ShowInformation =>
@@ -496,7 +616,7 @@ public struct App
             .GoForward => goForward(),
             .ListReferences =>
             {
-                val place = asked() ?? return;
+                val place = questionPlace() ?? return;
                 if (server != null)
                 {
                     remember(server.askReferences(place.path, place.span.start));
@@ -504,7 +624,7 @@ public struct App
             }
             .Rename =>
             {
-                val place = asked() ?? return;
+                val place = questionPlace() ?? return;
                 if (server != null)
                 {
                     remember(server.askRenameStart(place.path, place.span.start));
@@ -512,7 +632,7 @@ public struct App
             }
             .Fix =>
             {
-                val place = asked() ?? return;
+                val place = questionPlace() ?? return;
                 if (server != null)
                 {
                     remember(server.askActions(place.path, place.span));
@@ -520,65 +640,48 @@ public struct App
             }
             .Format =>
             {
-                val place = asked() ?? return;
+                val place = questionPlace() ?? return;
                 if (server != null)
                 {
                     remember(server.askFormat(place.path));
                 }
             }
             .NextProblem => goToNextProblem(),
-            .Build => start("build", "Building"),
-            .Run =>
-            {
-                if (session == null)
-                {
-                    start("run", "Running");
-                }
-                else
-                {
-                    this.startDebugger();
-                }
-            }
+            .Build => this.start("build", "Building"),
+            .Run => this.start("run", "Running"),
+            .Test => this.start("test", "Testing"),
+            .Stop => this.stopPrograms(),
             .Debug => this.startDebugger(),
-            .ToggleBreakpoint =>
-            {
-                val place = here() ?? return;
-                this.toggleBreakpoint(place.span.start.line);
-            }
-            .StepOver, .StepInto, .StepOut => this.step(command),
-            .Test => start("test", "Testing"),
-            .Stop =>
-            {
-                if (job != null)
-                {
-                    job.stop();
-                }
-                if (session != null)
-                {
-                    session.finish();
-                }
-            }
+            .Continue, .Pause, .StepOver, .StepInto, .StepOut => this.step(command),
+            .RunToLine => this.runToLine(chosenLine),
+            .Watch => this.watchSelected(),
+            .ToggleBreakpoint => this.toggleBreakpoint(chosenLine),
+            .RemoveBreakpoints => this.removeBreakpoints(),
             .ToggleFiles => showsTree = !showsTree,
             .TogglePanel => showsPanel = !showsPanel,
             .ToggleTheme =>
             {
-                isDark = !isDark;
+                settings.palette = string(if (ui.look.theme.isLight) "Dark" else "Light");
                 setLook();
+                this.saveSettings();
             }
-            .Larger =>
+            .Larger => setFontSize(settings.fontSize + 1),
+            .Smaller => setFontSize(settings.fontSize - 1),
+            .NormalSize => setFontSize(14),
+            .FoldHere =>
             {
-                fontSize = min(fontSize + 1, 40);
-                setLook();
+                val shown = view() ?? return;
+                shown.file.foldHere();
             }
-            .Smaller =>
+            .FoldFunctions =>
             {
-                fontSize = max(fontSize - 1, 8);
-                setLook();
+                val shown = view() ?? return;
+                shown.file.foldFunctions();
             }
-            .NormalSize =>
+            .UnfoldAll =>
             {
-                fontSize = 14;
-                setLook();
+                val shown = view() ?? return;
+                shown.file.folding.openAll();
             }
             else =>
             {
@@ -590,33 +693,108 @@ public struct App
         }
     }
 
+    /// Whether a command does something now. The others are pale in the menus.
+    internal bool canDo(commands.Command command)
+    {
+        val hasFile = current < views.length;
+        val isWritable = hasFile && !views[current].isReadOnly;
+        val isTempra = hasFile && views[current].file.language == .Tempra && server != null;
+        val hasProject = !folders.isEmpty;
+        val isStopped = session != null && session.isStopped;
+        return switch (command)
+        {
+            .Undo => isWritable && views[current].file.document.canUndo,
+            .Redo => isWritable && views[current].file.document.canRedo,
+            .Save => isWritable && views[current].file.document.isChanged,
+            .SaveAll => views.any((each) => each.file.document.isChanged),
+            .Cut, .Paste, .ToggleComment, .CopyLines, .RemoveLines, .MoveLinesUp, .MoveLinesDown, .Indent, .Unindent, .Replace => isWritable,
+            .Copy, .SelectAll, .SelectNext, .CloseFile, .Find, .FindNext, .FindPrevious, .GoToLine, .FoldHere, .FoldFunctions, .UnfoldAll, .ToggleBreakpoint,
+            .BreakpointCondition, .BreakpointMessage => hasFile,
+            .CloseOthers => views.length > 1,
+            .NextProblem => hasFile && !views[current].file.marks.isEmpty,
+            .GoToDefinition, .ListReferences, .Suggest, .ShowParameters, .ShowInformation, .ListSymbols => isTempra,
+            .Rename, .Fix, .Format => isTempra && isWritable,
+            .GoBack => !past.isEmpty,
+            .GoForward => !future.isEmpty,
+            .NewFile, .NewFolder, .CloseProject, .GoTo, .FindInFiles => hasProject,
+            .Build, .Test => hasProject && job == null && session == null,
+            .Run, .Debug => hasProject && job == null && session == null && !projectFiles.isLibrary(folder()),
+            .Stop => job != null || session != null,
+            .Pause => session != null && session.isRunning,
+            .Continue, .StepOver, .StepInto, .StepOut => isStopped,
+            .RunToLine => hasFile && hasProject && (isStopped || job == null && session == null),
+            .Watch => hasFile,
+            .RemoveBreakpoints => !closedBreakpoints.isEmpty || views.any((each) => !each.file.breakpoints.isEmpty),
+            .UseProject => folders.length > 1,
+            else => true,
+        };
+    }
+
+    /// Whether a command is about something that is on now, which gets a check mark.
+    internal bool isOn(commands.Command command)
+    {
+        return switch (command)
+        {
+            .ToggleFiles => showsTree,
+            .TogglePanel => showsPanel,
+            .ToggleTheme => ui.look.theme.isLight,
+            else => false,
+        };
+    }
+
+    void setFontSize(float32 size) var
+    {
+        settings.fontSize = size.clamp(8, 40);
+        setLook();
+        this.saveSettings();
+    }
+
+    /// Closes all files but the visible one, and those with changes.
+    void closeOthers() var
+    {
+        var usize index = views.length;
+        while (index > 0)
+        {
+            index -= 1;
+            if (index != current && !views[index].file.document.isChanged)
+            {
+                dropFile(index);
+            }
+        }
+    }
+
     void showCommands() var
     {
         var items = List<picker.Item>();
         for (entry in commands.entries)
         {
-            items.add(picker.Item { name = string(entry.title), keys = commands.describeKeys(entry), choice = .Command(entry.command) });
+            if (canDo(entry.command))
+            {
+                items.add(picker.Item { name = string(entry.title), keys = commands.describeKeys(entry), icon = entry.icon, choice = .Command(entry.command) });
+            }
         }
         picker = picker.Picker(.Commands, items);
     }
 
-    void showFiles() var
+    /// The files of all projects, and all names that the server finds.
+    void showNames() var
     {
         var items = List<picker.Item>();
-        for (path in projectFiles.listFiles(folder))
+        for (path in projectFiles.listAll(folders))
         {
             items.add(picker.Item
             {
                 name = string(paths.fileName(path)),
-                about = string(paths.folder(path)),
-                choice = .File(paths.join(folder, path)),
+                about = string(paths.folder(this.shownPath(path))),
+                icon = if (path.endsWith(".tempra")) .Code else .File,
+                choice = .File(path.clone()),
             });
         }
-        picker = picker.Picker(.Files, items);
+        picker = picker.Picker(.Names, items);
     }
 
     /// Does what was chosen in a list.
-    internal void take(picker.Choice choice, picker.Purpose purpose) var
+    internal void take(picker.Choice choice) var
     {
         needsPicture = true;
         switch (choice)
@@ -633,34 +811,6 @@ public struct App
                     applyEverywhere(fix.edit);
                 }
             }
-            .SaveAndClose =>
-            {
-                if (purpose == .CloseFile)
-                {
-                    if (write(current))
-                    {
-                        dropFile(current);
-                    }
-                }
-                else
-                {
-                    isClosing = writeAll();
-                }
-            }
-            .CloseWithoutSaving =>
-            {
-                if (purpose == .CloseFile)
-                {
-                    dropFile(current);
-                }
-                else
-                {
-                    isClosing = true;
-                }
-            }
-            .Nothing =>
-            {
-            }
         }
     }
 
@@ -674,57 +824,38 @@ public struct App
             val place = places.Place { line = max(number, 1) - 1, column = 0 };
             goTo(path, places.Span { start = place, end = place });
         }
-        else if (purpose == .NewFile && typed.trim() != "")
-        {
-            val path = paths.join(folder, typed.trim());
-            if (!files.exists(path))
-            {
-                files.createFolders(paths.folder(path)) catch (_)
-                {
-                }
-                files.writeText(path, "") catch (error)
-                {
-                    say("{path}: {error}");
-                    return;
-                }
-                tree.refresh();
-            }
-            _ = open(path);
-        }
     }
 
     // ------------------------------------------------------------------ finding
 
-    void showFinder() var
+    void showFinder(bool replaces) var
     {
         val shown = view() ?? return;
         val selected = shown.file.selectedText();
-        if (finder == null)
-        {
-            finder = FindBar {};
-        }
         if (selected.length != 0 && !selected.contains("\n"))
         {
-            finder.input.set(selected);
+            finder.wanted.set(selected);
         }
-        finder.input.selectAll();
-        finder.isForAllFiles = false;
-        focus = .Find;
+        finder.wanted.selectAll();
+        finder.isOpen = true;
+        finder.replaces = replaces;
+        ui.focused = widgets.numberOf("find");
     }
 
     internal void closeFinder() var
     {
-        finder = null;
-        focus = .Text;
+        finder.isOpen = false;
+        ui.focused = 0;
         needsPicture = true;
     }
 
     internal void findNext(bool backwards) var
     {
-        val wanted = if (finder != null) finder.input.content.clone() else return;
+        val wanted = finder.wanted.content.clone();
+        val isExact = finder.distinguishesCase;
         val shown = view() ?? return;
         val span = shown.file.mainCaret.span;
-        val found = if (backwards) shown.file.findBefore(wanted, span.start, false) else shown.file.find(wanted, span.end, false);
+        val found = if (backwards) shown.file.findBefore(wanted, span.start, isExact) else shown.file.find(wanted, span.end, isExact);
         if (found != null)
         {
             shown.file.select(found);
@@ -733,23 +864,130 @@ public struct App
         }
     }
 
-    internal void findInFiles() var
+    /// Goes on from the caret, or stays if the text is still found there.
+    internal void findFromCaret() var
     {
-        val wanted = if (finder != null) finder.input.content.clone() else if (current < views.length) views[current].file.selectedText() else string("");
-        if (wanted.length == 0 || wanted.contains("\n"))
+        val wanted = finder.wanted.content.clone();
+        val isExact = finder.distinguishesCase;
+        val shown = view() ?? return;
+        val found = shown.file.find(wanted, shown.file.mainCaret.span.start, isExact);
+        if (found != null)
         {
-            showFinder();
-            if (finder != null)
-            {
-                finder.isForAllFiles = true;
-            }
+            shown.file.select(found);
+            shown.showCaret();
+            caretMoved();
+        }
+    }
+
+    /// Replaces what is selected if it is what was looked for, and goes on to the next one.
+    internal void replaceNext() var
+    {
+        val wanted = finder.wanted.content.clone();
+        val replacement = finder.replacement.content.clone();
+        val isExact = finder.distinguishesCase;
+        val shown = view() ?? return;
+        val span = shown.file.mainCaret.span;
+        val found = shown.file.find(wanted, span.start, isExact);
+        if (!shown.isReadOnly && found != null && found == span)
+        {
+            shown.file.apply([documents.Change { span = span, text = replacement.clone() }]);
+            val end = places.Place { line = span.start.line, column = span.start.column + replacement.length };
+            shown.file.goTo(end);
+            textChanged();
+        }
+        findNext(false);
+    }
+
+    internal void replaceAll() var
+    {
+        val wanted = finder.wanted.content.clone();
+        val replacement = finder.replacement.content.clone();
+        val isExact = finder.distinguishesCase;
+        val shown = view() ?? return;
+        if (shown.isReadOnly || wanted.isEmpty)
+        {
             return;
         }
+        var changes = List<documents.Change>();
+        for (span in shown.file.findAll(wanted, 0, shown.file.document.lineCount, isExact))
+        {
+            changes.add(documents.Change { span = span, text = replacement.clone() });
+        }
+        val count = changes.length;
+        shown.file.apply(changes);
+        textChanged();
+        say(if (count == 1) string("Replaced it once") else "Replaced it {count} times");
+    }
+
+    /// Opens the page that searches in all files.
+    void showSearch() var
+    {
+        val selected = if (current < views.length) views[current].file.selectedText() else string("");
+        if (selected.length != 0 && !selected.contains("\n"))
+        {
+            panel.search.set(selected);
+            searchFiles();
+        }
+        panel.search.selectAll();
+        openPage(.Search);
+        ui.focused = widgets.numberOf("search");
+    }
+
+    internal void openPage(panel.Page page) var
+    {
+        panel.page = page;
+        showsPanel = true;
+        needsPicture = true;
+    }
+
+    internal void searchFiles() var
+    {
         searchNumber += 1;
         panel.found = panel.PageContent {};
-        panel.page = .Found;
-        showsPanel = true;
-        projectFiles.startSearch(searchNumber, folder, wanted);
+        isSearching = !panel.search.content.isEmpty;
+        if (isSearching)
+        {
+            // What is not saved yet counts as it is here.
+            var changed = Map<string, string>();
+            for (each in views)
+            {
+                if (each.file.document.isChanged)
+                {
+                    changed.set(each.path.clone(), each.file.document.wholeText());
+                }
+            }
+            projectFiles.startSearch(searchNumber, folders, panel.search.content, changed);
+        }
+    }
+
+    /// Replaces what the search has found in all files. Those that are not open yet get opened.
+    internal void replaceInFiles() var
+    {
+        val shownBefore = current;
+        val replacement = panel.replacement.content.clone();
+        var changes = Map<string, List<documents.Change>>();
+        for (row in panel.found.items)
+        {
+            if (row.goal != null && row.kind != .File)
+            {
+                changes.getOrAdd(row.goal.path.clone(), []).add(documents.Change { span = row.goal.span, text = replacement.clone() });
+            }
+        }
+        val count = panel.found.count();
+        for (path, each in changes)
+        {
+            if (open(path) && !views[current].isReadOnly)
+            {
+                views[current].file.apply(copyOf(each));
+            }
+        }
+        if (shownBefore < views.length)
+        {
+            show(shownBefore);
+        }
+        textChanged();
+        panel.found = panel.PageContent {};
+        say("Replaced it in {count} {if (count == 1) "line" else "lines"}. Save all files to keep that");
     }
 
     /// Takes over what a search has found so far.
@@ -765,54 +1003,10 @@ public struct App
             needsPicture = true;
             if (each.path == "")
             {
-                val count = panel.found.items.length;
-                say("Found {count} {if (count == 1) "line" else "lines"}");
+                isSearching = false;
                 continue;
             }
-            panel.found.items.add(panel.Row { content = each.line.clone(), goal = panel.Goal { path = each.path.clone(), span = each.span } });
-        }
-    }
-
-    // ----------------------------------------------------------------- programs
-
-    /// Runs the compiler for the open folder.
-    internal void start(str what, str title) var
-    {
-        debugsAfterBuild = false;
-        _ = writeAll();
-        job = null;
-        panel.clearOutput();
-        panel.page = .Output;
-        showsPanel = true;
-        jobTitle = string(title);
-        job = jobs.Job([compiler, what], folder) catch (error)
-        {
-            say("{compiler}: {error}");
-            return;
-        };
-    }
-
-    internal void takeOutput() var
-    {
-        while (job != null)
-        {
-            val news = job.next() ?? break;
-            needsPicture = true;
-            switch (news)
-            {
-                .Text(text) => panel.addOutput(text, folder),
-                .Ended =>
-                {
-                    panel.finishOutput(folder);
-                    val code = job.result();
-                    say(if (code == 0) "{jobTitle}: done" else "{jobTitle}: ended with {code}");
-                    job = null;
-                    if (code == 0 && exchange(var debugsAfterBuild, false))
-                    {
-                        this.debugBuilt();
-                    }
-                }
-            }
+            panel.found.addFound(panel.Row { content = each.line.clone(), goal = panel.Goal { path = each.path.clone(), span = each.span } });
         }
     }
 
@@ -833,6 +1027,7 @@ public struct App
     {
         val path = addresses.pathOf(list.uri);
         problems.set(path.clone(), list.diagnostics);
+        showProblems();
         val index = indexOfFile(path);
         if (index != null)
         {
@@ -844,6 +1039,29 @@ public struct App
             }
             views[index].file.marks = marks;
         }
+    }
+
+    /// Forgets the problems of a file, or of everything in a folder, or of what is in no open
+    /// project if the path is empty.
+    internal void forgetProblems(str path) var
+    {
+        var gone = List<string>();
+        for (each, _ in problems)
+        {
+            if (if (path == "") projectFiles.ownerOf(each, folders) == null else projectFiles.isInside(each, path))
+            {
+                gone.add(each.clone());
+            }
+        }
+        for (each in gone)
+        {
+            _ = problems.remove(each);
+        }
+        showProblems();
+    }
+
+    void showProblems() var
+    {
         panel.problems.items.clear();
         for (file, found in problems)
         {
@@ -861,17 +1079,21 @@ public struct App
         needsPicture = true;
     }
 
-    internal bool hasErrors(str path)
+    /// The worst of the problems in a file or folder: 1 for an error, 2 for a warning.
+    internal ?int32 worstProblemOf(str path, bool isFolder)
     {
-        val known = problems.get(path) ?? return false;
-        for (problem in *known)
+        var int32 worst = 9;
+        for (each, found in problems)
         {
-            if (problem.severity == 1)
+            if (each == path || isFolder && projectFiles.isInside(each, path))
             {
-                return true;
+                for (problem in found)
+                {
+                    worst = min(worst, problem.severity);
+                }
             }
         }
-        return false;
+        return if (worst <= 2) worst else null;
     }
 
     /// A line of a file, open or not.
@@ -934,6 +1156,7 @@ public struct App
         signature = null;
         hover = null;
         hoverAt = 0;
+        popup = .Nothing;
         renaming = null;
         needsPicture = true;
     }
@@ -941,7 +1164,8 @@ public struct App
     internal void caretMoved() var
     {
         caretMovedAt = window.now();
-        highlightAt = caretMovedAt + 180;
+        highlightAt = if (settings.options.marksSameNames) caretMovedAt + 180 else 0;
+        chosenLine = if (current < views.length) views[current].file.mainCaret.head.line else 0;
         needsPicture = true;
     }
 
@@ -1013,7 +1237,7 @@ public struct App
 
     internal void askSuggestions() var
     {
-        val place = asked() ?? return;
+        val place = questionPlace() ?? return;
         if (server != null)
         {
             suggestionsAt = views[current].file.startOfTyped();
@@ -1029,46 +1253,41 @@ public struct App
 
     internal void askSignature() var
     {
-        val place = asked() ?? return;
+        val place = questionPlace() ?? return;
         if (server != null)
         {
             remember(server.askSignature(place.path, place.span.end));
         }
     }
 
+    /// Explains a place in the visible file: what is wrong there, the value of a variable while
+    /// the program waits, and what the server knows about the name.
     internal void askHover(places.Place place) var
     {
         hover = null;
+        earlierHovers.clear();
         if (current >= views.length)
         {
             return;
         }
-        var text = string("");
-        for (mark in views[current].file.marks)
+        hoverPlace = place;
+        hoverStart = string("");
+        val file = &views[current].file;
+        for (mark in file.marks)
         {
             if (mark.span.contains(place) || mark.span.start == place)
             {
-                text.append(mark.message);
-                text.append("\n\n");
+                hoverStart.append(mark.message);
+                hoverStart.append("\n\n");
             }
         }
-        if (text.length != 0)
-        {
-            hover = Hover { words = words.arrange(screen, look, text, look.of(560)), place = place };
-            needsPicture = true;
-            return;
-        }
-        val file = &views[current].file;
         val name = file.document.textOf(file.document.wordAt(place));
         val value = if (session != null && session.isStopped) variables.valueOf(name) else null;
         if (value != null)
         {
-            val shownValue = "```tempra\n{name} = {*value}\n```";
-            hover = Hover { words = words.arrange(screen, look, shownValue, look.of(560)), place = place };
-            needsPicture = true;
-            return;
+            hoverStart.append("```tempra\n{name} = {*value}\n```\n");
         }
-        val shown = asked() ?? return;
+        val shown = questionPlace() ?? return;
         if (server != null)
         {
             remember(server.askHover(shown.path, place));
@@ -1077,7 +1296,7 @@ public struct App
 
     internal void askDefinition(places.Place place) var
     {
-        val shown = asked() ?? return;
+        val shown = questionPlace() ?? return;
         if (server != null)
         {
             remember(server.askDefinition(shown.path, place));
@@ -1086,8 +1305,8 @@ public struct App
 
     void askNames() var
     {
-        val shown = asked() ?? return;
-        picker = picker.Picker(.Names, []);
+        val shown = questionPlace() ?? return;
+        picker = picker.Picker(.NamesHere, []);
         if (server != null)
         {
             remember(server.askSymbols(shown.path));
@@ -1106,7 +1325,7 @@ public struct App
     internal void doWhatIsDue() var
     {
         val time = window.now();
-        val shown = asked();
+        val shown = questionPlace();
         if (refreshAt != 0 && time >= refreshAt)
         {
             refreshAt = 0;
@@ -1114,9 +1333,11 @@ public struct App
             {
                 val all = places.Span { start = places.Place { line = 0, column = 0 }, end = views[current].file.document.lastPlace };
                 val tokens = server.askTokens(shown.path);
-                val hints = server.askHints(shown.path, all);
                 remember(tokens);
-                remember(hints);
+                if (settings.options.showsHints && server != null)
+                {
+                    remember(server.askHints(shown.path, all));
+                }
             }
         }
         if (highlightAt != 0 && time >= highlightAt)
@@ -1145,7 +1366,7 @@ public struct App
         if (hoverAt != 0 && time >= hoverAt)
         {
             hoverAt = 0;
-            val place = if (current < views.length) views[current].letterAt(pointer) else null;
+            val place = if (current < views.length) views[current].letterAt(ui.pointer) else null;
             if (place != null)
             {
                 askHover(place);
@@ -1163,8 +1384,8 @@ public struct App
     internal int32 timeToWait()
     {
         val time = window.now();
-        var uint64 next = if (isFocused) caretMovedAt + (time - caretMovedAt) / blinkTime * blinkTime + blinkTime else time + 60000;
-        for (due in [refreshAt, highlightAt, hoverAt, explainAt, messageUntil])
+        var uint64 next = if (isFocused && settings.options.blinks) caretMovedAt + (time - caretMovedAt) / blinkTime * blinkTime + blinkTime else time + 60000;
+        for (due in [ui.nextPicture, refreshAt, highlightAt, hoverAt, explainAt, messageUntil])
         {
             next = if (due != 0) min(next, due) else next;
         }
@@ -1174,12 +1395,13 @@ public struct App
     /// Lets the caret appear and disappear.
     internal void blink() var
     {
-        val shows = (window.now() - caretMovedAt) / blinkTime % 2 == 0;
-        if (shows != isCaretVisible && isFocused)
+        val shows = !settings.options.blinks || (window.now() - caretMovedAt) / blinkTime % 2 == 0;
+        if (shows != ui.isBlinkOn && isFocused)
         {
-            isCaretVisible = shows;
+            ui.isBlinkOn = shows;
             needsPicture = true;
         }
+        needsPicture = needsPicture || ui.nextPicture != 0 && window.now() >= ui.nextPicture;
     }
 
     internal void savePicture(str path) var
@@ -1191,6 +1413,21 @@ public struct App
 }
 
 uint64 blinkTime = 530;
+
+settings.Settings loadSettings(str folder)
+{
+    return settings.load(folder);
+}
+
+List<documents.Change> copyOf([]documents.Change changes)
+{
+    var result = List<documents.Change>();
+    for (each in changes)
+    {
+        result.add(documents.Change { span = each.span, text = each.text.clone() });
+    }
+    return result;
+}
 
 /// Why the editor could not start.
 internal string describe(Error error)

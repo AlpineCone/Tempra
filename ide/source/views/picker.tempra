@@ -1,13 +1,13 @@
-// A list in the middle of the window that gets shorter while somebody types.
+// A list below the bar at the top that gets shorter while somebody types.
 import commands;
-import drawing.canvas;
+import drawing.icons;
 import drawing.shapes;
 import std.math;
 import text.matching;
 import text.places;
 import views.field;
-import views.look;
 import views.rows;
+import views.widgets;
 
 public enum Choice
 {
@@ -16,9 +16,6 @@ public enum Choice
     Place(string path, places.Span span),
     Fix(usize index),
     Program(string path),
-    SaveAndClose,
-    CloseWithoutSaving,
-    Nothing,
 }
 
 public struct Item
@@ -26,21 +23,27 @@ public struct Item
     public string name;
     public string about = "";
     public string keys = "";
+    public ?icons.Icon icon = null;
     public Choice choice;
 }
 
 public enum Purpose
 {
     Commands,
-    Files,
-    Names, // In the open file.
-    AllNames, // The server searches for them.
+    Names, // Files, and all names that the server finds.
+    NamesHere, // In the visible file.
     Line,
-    NewFile,
     Fixes,
     Programs,
-    CloseFile,
-    CloseEditor,
+}
+
+/// What was chosen, or typed if the list has no rows.
+public enum Answer
+{
+    Nothing,
+    Closed,
+    Row(usize index),
+    Text,
 }
 
 struct Fitting
@@ -49,24 +52,30 @@ struct Fitting
     int32 score;
 }
 
+usize mostRows = 300;
+
 public struct Picker
 {
     public Purpose purpose;
     public field.Field input = field.Field {};
     public List<Item> items = [];
+    usize ownCount = 0; // The ones behind that come from the server.
     List<usize> visible = [];
     public rows.Rows rows = rows.Rows {};
 
     public this(Purpose purpose, own List<Item> items)
     {
         this.purpose = purpose;
+        ownCount = items.length;
         this.items = items;
         search();
     }
 
-    public void setItems(own List<Item> newItems) var
+    /// Takes over what the server has found.
+    public void setFound(own List<Item> found) var
     {
-        items = newItems;
+        items.shorten(ownCount);
+        items.insertAll(items.length, found);
         search();
     }
 
@@ -76,13 +85,17 @@ public struct Picker
         var fitting = List<Fitting>();
         for (index, item in items)
         {
-            val score = if (purpose == .AllNames) 0 else scoreOf(item) ?? continue;
-            fitting.add(Fitting { index = index, score = score });
+            if (index >= ownCount && input.content.isEmpty && purpose == .Names)
+            {
+                break; // Without any letters, files are enough.
+            }
+            fitting.add(Fitting { index = index, score = scoreOf(item) ?? continue });
         }
         if (input.content.length != 0)
         {
             fitting.sortBy((a, b) => a.score > b.score || a.score == b.score && a.index < b.index);
         }
+        fitting.shorten(min(fitting.length, mostRows));
         visible.clear();
         for (each in fitting)
         {
@@ -100,61 +113,104 @@ public struct Picker
         return if (direct == null) whole else direct + 500;
     }
 
-    public ?*Item chosen()
-    {
-        return itemAt(rows.chosen);
-    }
-
     public ?*Item itemAt(usize row)
     {
         return if (row < visible.length) &items[visible[row]] else null;
     }
 
-    /// Draws the list, and returns the area that it takes.
-    public shapes.Area draw(var canvas.Canvas screen, look.Look look, shapes.Area window) var
+    /// Draws the list, and returns what the person did with it.
+    public Answer show(var widgets.Interface ui, shapes.Area window) var
     {
-        val width = min(look.of(620), window.width - look.of(40));
-        val most = cast<usize>((window.height * 0.6) / look.rowHeight);
-        val count = min(visible.length, max(most, 3));
-        val border = look.of(8);
-        val fieldHeight = look.of(32);
-        val listHeight = cast<float32>(count) * look.rowHeight;
+        val width = min(ui.of(640), window.width - ui.of(40)).round();
+        val rowHeight = ui.of(28);
+        val most = max(cast<usize>(max(window.height - ui.of(150), 0) / rowHeight), 3);
+        val count = min(visible.length, min(most, 14));
+        val hasRows = purpose != .Line;
+        val listHeight = rowHeight * cast<float32>(max(count, 1));
         val area = shapes.Area
         {
             x = (window.x + (window.width - width) / 2).round(),
-            y = window.y + look.of(48),
+            y = window.y + ui.of(48),
             width = width,
-            height = border * 2 + fieldHeight + (if (count > 0) listHeight + border else 0),
+            height = ui.of(46) + (if (hasRows) listHeight + ui.of(8) else 0),
         };
-        screen.fillRaised(area, look.of(8), look.theme.raised, look.theme.line);
-        var rest = area.inside(border);
-        input.draw(var screen, look, rest.takeTop(fieldHeight), invitationOf(purpose), true);
-        _ = rest.takeTop(border);
-        rows.place(rest, look.rowHeight, visible.length);
-        screen.clip(rest);
+        var answer = Answer.Nothing;
+        if (ui.takeKey(.Escape) || ui.wasPressed && !area.contains(ui.pointer))
+        {
+            answer = .Closed;
+        }
+        if (ui.takeKey(.Down))
+        {
+            rows.choose(1);
+        }
+        if (ui.takeKey(.Up))
+        {
+            rows.choose(-1);
+        }
+        val colors = ui.look.theme;
+        ui.cover(window);
+        ui.isAbove = true;
+        ui.screen.fillRaised(area, ui.of(8), colors.side, colors.line);
+        var rest = area.inside(ui.of(8));
+        val number = widgets.numberOf("picker");
+        ui.focused = number;
+        val before = input.content.clone();
+        val isDone = ui.textField(number, rest.takeTop(ui.of(30)), var input, invitationOf(purpose));
+        if (input.content != before)
+        {
+            search();
+        }
+        if (isDone)
+        {
+            answer = if (visible.isEmpty) .Text else .Row(rows.chosen);
+        }
+        if (hasRows)
+        {
+            _ = rest.takeTop(ui.of(8));
+            answer = showRows(var ui, rest, rowHeight) ?? answer;
+        }
+        ui.isAbove = false;
+        return answer;
+    }
+
+    ?Answer showRows(var widgets.Interface ui, shapes.Area area, float32 rowHeight) var
+    {
+        val colors = ui.look.theme;
+        if (visible.isEmpty)
+        {
+            ui.write(widgets.withMargin(area, ui.of(10)), "Nothing has such a name", colors.faint);
+            return null;
+        }
+        var ?Answer answer = null;
+        val list = ui.startList(widgets.numberOf("pickerScroll"), var rows, area, rowHeight, visible.length);
         for (index in rows.first..rows.end)
         {
             val item = &items[visible[index]];
-            val row = rows.areaOf(index);
-            if (index == rows.chosen)
+            val place = rows.areaOf(index);
+            val touch = ui.row(widgets.numberOf("pickerRow", index), place, list, index == rows.chosen);
+            ui.name(item.name, place.common(list));
+            answer = if (touch.isClicked) .Row(index) else answer;
+            var row = widgets.withMargin(place, ui.of(8));
+            if (purpose != .NamesHere)
             {
-                screen.fillRound(row, look.of(5), look.theme.chosen);
+                val sign = row.takeLeft(ui.of(24));
+                if (item.icon != null)
+                {
+                    ui.screen.drawIcon(item.icon, sign, ui.of(15), if (item.icon == .Code) colors.typeName else colors.faint);
+                }
             }
-            var inner = row;
-            _ = inner.takeLeft(look.of(10));
-            _ = inner.takeRight(look.of(10));
-            val keysWidth = screen.widthOf(item.keys, look.small);
-            _ = screen.writeIn(inner.takeRight(keysWidth + 1), item.keys, look.small, look.theme.faint);
-            val end = screen.writeIn(inner, item.name, look.words, look.theme.text);
-            _ = inner.takeLeft(end - inner.x + look.of(12));
-            if (inner.width > look.of(30))
+            val keysWidth = ui.screen.widthOf(item.keys, ui.look.small);
+            ui.writeSmall(row.takeRight(keysWidth + 1), item.keys, colors.faint);
+            ui.writeMarked(row, item.name, matching.placesOf(input.content, item.name));
+            _ = row.takeLeft(ui.screen.widthOf(item.name, ui.look.fixed) + ui.of(16));
+            val aboutWidth = min(ui.screen.widthOf(item.about, ui.look.small) + 1, row.width);
+            if (row.width > ui.of(40))
             {
-                _ = screen.writeIn(inner, item.about, look.small, look.theme.faint);
+                ui.writeSmall(row.takeRight(aboutWidth), item.about, colors.faint);
             }
         }
-        rows.drawBar(var screen, look);
-        screen.clip(null);
-        return area;
+        ui.endList();
+        return answer;
     }
 }
 
@@ -163,14 +219,10 @@ str invitationOf(Purpose purpose)
     return switch (purpose)
     {
         .Commands => "What should happen?",
-        .Files => "Name of a file",
-        .Names => "Name in this file",
-        .AllNames => "Name in the project",
+        .Names => "Name of a file, function, type or field",
+        .NamesHere => "Name in this file",
         .Line => "Number of a line",
-        .NewFile => "Path of the new file",
-        .Fixes => "Fix",
+        .Fixes => "What should be changed?",
         .Programs => "Program to debug",
-        .CloseFile => "This file has changes that are not saved",
-        .CloseEditor => "Some files have changes that are not saved",
     };
 }

@@ -68,15 +68,14 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
         {
             if (item.documentation != null)
             {
-                editor.suggestions.setAbout(words.arrange(editor.screen, editor.look, item.documentation.value, editor.look.of(420)));
+                editor.suggestions.setAbout(words.arrange(editor.ui.screen, editor.ui.look, item.documentation.value, editor.ui.of(420), noLinks));
             }
         }
         .Hover(found) =>
         {
-            if (isShown && found != null && found.range != null)
+            if (isShown)
             {
-                val arranged = words.arrange(editor.screen, editor.look, found.contents.value, editor.look.of(560));
-                editor.hover = if (arranged.height > 0) app.Hover { words = arranged, place = found.range.start.place } else null;
+                editor.showExplanation(if (found != null) &found else null, received.id == editor.linkQuestion);
             }
         }
         .Signature(found) =>
@@ -102,9 +101,9 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
         {
             var items = List<picker.Item>();
             addSymbols(symbols, question.path, "", var items);
-            if (editor.picker != null && editor.picker.purpose == .Names)
+            if (editor.picker != null && editor.picker.purpose == .NamesHere)
             {
-                editor.picker.setItems(items);
+                editor.picker.setFound(items);
             }
         }
         .FoundSymbols(symbols) =>
@@ -116,12 +115,13 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
                 {
                     name = symbol.name.clone(),
                     about = symbol.containerName.clone(),
+                    icon = .Hint,
                     choice = .Place(addresses.pathOf(symbol.location.uri), symbol.location.range.span),
                 });
             }
-            if (editor.picker != null && editor.picker.purpose == .AllNames)
+            if (editor.picker != null && editor.picker.purpose == .Names)
             {
-                editor.picker.setItems(items);
+                editor.picker.setFound(items);
             }
         }
         .Highlights(found) =>
@@ -185,7 +185,7 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
             var items = List<picker.Item>();
             for (i, action in actions)
             {
-                items.add(picker.Item { name = action.title.clone(), choice = .Fix(i) });
+                items.add(picker.Item { name = action.title.clone(), icon = .Bulb, choice = .Fix(i) });
             }
             if (items.isEmpty)
             {
@@ -208,6 +208,41 @@ void format(this var app.App editor, usize index, []messages.TextEdit edits, boo
     }
 }
 
+/// Shows what the server says about a name, below what is wrong there and what its value is.
+/// A link replaces the explanation that it was in, and there is a way back.
+void showExplanation(this var app.App editor, ?*messages.Hover found, bool isLink)
+{
+    val place = editor.hoverPlace;
+    var text = if (isLink) string("") else exchange(var editor.hoverStart, string(""));
+    if (found != null)
+    {
+        text.append(if (text.isEmpty || found.contents.value.isEmpty) "" else "\n---\n");
+        text.append(found.contents.value);
+    }
+    if (isLink && editor.hover == null || text.isEmpty)
+    {
+        return;
+    }
+    val arranged = words.arrange(editor.ui.screen, editor.ui.look, text, editor.ui.of(560), *(if (found != null) &found.links else &noLinks));
+    var next = app.Hover { words = arranged, place = place };
+    if (found != null && found.location != null)
+    {
+        next.goal = panel.Goal { path = addresses.pathOf(found.location.uri), span = found.location.range.span };
+    }
+    if (isLink)
+    {
+        editor.earlierHovers.add(exchange(var editor.hover, null) ?? return);
+    }
+    else
+    {
+        next.hasProblem = editor.views[editor.current].file.marks.any((mark) => mark.span.contains(place) || mark.span.start == place);
+        editor.earlierHovers.clear();
+    }
+    editor.hover = next;
+}
+
+Map<string, int64> noLinks = Map<string, int64>();
+
 void showSuggestions(this var app.App editor, own List<messages.Suggestion> items)
 {
     val file = &editor.views[editor.current].file;
@@ -224,15 +259,18 @@ void showSuggestions(this var app.App editor, own List<messages.Suggestion> item
 
 void showReferences(this var app.App editor, []messages.Location found)
 {
-    editor.panel.found = panel.PageContent {};
+    editor.panel.uses = panel.PageContent {};
     for (location in found)
     {
         val path = addresses.pathOf(location.uri);
         val line = editor.lineOf(path, location.range.start.line);
-        editor.panel.found.items.add(panel.Row { content = line, goal = panel.Goal { path = path, span = location.range.span } });
+        editor.panel.uses.addFound(panel.Row { content = line, goal = panel.Goal { path = path, span = location.range.span } });
     }
-    editor.panel.page = .Found;
-    editor.showsPanel = true;
+    editor.openPage(.Uses);
+    if (found.length == 0)
+    {
+        editor.say(string("There is no name here that is used"));
+    }
 }
 
 void addSymbols([]messages.Symbol symbols, str path, str around, var List<picker.Item> items)

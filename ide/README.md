@@ -11,25 +11,18 @@ build/O2/tempraEditor <folder or file>
 
 It uses the `tempra` that stands beside it, or the one that `TEMPRA` names, or the one in `PATH`.
 
-`Ctrl+Shift+P` lists all commands with their keys. On a Mac, the command key takes the place of `Ctrl`. Some of them:
+## What it does
 
-| Keys | |
-|---|---|
-| `Ctrl+P`, `Ctrl+T`, `Ctrl+Shift+O` | Go to a file, a name in the project, a name in this file |
-| `Ctrl+Space` | Suggestions |
-| `F12`, `Alt+Left`, `Shift+F12` | Definition, back, all uses |
-| `F2` | Another name, in all files |
-| `Ctrl+.` | Fixes for a mistake |
-| `Ctrl+D` | One more caret at the next place with the same word |
-| `Ctrl+F`, `Ctrl+Shift+F` | Find in this file, in all files |
-| `Ctrl+Shift+B`, `F5`, `F6` | Build, run, test |
-| `F9`, `Ctrl+F5` | Set a breakpoint, debug |
-| `F5`, `F10`, `F11`, `Shift+F11` | While debugging: go on, step over, into and out |
+Everything is in the menus, on buttons, and in the menus of the right mouse button. Keys are only a shorter way: each menu shows the one for its commands. On a Mac, the command key takes the place of `Ctrl`.
 
-Files are put in order when they are saved.
-
-Debugging needs GDB 14 or newer, or LLDB with `lldb-dap`, which comes with Xcode and with LLVM. A click next to the number of a line sets a breakpoint too.
+- **Projects**: the start page makes a new program or library, opens a folder, and lists what you had open. Several projects can be open next to each other, and one can use another as a package with *Use another project in it…*. What was open the last time is there again: files, places, breakpoints and watched values.
+- **Files**: new, rename, delete to the trash, copy the path, and show in the file manager, all with the right mouse button in the list on the left.
+- **Writing**: suggestions with explanations, parameters of a call, problems with their fixes while you type, inferred types, several carets, folding, moving and copying of lines. Files are put in order when they are saved.
+- **Reading**: rest the mouse on a name to see what it is, with links to everything that it mentions. Go to the declaration, find all uses, rename everywhere, and find or replace in all files. The field at the top finds files and names.
+- **Running**: Run, Debug and Run all tests are at the top right, next to how the program is built. What a program writes appears below, where you can also type something for it. A small arrow next to `main` and next to each test starts just that.
+- **Debugging**: a click next to the number of a line sets a breakpoint. The right mouse button there gives it a condition, or a message to write instead of stopping. The page of the debugger shows the functions that are running, the variables, which can be changed, and values that you watch. This needs GDB 14 or newer, or LLDB with `lldb-dap`, which comes with Xcode and with LLVM.
+- **Settings**: five palettes whose colors can all be changed, fonts and sizes, and what happens while you write.
 
 ## Tests
 
-`tempra test` runs the tests of the parts. `tests/editor.sh <compiler> <editor>` starts the editor and uses it as a person would, with the steps in [tests/editor.txt](tests/editor.txt), or with `debugging` as the third argument, those in [tests/debugging.txt](tests/debugging.txt).
+`tempra test` runs the tests of the parts. `tests/editor.sh <compiler> <editor>` starts the editor and uses it as a person would, with the steps in [tests/editor.txt](tests/editor.txt). With `projects` or `debugging` as the third argument, it follows [tests/projects.txt](tests/projects.txt) or [tests/debugging.txt](tests/debugging.txt).

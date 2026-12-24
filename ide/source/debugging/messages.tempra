@@ -32,6 +32,7 @@ public struct Start
     public string pathFormat = "path";
     public bool linesStartAt1 = true;
     public bool columnsStartAt1 = true;
+    public bool supportsVariableType = true;
 }
 
 public struct Launch
@@ -44,13 +45,53 @@ public struct Launch
 
 public struct Breakpoint
 {
-    public usize line;
+    public usize line; // From 1.
+    public ?string condition = null; // Stops only if this is true.
+    public ?string logMessage = null; // Is written instead of stopping.
+
+    public Breakpoint clone()
+    {
+        return Breakpoint { line = line, condition = if (condition != null) condition.clone() else null, logMessage = if (logMessage != null) logMessage.clone() else null };
+    }
 }
 
 public struct Breakpoints
 {
     public Source source;
     public List<Breakpoint> breakpoints = [];
+}
+
+/// Where a breakpoint really is, because not every line has code.
+public struct Placed
+{
+    public bool verified = false;
+    public usize line = 0;
+}
+
+public struct PlacedList
+{
+    public List<Placed> breakpoints = [];
+}
+
+/// Something to work out while the program waits.
+public struct Expression
+{
+    public string expression;
+    public int64 frameId;
+    public string context = "watch";
+}
+
+public struct Result
+{
+    public string result = "";
+    public int64 variablesReference = 0;
+}
+
+public struct NewValue
+{
+    public int64 variablesReference; // What the variable is in.
+    public string name;
+    public string value;
 }
 
 public struct AboutThread
@@ -124,6 +165,7 @@ public struct Variable
 {
     public string name;
     public string value = "";
+    public string type_ = "";
     public int64 variablesReference = 0; // Asks for what is inside, or 0 if there is nothing.
 }
 

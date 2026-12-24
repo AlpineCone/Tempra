@@ -1,0 +1,273 @@
+// What is below the text: problems, what programs write, the debugger, and what was found.
+import app;
+import drawing.icons;
+import drawing.shapes;
+import pages.debuggerPage;
+import programs;
+import std.paths;
+import text.matching;
+import views.panel;
+import views.textView;
+import views.widgets;
+import window;
+import workspace;
+
+internal void showPanel(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.side);
+    var rest = area;
+    editor.showTitles(rest.takeTop(editor.ui.of(34)));
+    var ?panel.Goal chosen = null;
+    switch (editor.panel.page)
+    {
+        .Problems =>
+        {
+            var content = exchange(var editor.panel.problems, panel.PageContent {});
+            chosen = editor.showFindings(rest, var content, "There are no problems");
+            editor.panel.problems = content;
+        }
+        .Output => editor.showOutput(rest),
+        .Debug => editor.showDebugger(rest),
+        .Uses =>
+        {
+            var content = exchange(var editor.panel.uses, panel.PageContent {});
+            chosen = editor.showFindings(rest, var content, "Click on a name in the code with the right mouse button to list where it is used");
+            editor.panel.uses = content;
+        }
+        .Search =>
+        {
+            editor.showSearchFields(rest.takeTop(editor.ui.of(42)));
+            val message = if (editor.isSearching || editor.panel.search.content.isEmpty) "" else "Nothing was found";
+            var content = exchange(var editor.panel.found, panel.PageContent {});
+            chosen = editor.showFindings(rest, var content, message);
+            editor.panel.found = content;
+        }
+    }
+    if (chosen != null)
+    {
+        editor.goTo(chosen.path, chosen.span);
+    }
+}
+
+void showTitles(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    var rest = area;
+    editor.ui.screen.fill(rest.takeBottom(1), colors.line);
+    _ = rest.takeLeft(editor.ui.of(8));
+    for (index, page in [panel.Page.Problems, .Output, .Debug, .Uses, .Search])
+    {
+        val count = if (page == .Problems) editor.panel.problems.items.length else 0;
+        val title = if (count > 0) "{page.title()}  {count}" else string(page.title());
+        val place = rest.takeLeft(editor.ui.widthOf(title) + editor.ui.of(24));
+        val isShown = editor.panel.page == page;
+        val touch = editor.ui.touchable(widgets.numberOf("page", index), place);
+        editor.ui.name(page.title(), place);
+        editor.ui.write(widgets.withMargin(place, editor.ui.of(12)), title, if (isShown || touch.isOver) colors.text else colors.faint);
+        if (isShown)
+        {
+            var line = widgets.withMargin(place, editor.ui.of(12));
+            editor.ui.screen.fill(line.takeBottom(editor.ui.of(2)), colors.accent);
+        }
+        if (touch.isClicked)
+        {
+            editor.openPage(page);
+        }
+    }
+    val size = editor.ui.of(28);
+    _ = rest.takeRight(editor.ui.of(6));
+    if (editor.ui.iconButton(widgets.numberOf("closePanel"), widgets.inMiddle(rest.takeRight(size), size), .Close, "Close this part", 12))
+    {
+        editor.showsPanel = false;
+    }
+    if (editor.panel.page != .Output || editor.panel.output.items.isEmpty)
+    {
+        return;
+    }
+    if (editor.ui.iconButton(widgets.numberOf("clearOutput"), widgets.inMiddle(rest.takeRight(size), size), .Clean, "Remove all lines", 15))
+    {
+        editor.panel.clearOutput();
+    }
+    if (editor.ui.iconButton(widgets.numberOf("copyOutput"), widgets.inMiddle(rest.takeRight(size), size), .Copy, "Copy all lines", 14))
+    {
+        var text = string("");
+        for (item in editor.panel.output.items)
+        {
+            text.append("{item.content}\n");
+        }
+        window.copyText(text);
+        editor.say("Copied {editor.panel.output.items.length} lines");
+    }
+}
+
+/// A list of problems, uses or found lines. Returns where a click goes.
+?panel.Goal showFindings(this var app.App editor, shapes.Area area, var panel.PageContent content, str whenEmpty)
+{
+    val colors = editor.ui.look.theme;
+    if (content.items.isEmpty)
+    {
+        var rest = widgets.withMargin(area, editor.ui.of(20));
+        _ = rest.takeTop(editor.ui.of(8));
+        editor.ui.write(rest.takeTop(editor.ui.of(24)), whenEmpty, colors.faint);
+        return null;
+    }
+    val isProblems = editor.panel.page == .Problems;
+    var ?usize clicked = null;
+    val list = editor.ui.startList(widgets.numberOf("findingsScroll"), var content.rows, area, editor.ui.look.rowHeight, content.items.length);
+    for (index in content.rows.first..content.rows.end)
+    {
+        val item = &content.items[index];
+        val goal = content.goalAt(index) ?? continue;
+        val place = content.rows.areaOf(index);
+        val touch = editor.ui.row(widgets.numberOf("finding", index), widgets.withMargin(place, editor.ui.of(6)), list, false);
+        editor.ui.name(item.content, place.common(list));
+        clicked = if (touch.isClicked) index else clicked;
+        var row = widgets.withMargin(place, editor.ui.of(14));
+        val folder = string(paths.folder(editor.shownPath(goal.path)));
+        if (item.kind == .File)
+        {
+            editor.ui.screen.drawIcon(.Code, row.takeLeft(editor.ui.of(20)), editor.ui.of(14), colors.typeName);
+            editor.ui.writeLeft(var row, item.content, editor.ui.look.title, colors.text);
+            _ = row.takeLeft(editor.ui.of(10));
+            editor.ui.writeSmall(row, folder, colors.faint);
+            continue;
+        }
+        if (!isProblems)
+        {
+            val number = "{goal.span.start.line + 1}";
+            val numbers = row.takeLeft(editor.ui.of(52));
+            val width = editor.ui.screen.widthOf(number, editor.ui.look.small);
+            editor.ui.writeSmall(shapes.Area { x = numbers.right - editor.ui.of(12) - width, y = numbers.y, width = width + 1, height = numbers.height }, number, colors.faint);
+            if (editor.panel.page == .Search)
+            {
+                editor.ui.writeMarked(row, item.content, matching.placesOf(editor.panel.search.content, item.content));
+            }
+            else
+            {
+                editor.ui.writeCode(row, item.content, colors.text);
+            }
+            continue;
+        }
+        val severity = item.severity ?? 3;
+        val icon = if (severity == 1) icons.Icon.Error else if (severity == 2) icons.Icon.Warning else icons.Icon.Hint;
+        editor.ui.screen.drawIcon(icon, row.takeLeft(editor.ui.of(22)), editor.ui.of(15), textView.colorOf(severity, editor.ui.look));
+        val where = "{paths.fileName(goal.path)}, line {goal.span.start.line + 1}";
+        val whereWidth = editor.ui.screen.widthOf(where, editor.ui.look.small) + 1;
+        // The advice below the message has less weight.
+        val parts = item.content.cut("\n");
+        val message = if (parts != null) parts.before else item.content.view();
+        val advice = if (parts != null) parts.after.replace("\n", " ") else string("");
+        val isLong = editor.ui.widthOf("{message} {advice}") > row.width - whereWidth - editor.ui.of(24);
+        val behind = row.takeRight(whereWidth);
+        _ = row.takeRight(editor.ui.of(12));
+        editor.ui.writeLeft(var row, message, editor.ui.look.words, colors.text);
+        _ = row.takeLeft(editor.ui.of(12));
+        editor.ui.writeSmall(row, advice, colors.faint);
+        editor.ui.writeSmall(behind, where, colors.faint);
+        if (isLong && touch.isOver)
+        {
+            editor.ui.explain(widgets.numberOf("finding", index), place, "{message} {advice}");
+        }
+    }
+    editor.ui.endList();
+    return if (clicked != null) (content.goalAt(clicked) ?? return null).clone() else null;
+}
+
+/// What programs and the compiler write, and a field to answer them.
+void showOutput(this var app.App editor, shapes.Area area)
+{
+    val look = editor.ui.look;
+    var rest = area;
+    if (editor.job != null && editor.jobTitle == "Running")
+    {
+        var input = rest.takeBottom(editor.ui.of(40)).inside(editor.ui.of(6));
+        if (editor.ui.textField(widgets.numberOf("programInput"), input, var editor.programInput, "Type something for the program, and press Enter"))
+        {
+            editor.writeToProgram(editor.programInput.content.clone());
+            editor.programInput.set("");
+        }
+    }
+    val content = &var editor.panel.output;
+    val cell = editor.ui.screen.widthOfCharacter('0', look.fixed);
+    val whole = cast<float32>(content.longest + 4) * cell;
+    if (whole > rest.width)
+    {
+        if (editor.ui.isOver(rest))
+        {
+            content.scrollX += (if (editor.ui.modifiers.shift) -editor.ui.wheelY else editor.ui.wheelX) * cell * 6;
+        }
+        content.scrollX = editor.ui.scrollBar(widgets.numberOf("outputSideScroll"), rest.takeBottom(editor.ui.of(12)), content.scrollX, rest.width, whole, true);
+        editor.ui.wheelY = if (editor.ui.modifiers.shift) 0 else editor.ui.wheelY;
+    }
+    else
+    {
+        content.scrollX = 0;
+    }
+    // What was written after the last whole line, such as a question, is there as well.
+    val hasMore = !editor.panel.started.isEmpty;
+    val count = content.items.length + (if (hasMore) cast<usize>(1) else 0);
+    var ?usize clicked = null;
+    val list = editor.ui.startList(widgets.numberOf("outputScroll"), var content.rows, rest, editor.ui.of(20), count);
+    for (index in content.rows.first..content.rows.end)
+    {
+        val place = content.rows.areaOf(index);
+        var row = widgets.withMargin(place, editor.ui.of(14));
+        row.x -= content.scrollX;
+        row.width = max(whole, row.width);
+        if (index == content.items.length)
+        {
+            editor.ui.writeCode(row, editor.panel.started, look.theme.text);
+            continue;
+        }
+        val item = &content.items[index];
+        if (item.goal != null)
+        {
+            val touch = editor.ui.row(widgets.numberOf("output", index), widgets.withMargin(place, editor.ui.of(6)), list, false);
+            editor.ui.name(item.content, place.common(list));
+            clicked = if (touch.isClicked) index else clicked;
+        }
+        val color = switch (item.kind)
+        {
+            .Good => look.theme.good,
+            .Bad => look.theme.error,
+            else => if (item.severity == null) look.theme.text else textView.colorOf(item.severity, look),
+        };
+        editor.ui.writeCode(row, item.content, color);
+    }
+    editor.ui.endList();
+    if (clicked != null)
+    {
+        val goal = (content.goalAt(clicked) ?? return).clone();
+        editor.goTo(goal.path, goal.span);
+    }
+}
+
+/// The fields to search in all files, and to replace what was found.
+void showSearchFields(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    var row = area;
+    _ = row.takeLeft(editor.ui.of(14));
+    val width = min(editor.ui.of(260), row.width * 0.3);
+    val before = editor.panel.search.content.clone();
+    val isDone = editor.ui.textField(widgets.numberOf("search"), widgets.inMiddle(row.takeLeft(width), editor.ui.of(28)), var editor.panel.search, "Search in all files");
+    if (isDone || editor.panel.search.content != before)
+    {
+        editor.searchFiles();
+    }
+    _ = row.takeLeft(editor.ui.of(8));
+    _ = editor.ui.textField(widgets.numberOf("replaceInFiles"), widgets.inMiddle(row.takeLeft(width), editor.ui.of(28)), var editor.panel.replacement, "Replace with");
+    _ = row.takeLeft(editor.ui.of(8));
+    val count = editor.panel.found.count();
+    val style = widgets.ButtonLook { isSolid = true, isEnabled = count > 0 && !editor.isSearching, hint = "In all of these files. Undo takes it back in each of them" };
+    if (editor.ui.buttonAtLeft(var row, "Replace all of them", null, style))
+    {
+        editor.replaceInFiles();
+        return;
+    }
+    _ = row.takeLeft(editor.ui.of(8));
+    val files = editor.panel.found.items.length - count;
+    val text = if (editor.isSearching) string("Searching…") else if (count > 0) "{count} in {files} {if (files == 1) "file" else "files"}" else string("");
+    editor.ui.writeSmall(row, text, colors.faint);
+}

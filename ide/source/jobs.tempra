@@ -27,7 +27,7 @@ public struct Job
 
     public processes.ProcessError!this([]str command, str folder)
     {
-        val options = processes.StartOptions { folder = string(folder), connectsOutput = true, joinsErrors = true, isSeparate = true };
+        val options = processes.StartOptions { folder = string(folder), connectsInput = true, connectsOutput = true, joinsErrors = true, isSeparate = true };
         var started = try processes.start(command, options);
         var output = exchange(var started.output, null) ?? fail .NotFound;
         process = started;
@@ -52,6 +52,18 @@ public struct Job
         if (process != null)
         {
             process.stop();
+        }
+    }
+
+    /// Gives the program something to read.
+    public void write(str text) var
+    {
+        if (process != null && process.input != null)
+        {
+            // If it reads nothing anymore, that does not matter.
+            process.input.writeText(text) catch (_)
+            {
+            }
         }
     }
 

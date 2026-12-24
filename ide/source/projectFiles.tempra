@@ -11,6 +11,40 @@ public bool isHidden(str name)
     return name.startsWith(".") || name == "build" || name == "node_modules";
 }
 
+/// Whether a path is a folder, or something in it.
+public bool isInside(str path, str folder)
+{
+    return path == folder || path.startsWith(folder) && (folder.endsWith("/") || path[folder.length..].startsWith("/"));
+}
+
+/// What a path has behind the one of a folder.
+public str innerPath(str path, str folder) from path
+{
+    val rest = path[folder.length..];
+    return if (rest.startsWith("/")) rest[1..] else rest;
+}
+
+/// Whether a project makes only libraries, which cannot run.
+public bool isLibrary(str folder)
+{
+    val text = files.readText(paths.join(folder, "project.tempra")) catch (_) return false;
+    return text.contains("Library") && !files.isFile(paths.join(folder, "source/main.tempra"));
+}
+
+/// Which of the folders a path belongs to. If one is inside of another, the inner one has it.
+public ?usize ownerOf(str path, []string folders)
+{
+    var ?usize best = null;
+    for (index, folder in folders)
+    {
+        if (isInside(path, folder) && (best == null || folder.length > folders[best].length))
+        {
+            best = index;
+        }
+    }
+    return best;
+}
+
 /// What is in a folder: folders first, each in the order of the alphabet.
 public List<files.FolderEntry> sortedEntries(str folder)
 {
@@ -55,6 +89,30 @@ void addFiles(str folder, str inner, var List<string> result)
     }
 }
 
+/// The whole paths of the files in several folders, each only once.
+public List<string> listAll([]string folders)
+{
+    var result = List<string>();
+    for (index, folder in folders)
+    {
+        for (inner in listFiles(folder))
+        {
+            val path = paths.join(folder, inner);
+            if (ownerOf(path, folders) == index)
+            {
+                result.add(path);
+            }
+        }
+    }
+    return result;
+}
+
+test "files belong to the inner folder"
+{
+    List<string> folders = [string("/a"), string("/a/b"), string("/c")];
+    expect(ownerOf("/a/b/x", folders) == 1 && ownerOf("/a/bc", folders) == 0 && ownerOf("/d", folders) == null);
+}
+
 // ------------------------------------------------------------ search in files
 
 public struct Found
@@ -71,22 +129,27 @@ public threads.Queue<Found> found = threads.Queue<Found>();
 usize mostFound = 2000;
 
 /// Looks for a text in all files, without caring about capital letters if the wanted text has none.
-public void startSearch(uint32 number, str folder, str wanted)
+/// 'changed' has the text of files that are not saved yet.
+public void startSearch(uint32 number, []string folders, str wanted, own Map<string, string> changed)
 {
-    val ownFolder = string(folder);
+    var ownFolders = List<string>();
+    for (folder in folders)
+    {
+        ownFolders.add(folder.clone());
+    }
     val ownWanted = string(wanted);
-    val thread = threads.start(own () => search(number, ownFolder, ownWanted)) catch (_) return;
+    val thread = threads.start(own () => search(number, ownFolders, ownWanted, changed)) catch (_) return;
     thread.detach();
 }
 
-void search(uint32 number, str folder, str wanted)
+void search(uint32 number, []string folders, str wanted, Map<string, string> changed)
 {
     val distinguishesCase = wanted.toLower() != wanted;
     var usize count = 0;
-    for (inner in listFiles(folder))
+    for (path in listAll(folders))
     {
-        val path = paths.join(folder, inner);
-        val content = files.readText(path) catch (_) continue;
+        val known = changed.get(path);
+        val content = if (known != null) known.clone() else files.readText(path) catch (_) continue;
         if (content.contains("\0"))
         {
             continue; // This is no text.

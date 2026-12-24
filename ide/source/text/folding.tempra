@@ -1,0 +1,281 @@
+// Which bodies a file has, and which of them are hidden.
+import text.coloring;
+
+/// The lines of a body.
+public struct Fold : Copyable
+{
+    public usize header; // The line that stays, such as 'void main()'.
+    public usize first; // The hidden lines, up to and with 'last'.
+    public usize last;
+    /// Whether this is a function or a test, and not a part of one.
+    public bool isFunction;
+}
+
+public struct Folding
+{
+    /// In the order of their headers.
+    public List<Fold> folds = [];
+    /// The headers of those that are hidden.
+    public List<usize> closed = [];
+    /// The lines that are visible. Empty if that is all of them.
+    List<usize> rows = [];
+
+    public ?Fold foldAt(usize header)
+    {
+        for (fold in folds)
+        {
+            if (fold.header == header)
+            {
+                return fold;
+            }
+        }
+        return null;
+    }
+
+    public bool isClosed(usize header)
+    {
+        return closed.contains(header);
+    }
+
+    public void toggle(usize header, usize lineCount) var
+    {
+        val place = closed.find(header);
+        if (place != null)
+        {
+            _ = closed.removeAt(place);
+        }
+        else if (foldAt(header) != null)
+        {
+            closed.add(header);
+        }
+        findRows(lineCount);
+    }
+
+    /// Hides the bodies of all functions, but not the types around them.
+    public void closeFunctions(usize lineCount) var
+    {
+        for (fold in folds)
+        {
+            if (fold.isFunction && !isClosed(fold.header))
+            {
+                closed.add(fold.header);
+            }
+        }
+        findRows(lineCount);
+    }
+
+    public void openAll() var
+    {
+        closed.clear();
+        rows.clear();
+    }
+
+    /// Shows everything that hides a line.
+    public void openAround(usize line, usize lineCount) var
+    {
+        if (!isHidden(line))
+        {
+            return;
+        }
+        for (fold in folds)
+        {
+            val place = if (line >= fold.first && line <= fold.last) closed.find(fold.header) else null;
+            if (place != null)
+            {
+                _ = closed.removeAt(place);
+            }
+        }
+        findRows(lineCount);
+    }
+
+    /// Takes over the bodies of a text that has changed.
+    public void setFolds(own List<Fold> newFolds, usize lineCount) var
+    {
+        folds = newFolds;
+        findRows(lineCount);
+    }
+
+    void findRows(usize lineCount) var
+    {
+        rows.clear();
+        if (closed.isEmpty)
+        {
+            return;
+        }
+        var usize line = 0;
+        for (fold in folds)
+        {
+            if (fold.header < line || !isClosed(fold.header))
+            {
+                continue; // Inside of another one that is hidden.
+            }
+            while (line <= fold.header)
+            {
+                rows.add(line);
+                line += 1;
+            }
+            line = fold.last + 1;
+        }
+        if (line == 0)
+        {
+            return;
+        }
+        while (line < lineCount)
+        {
+            rows.add(line);
+            line += 1;
+        }
+    }
+
+    // ------------------------------------------------------------ rows and lines
+
+    public usize rowCount(usize lineCount)
+    {
+        return if (rows.isEmpty) lineCount else rows.length;
+    }
+
+    public usize lineAt(usize row)
+    {
+        return if (row < rows.length) rows[row] else if (rows.isEmpty) row else rows[rows.length - 1];
+    }
+
+    /// The row of a line, or of the header that stands for it if it is hidden.
+    public usize rowOf(usize line)
+    {
+        if (rows.isEmpty)
+        {
+            return line;
+        }
+        // The last row whose line is not behind this one.
+        var usize low = 0;
+        var high = rows.length;
+        while (high - low > 1)
+        {
+            val middle = (low + high) / 2;
+            if (rows[middle] <= line)
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        return low;
+    }
+
+    public bool isHidden(usize line)
+    {
+        return !rows.isEmpty && rows[rowOf(line)] != line;
+    }
+}
+
+struct OpenBrace
+{
+    usize header;
+    usize line;
+    bool isType;
+    bool isFunction;
+}
+
+/// Finds the pairs of braces with lines between them, while it goes over the lines of a text.
+public struct FoldFinder
+{
+    List<OpenBrace> open = [];
+    List<Fold> folds = [];
+    string above = ""; // The line before this one, without the spaces around it.
+
+    /// 'pieces' are those of the line.
+    public void addLine(usize index, str line, []coloring.Piece pieces) var
+    {
+        var usize next = 0;
+        for (column, letter in line)
+        {
+            while (next < pieces.length && pieces[next].end <= column)
+            {
+                next += 1;
+            }
+            val isInPiece = next < pieces.length && pieces[next].start <= column;
+            val isCode = !isInPiece || pieces[next].kind != .Text && pieces[next].kind != .Comment && pieces[next].kind != .Value;
+            if (letter == '{' && isCode)
+            {
+                addOpen(index, line[..column].trim());
+            }
+            else if (letter == '}' && isCode)
+            {
+                addClosed(index, line[column + 1..].trim());
+            }
+        }
+        above = string(line.trim());
+    }
+
+    void addOpen(usize index, str before) var
+    {
+        // A brace with a line of its own belongs to the line above it.
+        val isAlone = before == "" && above != "" && !above.startsWith("//") && !";{{}}".contains(above[above.length - 1]);
+        val words = if (isAlone) above.view() else before;
+        val isType = isTypeHeader(words);
+        val isInType = open.isEmpty || open[open.length - 1].isType;
+        open.add(OpenBrace
+        {
+            header = if (isAlone) index - 1 else index,
+            line = index,
+            isType = isType,
+            isFunction = !isType && isInType && (words.contains("(") || words.startsWith("test ")),
+        });
+    }
+
+    void addClosed(usize index, str after) var
+    {
+        val brace = open.removeLast() ?? return;
+        // What follows the brace, such as 'else', has to stay.
+        val isEnd = after.trimMatching(") ;,]") == "";
+        val last = if (isEnd) index else index - min(index, 1);
+        if (index > brace.line && last > brace.header && (last > brace.line || brace.header < brace.line))
+        {
+            folds.add(Fold { header = brace.header, first = brace.header + 1, last = last, isFunction = brace.isFunction });
+        }
+    }
+
+    /// All that were found. A line can only stand for one, and that is the outer one.
+    public List<Fold> finish() var
+    {
+        folds.sortBy((a, b) => a.header < b.header || a.header == b.header && a.last > b.last);
+        var result = List<Fold>();
+        for (fold in folds)
+        {
+            if (result.isEmpty || result[result.length - 1].header != fold.header)
+            {
+                result.add(fold);
+            }
+        }
+        return result;
+    }
+}
+
+/// Without the letters at the end that are in a list.
+str trimMatching(this str text, str letters)
+{
+    var end = text.length;
+    while (end > 0 && letters.contains(text[end - 1]))
+    {
+        end -= 1;
+    }
+    return text[..end];
+}
+
+/// Whether what is in front of a brace declares something with members.
+bool isTypeHeader(str header)
+{
+    for (word in header.split(" "))
+    {
+        for (each in ["struct", "class", "enum", "interface", "union", "extern", "namespace"])
+        {
+            if (word == each)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}

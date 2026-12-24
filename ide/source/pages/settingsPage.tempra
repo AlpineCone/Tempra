@@ -1,0 +1,457 @@
+// How the editor looks and what it does by itself. Every change shows at once.
+import app;
+import drawing.canvas;
+import drawing.installedFonts;
+import drawing.shapes;
+import remembered.settings;
+import std.math;
+import theme;
+import views.field;
+import views.rows;
+import views.textView;
+import views.widgets;
+import workspace;
+
+internal enum Page
+{
+    Colors,
+    Fonts,
+    Editor,
+
+    str title()
+    {
+        return switch (this)
+        {
+            .Colors => "Colors",
+            .Fonts => "Fonts and sizes",
+            .Editor => "While you write",
+        };
+    }
+}
+
+str sample = "/// Greets everybody.\npublic void greet([]str names)\n{{\n    for (name in names) // One after the other.\n    {{\n        console.printLine(\"Hello {{name}}!\");\n    }}\n}}";
+
+internal struct State
+{
+    Page page = .Colors;
+    theme.Role role = .Background;
+    rows.Rows roleRows = rows.Rows {};
+    rows.Rows codeRows = rows.Rows {};
+    rows.Rows wordsRows = rows.Rows {};
+    rows.Rows optionRows = rows.Rows {};
+    field.Field number = field.Field {};
+    // Where the color is in the picker. The hue of gray is the one that was there before.
+    shapes.Hue hue = shapes.Hue { angle = 0, strength = 0, light = 0 };
+    ?shapes.Color shownColor = null;
+    ?List<installedFonts.InstalledFont> fonts = null;
+    bool isLooking = false; // For fonts.
+    ?textView.TextView preview = null;
+}
+
+internal void showSettings(this var app.App editor, shapes.Area whole)
+{
+    val width = min(editor.ui.of(860), whole.width - editor.ui.of(30)).round();
+    val height = min(editor.ui.of(640), whole.height - editor.ui.of(30)).round();
+    val area = shapes.Area { x = ((whole.width - width) / 2).round(), y = ((whole.height - height) / 2).round(), width = width, height = height };
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fillRaised(area, editor.ui.of(10), colors.side, colors.line);
+    var rest = area.inside(editor.ui.of(20));
+    var side = rest.takeLeft(editor.ui.of(150));
+    _ = rest.takeLeft(editor.ui.of(20));
+    _ = editor.ui.screen.writeIn(side.takeTop(editor.ui.of(26)), "Settings", editor.ui.look.heading, colors.text);
+    _ = side.takeTop(editor.ui.of(12));
+    for (index, page in [Page.Colors, .Fonts, .Editor])
+    {
+        val row = side.takeTop(editor.ui.of(32));
+        val touch = editor.ui.row(widgets.numberOf("settingsPage", index), row, row, page == editor.settingsState.page);
+        editor.ui.name(page.title(), row);
+        if (touch.isClicked)
+        {
+            editor.settingsState.page = page;
+            editor.ui.focused = 0;
+        }
+        editor.ui.write(widgets.withMargin(row, editor.ui.of(12)), page.title(), colors.text);
+        _ = side.takeTop(editor.ui.of(3));
+    }
+    val done = side.takeBottom(editor.ui.of(30));
+    _ = side.takeBottom(editor.ui.of(8));
+    val usual = side.takeBottom(editor.ui.of(30));
+    if (editor.ui.button(widgets.numberOf("usual"), usual, null, "Back to usual", widgets.ButtonLook { isSolid = true, hint = "Undo all changes on this page" }))
+    {
+        editor.goBackToUsual();
+    }
+    if (editor.ui.button(widgets.numberOf("done"), done, null, "Done", widgets.ButtonLook { isStrong = true }) || editor.ui.takeKey(.Escape))
+    {
+        editor.saveSettings();
+        editor.dialog = .Nothing;
+        editor.ui.focused = 0;
+        editor.needsPicture = true;
+        return;
+    }
+    switch (editor.settingsState.page)
+    {
+        .Colors => editor.showColors(rest),
+        .Fonts => editor.showFonts(rest),
+        .Editor => editor.showOptions(rest),
+    }
+}
+
+void goBackToUsual(this var app.App editor)
+{
+    switch (editor.settingsState.page)
+    {
+        .Colors =>
+        {
+            editor.settings.colors.clear();
+            editor.settingsState.shownColor = null;
+        }
+        .Fonts =>
+        {
+            val usual = settings.Settings {};
+            editor.settings.fontSize = usual.fontSize;
+            editor.settings.lineSpacing = usual.lineSpacing;
+            editor.settings.scale = usual.scale;
+            _ = editor.useFont(.Code, "");
+            _ = editor.useFont(.Words, "");
+        }
+        .Editor => editor.settings.options = settings.Options {},
+    }
+    editor.setLook();
+}
+
+// ------------------------------------------------------------------- colors
+
+void showColors(this var app.App editor, shapes.Area area)
+{
+    var rest = area;
+    var cards = rest.takeTop(editor.ui.of(78));
+    val space = editor.ui.of(8);
+    val count = cast<float32>(theme.palettes.length);
+    val width = (cards.width - space * (count - 1)) / count;
+    for (index in 0..theme.palettes.length)
+    {
+        editor.showPalette(cards.takeLeft(width), index);
+        _ = cards.takeLeft(space);
+    }
+    _ = rest.takeTop(editor.ui.of(14));
+    editor.showPreview(rest.takeBottom(editor.ui.of(190)));
+    _ = rest.takeBottom(editor.ui.of(12));
+    editor.showRoles(rest.takeLeft((rest.width / 2).round()));
+    _ = rest.takeLeft(editor.ui.of(18));
+    editor.showPicker(rest);
+}
+
+/// A small picture of a palette, that chooses it.
+void showPalette(this var app.App editor, shapes.Area area, usize index)
+{
+    val palette = &theme.palettes[index];
+    val colors = editor.ui.look.theme;
+    val touch = editor.ui.touchable(widgets.numberOf("palette", index), area);
+    editor.ui.name(palette.title, area);
+    val isChosen = editor.settings.palette == palette.title;
+    val border = if (isChosen) colors.accent else if (touch.isOver) colors.faint else colors.line;
+    editor.ui.screen.fillRound(area, editor.ui.of(7), border);
+    val inner = area.inside(if (isChosen) editor.ui.of(2) else 1);
+    editor.ui.screen.fillRound(inner, editor.ui.of(6), palette.colorOf(.Background));
+    var rest = widgets.withMargin(inner, editor.ui.of(9));
+    _ = rest.takeTop(editor.ui.of(9));
+    // Some lines, as if there was code.
+    val lines = [[theme.Role.Keyword, .Function, .Text], [theme.Role.TypeName, .Text, .String], [theme.Role.Comment, .Comment, .Accent]];
+    for (line, roles in lines)
+    {
+        var row = rest.takeTop(editor.ui.of(9));
+        for (i, role in roles)
+        {
+            val part = row.takeLeft(editor.ui.of(cast<float32>(12 + (line * 7 + i * 5) % 15)));
+            editor.ui.screen.fillRound(widgets.inMiddle(part, editor.ui.of(4)), editor.ui.of(2), palette.colorOf(role));
+            _ = row.takeLeft(editor.ui.of(4));
+        }
+    }
+    editor.ui.writeSmall(rest, palette.title, palette.colorOf(.Text));
+    if (touch.isClicked)
+    {
+        editor.settings.palette = string(palette.title);
+        editor.settings.colors.clear();
+        editor.settingsState.shownColor = null;
+        editor.setLook();
+    }
+}
+
+/// Some code with the colors, fonts and options as they are now.
+void showPreview(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fillOutlined(area, editor.ui.of(6), colors.line, colors.background);
+    if (editor.settingsState.preview == null)
+    {
+        editor.settingsState.preview = textView.TextView(string("preview.tempra"), sample);
+        return;
+    }
+    editor.settingsState.preview.draw(var editor.ui.screen, editor.ui.look, editor.settings.options, area.inside(editor.ui.of(6)), false);
+}
+
+/// Everything that has a color of its own.
+void showRoles(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fillOutlined(area, editor.ui.of(6), colors.line, colors.background);
+    val list = editor.ui.startList(widgets.numberOf("roles"), var editor.settingsState.roleRows, area.inside(editor.ui.of(4)), editor.ui.of(25), theme.roles.length + 2);
+    var ?theme.Role chosen = null;
+    for (row in editor.settingsState.roleRows.first..editor.settingsState.roleRows.end)
+    {
+        var place = editor.settingsState.roleRows.areaOf(row);
+        if (row == 0 || row == theme.firstOfCode + 1)
+        {
+            _ = editor.ui.screen.writeIn(widgets.withMargin(place, editor.ui.of(8)), if (row == 0) "The window" else "Code", editor.ui.look.title, colors.faint);
+            continue;
+        }
+        val role = theme.roles[row - (if (row > theme.firstOfCode) 2 else 1)];
+        val touch = editor.ui.row(widgets.numberOf("role", row), place, list, role == editor.settingsState.role);
+        editor.ui.name(role.title(), place.common(list));
+        chosen = if (touch.isClicked) role else chosen;
+        val swatch = place.takeLeft(editor.ui.of(38));
+        val box = shapes.Area { x = swatch.x + editor.ui.of(8), y = swatch.y, width = editor.ui.of(24), height = swatch.height };
+        editor.ui.screen.fillOutlined(widgets.inMiddle(box, editor.ui.of(15)), editor.ui.of(3), colors.faint, colors.of(role));
+        if (editor.settings.colors.contains(role.title()))
+        {
+            editor.ui.writeSmall(place.takeRight(editor.ui.of(56)), "changed", colors.faint);
+        }
+        editor.ui.write(place, role.title(), colors.text);
+    }
+    editor.ui.endList();
+    if (chosen != null)
+    {
+        editor.settingsState.role = chosen;
+        editor.settingsState.shownColor = null;
+        editor.ui.focused = 0;
+    }
+}
+
+/// Lets people choose a color by pointing at it.
+void showPicker(this var app.App editor, shapes.Area area)
+{
+    val state = &var editor.settingsState;
+    val role = state.role;
+    val current = editor.ui.look.theme.of(role);
+    if (state.shownColor == null || state.shownColor != current)
+    {
+        val hue = shapes.hueOf(current);
+        val angle = if (hue.strength == 0 || hue.light == 0) state.hue.angle else hue.angle;
+        state.hue = shapes.Hue { angle = angle, strength = hue.strength, light = hue.light };
+        state.shownColor = current;
+        state.number.set(theme.writeColor(current));
+    }
+    var rest = area;
+    val of = editor.ui.look.scale;
+    editor.ui.writeTitle(rest.takeTop(22 * of), role.title(), editor.ui.look.theme.text);
+    var last = rest.takeBottom(30 * of);
+    _ = rest.takeBottom(8 * of);
+    val hues = rest.takeBottom(16 * of);
+    _ = rest.takeBottom(8 * of);
+    val square = rest;
+    // From white to the full color, and down to black.
+    val white = shapes.colorOf(0xFFFFFF);
+    val black = shapes.colorOf(0);
+    editor.ui.screen.fillBetween(square, white, shapes.Hue { angle = state.hue.angle, strength = 1, light = 1 }.color(), false);
+    editor.ui.screen.fillBetween(square, black.withAlpha(0), black, true);
+    val part = hues.width / 6;
+    for (i in 0..6)
+    {
+        val angle = cast<float32>(i) * 60;
+        val place = shapes.Area { x = hues.x + part * cast<float32>(i), y = hues.y, width = part, height = hues.height };
+        editor.ui.screen.fillBetween(place, shapes.Hue { angle = angle, strength = 1, light = 1 }.color(), shapes.Hue { angle = angle + 60, strength = 1, light = 1 }.color(), false);
+    }
+    var ?shapes.Color wanted = null;
+    editor.ui.name("Color", square);
+    if (editor.ui.touch(widgets.numberOf("square"), square).isHeld)
+    {
+        state.hue.strength = ((editor.ui.pointer.x - square.x) / square.width).clamp(0, 1);
+        state.hue.light = 1 - ((editor.ui.pointer.y - square.y) / square.height).clamp(0, 1);
+        wanted = state.hue.color();
+    }
+    if (editor.ui.touch(widgets.numberOf("hues"), hues).isHeld)
+    {
+        state.hue.angle = ((editor.ui.pointer.x - hues.x) / hues.width * 360).clamp(0, 359.9);
+        wanted = state.hue.color();
+    }
+    if (wanted != null)
+    {
+        editor.ui.focused = 0;
+        state.number.set(theme.writeColor(wanted));
+    }
+    val x = square.x + state.hue.strength * square.width;
+    val y = square.y + (1 - state.hue.light) * square.height;
+    editor.ui.screen.fillOutlined(shapes.Area { x = x - 6 * of, y = y - 6 * of, width = 12 * of, height = 12 * of }, 6 * of, if (state.hue.light > 0.5) black else white, current);
+    editor.ui.screen.fillOutlined(shapes.Area { x = hues.x + state.hue.angle / 360 * hues.width - 3 * of, y = hues.y - 2 * of, width = 6 * of, height = hues.height + 4 * of }, 3 * of, black, white);
+
+    val before = state.number.content.clone();
+    _ = editor.ui.textField(widgets.numberOf("colorNumber"), last.takeLeft(96 * of), var state.number, "#5B8DEF");
+    if (state.number.content != before)
+    {
+        wanted = theme.readColor(state.number.content.trim());
+        state.hue = if (wanted != null) shapes.hueOf(wanted) else state.hue;
+    }
+    if (wanted != null && wanted != current)
+    {
+        state.shownColor = wanted;
+        editor.settings.colors.set(string(role.title()), theme.writeColor(wanted));
+        editor.setLook();
+    }
+    _ = last.takeLeft(8 * of);
+    if (editor.settings.colors.contains(role.title()) && editor.ui.buttonAtLeft(var last, "Usual color", null, widgets.ButtonLook { isSolid = true }))
+    {
+        _ = editor.settings.colors.remove(role.title());
+        editor.settingsState.shownColor = null;
+        editor.ui.focused = 0;
+        editor.setLook();
+    }
+}
+
+// -------------------------------------------------------------------- fonts
+
+void showFonts(this var app.App editor, shapes.Area area)
+{
+    if (!editor.settingsState.isLooking)
+    {
+        editor.settingsState.isLooking = true;
+        installedFonts.startSearch();
+    }
+    editor.settingsState.fonts = installedFonts.found.tryTake() ?? exchange(var editor.settingsState.fonts, null);
+    var rest = area;
+    val size = editor.ui.stepper(rest.takeTop(editor.ui.of(28)), "Size of code", "{editor.settings.fontSize:.0}");
+    _ = rest.takeTop(editor.ui.of(7));
+    val spacing = editor.ui.stepper(rest.takeTop(editor.ui.of(28)), "Height of a line of code", "{editor.settings.lineSpacing:.1}");
+    _ = rest.takeTop(editor.ui.of(7));
+    val scale = editor.ui.stepper(rest.takeTop(editor.ui.of(28)), "Size of the whole window", "{editor.settings.scale * 100:.0} %");
+    _ = rest.takeTop(editor.ui.of(14));
+    editor.showPreview(rest.takeBottom(editor.ui.of(190)));
+    _ = rest.takeBottom(editor.ui.of(12));
+    val left = rest.takeLeft(((rest.width - editor.ui.of(16)) / 2).round());
+    _ = rest.takeLeft(editor.ui.of(16));
+    editor.showFontList(left, true);
+    editor.showFontList(rest, false);
+    if (size != 0 || spacing != 0 || scale != 0)
+    {
+        editor.settings.fontSize = (editor.settings.fontSize + size).clamp(8, 40);
+        editor.settings.lineSpacing = ((editor.settings.lineSpacing * 10 + spacing).round() / 10).clamp(1, 2.5);
+        editor.settings.scale = ((editor.settings.scale * 10 + scale).round() / 10).clamp(0.7, 2);
+        editor.setLook();
+    }
+}
+
+/// Uses a font for code or for everything else. An empty path is the usual one.
+bool useFont(this var app.App editor, canvas.Face face, str path)
+{
+    if (!editor.ui.screen.useFont(face, path))
+    {
+        editor.say("This font cannot be used here");
+        return false;
+    }
+    if (face == .Code)
+    {
+        editor.settings.codeFont = string(path);
+    }
+    else
+    {
+        editor.settings.wordsFont = string(path);
+    }
+    editor.needsPicture = true;
+    return true;
+}
+
+/// The font that comes with the editor, and those of the system. For code, only those whose
+/// letters are equally wide.
+void showFontList(this var app.App editor, shapes.Area area, bool isForCode)
+{
+    val colors = editor.ui.look.theme;
+    var rest = area;
+    val title = if (isForCode) "Font for code" else "Font for everything else";
+    editor.ui.writeTitle(rest.takeTop(editor.ui.of(24)), title, colors.text);
+    editor.ui.screen.fillOutlined(rest, editor.ui.of(6), colors.line, colors.background);
+    var List<string> names = [string(if (isForCode) "JetBrains Mono (usual)" else "Inter (usual)")];
+    var List<string> paths = [string("")];
+    if (editor.settingsState.fonts != null)
+    {
+        for (font in editor.settingsState.fonts)
+        {
+            if (font.isForCode || !isForCode)
+            {
+                names.add(font.name.clone());
+                paths.add(font.path.clone());
+            }
+        }
+    }
+    else
+    {
+        names.add(string("Looking for more…"));
+        paths.add(string("?"));
+    }
+    val chosen = if (isForCode) editor.settings.codeFont.clone() else editor.settings.wordsFont.clone();
+    var ?usize clicked = null;
+    val rowsOfList = if (isForCode) &var editor.settingsState.codeRows else &var editor.settingsState.wordsRows;
+    val list = editor.ui.startList(widgets.numberOf(title), var *rowsOfList, rest.inside(editor.ui.of(4)), editor.ui.of(25), names.length);
+    for (index in rowsOfList.first..rowsOfList.end)
+    {
+        val place = rowsOfList.areaOf(index);
+        val touch = editor.ui.row(widgets.numberOf(title, index + 1), place, list, paths[index] == chosen);
+        editor.ui.name(names[index], place.common(list));
+        editor.ui.write(widgets.withMargin(place, editor.ui.of(8)), names[index], if (paths[index] == "?") colors.faint else colors.text);
+        clicked = if (touch.isClicked && paths[index] != "?") index else clicked;
+    }
+    editor.ui.endList();
+    if (clicked != null)
+    {
+        _ = editor.useFont(if (isForCode) .Code else .Words, paths[clicked]);
+    }
+}
+
+// ------------------------------------------------------------------ options
+
+void showOptions(this var app.App editor, shapes.Area area)
+{
+    val height = editor.ui.of(48);
+    val count = settings.options.length;
+    val list = editor.ui.startList(widgets.numberOf("options"), var editor.settingsState.optionRows, area, height, count + 1);
+    for (index in editor.settingsState.optionRows.first..editor.settingsState.optionRows.end)
+    {
+        var place = editor.settingsState.optionRows.areaOf(index);
+        place.width -= editor.ui.of(6);
+        place.height -= editor.ui.of(2);
+        if (index < count)
+        {
+            val option = &settings.options[index];
+            if (editor.ui.toggle(widgets.numberOf("option", index), place, option.title, option.about, var *settings.optionAt(var editor.settings.options, index)))
+            {
+                editor.useOptions();
+            }
+            continue;
+        }
+        val delay = cast<float32>(editor.settings.options.explainDelay) / 1000;
+        val row = widgets.inMiddle(widgets.withMargin(place, editor.ui.of(10)), editor.ui.of(28));
+        val change = editor.ui.stepper(row, "How long the pointer rests before a name is explained", "{delay:.1} s");
+        if (change != 0)
+        {
+            editor.settings.options.explainDelay = (editor.settings.options.explainDelay + cast<int32>(change) * 100).clamp(100, 2000);
+        }
+    }
+    _ = list;
+    editor.ui.endList();
+}
+
+/// What was turned off goes away from the text at once.
+void useOptions(this var app.App editor)
+{
+    for (var each in editor.views)
+    {
+        if (!editor.settings.options.showsHints)
+        {
+            each.file.hints.clear();
+        }
+        if (!editor.settings.options.marksSameNames)
+        {
+            each.file.highlights.clear();
+        }
+    }
+    editor.refreshAt = 1;
+    editor.needsPicture = true;
+}

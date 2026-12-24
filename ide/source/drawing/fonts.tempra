@@ -32,6 +32,7 @@ public struct Font
     usize widthCount = 0;
     usize glyphCount = 0;
     bool hasLongPlaces = false;
+    usize tables = 0; // Of the list of tables.
     /// How many units the size of the font is.
     public float32 unitsPerSize = 1;
     /// How far the letters go up and down from the line that they stand on. 'descent' is
@@ -46,6 +47,8 @@ public struct Font
         {
             fail .NotAFont;
         }
+        // Of several fonts in one file, the first one is the usual one.
+        tables = if (data[0..4].asText() == "ttcf") readLong(12) else 0;
         val head = try findTable("head");
         unitsPerSize = cast<float32>(readUnit(head + 18));
         hasLongPlaces = readUnit(head + 50) != 0;
@@ -88,9 +91,9 @@ public struct Font
 
     FontError!usize findTable(str name)
     {
-        for (i in 0..readUnit(4))
+        for (i in 0..readUnit(tables + 4))
         {
-            val entry = 12 + i * 16;
+            val entry = tables + 12 + i * 16;
             if (entry + 16 <= data.length && data[entry..entry + 4].asText() == name)
             {
                 return readLong(entry + 8);

@@ -1,0 +1,145 @@
+// Where deleted files go, so that people can get them back.
+import std.files;
+import std.paths;
+import std.processes;
+import std.system;
+import std.time;
+
+extern "C"
+{
+    // Windows.
+    int32 SHFileOperationW(raw *var ShellWork work);
+
+    // macOS.
+    ?raw *var void objc_getClass(raw *char8 name);
+    ?raw *var void sel_registerName(raw *char8 name);
+    ?raw *var void objc_autoreleasePoolPush();
+    void objc_autoreleasePoolPop(?raw *var void pool);
+    @name("objc_msgSend")
+    ?raw *var void send(?raw *var void object, ?raw *var void selector);
+    @name("objc_msgSend")
+    ?raw *var void sendText(?raw *var void object, ?raw *var void selector, raw *char8 text);
+    @name("objc_msgSend")
+    ?raw *var void sendObject(?raw *var void object, ?raw *var void selector, ?raw *var void argument);
+    @name("objc_msgSend")
+    bool sendTrash(?raw *var void object, ?raw *var void selector, ?raw *var void place, ?raw *var void newPlace, ?raw *var void problem);
+}
+
+/// What 'SHFILEOPSTRUCTW' is in C.
+extern struct ShellWork
+{
+    ?raw *var void window = null;
+    uint32 kind;
+    raw *char16 from;
+    ?raw *char16 goal = null;
+    uint16 options;
+    int32 wasStopped = 0;
+    ?raw *var void names = null;
+    ?raw *char16 title = null;
+}
+
+/// Moves a file, or a folder with everything in it, to the trash. Returns whether that worked.
+public bool moveToTrash(str path)
+{
+    if (!files.exists(path))
+    {
+        return false;
+    }
+    comptime if (target.system == .Windows)
+    {
+        // The list of files ends with two zeros.
+        var units = List<char16>();
+        val wide = system.WideText(path.replace("/", "\\")) catch (_) return false;
+        units.addAll(wide.view());
+        units.addAll([cast<char16>(0), cast<char16>(0)]);
+        uint32 delete = 3;
+        // Without questions and progress, and so that people can undo it.
+        uint16 options = 0x0004 | 0x0010 | 0x0040 | 0x0400;
+        var work = ShellWork { kind = delete, from = units.view().pointer, options = options };
+        return unsafe SHFileOperationW(&var work) == 0 && work.wasStopped == 0 && !files.exists(path);
+    }
+    else if (target.system == .MacOs)
+    {
+        val text = system.CText(path) catch (_) return false;
+        unsafe
+        {
+            val pool = objc_autoreleasePoolPush();
+            defer objc_autoreleasePoolPop(pool);
+            val name = sendText(objc_getClass("NSString\0".pointer), sel_registerName("stringWithUTF8String:\0".pointer), text.pointer);
+            val place = sendObject(objc_getClass("NSURL\0".pointer), sel_registerName("fileURLWithPath:\0".pointer), name);
+            val manager = send(objc_getClass("NSFileManager\0".pointer), sel_registerName("defaultManager\0".pointer));
+            return sendTrash(manager, sel_registerName("trashItemAtURL:resultingItemURL:error:\0".pointer), place, null, null);
+        }
+    }
+    else
+    {
+        val data = processes.environment("XDG_DATA_HOME") ?? "{processes.environment("HOME") ?? return false}/.local/share";
+        return moveToFolder("{data}/Trash", path);
+    }
+}
+
+/// As the desktops of Linux agreed on: the file itself is in 'files', and where it was is in 'info'.
+bool moveToFolder(str trash, str path)
+{
+    files.createFolders("{trash}/files") catch (_) return false;
+    files.createFolders("{trash}/info") catch (_) return false;
+    val name = paths.fileName(path);
+    var place = "{trash}/files/{name}";
+    var note = "{trash}/info/{name}.trashinfo";
+    var usize number = 1;
+    while (files.exists(place) || files.exists(note))
+    {
+        number += 1;
+        place = "{trash}/files/{name} {number}";
+        note = "{trash}/info/{name} {number}.trashinfo";
+    }
+    val date = "{time.now().toLocal()}".replace(" ", "T");
+    files.writeText(note, "[Trash Info]\nPath={encoded(path)}\nDeletionDate={date[..min(date.length, 19)]}\n") catch (_) return false;
+    // This fails for another disk, whose files stay where they are.
+    files.move(path, place) catch (_)
+    {
+        files.delete(note) catch (_)
+        {
+        }
+        return false;
+    }
+    return true;
+}
+
+/// A path as in an address of the web.
+string encoded(str path)
+{
+    var result = string("");
+    for (byte in path.bytes())
+    {
+        val letter = cast<char8>(byte);
+        if (letter.isLetter() || letter.isDigit() || "/-_.~".contains(letter))
+        {
+            result.appendCharacter(cast<char32>(letter));
+        }
+        else
+        {
+            result.write("%{byte:02x}");
+        }
+    }
+    return result;
+}
+
+test "a folder that goes to the trash and keeps what is in it"
+{
+    comptime if (target.system != .Windows)
+    {
+        val folder = "build/trashTest";
+        val old = "build/trashTest/old things";
+        try files.createFolders(old);
+        try files.writeText("{old}/a.txt", "one");
+        expect(moveToFolder("{folder}/Trash", old) && !files.exists(old));
+        expect(try files.readText("{folder}/Trash/files/old things/a.txt") == "one");
+        val note = try files.readText("{folder}/Trash/info/old things.trashinfo");
+        expect(note.startsWith("[Trash Info]\nPath=build/trashTest/old%20things\nDeletionDate=20"));
+        // The second one with the same name gets a number.
+        try files.createFolders(old);
+        expect(moveToFolder("{folder}/Trash", old) && files.isFolder("{folder}/Trash/files/old things 2"));
+        try files.deleteFolder(folder);
+    }
+}

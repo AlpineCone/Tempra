@@ -25,6 +25,13 @@ public struct Field
         caret = content.length;
     }
 
+    /// Selects only the first bytes, such as a name without its ending.
+    public void selectFirst(usize count) var
+    {
+        anchor = 0;
+        caret = min(count, content.length);
+    }
+
     public void insert(str typed) var
     {
         val start = min(caret, anchor);
@@ -113,8 +120,27 @@ public struct Field
         return result;
     }
 
+    /// Puts the caret where the mouse is, for a field that is drawn in 'area'.
+    public void point(canvas.Canvas screen, look.Look look, shapes.Area area, float32 x, bool selects) var
+    {
+        var end = area.x + look.of(9) - scroll;
+        var usize place = 0;
+        for (character in content.characters())
+        {
+            val width = screen.widthOfCharacter(character, look.words);
+            if (x < end + width / 2)
+            {
+                break;
+            }
+            end += width;
+            place = after(place);
+        }
+        moveTo(place, selects);
+    }
+
     /// Draws the field. 'invitation' is what stands there while it is empty.
-    public void draw(var canvas.Canvas screen, look.Look look, shapes.Area area, str invitation, bool hasFocus) var
+    public void draw(var canvas.Canvas screen, look.Look look, shapes.Area area, str invitation, bool hasFocus,
+        bool showsCaret) var
     {
         val colors = &look.theme;
         screen.fillRound(area, look.of(5), if (hasFocus) colors.accent else colors.line);
@@ -125,7 +151,9 @@ public struct Field
         {
             _ = screen.writeIn(room, invitation, look.words, colors.faint);
         }
-        screen.clip(room.inside(-1));
+        val limit = screen.limit;
+        val visible = room.inside(-1);
+        screen.clip(if (limit == null) visible else visible.common(limit));
         val caretX = screen.widthOf(content[..caret], look.words);
         scroll = scroll.clamp(max(caretX - room.width + look.of(4), 0), caretX);
         if (caret != anchor)
@@ -136,10 +164,10 @@ public struct Field
             screen.fill(place, colors.selection);
         }
         _ = screen.write(content, room.x - scroll, screen.lineIn(room, look.words), look.words, colors.text);
-        if (hasFocus)
+        if (hasFocus && showsCaret)
         {
             screen.fill(shapes.Area { x = room.x + caretX - scroll, y = room.y + look.of(5), width = look.of(1.5), height = room.height - look.of(10) }, colors.accent);
         }
-        screen.clip(null);
+        screen.clip(limit);
     }
 }

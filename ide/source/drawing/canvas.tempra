@@ -1,18 +1,20 @@
 // Draws areas, text and icons with SDL. Everything with a smooth edge is drawn once, kept in
 // one large picture, and copied from there.
+unsafe import c "SDL3/SDL.h" as sdl;
 import drawing.fonts;
 import drawing.icons;
 import drawing.raster;
 import drawing.shapes;
+import std.files;
 import std.math;
 import std.system;
-unsafe import c "SDL3/SDL.h" as sdl;
 
 public enum Face
 {
     Code, // Every letter has the same width.
     CodeBold,
     Words,
+    Title, // Words that stand out.
 }
 
 /// What a font looks like in one size.
@@ -68,6 +70,8 @@ public struct Canvas
     uint32 nextX = 0;
     uint32 nextY = 0;
     uint32 rowHeight = 0;
+    /// Nothing is drawn outside of this.
+    public ?shapes.Area limit = null;
 
     /// Takes over the renderer.
     public fonts.FontError!this(raw *var sdl.SDL_Renderer renderer)
@@ -82,6 +86,7 @@ public struct Canvas
             LoadedFont(try fonts.Font(embed("fonts/JetBrainsMono-Regular.ttf"))),
             LoadedFont(try fonts.Font(embed("fonts/JetBrainsMono-Bold.ttf"))),
             LoadedFont(try fonts.Font(embed("fonts/Inter.ttf"))),
+            LoadedFont(try fonts.Font(embed("fonts/Inter-SemiBold.ttf"))),
         ];
         stamps = Map<Stamp, Stored>();
     }
@@ -90,6 +95,30 @@ public struct Canvas
     {
         sdl.SDL_DestroyTexture(picture);
         sdl.SDL_DestroyRenderer(renderer);
+    }
+
+    /// Takes the letters of code or of words from a file, or the ones that the editor brings
+    /// along if 'path' is empty. Returns whether that worked.
+    public bool useFont(Face face, str path) var
+    {
+        val isCode = face == .Code || face == .CodeBold;
+        if (path == "")
+        {
+            val usual = fonts.Font(if (isCode) embed("fonts/JetBrainsMono-Regular.ttf") else embed("fonts/Inter.ttf")) catch (_) return false;
+            val strong = fonts.Font(if (isCode) embed("fonts/JetBrainsMono-Bold.ttf") else embed("fonts/Inter-SemiBold.ttf")) catch (_) return false;
+            loadedFonts[indexOf(if (isCode) .Code else .Words)] = LoadedFont(usual);
+            loadedFonts[indexOf(if (isCode) .CodeBold else .Title)] = LoadedFont(strong);
+        }
+        else
+        {
+            val bytes = files.readBytes(path) catch (_) return false;
+            for (each in if (isCode) [Face.Code, .CodeBold] else [Face.Words, .Title])
+            {
+                loadedFonts[indexOf(each)] = LoadedFont(fonts.Font(bytes) catch (_) return false);
+            }
+        }
+        stamps.clear();
+        return true;
     }
 
     /// The size of what can be drawn on.
@@ -118,6 +147,7 @@ public struct Canvas
     /// Lets nothing be drawn outside of an area, until the next call.
     public void clip(?shapes.Area area) var
     {
+        limit = area;
         if (area == null)
         {
             _ = sdl.SDL_SetRenderClipRect(renderer, null);
@@ -138,6 +168,26 @@ public struct Canvas
         val rectangle = sdl.SDL_FRect { x = area.x, y = area.y, w = area.width, h = area.height };
         _ = sdl.SDL_SetRenderDrawColor(renderer, color.red, color.green, color.blue, color.alpha);
         _ = sdl.SDL_RenderFillRect(renderer, &rectangle);
+    }
+
+    /// Fills an area with colors that go from one to the other, to the right or down.
+    public void fillBetween(shapes.Area area, shapes.Color first, shapes.Color second, bool isDown) var
+    {
+        val corners = [
+            cornerAt(area.x, area.y, first),
+            cornerAt(area.right, area.y, if (isDown) first else second),
+            cornerAt(area.right, area.bottom, second),
+            cornerAt(area.x, area.bottom, if (isDown) second else first),
+        ];
+        val order = [cast<int32>(0), 1, 2, 0, 2, 3];
+        _ = sdl.SDL_RenderGeometry(renderer, null, corners[..].pointer, 4, order[..].pointer, 6);
+    }
+
+    /// A round area with a line around it.
+    public void fillOutlined(shapes.Area area, float32 radius, shapes.Color lineColor, shapes.Color color) var
+    {
+        fillRound(area, radius, lineColor);
+        fillRound(area.inside(1), radius - 1, color);
     }
 
     /// Fills an area with round corners.
@@ -265,7 +315,7 @@ public struct Canvas
     {
         val font = &loadedFonts[indexOf(style.face)].font;
         val width = font.widthOf(font.glyphOf(character)) * style.size / font.unitsPerSize;
-        return if (style.face == .Words) width else width.round();
+        return if (style.face == .Words || style.face == .Title) width else width.round();
     }
 
     public void drawIcon(icons.Icon icon, shapes.Area area, float32 size, shapes.Color color) var
@@ -382,6 +432,22 @@ public struct Canvas
         }
         return Made { mask = letter.finish(), left = left, top = top };
     }
+}
+
+sdl.SDL_Vertex cornerAt(float32 x, float32 y, shapes.Color color)
+{
+    return sdl.SDL_Vertex
+    {
+        position = sdl.SDL_FPoint { x = x, y = y },
+        color = sdl.SDL_FColor
+        {
+            r = cast<float32>(color.red) / 255,
+            g = cast<float32>(color.green) / 255,
+            b = cast<float32>(color.blue) / 255,
+            a = cast<float32>(color.alpha) / 255,
+        },
+        tex_coord = sdl.SDL_FPoint { x = 0, y = 0 },
+    };
 }
 
 struct Made

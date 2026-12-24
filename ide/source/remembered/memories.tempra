@@ -1,0 +1,78 @@
+// How a project was left: its open files, breakpoints and watched values.
+import std.files;
+import std.json;
+import std.paths;
+
+public struct OpenFile
+{
+    public string path;
+    public usize line = 0;
+    public usize column = 0;
+}
+
+public struct Stop
+{
+    public string path;
+    public usize line;
+    public string condition = "";
+    public string message = "";
+    public bool isEnabled = true;
+}
+
+public struct Memory
+{
+    public string folder = ""; // So that people know which project the file is about.
+    public List<OpenFile> files = [];
+    public usize current = 0;
+    public List<Stop> stops = [];
+    public List<string> watched = [];
+    public List<string> openFolders = [];
+    public string mode = "";
+}
+
+/// Every project has a file of its own.
+string fileFor(str settingsFolder, str folder)
+{
+    // Always the same number for the same path.
+    var uint64 number = 0xCBF2_9CE4_8422_2325;
+    for (byte in folder.bytes())
+    {
+        number = (number ^ byte) *% 0x100_0000_01B3;
+    }
+    return paths.join(settingsFolder, "projects/{paths.fileName(folder)}-{number:x}.json");
+}
+
+public Memory load(str settingsFolder, str folder)
+{
+    if (settingsFolder == "")
+    {
+        return Memory {};
+    }
+    val text = files.readText(fileFor(settingsFolder, folder)) catch (_) return Memory {};
+    return json.read<Memory>(text) catch (_) Memory {};
+}
+
+public void save(str settingsFolder, Memory memory)
+{
+    if (settingsFolder == "")
+    {
+        return;
+    }
+    files.createFolders(paths.join(settingsFolder, "projects")) catch (_) return;
+    files.writeText(fileFor(settingsFolder, memory.folder), json.write(memory, 2)) catch (_)
+    {
+    }
+}
+
+test "how a project was left"
+{
+    val folder = "build/rememberedTest";
+    var memory = Memory { folder = string("/some/game") };
+    memory.files.add(OpenFile { path = string("/some/game/a.tempra"), line = 3 });
+    memory.stops.add(Stop { path = string("/some/game/a.tempra"), line = 7, condition = string("x > 1") });
+    save(folder, memory);
+    val again = load(folder, "/some/game");
+    expect(again.files[0].line == 3 && again.stops[0].condition == "x > 1" && again.stops[0].isEnabled);
+    expect(load(folder, "/other/game").files.isEmpty);
+    try files.deleteFolder(folder);
+}

@@ -1,0 +1,598 @@
+// Buttons, fields, switches and everything else that people see and touch.
+//
+// The whole window is drawn again whenever something happens. Each call draws one of these
+// things, and says at once what the mouse does with it.
+import drawing.canvas;
+import drawing.icons;
+import drawing.shapes;
+import std.math;
+import views.field;
+import views.look;
+import views.rows;
+import window;
+
+/// Something that was typed.
+public enum Input
+{
+    Key(window.Key key, window.Modifiers modifiers),
+    Text(string text),
+}
+
+/// What the mouse does with something.
+public struct Touch
+{
+    public bool isOver = false;
+    public bool isPressed = false; // Since now.
+    public bool isHeld = false;
+    public bool isClicked = false;
+    public bool isRightClicked = false;
+    public bool isMiddleClicked = false;
+}
+
+public ref struct ButtonLook
+{
+    public ?shapes.Color fill = null;
+    public ?shapes.Color color = null;
+    public ?shapes.Color iconColor = null;
+    public float32 iconSize = 16;
+    public bool isEnabled = true;
+    public bool isStrong = false; // The one that most people want.
+    public bool isSolid = false; // Stands out from what is behind it.
+    /// Shown when the pointer rests on it.
+    public str hint = "";
+}
+
+/// A place that has a name, so that a test can click on it.
+public struct Named
+{
+    public string title;
+    public shapes.Area area;
+}
+
+shapes.Area nowhere = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
+
+public struct Interface
+{
+    public canvas.Canvas screen;
+    public look.Look look;
+    public shapes.Point pointer = shapes.Point { x = -1, y = -1 };
+    public window.Pointer pointerShape = .Arrow;
+    public float32 wheelX = 0;
+    public float32 wheelY = 0;
+    public window.Modifiers modifiers = window.Modifiers {};
+    public bool isDown = false;
+    public bool wasPressed = false;
+    public bool wasReleased = false;
+    public bool wasRightPressed = false;
+    public bool wasMiddlePressed = false;
+    public uint32 clicks = 0;
+    /// What was typed for the field that is focused, or for a dialog.
+    public List<Input> inputs = [];
+    /// The field that gets what is typed, or 0 for the code.
+    public uint64 focused = 0;
+    /// What the mouse was pressed on, until it is released.
+    uint64 held = 0;
+    /// Where in a scroll bar the mouse was pressed.
+    float32 heldPlace = 0;
+    /// Milliseconds since the start.
+    public uint64 now = 0;
+    /// When the window has to be drawn again even if nothing happens, or 0.
+    public uint64 nextPicture = 0;
+    /// Whether what is drawn lies above everything else, such as a menu.
+    public bool isAbove = false;
+    // What menus and dialogs covered in the last picture, and in this one.
+    List<shapes.Area> coveredBefore = [];
+    List<shapes.Area> covered = [];
+    uint64 hintOwner = 0;
+    uint64 hintSince = 0;
+    shapes.Area hintArea = nowhere;
+    string hint = "";
+    /// Where the typed text appears, for languages that choose letters from a list.
+    public ?shapes.Area typingArea = null;
+    public List<Named> named = [];
+    public bool isBlinkOn = true;
+
+    public this(own canvas.Canvas screen, look.Look look)
+    {
+        this.screen = screen;
+        this.look = look;
+    }
+
+    public void start(uint64 now) var
+    {
+        this.now = now;
+        nextPicture = 0;
+        pointerShape = .Arrow;
+        coveredBefore = exchange(var covered, []);
+        hint = string("");
+        named.clear();
+        typingArea = null;
+        isAbove = false;
+    }
+
+    /// Forgets what happened, because all of it was used.
+    public void finish() var
+    {
+        drawHint();
+        if (wasPressed || wasReleased || wasRightPressed || wasMiddlePressed || !inputs.isEmpty)
+        {
+            // What was drawn before the click was noticed can be out of date.
+            drawAgainAt(now);
+        }
+        wheelX = 0;
+        wheelY = 0;
+        wasPressed = false;
+        wasReleased = false;
+        wasRightPressed = false;
+        wasMiddlePressed = false;
+        inputs.clear();
+        if (!isDown)
+        {
+            held = 0;
+        }
+    }
+
+    public void drawAgainAt(uint64 time) var
+    {
+        nextPicture = if (nextPicture == 0) max(time, 1) else min(nextPicture, max(time, 1));
+    }
+
+    /// A distance in pixels.
+    public float32 of(float32 distance)
+    {
+        return look.of(distance);
+    }
+
+    // ----------------------------------------------------------------- mouse
+
+    /// Says that a menu or a dialog is here, so that nothing below it gets the mouse.
+    public void cover(shapes.Area area) var
+    {
+        covered.add(area);
+    }
+
+    public bool isOver(shapes.Area area)
+    {
+        if (!area.contains(pointer))
+        {
+            return false;
+        }
+        return isAbove || !coveredBefore.any((each) => each.contains(pointer));
+    }
+
+    /// Whether something else has the mouse, because it was pressed there.
+    public bool isBusy(uint64 number)
+    {
+        return held != 0 && held != number;
+    }
+
+    /// Anything that can be clicked. The number tells such things apart.
+    public Touch touch(uint64 number, shapes.Area area) var
+    {
+        val isHere = isOver(area);
+        var result = Touch { isOver = isHere && !isBusy(number) };
+        if (isHere && wasPressed && held == 0)
+        {
+            held = number;
+            result.isPressed = true;
+        }
+        if (held == number)
+        {
+            result.isHeld = isDown;
+            result.isClicked = isHere && wasReleased;
+        }
+        result.isRightClicked = isHere && wasRightPressed;
+        result.isMiddleClicked = isHere && wasMiddlePressed;
+        return result;
+    }
+
+    /// The same for something that is there to be clicked, which the pointer shows.
+    public Touch touchable(uint64 number, shapes.Area area) var
+    {
+        val result = touch(number, area);
+        if (result.isOver)
+        {
+            pointerShape = .Hand;
+        }
+        return result;
+    }
+
+    /// Gives a place a name for tests.
+    public void name(str title, shapes.Area area) var
+    {
+        if (title != "")
+        {
+            named.add(Named { title = string(title), area = area });
+        }
+    }
+
+    /// Shows a short text when the pointer rests on something.
+    public void explain(uint64 number, shapes.Area area, str text) var
+    {
+        // An open menu matters more than the button below it.
+        if (text == "" || !isAbove && !coveredBefore.isEmpty)
+        {
+            return;
+        }
+        if (hintOwner != number || isDown)
+        {
+            hintOwner = number;
+            hintSince = now;
+        }
+        if (now - hintSince < 500)
+        {
+            drawAgainAt(hintSince + 500);
+            return;
+        }
+        hintArea = area;
+        hint = string(text);
+    }
+
+    void drawHint() var
+    {
+        if (hint.isEmpty)
+        {
+            hintOwner = if (nextPicture == 0) 0 else hintOwner;
+            return;
+        }
+        val whole = screen.area();
+        val width = min(screen.widthOf(hint, look.small) + of(16), whole.width - of(12));
+        val height = of(24);
+        val below = hintArea.bottom + of(6);
+        val area = shapes.Area
+        {
+            x = max(min(hintArea.x, whole.width - width - of(6)), of(6)),
+            y = if (below + height > whole.height) hintArea.y - height - of(6) else below,
+            width = width,
+            height = height,
+        };
+        screen.clip(null);
+        screen.fillRaised(area, of(5), look.theme.raised, look.theme.line);
+        _ = screen.writeIn(withMargin(area, of(8)), hint, look.small, look.theme.text);
+    }
+
+    // ----------------------------------------------------------------- words
+
+    /// Writes a text in the middle between the top and the bottom of an area.
+    public void write(shapes.Area area, str text, shapes.Color color) var
+    {
+        _ = screen.writeIn(area, text, look.words, color);
+    }
+
+    public void writeSmall(shapes.Area area, str text, shapes.Color color) var
+    {
+        _ = screen.writeIn(area, text, look.small, color);
+    }
+
+    public void writeTitle(shapes.Area area, str text, shapes.Color color) var
+    {
+        _ = screen.writeIn(area, text, look.title, color);
+    }
+
+    public void writeCode(shapes.Area area, str text, shapes.Color color) var
+    {
+        _ = screen.writeIn(area, text, look.fixed, color);
+    }
+
+    /// Writes a text and cuts it off that area at the left.
+    public void writeLeft(var shapes.Area area, str text, canvas.Style style, shapes.Color color) var
+    {
+        val end = screen.writeIn(area, text, style, color);
+        _ = area.takeLeft(end - area.x);
+    }
+
+    public float32 widthOf(str text)
+    {
+        return screen.widthOf(text, look.words);
+    }
+
+    /// Writes a name, with another color for the letters that were typed.
+    public void writeMarked(shapes.Area area, str label, []usize letters) var
+    {
+        val foot = screen.lineIn(area, look.fixed);
+        val cell = screen.widthOfCharacter('0', look.fixed);
+        val before = screen.limit;
+        screen.clip(if (before == null) area else area.common(before));
+        var x = area.x;
+        var usize index = 0;
+        for (character in label.characters())
+        {
+            screen.writeLetter(character, x, foot, look.fixed, if (letters.contains(index)) look.theme.accent else look.theme.text);
+            x += cell;
+            index += 1;
+        }
+        screen.clip(before);
+    }
+
+    // --------------------------------------------------------------- widgets
+
+    /// How wide a button has to be for its label.
+    public float32 buttonWidth(str label, bool hasIcon)
+    {
+        return (widthOf(label) + of(if (hasIcon) 42 else 24)).round();
+    }
+
+    /// A button with an icon, a label or both. Returns whether it was clicked.
+    public bool button(uint64 number, shapes.Area area, ?icons.Icon icon, str label, ButtonLook style) var
+    {
+        val touched = touch(number, area);
+        val isActive = touched.isOver && style.isEnabled;
+        name(if (label != "") label else style.hint, area);
+        if (isActive)
+        {
+            pointerShape = .Hand;
+        }
+        val fill = style.fill ?? (if (style.isStrong) look.theme.accent else look.theme.text.withAlpha(18));
+        if (style.isStrong && style.isEnabled)
+        {
+            screen.fillRound(area, of(5), fill);
+            if (isActive)
+            {
+                screen.fillRound(area, of(5), shapes.colorOf(0xFFFFFF).withAlpha(30));
+            }
+        }
+        else if (isActive || style.isSolid || style.fill != null)
+        {
+            screen.fillRound(area, of(5), if (!isActive) fill else if (touched.isHeld || style.isSolid) look.theme.chosen else look.theme.hovered);
+        }
+        val usual = style.color ?? (if (style.isStrong && style.isEnabled) look.theme.onAccent else look.theme.text);
+        val color = if (style.isEnabled) usual else look.theme.faint.withAlpha(110);
+        var place = area;
+        if (icon != null)
+        {
+            val iconArea = if (label != "") place.takeLeft(of(30)) else place;
+            screen.drawIcon(icon, iconArea, of(style.iconSize), if (style.isEnabled) style.iconColor ?? color else color);
+        }
+        else
+        {
+            _ = place.takeLeft(max((place.width - widthOf(label)) / 2, 0));
+        }
+        if (label != "")
+        {
+            write(place, label, color);
+        }
+        if (touched.isOver)
+        {
+            explain(number, area, style.hint);
+        }
+        return touched.isClicked && style.isEnabled;
+    }
+
+    /// A small button with only an icon.
+    public bool iconButton(uint64 number, shapes.Area area, icons.Icon icon, str hint, float32 size = 14) var
+    {
+        return button(number, area, icon, "", ButtonLook { iconSize = size, color = look.theme.faint, hint = hint });
+    }
+
+    /// Takes a button of the right width off the right side of a bar. Returns whether it was clicked.
+    public bool buttonAtRight(var shapes.Area bar, str label, ?icons.Icon icon, ButtonLook style) var
+    {
+        val area = inMiddle(bar.takeRight(buttonWidth(label, icon != null)), of(28));
+        _ = bar.takeRight(of(6));
+        return button(numberOf(label), area, icon, label, style);
+    }
+
+    /// The same at the left side.
+    public bool buttonAtLeft(var shapes.Area bar, str label, ?icons.Icon icon, ButtonLook style) var
+    {
+        val area = inMiddle(bar.takeLeft(buttonWidth(label, icon != null)), of(28));
+        _ = bar.takeLeft(of(6));
+        return button(numberOf(label), area, icon, label, style);
+    }
+
+    /// A switch with a title and a line about it. Returns whether it was changed.
+    public bool toggle(uint64 number, shapes.Area area, str title, str about, var bool isOn) var
+    {
+        val touched = touchable(number, area);
+        name(title, area);
+        if (touched.isOver)
+        {
+            screen.fillRound(area, of(6), look.theme.hovered);
+        }
+        if (touched.isClicked)
+        {
+            isOn = !isOn;
+        }
+        var rest = withMargin(area, of(10));
+        val knob = inMiddle(rest.takeRight(of(36)), of(20));
+        screen.fillRound(knob, of(10), if (isOn) look.theme.accent else look.theme.line);
+        val inner = shapes.Area { x = if (isOn) knob.right - of(18) else knob.x + of(2), y = knob.y + of(2), width = of(16), height = of(16) };
+        screen.fillRound(inner, of(8), if (isOn) look.theme.onAccent else look.theme.text);
+        _ = rest.takeTop(of(5));
+        write(rest.takeTop(of(19)), title, look.theme.text);
+        writeSmall(rest.takeTop(of(17)), about, look.theme.faint);
+        return touched.isClicked;
+    }
+
+    /// A number with a button on each side. Returns -1, 0 or 1 for the way to change it.
+    public float32 stepper(shapes.Area area, str title, str value) var
+    {
+        var rest = area;
+        var float32 result = 0;
+        if (button(numberOf(title, 1), rest.takeRight(of(28)), .Plus, "", ButtonLook { isSolid = true, iconSize = 12, hint = "More" }))
+        {
+            result = 1;
+        }
+        val middle = rest.takeRight(of(64));
+        val width = widthOf(value);
+        write(shapes.Area { x = middle.x + (middle.width - width) / 2, y = middle.y, width = width + 2, height = middle.height }, value, look.theme.text);
+        if (button(numberOf(title, 2), rest.takeRight(of(28)), .Minus, "", ButtonLook { isSolid = true, iconSize = 12, hint = "Less" }))
+        {
+            result = -1;
+        }
+        write(rest, title, look.theme.text);
+        return result;
+    }
+
+    /// The bar at the side that shows which part of something long is visible. Returns the
+    /// new position.
+    public float32 scrollBar(uint64 number, shapes.Area area, float32 position, float32 visible, float32 whole, bool isSideways = false) var
+    {
+        val most = max(whole - visible, 0);
+        if (most == 0)
+        {
+            return 0;
+        }
+        var result = position.clamp(0, most);
+        val edge = if (isSideways) area.x else area.y;
+        val size = if (isSideways) area.width else area.height;
+        val mouse = if (isSideways) pointer.x else pointer.y;
+        val length = max(size * visible / whole, min(of(28), size));
+        val room = size - length;
+        val touched = touch(number, area);
+        if (touched.isHeld && room > 0)
+        {
+            if (touched.isPressed)
+            {
+                // The bar stays where it is under the mouse, or comes to it.
+                val inBar = mouse - edge - room * result / most;
+                heldPlace = if (inBar >= 0 && inBar <= length) inBar else length / 2;
+            }
+            result = ((mouse - edge - heldPlace) / room * most).clamp(0, most);
+        }
+        val place = edge + room * result / most;
+        val border = of(3);
+        val thumb = if (isSideways) shapes.Area { x = place, y = area.y + border, width = length, height = area.height - 2 * border }
+            else shapes.Area { x = area.x + border, y = place, width = area.width - 2 * border, height = length };
+        screen.fillRound(thumb, of(3), look.theme.faint.withAlpha(if (touched.isHeld || touched.isOver) 170 else 80));
+        return result;
+    }
+
+    /// Starts a list: puts it into an area, lets the wheel move it, and draws the bar at its
+    /// side. Returns the area of the rows. Nothing is drawn outside of it until 'endList'.
+    public shapes.Area startList(uint64 number, var rows.Rows list, shapes.Area area, float32 rowHeight, usize count) var
+    {
+        var rest = area;
+        val whole = cast<float32>(count) * rowHeight;
+        val bar = rest.takeRight(of(12));
+        if (isOver(area))
+        {
+            list.scroll -= wheelY * 3 * rowHeight;
+        }
+        list.scroll = scrollBar(number, bar, list.scroll, area.height, whole);
+        list.place(rest, rowHeight, count);
+        screen.clip(rest);
+        return rest;
+    }
+
+    public void endList() var
+    {
+        screen.clip(null);
+    }
+
+    /// A row in a list that can be clicked. 'limit' is the area of the list.
+    public Touch row(uint64 number, shapes.Area area, shapes.Area limit, bool isChosen) var
+    {
+        val touched = touchable(number, area.common(limit));
+        if (isChosen || touched.isOver)
+        {
+            screen.fillRound(area, of(4), if (isChosen) look.theme.chosen else look.theme.hovered);
+        }
+        return touched;
+    }
+
+    /// A line between two parts of the window that can be moved. Returns whether that happens.
+    public bool divider(uint64 number, shapes.Area area, bool isUpright) var
+    {
+        val border = of(3);
+        val thick = if (isUpright) shapes.Area { x = area.x - border, y = area.y, width = area.width + 2 * border, height = area.height }
+            else shapes.Area { x = area.x, y = area.y - border, width = area.width, height = area.height + 2 * border };
+        val touched = touch(number, thick);
+        val isActive = touched.isOver || touched.isHeld;
+        screen.fill(area, if (isActive) look.theme.accent else look.theme.line);
+        if (isActive)
+        {
+            pointerShape = if (isUpright) .SideBySide else .UpAndDown;
+        }
+        return touched.isHeld;
+    }
+
+    /// A field for one line of text. Returns true when Enter is pressed.
+    public bool textField(uint64 number, shapes.Area area, var field.Field content, str invitation) var
+    {
+        val touched = touch(number, area);
+        name(invitation, area);
+        if (touched.isOver)
+        {
+            pointerShape = .Text;
+        }
+        if (touched.isHeld)
+        {
+            focused = number;
+            content.point(screen, look, area, pointer.x, !touched.isPressed);
+            if (touched.isPressed && clicks >= 2)
+            {
+                content.selectAll();
+            }
+        }
+        val hasFocus = focused == number;
+        var bool isDone = false;
+        if (hasFocus)
+        {
+            val all = exchange(var inputs, []);
+            for (input in all)
+            {
+                switch (input)
+                {
+                    .Text(text) => content.insert(text),
+                    .Key(key, others) =>
+                    {
+                        if (key == .Enter)
+                        {
+                            isDone = true;
+                        }
+                        else if (!content.press(key, others))
+                        {
+                            inputs.add(.Key(key, others));
+                        }
+                    }
+                }
+            }
+            typingArea = area;
+        }
+        content.draw(var screen, look, area, invitation, hasFocus, isBlinkOn);
+        return isDone;
+    }
+
+    /// Takes a key out of those that were pressed, if it is there.
+    public bool takeKey(window.Key wanted) var
+    {
+        for (index, input in inputs)
+        {
+            val isWanted = switch (input)
+            {
+                .Key(key, _) => key == wanted,
+                .Text(_) => false,
+            };
+            if (isWanted)
+            {
+                _ = inputs.removeAt(index);
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+/// An area of this height in the middle of another one.
+public shapes.Area inMiddle(shapes.Area area, float32 height)
+{
+    return shapes.Area { x = area.x, y = (area.y + (area.height - height) / 2).round(), width = area.width, height = height };
+}
+
+/// The area with some space at both sides.
+public shapes.Area withMargin(shapes.Area area, float32 distance)
+{
+    return shapes.Area { x = area.x + distance, y = area.y, width = max(area.width - 2 * distance, 0), height = area.height };
+}
+
+/// Makes a number for something that can be touched, from its name and which one of many it is.
+public uint64 numberOf(str name, usize index = 0)
+{
+    var uint64 number = 0xCBF2_9CE4_8422_2325;
+    for (byte in name.bytes())
+    {
+        number = (number ^ byte) *% 0x100_0000_01B3;
+    }
+    return number +% cast<uint64>(index) *% 0x9E37_79B9_7F4A_7C15 | 1;
+}

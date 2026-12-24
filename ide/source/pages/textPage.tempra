@@ -1,0 +1,523 @@
+// The open files: their tabs, the fields to find something, and the text itself.
+import app;
+import commands;
+import drawing.shapes;
+import pages.bars;
+import pages.popups;
+import programs;
+import std.math;
+import std.paths;
+import text.documents;
+import text.editing;
+import text.places;
+import views.textView;
+import views.widgets;
+import window;
+import workspace;
+
+// ---------------------------------------------------------------------- tabs
+
+internal void showTabs(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.side);
+    var line = area;
+    editor.ui.screen.fill(line.takeBottom(1), colors.line);
+    var rest = area;
+    // If there are too many files, those in front of the visible one are left out.
+    var usize first = 0;
+    var float32 needed = 0;
+    for (index in 0..editor.views.length)
+    {
+        needed += if (index <= editor.current) editor.widthOfTab(index) else 0;
+    }
+    while (needed > rest.width && first < editor.current)
+    {
+        needed -= editor.widthOfTab(first);
+        first += 1;
+    }
+    var ?usize closed = null;
+    var ?usize shown = null;
+    var ?usize asked = null;
+    editor.ui.screen.clip(rest);
+    for (index in first..editor.views.length)
+    {
+        val tab = rest.takeLeft(editor.widthOfTab(index));
+        if (tab.width <= 0)
+        {
+            break;
+        }
+        var inner = tab;
+        val close = widgets.inMiddle(inner.takeRight(editor.ui.of(28)), editor.ui.of(20));
+        val closeArea = shapes.Area { x = close.x, y = close.y, width = editor.ui.of(20), height = close.height };
+        val touch = editor.ui.touchable(widgets.numberOf("tab", index), inner);
+        val isShown = index == editor.current;
+        val isOver = editor.ui.isOver(tab);
+        if (isShown || isOver)
+        {
+            editor.ui.screen.fill(tab, if (isShown) colors.background else colors.hovered);
+        }
+        if (isShown)
+        {
+            var top = tab;
+            editor.ui.screen.fill(top.takeTop(editor.ui.of(2)), colors.accent);
+        }
+        var side = tab;
+        editor.ui.screen.fill(side.takeRight(1), colors.line);
+        val path = editor.views[index].path.clone();
+        val title = string(editor.views[index].title());
+        editor.ui.name("Tab {title}", inner);
+        if (touch.isOver)
+        {
+            editor.ui.explain(widgets.numberOf("tab", index), tab, path);
+        }
+        shown = if (touch.isClicked) index else shown;
+        closed = if (touch.isMiddleClicked) index else closed;
+        asked = if (touch.isRightClicked) index else asked;
+        _ = inner.takeLeft(editor.ui.of(10));
+        val isTempra = path.endsWith(".tempra");
+        editor.ui.screen.drawIcon(if (isTempra) .Code else .File, inner.takeLeft(editor.ui.of(16)), editor.ui.of(13), if (isTempra) colors.typeName else colors.faint);
+        _ = inner.takeLeft(editor.ui.of(5));
+        val worst = editor.worstProblemOf(path, false);
+        val color = if (worst != null) textView.colorOf(worst, editor.ui.look) else if (isShown) colors.text else colors.faint;
+        val project = editor.projectOfTab(index);
+        editor.ui.writeLeft(var inner, title, editor.ui.look.words, color);
+        _ = inner.takeLeft(editor.ui.of(7));
+        editor.ui.writeSmall(inner, project, colors.faint);
+        val isChanged = editor.views[index].file.document.isChanged && !editor.ui.isOver(closeArea);
+        val style = widgets.ButtonLook { iconSize = if (isChanged) 14 else 12, color = if (isChanged) colors.accent else colors.faint, hint = "Close" };
+        if (isShown || isOver || isChanged)
+        {
+            editor.ui.name("Close {title}", closeArea);
+            closed = if (editor.ui.button(widgets.numberOf("closeTab", index), closeArea, if (isChanged) .Dot else .Close, "", style)) index else closed;
+        }
+    }
+    editor.ui.screen.clip(null);
+    if (closed != null)
+    {
+        editor.closeFile(closed);
+    }
+    else if (shown != null || asked != null)
+    {
+        editor.show(shown ?? asked ?? 0);
+        if (asked != null)
+        {
+            val path = editor.views[asked].path.clone();
+            editor.openMenuFor(.InTab, path);
+        }
+    }
+}
+
+/// Files with the same name are told apart by their folder.
+string projectOfTab(this app.App editor, usize index)
+{
+    val title = editor.views[index].title();
+    for (other in 0..editor.views.length)
+    {
+        if (other != index && editor.views[other].title() == title)
+        {
+            return string(paths.fileName(paths.folder(editor.views[index].path)));
+        }
+    }
+    return string("");
+}
+
+float32 widthOfTab(this app.App editor, usize index)
+{
+    val project = editor.projectOfTab(index);
+    val space = if (project == "") 0 else editor.ui.screen.widthOf(project, editor.ui.look.small) + editor.ui.of(8);
+    return min(editor.ui.widthOf(editor.views[index].title()) + space + editor.ui.of(64), editor.ui.of(320)).round();
+}
+
+// ------------------------------------------------------------------- finding
+
+/// The bar above the text to find something, and to replace it.
+void showFindBar(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.raised);
+    var rest = area;
+    editor.ui.screen.fill(rest.takeBottom(1), colors.line);
+    val solid = widgets.ButtonLook { isSolid = true };
+    var row = rest.takeTop(editor.ui.of(39));
+    _ = row.takeLeft(editor.ui.of(10));
+    if ((editor.ui.focused == widgets.numberOf("find") || editor.ui.focused == widgets.numberOf("replace")) && editor.ui.takeKey(.Escape))
+    {
+        editor.closeFinder();
+        return;
+    }
+    val before = editor.finder.wanted.content.clone();
+    val field = widgets.inMiddle(row.takeLeft(editor.ui.of(260)), editor.ui.of(27));
+    if (editor.ui.textField(widgets.numberOf("find"), field, var editor.finder.wanted, "Find in this file"))
+    {
+        editor.findNext(editor.ui.modifiers.shift);
+    }
+    if (editor.finder.wanted.content != before)
+    {
+        editor.findFromCaret();
+    }
+    _ = row.takeLeft(editor.ui.of(6));
+    if (editor.ui.iconButton(widgets.numberOf("closeFinder"), widgets.inMiddle(row.takeRight(editor.ui.of(34)), editor.ui.of(26)), .Close, "Close these fields", 12))
+    {
+        editor.closeFinder();
+        return;
+    }
+    if (editor.ui.buttonAtLeft(var row, "Next", null, solid))
+    {
+        editor.findNext(false);
+    }
+    if (editor.ui.buttonAtLeft(var row, "Previous", null, solid))
+    {
+        editor.findNext(true);
+    }
+    val isExact = editor.finder.distinguishesCase;
+    if (editor.ui.buttonAtLeft(var row, "Aa", null, widgets.ButtonLook { isSolid = !isExact, isStrong = isExact, hint = "Tell capital letters apart" }))
+    {
+        editor.finder.distinguishesCase = !isExact;
+    }
+    if (editor.ui.buttonAtLeft(var row, "In all files", null, solid))
+    {
+        editor.panel.search.set(editor.finder.wanted.content);
+        editor.searchFiles();
+        editor.openPage(.Search);
+    }
+    if (!editor.finder.replaces && editor.ui.buttonAtLeft(var row, "Replace…", null, solid))
+    {
+        editor.finder.replaces = true;
+    }
+    if (editor.finder.wanted.content != "" && editor.current < editor.views.length)
+    {
+        val file = &editor.views[editor.current].file;
+        val found = file.findAll(editor.finder.wanted.content, 0, file.document.lineCount, editor.finder.distinguishesCase);
+        val caret = file.mainCaret.span;
+        val number = found.find(caret);
+        val text = if (found.isEmpty) string("Not in this file") else if (number == null) "{found.length} found" else "{number + 1} of {found.length}";
+        _ = row.takeLeft(editor.ui.of(8));
+        editor.ui.writeSmall(row, text, if (found.isEmpty) colors.warning else colors.faint);
+    }
+    if (!editor.finder.replaces)
+    {
+        return;
+    }
+    _ = rest.takeLeft(editor.ui.of(10));
+    var second = rest.takeTop(editor.ui.of(30));
+    val place = second.takeLeft(editor.ui.of(260));
+    if (editor.ui.textField(widgets.numberOf("replace"), widgets.inMiddle(place, editor.ui.of(27)), var editor.finder.replacement, "Replace with"))
+    {
+        editor.replaceNext();
+    }
+    _ = second.takeLeft(editor.ui.of(6));
+    if (editor.ui.buttonAtLeft(var second, "Replace", null, solid))
+    {
+        editor.replaceNext();
+    }
+    if (editor.ui.buttonAtLeft(var second, "Replace all", null, solid))
+    {
+        editor.replaceAll();
+    }
+}
+
+// ------------------------------------------------------------------ the text
+
+internal void showText(this var app.App editor, shapes.Area area)
+{
+    if (editor.current >= editor.views.length)
+    {
+        editor.showEmpty(area);
+        return;
+    }
+    var rest = area;
+    if (editor.finder.isOpen)
+    {
+        editor.showFindBar(rest.takeTop(editor.ui.of(if (editor.finder.replaces) 72 else 40)));
+    }
+    editor.textArea = rest;
+    val bar = rest.takeRight(editor.ui.of(12));
+    editor.useMouse(rest);
+    if (editor.current >= editor.views.length)
+    {
+        return;
+    }
+    val hasFocus = editor.ui.focused == 0 && editor.picker == null && editor.renaming == null && editor.dialog == .Nothing && editor.isFocused;
+    val shown = &var editor.views[editor.current];
+    shown.wanted = if (editor.finder.isOpen) editor.finder.wanted.content.clone() else string("");
+    shown.distinguishesCase = editor.finder.distinguishesCase;
+    shown.file.closesBrackets = editor.settings.options.closesBrackets;
+    shown.file.endsStatements = editor.settings.options.endsStatements;
+    shown.draw(var editor.ui.screen, editor.ui.look, editor.settings.options, rest, hasFocus && editor.ui.isBlinkOn);
+    if (hasFocus)
+    {
+        editor.ui.typingArea = shown.areaOf(shown.file.mainCaret.head);
+    }
+    editor.ui.screen.fill(bar, editor.ui.look.theme.background);
+    val inner = shown.shownArea;
+    val y = editor.ui.scrollBar(widgets.numberOf("textScroll"), bar, shown.scrollY, inner.height, shown.wholeHeight);
+    shown.drawMarks(var editor.ui.screen, editor.ui.look, bar);
+    var below = inner;
+    val sideBar = below.takeBottom(editor.ui.of(12));
+    val x = editor.ui.scrollBar(widgets.numberOf("textSideScroll"), sideBar, shown.scrollX, inner.width, shown.wholeWidth, true);
+    if (x != shown.scrollX || y != shown.scrollY)
+    {
+        shown.scrollX = x;
+        shown.scrollY = y;
+        editor.ui.drawAgainAt(editor.ui.now);
+    }
+}
+
+/// There is a project, but no open file.
+void showEmpty(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.background);
+    var y = area.center.y - editor.ui.of(80);
+    for (command in [commands.Command.GoTo, .FindInFiles, .NewFile, .Run])
+    {
+        val entry = commands.entryOf(command);
+        val row = shapes.Area { x = (area.center.x - editor.ui.of(150)).round(), y = y.round(), width = editor.ui.of(300), height = editor.ui.of(34) };
+        if (editor.ui.button(widgets.numberOf("empty", cast<usize>(cast<uint8>(command))), row, entry.icon, entry.title, widgets.ButtonLook { isSolid = true, isEnabled = editor.canDo(command) }))
+        {
+            editor.runHere(command);
+        }
+        y += editor.ui.of(40);
+    }
+}
+
+/// What the mouse does with the text and with what is next to it.
+void useMouse(this var app.App editor, shapes.Area area)
+{
+    val number = widgets.numberOf("text");
+    val shown = &var editor.views[editor.current];
+    // The bar at the bottom comes first if there is one.
+    var free = area;
+    if (shown.wholeWidth > shown.shownArea.width)
+    {
+        _ = free.takeBottom(editor.ui.of(12));
+    }
+    val touch = editor.ui.touch(number, free);
+    if (!editor.ui.isOver(area) && !touch.isHeld)
+    {
+        editor.rest(null);
+        return;
+    }
+    val pointer = editor.ui.pointer;
+    val step = editor.ui.look.lineHeight * 3;
+    if (editor.ui.wheelX != 0 || editor.ui.wheelY != 0)
+    {
+        val isSideways = editor.ui.modifiers.shift;
+        shown.scroll((if (isSideways) editor.ui.wheelY else -editor.ui.wheelX) * step, if (isSideways) 0 else editor.ui.wheelY * step);
+        editor.hover = null;
+    }
+    if (!touch.isOver && !touch.isHeld)
+    {
+        return;
+    }
+    val margin = shown.marginAt(pointer);
+    if (margin != null && editor.selecting == null)
+    {
+        editor.ui.pointerShape = .Hand;
+        editor.rest(null);
+        editor.useMargin(margin, touch);
+        return;
+    }
+    editor.ui.pointerShape = .Text;
+    // A click on what stands for hidden lines shows them.
+    val line = shown.placeAt(pointer).line;
+    val sign = shown.signOf(line);
+    if (sign != null && sign.contains(pointer))
+    {
+        editor.ui.pointerShape = .Hand;
+        if (touch.isPressed)
+        {
+            shown.file.toggleFold(line);
+            return;
+        }
+    }
+    if (touch.isRightClicked)
+    {
+        val place = shown.placeAt(pointer);
+        if (shown.file.mainCaret.isEmpty || !shown.file.mainCaret.span.contains(place))
+        {
+            shown.file.goTo(place);
+        }
+        editor.ui.focused = 0;
+        val path = shown.path.clone();
+        editor.caretMoved();
+        editor.openMenuFor(.InCode, path);
+        return;
+    }
+    if (touch.isPressed)
+    {
+        editor.clickText();
+        return;
+    }
+    val selecting = editor.selecting;
+    if (touch.isHeld && selecting != null)
+    {
+        editor.selectTo(selecting);
+        return;
+    }
+    if (!touch.isHeld)
+    {
+        editor.selecting = null;
+        editor.rest(pointer);
+    }
+}
+
+/// Notices when the pointer rests on something, to explain it. Null means that it is elsewhere.
+void rest(this var app.App editor, ?shapes.Point pointer)
+{
+    if (pointer == null)
+    {
+        editor.hoverAt = 0;
+        editor.restsAt = null;
+        if (editor.hover != null && !editor.isOnHover())
+        {
+            editor.closeHover();
+        }
+        return;
+    }
+    if (editor.restsAt != null && editor.restsAt == pointer)
+    {
+        return;
+    }
+    editor.restsAt = pointer;
+    val canExplain = editor.settings.options.explains && !editor.suggestions.isOpen && editor.renaming == null && editor.popup == .Nothing;
+    editor.hoverAt = if (canExplain) window.now() + cast<uint64>(editor.settings.options.explainDelay) else 0;
+    if (editor.hover != null && !editor.isNearHover() && !editor.isOnHover())
+    {
+        editor.closeHover();
+    }
+}
+
+/// Whether the pointer is on the explanation, or on the way to it.
+bool isOnHover(this app.App editor)
+{
+    return editor.hoverArea.inside(-editor.ui.of(8)).contains(editor.ui.pointer);
+}
+
+bool isNearHover(this app.App editor)
+{
+    if (editor.hover == null || editor.current >= editor.views.length)
+    {
+        return false;
+    }
+    val shown = &editor.views[editor.current];
+    val under = shown.letterAt(editor.ui.pointer) ?? return false;
+    val word = shown.file.document.wordAt(under);
+    return word.contains(editor.hover.place) || under == editor.hover.place;
+}
+
+void useMargin(this var app.App editor, textView.Margin margin, widgets.Touch touch)
+{
+    val shown = &var editor.views[editor.current];
+    if (touch.isRightClicked)
+    {
+        val path = shown.path.clone();
+        val line = switch (margin)
+        {
+            .Stop(line) => line,
+            .Run(line) => line,
+            .Fold(line) => line,
+        };
+        editor.openMenuFor(.InMargin, path);
+        editor.chosenLine = line;
+        return;
+    }
+    if (!touch.isPressed)
+    {
+        return;
+    }
+    editor.ui.focused = 0;
+    switch (margin)
+    {
+        .Stop(line) => editor.toggleBreakpoint(line),
+        .Fold(line) => shown.file.toggleFold(line),
+        .Run(line) =>
+        {
+            val letters = string(shown.file.document.lineAt(line));
+            val path = shown.path.clone();
+            editor.chooseProjectOf(path);
+            // A test is run by its name, and everything else that has an arrow is the program.
+            val name = if (letters.startsWith("test \"")) letters.cut("\"") else null;
+            if (name != null)
+            {
+                val title = string((name.after.cut("\"") ?? return).before);
+                editor.start("test", "Testing", title);
+            }
+            else
+            {
+                editor.start("run", "Running");
+            }
+        }
+    }
+}
+
+void clickText(this var app.App editor)
+{
+    editor.ui.focused = 0;
+    editor.closePopups();
+    val shown = &var editor.views[editor.current];
+    val pointer = editor.ui.pointer;
+    val place = shown.placeAt(pointer);
+    if (editor.ui.modifiers.control)
+    {
+        val letter = shown.letterAt(pointer);
+        if (letter != null)
+        {
+            shown.file.goTo(letter);
+            editor.askDefinition(letter);
+        }
+        return;
+    }
+    if (editor.ui.modifiers.alt)
+    {
+        shown.file.addCaret(documents.caretAt(place));
+        editor.caretMoved();
+        return;
+    }
+    if (editor.ui.modifiers.shift)
+    {
+        val anchor = shown.file.mainCaret.anchor;
+        shown.file.select(places.Span { start = anchor, end = place });
+        editor.selecting = app.Selecting { start = places.Span { start = anchor, end = anchor }, clicks = 1 };
+        editor.caretMoved();
+        return;
+    }
+    val clicks = editor.ui.clicks;
+    val span = spanFor(shown.file, place, clicks);
+    shown.file.select(span);
+    editor.selecting = app.Selecting { start = span, clicks = clicks };
+    editor.caretMoved();
+}
+
+/// What one, two or three clicks select: nothing, a word, or a line.
+places.Span spanFor(editing.Editing file, places.Place place, uint32 clicks)
+{
+    return switch (clicks)
+    {
+        0, 1 => places.Span { start = place, end = place },
+        2 => file.document.wordAt(place),
+        else => places.Span
+        {
+            start = places.Place { line = place.line, column = 0 },
+            end = file.document.nearest(places.Place { line = place.line + 1, column = 0 }),
+        },
+    };
+}
+
+/// Selects from where the mouse was pressed to where it is now.
+void selectTo(this var app.App editor, app.Selecting selecting)
+{
+    val shown = &var editor.views[editor.current];
+    val now = spanFor(shown.file, shown.placeAt(editor.ui.pointer), selecting.clicks);
+    val first = selecting.start;
+    val isBefore = now.start < first.start;
+    val span = if (isBefore) places.Span { start = first.end, end = now.start } else places.Span { start = first.start, end = now.end };
+    if (span.start == shown.file.mainCaret.anchor && span.end == shown.file.mainCaret.head)
+    {
+        return;
+    }
+    shown.file.select(span);
+    shown.showCaret();
+    editor.caretMoved();
+}

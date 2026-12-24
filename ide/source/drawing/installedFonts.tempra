@@ -1,0 +1,198 @@
+// Finds the fonts that are installed.
+import std.files;
+import std.paths;
+import std.processes;
+import std.threads;
+import window;
+
+public struct InstalledFont
+{
+    public string name;
+    public string path;
+    public bool isForCode; // All letters are equally wide.
+}
+
+/// What the search has found, all at once.
+public threads.Queue<List<InstalledFont>> found = threads.Queue<List<InstalledFont>>();
+
+/// Looks for fonts on another thread, because there can be a thousand.
+public void startSearch()
+{
+    val thread = threads.start(own () =>
+    {
+        found.add(search());
+        window.wake();
+    }) catch (_) return;
+    thread.detach();
+}
+
+List<InstalledFont> search()
+{
+    var paths = List<string>();
+    for (folder in fontFolders())
+    {
+        addFolder(folder, 0, var paths);
+    }
+    var result = List<InstalledFont>();
+    for (path in paths)
+    {
+        val font = (look(path) catch (_) null) ?? continue;
+        if (!result.any((each) => each.name == font.name))
+        {
+            result.add(font);
+        }
+    }
+    result.sortBy((a, b) => a.name.toLower() < b.name.toLower());
+    return result;
+}
+
+List<string> fontFolders()
+{
+    val home = processes.environment("HOME") ?? string("");
+    return switch (target.system)
+    {
+        .Windows => [
+            "{processes.environment("WINDIR") ?? string("C:/Windows")}/Fonts",
+            "{processes.environment("LOCALAPPDATA") ?? string("")}/Microsoft/Windows/Fonts",
+        ],
+        .MacOs => [string("/System/Library/Fonts"), string("/Library/Fonts"), "{home}/Library/Fonts"],
+        else => [string("/usr/share/fonts"), string("/usr/local/share/fonts"), "{home}/.fonts", "{home}/.local/share/fonts"],
+    };
+}
+
+void addFolder(str folder, uint32 depth, var List<string> result)
+{
+    val entries = files.entries(folder) catch (_) return;
+    for (entry in entries)
+    {
+        val path = paths.join(folder, entry.name);
+        val name = entry.name.toLower();
+        if (entry.kind == .Folder)
+        {
+            if (depth < 6)
+            {
+                addFolder(path, depth + 1, var result);
+            }
+        }
+        else if (name.endsWith(".ttf") || name.endsWith(".ttc"))
+        {
+            result.add(path);
+        }
+    }
+}
+
+/// A part of a file with numbers in it. What is outside of it is zero.
+struct Table
+{
+    List<uint8> bytes;
+
+    usize readUnit(usize place)
+    {
+        return if (place + 1 < bytes.length) cast<usize>(bytes[place]) << 8 | bytes[place + 1] else 0;
+    }
+
+    usize readLong(usize place)
+    {
+        return readUnit(place) << 16 | readUnit(place + 2);
+    }
+
+    /// Where a table with a name is in the file, or null.
+    ?usize find(usize start, str name)
+    {
+        for (i in 0..readUnit(start + 4))
+        {
+            val entry = start + 12 + i * 16;
+            if (entry + 16 <= bytes.length && bytes[entry..entry + 4].asText() == name)
+            {
+                return readLong(entry + 8);
+            }
+        }
+        return null;
+    }
+
+    /// One of the names of a font in English: 1 is its family, and 2 its style.
+    string nameOf(usize wanted)
+    {
+        var result = string("");
+        val letters = readUnit(4);
+        for (i in 0..readUnit(2))
+        {
+            val entry = 6 + 12 * i;
+            val platform = readUnit(entry);
+            val language = readUnit(entry + 4);
+            val isWide = platform == 3 && language == 0x409 || platform == 0;
+            if (readUnit(entry + 6) != wanted || !isWide && !(platform == 1 && language == 0))
+            {
+                continue;
+            }
+            result = string("");
+            val length = readUnit(entry + 8);
+            val start = letters + readUnit(entry + 10);
+            var usize place = 0;
+            while (place < length)
+            {
+                val code = if (isWide) readUnit(start + place) else readUnit(start + place) >> 8;
+                place += if (isWide) 2 else 1;
+                if (code >= 32 && (code < 127 || isWide && code < 0xD800))
+                {
+                    result.append("{cast<char32>(cast<uint32>(code))}");
+                }
+            }
+            if (isWide && !result.isEmpty)
+            {
+                break;
+            }
+        }
+        return result;
+    }
+}
+
+files.FileError!Table readPart(var files.File file, usize place, usize length)
+{
+    var bytes = List<uint8>();
+    for (_ in 0..length)
+    {
+        bytes.add(0);
+    }
+    try file.moveTo(cast<uint64>(place));
+    val count = try file.read(bytes.varView());
+    bytes.shorten(count);
+    return Table { bytes = bytes };
+}
+
+/// Reads only what tells the name of a font, because some files are large. Null if the editor
+/// cannot use the font.
+files.FileError!?InstalledFont look(str path)
+{
+    var file = try files.open(path);
+    val head = try readPart(var file, 0, 2048);
+    // Of several fonts in one file, the first one is the usual one.
+    val start = if (head.readLong(0) == 0x7474_6366) head.readLong(12) else 0;
+    val names = head.find(start, "name");
+    if (head.find(start, "glyf") == null || head.find(start, "cmap") == null || names == null)
+    {
+        return null;
+    }
+    val table = try readPart(var file, names, 16384);
+    val style = table.nameOf(2);
+    val name = table.nameOf(1);
+    val isUsual = ["", "Regular", "Book", "Roman", "Normal", "Text"].contains(style.view());
+    if (!isUsual || name.isEmpty || name.startsWith("."))
+    {
+        return null;
+    }
+    val system = head.find(start, "OS/2");
+    val post = head.find(start, "post");
+    val family = if (system != null) (try readPart(var file, system, 40)).readUnit(32) >> 8 else 0;
+    val proportion = if (system != null) (try readPart(var file, system, 40)).readUnit(34) & 0xFF else 0;
+    val isFixed = post != null && (try readPart(var file, post, 16)).readLong(12) != 0;
+    return InstalledFont { name = name, path = string(path), isForCode = isFixed || family == 2 && proportion == 9 };
+}
+
+test "installed fonts are found"
+{
+    for (font in search())
+    {
+        expect(!font.name.isEmpty && font.path.length > 4);
+    }
+}

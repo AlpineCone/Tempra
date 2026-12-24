@@ -2,102 +2,229 @@
 import drawing.shapes;
 import text.coloring;
 
+/// What has a color of its own.
+public enum Role
+{
+    Background, // Of the text.
+    Side, // Of the files, tabs and lists.
+    Raised, // Of what lies above the rest.
+    Line, // Between areas.
+    Text,
+    Faint, // Text that matters less.
+    Accent,
+    Selection,
+    Hovered,
+    Chosen, // A row in a list.
+    CurrentLine,
+    Highlight, // Behind the same name elsewhere.
+    Found,
+    Error,
+    Warning,
+    Good,
+    Keyword,
+    TypeName,
+    Function,
+    Property,
+    Number,
+    String,
+    Comment,
+    Module,
+
+    public str title()
+    {
+        return switch (this)
+        {
+            .Background => "Behind the code",
+            .Side => "Bars and lists",
+            .Raised => "Menus and explanations",
+            .Line => "Lines between parts",
+            .Text => "Text",
+            .Faint => "Less important text",
+            .Accent => "Main color",
+            .Selection => "Selected text",
+            .Hovered => "Under the pointer",
+            .Chosen => "What is chosen",
+            .CurrentLine => "Line of the caret",
+            .Highlight => "Same name elsewhere",
+            .Found => "Found text",
+            .Error => "Errors",
+            .Warning => "Warnings",
+            .Good => "Success",
+            .Keyword => "Keywords",
+            .TypeName => "Types",
+            .Function => "Functions",
+            .Property => "Fields",
+            .Number => "Numbers",
+            .String => "Texts in quotes",
+            .Comment => "Comments",
+            .Module => "Modules and attributes",
+        };
+    }
+}
+
+public []Role roles = [
+    Role.Background, .Side, .Raised, .Line, .Text, .Faint, .Accent, .Selection, .Hovered, .Chosen, .CurrentLine, .Highlight, .Found, .Error,
+    .Warning, .Good, .Keyword, .TypeName, .Function, .Property, .Number, .String, .Comment, .Module,
+];
+/// The first role that is about code. The ones before it are about the window.
+public usize firstOfCode = 16;
+
+/// Colors that go well together, in the order of the roles.
+public ref struct Palette
+{
+    public str title;
+    [24]uint32 numbers;
+
+    public shapes.Color colorOf(Role role)
+    {
+        return shapes.colorOf(numbers[indexOf(role)]);
+    }
+}
+
+public []Palette palettes = [
+    Palette
+    {
+        title = "Dark",
+        numbers = [
+            0x1E2127, 0x181B20, 0x262A32, 0x2C313A, 0xD3D7DE, 0x7D8594, 0xE58F4B, 0x36445C, 0x252A32, 0x303846, 0x23272E, 0x343B47,
+            0x5A4A22, 0xE5636A, 0xE0B04C, 0x9CC98A, 0xC792EA, 0x66C7B4, 0x7DB4F5, 0xB9C3D4, 0xE5A56B, 0x9CC98A, 0x6B7484, 0xD9C07C,
+        ],
+    },
+    Palette
+    {
+        title = "Light",
+        numbers = [
+            0xFFFFFF, 0xF3F4F6, 0xFFFFFF, 0xDADDE3, 0x24292F, 0x7A828E, 0xC8641B, 0xCFE0F7, 0xE8EAEE, 0xDCE3EE, 0xF5F6F8, 0xE3E7EE,
+            0xF8E3A1, 0xC9303B, 0xA87400, 0x3A7A24, 0x8A3FB5, 0x0F7B6C, 0x1F62B8, 0x3D4B63, 0xA8530F, 0x3A7A24, 0x7A828E, 0x8A6A00,
+        ],
+    },
+    Palette
+    {
+        title = "Midnight",
+        numbers = [
+            0x0E1016, 0x151822, 0x1B1F2C, 0x262B3B, 0xC9D1E4, 0x7C86A3, 0x7AA2F7, 0x2A3F72, 0x262C3D, 0x24335A, 0x161A25, 0x232A3E,
+            0x54471F, 0xF7768E, 0xE0AF68, 0x73D08B, 0xBB9AF7, 0x73DACA, 0x7DAAF7, 0xB4BEDA, 0xFF9E64, 0x9ECE6A, 0x5A6487, 0xE0AF68,
+        ],
+    },
+    Palette
+    {
+        title = "Paper",
+        numbers = [
+            0xFBF5E6, 0xF3EAD3, 0xF7EFDB, 0xD8CAA8, 0x433A28, 0x766A50, 0x9A5B13, 0xDDCB95, 0xE2D5B5, 0xDCD0A8, 0xF4ECD6, 0xEBDFBE,
+            0xF0CE6B, 0xB8361F, 0xA36A00, 0x5B7F1F, 0x8B3A8F, 0x1E7268, 0x2F5FA8, 0x5A4E36, 0xB0500C, 0x5C7A14, 0x9A8C6C, 0xA36A00,
+        ],
+    },
+    Palette
+    {
+        title = "High contrast",
+        numbers = [
+            0x000000, 0x0A0A0A, 0x141414, 0x8A8A8A, 0xFFFFFF, 0xD0D0D0, 0x6FB7FF, 0x2459B8, 0x2E2E2E, 0x1F4E9E, 0x1A1A1A, 0x3A3A3A,
+            0x7A6200, 0xFF7070, 0xFFD84D, 0x5CFF7A, 0xFF9DF5, 0x6CF5E4, 0x9CC8FF, 0xFFFFFF, 0xFFB97A, 0xC6F58A, 0xB0B0B0, 0xFFD84D,
+        ],
+    },
+];
+
+usize indexOf(Role role)
+{
+    return cast<usize>(cast<uint8>(role));
+}
+
+/// The colors that are in use: those of a palette, and what the person has changed.
 public struct Theme
 {
-    public shapes.Color background; // Of the text.
-    public shapes.Color side; // Of the files, tabs and lists.
-    public shapes.Color raised; // Of what lies above the rest.
-    public shapes.Color line; // Between areas.
-    public shapes.Color text;
-    public shapes.Color faint; // Text that matters less.
-    public shapes.Color accent;
-    public shapes.Color selection;
-    public shapes.Color hovered;
-    public shapes.Color chosen; // A row in a list.
-    public shapes.Color currentLine;
-    public shapes.Color highlight; // Behind the same name elsewhere.
-    public shapes.Color found;
-    public shapes.Color error;
-    public shapes.Color warning;
-    public shapes.Color keyword;
-    public shapes.Color typeName;
-    public shapes.Color function;
-    public shapes.Color property;
-    public shapes.Color number;
-    public shapes.Color string;
-    public shapes.Color comment;
-    public shapes.Color module;
+    [24]shapes.Color colors;
+
+    public shapes.Color background => colors[0];
+    public shapes.Color side => colors[1];
+    public shapes.Color raised => colors[2];
+    public shapes.Color line => colors[3];
+    public shapes.Color text => colors[4];
+    public shapes.Color faint => colors[5];
+    public shapes.Color accent => colors[6];
+    public shapes.Color selection => colors[7];
+    public shapes.Color hovered => colors[8];
+    public shapes.Color chosen => colors[9];
+    public shapes.Color currentLine => colors[10];
+    public shapes.Color highlight => colors[11];
+    public shapes.Color found => colors[12];
+    public shapes.Color error => colors[13];
+    public shapes.Color warning => colors[14];
+    public shapes.Color good => colors[15];
+    public shapes.Color keyword => colors[16];
+    public shapes.Color typeName => colors[17];
+    public shapes.Color function => colors[18];
+    public shapes.Color property => colors[19];
+    public shapes.Color number => colors[20];
+    public shapes.Color string => colors[21];
+    public shapes.Color comment => colors[22];
+    public shapes.Color module => colors[23];
+
+    public this(str palette, Map<string, string> changed)
+    {
+        colors = [shapes.colorOf(0); 24];
+        for (role in roles)
+        {
+            val wanted = changed.get(role.title());
+            colors[indexOf(role)] = (if (wanted != null) readColor(*wanted) else null) ?? paletteOf(palette).colorOf(role);
+        }
+    }
+
+    public shapes.Color of(Role role)
+    {
+        return colors[indexOf(role)];
+    }
+
+    /// Whether everything is dark on light.
+    public bool isLight => background.brightness() > 128;
+
+    /// What can be read on the main color.
+    public shapes.Color onAccent => shapes.colorOf(if (accent.brightness() > 140) 0x14171C else 0xFFFFFF);
 
     public shapes.Color colorOf(coloring.Kind kind)
     {
         return switch (kind)
         {
-            .Plain, .Variable => text,
-            .Keyword => keyword,
+            .Plain, .Variable, .Parameter => text,
+            .Keyword, .Value => keyword,
             .Type => typeName,
             .Function => function,
-            .Parameter => text,
             .Property => property,
             .EnumValue, .Number => number,
-            .Module => module,
+            .Module, .Attribute => module,
             .Text => string,
-            .Value => keyword,
             .Comment => comment,
-            .Attribute => module,
         };
     }
 }
 
-public Theme dark = Theme
+/// The palette with a title, or the first one.
+public *Palette paletteOf(str title)
 {
-    background = shapes.colorOf(0x1E2127),
-    side = shapes.colorOf(0x181B20),
-    raised = shapes.colorOf(0x262A32),
-    line = shapes.colorOf(0x2C313A),
-    text = shapes.colorOf(0xD3D7DE),
-    faint = shapes.colorOf(0x7D8594),
-    accent = shapes.colorOf(0xE58F4B),
-    selection = shapes.colorOf(0x36445C),
-    hovered = shapes.colorOf(0x252A32),
-    chosen = shapes.colorOf(0x303846),
-    currentLine = shapes.colorOf(0x23272E),
-    highlight = shapes.colorOf(0x343B47),
-    found = shapes.colorOf(0x5A4A22),
-    error = shapes.colorOf(0xE5636A),
-    warning = shapes.colorOf(0xE0B04C),
-    keyword = shapes.colorOf(0xC792EA),
-    typeName = shapes.colorOf(0x66C7B4),
-    function = shapes.colorOf(0x7DB4F5),
-    property = shapes.colorOf(0xB9C3D4),
-    number = shapes.colorOf(0xE5A56B),
-    string = shapes.colorOf(0x9CC98A),
-    comment = shapes.colorOf(0x6B7484),
-    module = shapes.colorOf(0xD9C07C),
-};
+    return &palettes[palettes.findWhere((palette) => palette.title == title) ?? 0];
+}
 
-public Theme light = Theme
+/// Reads a color such as '#E58F4B'.
+public ?shapes.Color readColor(str text)
 {
-    background = shapes.colorOf(0xFFFFFF),
-    side = shapes.colorOf(0xF3F4F6),
-    raised = shapes.colorOf(0xFFFFFF),
-    line = shapes.colorOf(0xDADDE3),
-    text = shapes.colorOf(0x24292F),
-    faint = shapes.colorOf(0x7A828E),
-    accent = shapes.colorOf(0xC8641B),
-    selection = shapes.colorOf(0xCFE0F7),
-    hovered = shapes.colorOf(0xE8EAEE),
-    chosen = shapes.colorOf(0xDCE3EE),
-    currentLine = shapes.colorOf(0xF5F6F8),
-    highlight = shapes.colorOf(0xE3E7EE),
-    found = shapes.colorOf(0xF8E3A1),
-    error = shapes.colorOf(0xC9303B),
-    warning = shapes.colorOf(0xA87400),
-    keyword = shapes.colorOf(0x8A3FB5),
-    typeName = shapes.colorOf(0x0F7B6C),
-    function = shapes.colorOf(0x1F62B8),
-    property = shapes.colorOf(0x3D4B63),
-    number = shapes.colorOf(0xA8530F),
-    string = shapes.colorOf(0x3A7A24),
-    comment = shapes.colorOf(0x7A828E),
-    module = shapes.colorOf(0x8A6A00),
-};
+    val digits = if (text.startsWith("#")) text[1..] else text;
+    if (digits.length != 6)
+    {
+        return null;
+    }
+    return shapes.colorOf(digits.parse<uint32>(16) catch (_) return null);
+}
+
+public string writeColor(shapes.Color color)
+{
+    return "#{color.red:02x}{color.green:02x}{color.blue:02x}".toUpper();
+}
+
+test "own colors"
+{
+    var changed = Map<string, string>();
+    expect(!Theme("Dark", changed).isLight && Theme("Light", changed).isLight);
+    changed.set(string(Role.Background.title()), string("#F0E0D0"));
+    val shown = Theme("Dark", changed);
+    expect(shown.isLight && writeColor(shown.background) == "#F0E0D0" && shown.of(.Accent) == palettes[0].colorOf(.Accent));
+    expect(readColor("#12345") == null && readColor("green!") == null);
+}

@@ -74,6 +74,8 @@ public struct Document
 
     public places.Place lastPlace => places.Place { line = lines.length - 1, column = lines[lines.length - 1].length };
 
+    public bool canUndo => !done.isEmpty;
+    public bool canRedo => !undone.isEmpty;
     public bool isChanged => savedAt == null || savedAt != done.length;
 
     public void markSaved() var

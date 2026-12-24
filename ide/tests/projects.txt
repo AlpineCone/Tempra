@@ -1,0 +1,54 @@
+# Makes projects and files. Run it with tests/editor.sh.
+expect void main()
+wait 500
+picture start.png
+
+# A new file, another name for it, and away with it.
+press New file
+type helper
+key enter
+expectFile helper.tempra
+type public void help() { }
+press Save
+menu helper.tempra
+press Rename…
+type tools
+press Rename
+expectFile tools.tempra
+expect public void help()
+menu tools.tempra
+press Delete…
+press Move to the trash
+wait 300
+press New folder
+type parts
+press Create
+expectSeen parts
+
+# A library next to the program.
+press File
+press New project…
+type tools
+press Library
+press Create
+expectFile tools/source/tools.tempra
+expectSeen sample
+
+# The program uses it.
+menu sample
+press Use another project in it…
+press tools
+expectFile project.tempra
+expect Package { name = "tools", path = "../tools" }
+
+# It has tests.
+press The project for Run, Debug, Test and Build
+press tools
+press Run all tests
+expectOutput 0 failed
+picture projects.png
+menu tools
+press Close this project
+wait 300
+expectGone tools
+close

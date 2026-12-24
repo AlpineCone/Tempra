@@ -1,0 +1,150 @@
+// The files of the open projects, at the left side.
+import app;
+import commands;
+import drawing.icons;
+import drawing.shapes;
+import pages.bars;
+import std.paths;
+import views.textView;
+import views.widgets;
+
+internal void showFiles(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.side);
+    var rest = area;
+    val hasMany = editor.folders.length > 1;
+    var head = rest.takeTop(editor.ui.of(38));
+    _ = head.takeLeft(editor.ui.of(14));
+    _ = head.takeRight(editor.ui.of(4));
+    val size = editor.ui.of(28);
+    if (editor.ui.iconButton(widgets.numberOf("moreProjects"), widgets.inMiddle(head.takeRight(size), size), .Plus, "Open another project next to this one", 13))
+    {
+        editor.asked.keepsProjects = true;
+        editor.runHere(.OpenFolder);
+    }
+    if (editor.ui.iconButton(widgets.numberOf("newFolder"), widgets.inMiddle(head.takeRight(size), size), .NewFolder, "New folder", 15))
+    {
+        editor.runHere(.NewFolder);
+    }
+    if (editor.ui.iconButton(widgets.numberOf("newFile"), widgets.inMiddle(head.takeRight(size), size), .NewFile, "New file", 15))
+    {
+        editor.runHere(.NewFile);
+    }
+    if (editor.ui.iconButton(widgets.numberOf("refresh"), widgets.inMiddle(head.takeRight(size), size), .Refresh, "Look for new files", 14))
+    {
+        editor.tree.refresh();
+    }
+    val name = string(paths.fileName(editor.folder()));
+    editor.ui.writeTitle(head, if (hasMany) "Projects" else name, colors.text);
+
+    // The only project does not need a row of its own.
+    val hidden = if (hasMany) cast<usize>(0) else 1;
+    val count = editor.tree.nodes.length - min(hidden, editor.tree.nodes.length);
+    val height = editor.ui.look.rowHeight;
+    val list = editor.ui.startList(widgets.numberOf("filesScroll"), var editor.treeRows, rest, height, count);
+    if (exchange(var editor.needsReveal, false) && editor.current < editor.views.length)
+    {
+        val path = editor.views[editor.current].path.clone();
+        val index = editor.tree.nodes.findWhere((node) => node.path == path);
+        if (index != null && index >= hidden)
+        {
+            editor.treeRows.chosen = index - hidden;
+            editor.treeRows.showChosen();
+        }
+    }
+    var ?usize clicked = null;
+    var bool isMenuOpen = false;
+    for (index in editor.treeRows.first..editor.treeRows.end)
+    {
+        val place = editor.treeRows.areaOf(index);
+        val touch = editor.showFile(index + hidden, place, list, hidden);
+        clicked = if (touch.isClicked) index + hidden else clicked;
+        if (touch.isRightClicked)
+        {
+            isMenuOpen = true;
+            val node = &editor.tree.nodes[index + hidden];
+            val path = node.path.clone();
+            editor.openMenuFor(if (node.depth == 0) .InProject else .InFiles, path);
+        }
+    }
+    editor.ui.endList();
+    // The free space below belongs to the project itself, if there is only one.
+    if (!isMenuOpen && editor.ui.isOver(list) && editor.ui.wasRightPressed && editor.treeRows.at(editor.ui.pointer) == null)
+    {
+        val folder = string(editor.folder());
+        editor.openMenuFor(if (hasMany) .InSpace else .InProject, folder);
+    }
+    if (clicked != null && clicked < editor.tree.nodes.length)
+    {
+        if (editor.tree.nodes[clicked].isFolder)
+        {
+            editor.tree.toggle(clicked);
+        }
+        else
+        {
+            val path = editor.tree.nodes[clicked].path.clone();
+            _ = editor.open(path);
+        }
+    }
+}
+
+widgets.Touch showFile(this var app.App editor, usize index, shapes.Area place, shapes.Area list, usize hidden)
+{
+    val colors = editor.ui.look.theme;
+    val node = &editor.tree.nodes[index];
+    val name = node.name.clone();
+    val path = node.path.clone();
+    val isFolder = node.isFolder;
+    val isOpen = node.isOpen;
+    val depth = node.depth;
+    val isProject = depth == 0;
+    var row = shapes.Area { x = place.x + editor.ui.of(6), y = place.y, width = place.width - editor.ui.of(6), height = place.height };
+    var ?commands.Command chosen = null;
+    val isOver = editor.ui.isOver(place.common(list));
+    var free = row;
+    if (isProject && isOver)
+    {
+        // The buttons are only there where the mouse is, so that the list stays calm.
+        val size = editor.ui.of(24);
+        val close = widgets.inMiddle(free.takeRight(size), size);
+        val make = widgets.inMiddle(free.takeRight(size), size);
+        chosen = if (editor.ui.iconButton(widgets.numberOf("closeProject", index), close, .Close, "Close this project", 11)) .CloseThisProject else chosen;
+        chosen = if (editor.ui.iconButton(widgets.numberOf("fileInProject", index), make, .NewFile, "New file in this project")) .NewFile else chosen;
+    }
+    val isShown = editor.current < editor.views.length && editor.views[editor.current].path == path;
+    val touch = editor.ui.row(widgets.numberOf("file", index), free, list, isShown);
+    editor.ui.name(name, free.common(list));
+    _ = row.takeLeft(editor.ui.of(4 + cast<float32>(depth - min(depth, cast<uint32>(hidden))) * 14));
+    val arrow = row.takeLeft(editor.ui.of(16));
+    if (isFolder)
+    {
+        editor.ui.screen.drawIcon(if (isOpen) .Down else .Right, arrow, editor.ui.of(12), colors.faint);
+    }
+    val isTempra = name.endsWith(".tempra");
+    val icon = if (isProject) icons.Icon.Project else if (isFolder) (if (isOpen) icons.Icon.OpenFolder else icons.Icon.Folder) else if (isTempra) icons.Icon.Code else icons.Icon.File;
+    editor.ui.screen.drawIcon(icon, row.takeLeft(editor.ui.of(20)), editor.ui.of(15), if (isFolder) colors.accent else if (isTempra) colors.typeName else colors.faint);
+    _ = row.takeLeft(editor.ui.of(4));
+    if (isProject && !isOver && path == editor.folder())
+    {
+        // This one is built and runs.
+        _ = row.takeRight(editor.ui.of(8));
+        editor.ui.screen.drawIcon(.Play, row.takeRight(editor.ui.of(16)), editor.ui.of(9), colors.good);
+    }
+    val worst = editor.worstProblemOf(path, isFolder && !isOpen);
+    val color = if (worst != null) textView.colorOf(worst, editor.ui.look) else colors.text;
+    if (isProject)
+    {
+        editor.ui.writeTitle(row, name, color);
+    }
+    else
+    {
+        editor.ui.write(row, name, color);
+    }
+    if (chosen != null)
+    {
+        editor.subject = path.clone();
+        editor.run(chosen);
+    }
+    return touch;
+}

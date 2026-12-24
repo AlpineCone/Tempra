@@ -1,6 +1,6 @@
 #!/bin/bash
 # <compiler> <editor> [script]: uses the editor in a real window as the script says, which is
-# editor.txt or debugging.txt. The pictures are left in the current folder.
+# editor.txt, projects.txt or debugging.txt. The pictures are left in the current folder.
 set -e
 folder=$(cd "$(dirname "$0")" && pwd)
 script=${3:-editor}

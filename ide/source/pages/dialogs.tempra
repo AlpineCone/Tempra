@@ -1,0 +1,438 @@
+// The questions that the editor asks in the middle of the window.
+import app;
+import commands;
+import drawing.icons;
+import drawing.shapes;
+import pages.folderBrowser;
+import pages.settingsPage;
+import programs;
+import std.files;
+import std.math;
+import std.paths;
+import views.field;
+import views.widgets;
+import window;
+import workspace;
+
+public enum Dialog
+{
+    Nothing,
+    NewProject,
+    OpenFolder,
+    UseProject,
+    NewFile,
+    NewFolder,
+    RenameFile,
+    DeleteFile,
+    DeleteForGood, // The trash does not take it.
+    BreakpointCondition,
+    BreakpointMessage,
+    CloseChanged, // The visible file.
+    ProjectChanged,
+    LeaveChanged,
+    Settings,
+    About,
+
+    str title()
+    {
+        return switch (this)
+        {
+            .NewProject => "New project",
+            .OpenFolder => "Open a folder",
+            .UseProject => "Use another project",
+            .NewFile => "New file",
+            .NewFolder => "New folder",
+            .RenameFile => "Rename",
+            .DeleteFile => "Move this to the trash?",
+            .DeleteForGood => "Delete this for good?",
+            .BreakpointCondition => "Stop only if this is true",
+            .BreakpointMessage => "Print a message instead of stopping",
+            .CloseChanged, .ProjectChanged, .LeaveChanged => "Save your changes?",
+            .About => "Tempra",
+            .Settings, .Nothing => "",
+        };
+    }
+
+    /// What the main button says.
+    str action()
+    {
+        return switch (this)
+        {
+            .NewProject, .NewFile, .NewFolder => "Create",
+            .OpenFolder => "Open this folder",
+            .RenameFile => "Rename",
+            .DeleteFile => "Move to the trash",
+            .DeleteForGood => "Delete for good",
+            .BreakpointCondition, .BreakpointMessage => "Set",
+            .CloseChanged, .ProjectChanged, .LeaveChanged => "Save",
+            .UseProject => "Cancel",
+            .About, .Settings, .Nothing => "Close",
+        };
+    }
+
+    /// What stands in the field while it is empty. Without a field, this is an empty text.
+    str invitation()
+    {
+        return switch (this)
+        {
+            .NewProject => "Name of the project",
+            .NewFile => "Name of the file",
+            .NewFolder => "Name of the folder",
+            .RenameFile => "New name",
+            .BreakpointCondition => "Condition",
+            .BreakpointMessage => "Message",
+            else => "",
+        };
+    }
+
+    bool hasBrowser => this == .NewProject || this == .OpenFolder;
+    bool asksToSave => this == .CloseChanged || this == .ProjectChanged || this == .LeaveChanged;
+}
+
+/// What people have put into a dialog.
+public struct State
+{
+    public field.Field text = field.Field {};
+    public folderBrowser.Browser browser = folderBrowser.Browser {};
+    public bool isLibrary = false; // The new project.
+    public bool keepsProjects = true;
+}
+
+/// Opens a dialog about a file, folder or project.
+internal void ask(this var app.App editor, Dialog dialog, str subject)
+{
+    editor.subject = string(subject);
+    editor.dialog = dialog;
+    editor.picker = null;
+    editor.popup = .Nothing;
+    editor.asked.text.set("");
+    editor.ui.focused = if (dialog.invitation() == "") 0 else widgets.numberOf("dialog");
+    editor.needsPicture = true;
+}
+
+internal void openDialogFor(this var app.App editor, commands.Command command)
+{
+    val subject = editor.subject.clone();
+    val folder = if (files.isFolder(subject)) subject.clone() else string(paths.folder(subject));
+    switch (command)
+    {
+        .NewProject, .OpenFolder =>
+        {
+            editor.asked.browser.open(editor.firstFolder());
+            editor.ask(if (command == .NewProject) .NewProject else .OpenFolder, "");
+        }
+        .UseProject => editor.ask(.UseProject, editor.projectOfSubject()),
+        .NewFile => editor.ask(.NewFile, folder),
+        .NewFolder => editor.ask(.NewFolder, folder),
+        .RenameFile =>
+        {
+            editor.ask(.RenameFile, subject);
+            // Only the part in front of the ending is selected, because that is what people change.
+            val name = paths.fileName(subject);
+            editor.asked.text.set(name);
+            editor.asked.text.selectFirst(paths.withoutExtension(name).length);
+        }
+        .DeleteFile => editor.ask(.DeleteFile, subject),
+        .BreakpointCondition, .BreakpointMessage =>
+        {
+            val isCondition = command == .BreakpointCondition;
+            editor.ask(if (isCondition) .BreakpointCondition else .BreakpointMessage, "");
+            val known = editor.breakpointAt(editor.chosenLine);
+            if (known != null)
+            {
+                val text = if (isCondition) known.condition.clone() else known.message.clone();
+                editor.asked.text.set(text);
+                editor.asked.text.selectAll();
+            }
+        }
+        else => editor.ask(.About, ""),
+    }
+}
+
+internal void closeDialog(this var app.App editor)
+{
+    editor.dialog = .Nothing;
+    editor.ui.focused = 0;
+    editor.needsPicture = true;
+}
+
+/// Does what the main button says.
+void answer(this var app.App editor)
+{
+    val dialog = editor.dialog;
+    val subject = editor.subject.clone();
+    val typed = string(editor.asked.text.content.trim());
+    if (typed == "" && (dialog == .NewProject || dialog == .NewFile || dialog == .NewFolder || dialog == .RenameFile))
+    {
+        return; // There is nothing to do without a name.
+    }
+    var ?string opened = null;
+    if (dialog == .NewProject)
+    {
+        opened = editor.makeProject(editor.asked.browser.folder.clone(), typed, editor.asked.isLibrary);
+        if (opened == null)
+        {
+            return;
+        }
+    }
+    else if (dialog == .OpenFolder)
+    {
+        opened = editor.asked.browser.folder.clone();
+    }
+    editor.closeDialog();
+    if (opened != null)
+    {
+        if (!editor.asked.keepsProjects && !editor.folders.isEmpty)
+        {
+            // What is not saved gets a question, and then the new project comes next to the old ones.
+            editor.closeProject("");
+        }
+        List<string> folders = [opened];
+        editor.openProjects(folders);
+        return;
+    }
+    switch (dialog)
+    {
+        .NewFile => editor.makeFile(subject, typed, false),
+        .NewFolder => editor.makeFile(subject, typed, true),
+        .RenameFile => editor.renameFile(subject, typed),
+        .DeleteFile => editor.deleteFile(subject, false),
+        .DeleteForGood => editor.deleteFile(subject, true),
+        .BreakpointCondition => editor.describeBreakpoint(typed, true),
+        .BreakpointMessage => editor.describeBreakpoint(typed, false),
+        .CloseChanged =>
+        {
+            if (editor.write(editor.current))
+            {
+                editor.dropFile(editor.current);
+            }
+        }
+        .ProjectChanged =>
+        {
+            if (editor.writeAll())
+            {
+                editor.leaveProject(subject);
+            }
+        }
+        .LeaveChanged => editor.isClosing = editor.writeAll(),
+        else =>
+        {
+        }
+    }
+}
+
+/// Goes on without saving.
+void leaveChanges(this var app.App editor)
+{
+    val dialog = editor.dialog;
+    val subject = editor.subject.clone();
+    editor.closeDialog();
+    switch (dialog)
+    {
+        .CloseChanged => editor.dropFile(editor.current),
+        .ProjectChanged => editor.leaveProject(subject),
+        else => editor.isClosing = true,
+    }
+}
+
+/// Draws the dialog that is open.
+internal void showDialog(this var app.App editor, shapes.Area whole)
+{
+    val dialog = editor.dialog;
+    if (dialog == .Nothing)
+    {
+        return;
+    }
+    editor.ui.isAbove = true;
+    editor.ui.cover(whole);
+    editor.ui.screen.fill(whole, shapes.colorOf(0).withAlpha(110));
+    if (dialog == .Settings)
+    {
+        editor.showSettings(whole);
+        editor.ui.inputs.clear();
+        editor.ui.isAbove = false;
+        return;
+    }
+    float32 of = editor.ui.look.scale;
+    val about = editor.aboutDialog();
+    val hasField = dialog.invitation() != "";
+    val asksToKeep = dialog.hasBrowser && !editor.folders.isEmpty;
+    val width = min((if (dialog.hasBrowser) cast<float32>(640) else 460) * of, whole.width - 20 * of);
+    var height = 116 * of;
+    height += if (about != "") 26 * of else 0;
+    height += if (hasField) 42 * of else 0;
+    height += if (dialog == .NewProject) 40 * of else 0;
+    height += if (dialog.hasBrowser) 350 * of else 0;
+    height += if (asksToKeep) 54 * of else 0;
+    height += if (dialog == .UseProject) cast<float32>(editor.folders.length - 1) * 46 * of else 0;
+    height += if (dialog == .About) 66 * of else 0;
+    height = min(height, whole.height - 20 * of);
+    val area = shapes.Area
+    {
+        x = (whole.x + (whole.width - width) / 2).round(),
+        y = (whole.y + max(whole.height - height, 0) / 2.5).round(),
+        width = width.round(),
+        height = height.round(),
+    };
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fillRaised(area, 10 * of, colors.side, colors.line);
+    var rest = area.inside((of * 20).round());
+    _ = editor.ui.screen.writeIn(rest.takeTop(24 * of), dialog.title(), editor.ui.look.heading, colors.text);
+    _ = rest.takeTop(6 * of);
+    if (about != "")
+    {
+        editor.ui.write(rest.takeTop(22 * of), about, colors.faint);
+        _ = rest.takeTop(4 * of);
+    }
+    var bool isDone = false;
+    if (hasField)
+    {
+        isDone = editor.ui.textField(widgets.numberOf("dialog"), rest.takeTop(30 * of), var editor.asked.text, dialog.invitation());
+        _ = rest.takeTop(12 * of);
+    }
+    if (dialog == .NewProject)
+    {
+        editor.showKinds(rest.takeTop(30 * of));
+        _ = rest.takeTop(10 * of);
+    }
+    if (dialog == .UseProject && editor.showOtherProjects(rest))
+    {
+        return;
+    }
+    if (dialog == .About)
+    {
+        editor.showAbout(rest);
+    }
+    var buttons = rest.takeBottom(30 * of);
+    if (dialog.hasBrowser)
+    {
+        _ = rest.takeBottom((if (asksToKeep) cast<float32>(6) else 14) * of);
+        if (asksToKeep)
+        {
+            _ = editor.ui.toggle(widgets.numberOf("keepsProjects"), rest.takeBottom(46 * of), "Keep the open projects", "Otherwise they are closed first",
+                var editor.asked.keepsProjects);
+            _ = rest.takeBottom(8 * of);
+        }
+        editor.browse(rest);
+    }
+    val isDangerous = dialog == .DeleteFile || dialog == .DeleteForGood;
+    val strong = widgets.ButtonLook { isStrong = true, fill = if (isDangerous) colors.error else null };
+    // Enter does the same, but not for what nobody can undo.
+    val isAccepted = !hasField && dialog != .DeleteForGood && editor.ui.takeKey(.Enter);
+    var isCanceled = editor.ui.takeKey(.Escape);
+    val isPressed = editor.ui.buttonAtRight(var buttons, dialog.action(), null, strong);
+    if (dialog != .About && dialog != .UseProject && editor.ui.buttonAtRight(var buttons, "Cancel", null, widgets.ButtonLook { isSolid = true }))
+    {
+        isCanceled = true;
+    }
+    if (dialog.asksToSave && editor.ui.buttonAtLeft(var buttons, "Do not save", null, widgets.ButtonLook { color = colors.error }))
+    {
+        editor.leaveChanges();
+    }
+    else if (isCanceled || isPressed && (dialog == .About || dialog == .UseProject))
+    {
+        editor.closeDialog();
+    }
+    else if (isPressed || isAccepted || isDone)
+    {
+        editor.answer();
+    }
+    // Nothing of this reaches the code.
+    editor.ui.inputs.clear();
+    editor.ui.isAbove = false;
+}
+
+/// The line below the title.
+string aboutDialog(this app.App editor)
+{
+    return switch (editor.dialog)
+    {
+        .NewProject => string("It gets a folder of its own in the one below."),
+        .UseProject => "Choose what '{paths.fileName(editor.subject)}' should use. Its code can import that afterwards.",
+        .NewFile => "In {editor.nameOfFolder()}. Without an ending, it becomes a Tempra file.",
+        .NewFolder => "In {editor.nameOfFolder()}.",
+        .RenameFile, .DeleteFile => string(paths.fileName(editor.subject)),
+        .DeleteForGood => string("The trash does not take it, so nobody can bring it back."),
+        .BreakpointCondition => string("Such as: count > 10"),
+        .BreakpointMessage => string("Values go between braces, as in: count is {{count}}"),
+        .CloseChanged => string("This file has changes that are not on the disk."),
+        .ProjectChanged, .LeaveChanged => string("Some files have changes that are not on the disk."),
+        .About => string("A language that is safe, fast and a joy to read, and a place to write it."),
+        else => string(""),
+    };
+}
+
+string nameOfFolder(this app.App editor)
+{
+    val shown = editor.shownPath(editor.subject);
+    return if (shown == "") string(paths.fileName(editor.subject)) else shown;
+}
+
+/// What a new project makes.
+void showKinds(this var app.App editor, shapes.Area area)
+{
+    var rest = area;
+    if (editor.ui.buttonAtLeft(var rest, "Program", null, widgets.ButtonLook { isStrong = !editor.asked.isLibrary, isSolid = true, hint = "Something that people can start" }))
+    {
+        editor.asked.isLibrary = false;
+    }
+    if (editor.ui.buttonAtLeft(var rest, "Library", null, widgets.ButtonLook { isStrong = editor.asked.isLibrary, isSolid = true, hint = "Code that other projects can use" }))
+    {
+        editor.asked.isLibrary = true;
+    }
+}
+
+/// The projects that the one in the dialog can use. Returns whether one was chosen.
+bool showOtherProjects(this var app.App editor, shapes.Area area)
+{
+    var rest = area;
+    var ?string chosen = null;
+    for (index in 0..editor.folders.length)
+    {
+        val folder = editor.folders[index].clone();
+        if (folder != editor.subject && editor.showTwoLines(widgets.numberOf("used", index), rest.takeTop(editor.ui.of(46)), .Project, paths.fileName(folder), folder))
+        {
+            chosen = folder;
+        }
+    }
+    if (chosen == null)
+    {
+        return false;
+    }
+    val user = editor.subject.clone();
+    editor.closeDialog();
+    editor.useProject(user, chosen);
+    return true;
+}
+
+/// A row to choose, with a title and a line about it.
+internal bool showTwoLines(this var app.App editor, uint64 number, shapes.Area area, ?icons.Icon icon, str title, str about)
+{
+    val touch = editor.ui.row(number, area, area, false);
+    editor.ui.name(title, area);
+    var row = area;
+    val mark = row.takeLeft(editor.ui.of(32));
+    if (icon != null)
+    {
+        editor.ui.screen.drawIcon(icon, mark, editor.ui.of(14), editor.ui.look.theme.accent);
+    }
+    _ = row.takeRight(editor.ui.of(6));
+    _ = row.takeTop(editor.ui.of(4));
+    editor.ui.write(row.takeTop(editor.ui.of(20)), title, editor.ui.look.theme.text);
+    editor.ui.writeSmall(row.takeTop(editor.ui.of(18)), about, editor.ui.look.theme.faint);
+    return touch.isClicked;
+}
+
+void showAbout(this var app.App editor, shapes.Area area)
+{
+    var rest = area;
+    val colors = editor.ui.look.theme;
+    editor.ui.write(rest.takeTop(editor.ui.of(24)), "The editor is written in Tempra, and draws with SDL.", colors.text);
+    val place = rest.takeTop(editor.ui.of(24));
+    val address = "https://github.com/AlpineCone/Tempra";
+    if (editor.ui.touchable(widgets.numberOf("home"), place).isClicked)
+    {
+        window.openInSystem(address);
+    }
+    editor.ui.write(place, address, colors.accent);
+}

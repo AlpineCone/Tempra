@@ -1,0 +1,405 @@
+// The bar at the top with the menus and buttons, what they open, and the bar at the bottom.
+import app;
+import commands;
+import drawing.icons;
+import drawing.shapes;
+import pages.dialogs;
+import std.math;
+import std.paths;
+import views.widgets;
+import workspace;
+
+// ------------------------------------------------------------------- the top
+
+internal void showTopBar(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.raised);
+    var bar = area;
+    editor.ui.screen.fill(bar.takeBottom(1), colors.line);
+    _ = bar.takeLeft(editor.ui.of(6));
+    for (menu in [commands.Menu.File, .Edit, .Code, .View, .Run, .Help])
+    {
+        val width = editor.ui.widthOf(menu.title()) + editor.ui.of(20);
+        val place = widgets.inMiddle(bar.takeLeft(width), editor.ui.of(28));
+        val isOpen = editor.popup == .Menu(menu);
+        editor.ui.name("Menu {menu.title()}", place);
+        val style = widgets.ButtonLook { fill = if (isOpen) colors.chosen else null };
+        // With one menu open, the mouse only has to move to the next one.
+        val isPassed = editor.isBarMenuOpen() && !isOpen && place.contains(editor.ui.pointer);
+        val isClicked = editor.ui.button(widgets.numberOf(menu.title()), place, null, menu.title(), style);
+        if (isClicked && isOpen)
+        {
+            editor.popup = .Nothing;
+        }
+        else if (isClicked || isPassed)
+        {
+            editor.useUsualSubject();
+            editor.openPopup(.Menu(menu), shapes.Point { x = place.x, y = area.bottom });
+        }
+    }
+    _ = bar.takeRight(editor.ui.of(8));
+    editor.showProgramButtons(var bar);
+    _ = bar.takeRight(editor.ui.of(8));
+    for (command in [commands.Command.Settings, .Redo, .Undo, .Save, .NewFile, .OpenFolder])
+    {
+        if (bar.width < editor.ui.of(180))
+        {
+            break; // There is no room for all of them.
+        }
+        val place = widgets.inMiddle(bar.takeRight(editor.ui.of(32)), editor.ui.of(28));
+        val entry = commands.entryOf(command);
+        val style = widgets.ButtonLook { hint = commands.describe(command), isEnabled = editor.canDo(command) };
+        editor.ui.name(entry.title, place);
+        if (editor.ui.button(widgets.numberOf("tool", cast<usize>(cast<uint8>(command))), place, entry.icon, "", style))
+        {
+            editor.runHere(command);
+        }
+    }
+    editor.showGoToBox(bar);
+}
+
+bool isBarMenuOpen(this app.App editor)
+{
+    return switch (editor.popup)
+    {
+        .Menu(menu) => menu.isInBar(),
+        else => false,
+    };
+}
+
+/// Runs a command that is about the visible file, and not about something that was clicked.
+internal void runHere(this var app.App editor, commands.Command command)
+{
+    editor.useUsualSubject();
+    editor.run(command);
+}
+
+/// What commands are about if nothing was clicked: the visible file and the line of the caret.
+void useUsualSubject(this var app.App editor)
+{
+    if (editor.current < editor.views.length)
+    {
+        editor.subject = editor.views[editor.current].path.clone();
+        editor.chosenLine = editor.views[editor.current].file.mainCaret.head.line;
+    }
+    if (editor.current >= editor.views.length || editor.views[editor.current].isReadOnly)
+    {
+        editor.subject = string(editor.folder());
+    }
+}
+
+/// The buttons at the right that build, run, test and debug.
+void showProgramButtons(this var app.App editor, var shapes.Area bar)
+{
+    val colors = editor.ui.look.theme;
+    val strong = widgets.ButtonLook { isStrong = true };
+    if (editor.job != null || editor.session != null)
+    {
+        editor.showButton(var bar, .Stop, widgets.ButtonLook { isSolid = true, iconColor = colors.error, hint = "End the program" });
+    }
+    else
+    {
+        editor.showButton(var bar, .Run, widgets.ButtonLook { isStrong = true, hint = "Save everything, build the program and start it" });
+        editor.showButton(var bar, .Debug, widgets.ButtonLook { isSolid = true, hint = "Run the program step by step, and look inside of it" });
+    }
+    if (editor.session != null)
+    {
+        for (command in [commands.Command.StepOut, .StepInto, .StepOver])
+        {
+            val hint = switch (command)
+            {
+                .StepOut => "Finish this function, and stop where it was called (Shift+F11)",
+                .StepInto => "Go into the function that this line calls (F11)",
+                else => "Run this line, and stop at the next one (F10)",
+            };
+            val place = widgets.inMiddle(bar.takeRight(editor.ui.of(38)), editor.ui.of(28));
+            _ = bar.takeRight(editor.ui.of(6));
+            val style = widgets.ButtonLook { isSolid = true, isEnabled = editor.canDo(command), hint = hint };
+            editor.ui.name(commands.entryOf(command).title, place);
+            if (editor.ui.button(widgets.numberOf("step", cast<usize>(cast<uint8>(command))), place, commands.entryOf(command).icon, "", style))
+            {
+                editor.runHere(command);
+            }
+        }
+        if (editor.session != null && editor.session.isStopped)
+        {
+            editor.showButton(var bar, .Continue, strong);
+        }
+        else
+        {
+            editor.showButton(var bar, .Pause, widgets.ButtonLook { isSolid = true, hint = "Stop wherever the program is now" });
+        }
+        return;
+    }
+    editor.showButton(var bar, .Test, widgets.ButtonLook { isSolid = true, hint = "Run all tests of the project" });
+    val mode = editor.mode;
+    if (editor.showChoice(var bar, "Build: {mode.title()}", "How the program is built", editor.popup == .Modes, .Modes))
+    {
+        return;
+    }
+    if (editor.folders.length > 1)
+    {
+        val name = string(paths.fileName(editor.folder()));
+        _ = editor.showChoice(var bar, name, "The project for Run, Debug, Test and Build", editor.popup == .Projects, .Projects);
+    }
+}
+
+void showButton(this var app.App editor, var shapes.Area bar, commands.Command command, widgets.ButtonLook style)
+{
+    var look = style;
+    look.isEnabled = editor.canDo(command);
+    val entry = commands.entryOf(command);
+    if (editor.ui.buttonAtRight(var bar, entry.title, entry.icon, look))
+    {
+        editor.runHere(command);
+    }
+}
+
+/// A button that opens a list. Returns whether it was clicked.
+bool showChoice(this var app.App editor, var shapes.Area bar, str title, str hint, bool isOpen, app.Popup opens)
+{
+    val width = min(editor.ui.buttonWidth(title, true), editor.ui.of(190));
+    val place = widgets.inMiddle(bar.takeRight(width), editor.ui.of(28));
+    _ = bar.takeRight(editor.ui.of(6));
+    editor.ui.name(hint, place);
+    if (!editor.ui.button(widgets.numberOf(hint), place, .Down, title, widgets.ButtonLook { isSolid = true, iconSize = 13, hint = hint }))
+    {
+        return false;
+    }
+    if (isOpen)
+    {
+        editor.popup = .Nothing;
+    }
+    else
+    {
+        editor.openPopup(opens, shapes.Point { x = place.x, y = place.bottom + editor.ui.of(6) });
+    }
+    return true;
+}
+
+/// The box in the middle that leads to every file and every name.
+void showGoToBox(this var app.App editor, shapes.Area bar)
+{
+    val width = min(bar.width - editor.ui.of(40), editor.ui.of(320)).round();
+    if (width < editor.ui.of(120) || editor.folders.isEmpty)
+    {
+        return;
+    }
+    val colors = editor.ui.look.theme;
+    val x = (bar.x + (bar.width - width) / 2).round();
+    val place = widgets.inMiddle(shapes.Area { x = x, y = bar.y, width = width, height = bar.height }, editor.ui.of(28));
+    val number = widgets.numberOf("goToBox");
+    val touch = editor.ui.touchable(number, place);
+    editor.ui.name("Go to file or name", place);
+    editor.ui.screen.fillOutlined(place, editor.ui.of(6), if (touch.isOver) colors.faint else colors.line, colors.background);
+    var inside = widgets.withMargin(place, editor.ui.of(9));
+    editor.ui.screen.drawIcon(.Search, inside.takeLeft(editor.ui.of(14)), editor.ui.of(13), colors.faint);
+    _ = inside.takeLeft(editor.ui.of(7));
+    editor.ui.write(inside, "Go to file or name", colors.faint);
+    if (touch.isClicked)
+    {
+        editor.runHere(.GoTo);
+    }
+}
+
+// --------------------------------------------------------------------- menus
+
+internal void openPopup(this var app.App editor, app.Popup popup, shapes.Point place)
+{
+    editor.closePopups();
+    editor.popup = popup;
+    editor.popupPlace = place;
+}
+
+/// Opens a menu about something at the pointer.
+internal void openMenuFor(this var app.App editor, commands.Menu menu, str subject)
+{
+    editor.subject = string(subject);
+    editor.openPopup(.Menu(menu), editor.ui.pointer);
+}
+
+/// Draws what is open in front of the rest.
+internal void showPopup(this var app.App editor, shapes.Area whole)
+{
+    editor.ui.isAbove = true;
+    switch (editor.popup)
+    {
+        .Nothing =>
+        {
+        }
+        .Menu(menu) => editor.showMenu(menu, whole),
+        .Modes => editor.showModes(whole),
+        .Projects => editor.showProjectChoice(whole),
+    }
+    editor.ui.isAbove = false;
+}
+
+/// Draws the box of a popup with this size, and returns the area inside. A click anywhere else
+/// closes it.
+shapes.Area startPopup(this var app.App editor, shapes.Area whole, float32 width, float32 height)
+{
+    val colors = editor.ui.look.theme;
+    val place = editor.popupPlace;
+    val area = shapes.Area
+    {
+        x = max(min(place.x, whole.right - width - editor.ui.of(4)), whole.x),
+        y = if (place.y + height > whole.bottom) max(place.y - height, whole.y) else place.y,
+        width = width.round(),
+        height = height.round(),
+    };
+    editor.ui.cover(area);
+    editor.ui.screen.fillRaised(area, editor.ui.of(7), colors.raised, colors.line);
+    val isOutside = !area.contains(editor.ui.pointer) && editor.ui.pointer.y > editor.ui.of(topHeight);
+    if (isOutside && (editor.ui.wasPressed || editor.ui.wasRightPressed) || editor.ui.takeKey(.Escape))
+    {
+        editor.popup = .Nothing;
+    }
+    return area.inside(editor.ui.of(5));
+}
+
+/// The height of the bar at the top.
+internal float32 topHeight = 42;
+
+void showMenu(this var app.App editor, commands.Menu menu, shapes.Area whole)
+{
+    val entries = commands.commandsOf(menu);
+    var height = editor.ui.of(10);
+    var width = editor.ui.of(170);
+    for (each in entries)
+    {
+        height += editor.ui.of(if (each == null) 9 else 26);
+        if (each != null)
+        {
+            val entry = commands.entryOf(each);
+            val keys = commands.describeKeys(entry);
+            val space = if (keys != "") editor.ui.screen.widthOf(keys, editor.ui.look.small) + editor.ui.of(30) else 0;
+            width = max(width, editor.ui.widthOf(entry.title) + editor.ui.of(56) + space);
+        }
+    }
+    val colors = editor.ui.look.theme;
+    var rest = editor.startPopup(whole, width, height);
+    var ?commands.Command chosen = null;
+    for (each in entries)
+    {
+        if (each == null)
+        {
+            val line = rest.takeTop(editor.ui.of(9));
+            editor.ui.screen.fill(shapes.Area { x = line.x + editor.ui.of(4), y = line.y + editor.ui.of(4), width = line.width - editor.ui.of(8), height = 1 }, colors.line);
+            continue;
+        }
+        val entry = commands.entryOf(each);
+        val place = rest.takeTop(editor.ui.of(26));
+        val isEnabled = editor.canDo(each);
+        val number = widgets.numberOf("menu", cast<usize>(cast<uint8>(each)));
+        val touch = if (isEnabled) editor.ui.row(number, place, place, false) else editor.ui.touch(number, place);
+        editor.ui.name(entry.title, place);
+        var row = place;
+        val mark = row.takeLeft(editor.ui.of(30));
+        val icon = if (editor.isOn(each)) icons.Icon.Check else entry.icon;
+        val faint = if (isEnabled) colors.faint else colors.faint.withAlpha(90);
+        if (icon != null)
+        {
+            editor.ui.screen.drawIcon(icon, mark, editor.ui.of(14), faint);
+        }
+        _ = row.takeRight(editor.ui.of(10));
+        val keys = commands.describeKeys(entry);
+        editor.ui.writeSmall(row.takeRight(editor.ui.screen.widthOf(keys, editor.ui.look.small) + 1), keys, faint);
+        editor.ui.write(row, entry.title, if (isEnabled) colors.text else faint);
+        chosen = if (touch.isClicked && isEnabled) each else chosen;
+    }
+    if (chosen != null)
+    {
+        editor.popup = .Nothing;
+        editor.run(chosen);
+    }
+}
+
+void showModes(this var app.App editor, shapes.Area whole)
+{
+    var rest = editor.startPopup(whole, editor.ui.of(330), editor.ui.of(cast<float32>(app.modes.length) * 46 + 10));
+    for (index, mode in app.modes)
+    {
+        val icon = if (editor.mode == mode) icons.Icon.Check else null;
+        if (editor.showTwoLines(widgets.numberOf("mode", index), rest.takeTop(editor.ui.of(46)), icon, mode.title(), mode.about()))
+        {
+            editor.mode = mode;
+            editor.popup = .Nothing;
+        }
+    }
+}
+
+/// The open projects, to choose the one that is built and runs.
+void showProjectChoice(this var app.App editor, shapes.Area whole)
+{
+    var rest = editor.startPopup(whole, editor.ui.of(340), editor.ui.of(cast<float32>(editor.folders.length) * 46 + 10));
+    for (index in 0..editor.folders.length)
+    {
+        val folder = editor.folders[index].clone();
+        val icon = if (editor.chosenProject == index) icons.Icon.Check else null;
+        if (editor.showTwoLines(widgets.numberOf("project", index), rest.takeTop(editor.ui.of(46)), icon, paths.fileName(folder), folder))
+        {
+            editor.popup = .Nothing;
+            editor.chooseProject(index);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the bottom
+
+internal void showStatus(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.raised);
+    var bar = area;
+    editor.ui.screen.fill(bar.takeTop(1), colors.line);
+    var rest = widgets.withMargin(bar, editor.ui.of(12));
+    // How many errors and warnings there are.
+    val start = rest.x;
+    for (severity in 1..=2)
+    {
+        val count = editor.countProblems(severity);
+        val color = if (count == 0) colors.faint else if (severity == 1) colors.error else colors.warning;
+        editor.ui.screen.drawIcon(if (severity == 1) .Error else .Warning, rest.takeLeft(editor.ui.of(20)), editor.ui.of(13), color);
+        val width = editor.ui.screen.widthOf("{count}", editor.ui.look.small) + editor.ui.of(12);
+        editor.ui.writeSmall(rest.takeLeft(width), "{count}", colors.faint);
+    }
+    val counts = shapes.Area { x = start, y = area.y, width = rest.x - start, height = area.height };
+    editor.ui.name("Show problems", counts);
+    if (editor.ui.touchable(widgets.numberOf("counts"), counts).isClicked)
+    {
+        editor.openPage(.Problems);
+    }
+    if (editor.current < editor.views.length)
+    {
+        val file = &editor.views[editor.current].file;
+        val head = file.mainCaret.head;
+        val selected = if (file.mainCaret.isEmpty) 0 else file.document.textOf(file.mainCaret.span).length;
+        val language = switch (file.language)
+        {
+            .Tempra => "Tempra",
+            .C => "C and C++",
+            .None => "Text",
+        };
+        val place = "Line {head.line + 1}, column {head.column + 1}";
+        val carets = if (file.carets.length > 1) "{file.carets.length} carets" else if (selected > 0) "{selected} selected" else string("");
+        val isReadOnly = editor.views[editor.current].isReadOnly;
+        for (index, text in [language, place, if (isReadOnly) "Only for reading" else "", carets])
+        {
+            if (text == "")
+            {
+                continue;
+            }
+            val width = editor.ui.screen.widthOf(text, editor.ui.look.small) + 1;
+            val part = rest.takeRight(width);
+            _ = rest.takeRight(editor.ui.of(20));
+            editor.ui.writeSmall(part, text, if (index == 2) colors.warning else colors.faint);
+            if (index == 1 && editor.ui.touchable(widgets.numberOf("place"), part).isClicked)
+            {
+                editor.runHere(.GoToLine);
+            }
+        }
+    }
+    val message = if (editor.job != null) "{editor.jobTitle}…" else editor.message.clone();
+    editor.ui.writeSmall(rest, message, colors.text);
+}

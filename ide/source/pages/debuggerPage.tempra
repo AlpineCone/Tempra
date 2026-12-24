@@ -1,0 +1,304 @@
+// What a program in the debugger does: the running functions, their variables, and where it stops.
+import app;
+import drawing.shapes;
+import programs;
+import std.math;
+import std.paths;
+import text.places;
+import views.textView;
+import views.widgets;
+
+internal void showDebugger(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    var rest = area;
+    val calls = rest.takeLeft((area.width * 0.25).round());
+    editor.ui.screen.fill(rest.takeLeft(1), colors.line);
+    val stops = rest.takeRight((area.width * 0.25).round());
+    editor.ui.screen.fill(rest.takeRight(1), colors.line);
+    editor.showCalls(calls);
+    editor.showVariables(rest);
+    editor.showBreakpoints(stops);
+}
+
+/// The title of a column. Returns what is left of the row.
+shapes.Area showHead(this var app.App editor, var shapes.Area area, str title)
+{
+    val head = widgets.withMargin(area.takeTop(editor.ui.of(28)), editor.ui.of(12));
+    _ = editor.ui.screen.writeIn(head, title, editor.ui.look.title, editor.ui.look.theme.faint);
+    return head;
+}
+
+/// Writes a sentence over several lines.
+void writeHelp(this var app.App editor, shapes.Area area, str text)
+{
+    var rest = widgets.withMargin(area, editor.ui.of(12));
+    _ = rest.takeTop(editor.ui.of(2));
+    var line = string("");
+    for (word in text.words())
+    {
+        val longer = if (line.isEmpty) string(word) else "{line} {word}";
+        if (editor.ui.widthOf(longer) > rest.width && !line.isEmpty)
+        {
+            editor.ui.write(rest.takeTop(editor.ui.of(20)), line, editor.ui.look.theme.faint);
+            line = string(word);
+        }
+        else
+        {
+            line = longer;
+        }
+    }
+    editor.ui.write(rest.takeTop(editor.ui.of(20)), line, editor.ui.look.theme.faint);
+}
+
+void showCalls(this var app.App editor, shapes.Area area)
+{
+    val look = editor.ui.look;
+    var rest = area;
+    _ = editor.showHead(var rest, "Functions that are running");
+    if (editor.variables.frames.isEmpty)
+    {
+        editor.writeHelp(rest, if (editor.session != null) "The program runs. It stops at a breakpoint, or with the button Pause." else "Click on Debug at the top to run the program step by step.");
+        return;
+    }
+    var ?usize clicked = null;
+    val list = editor.ui.startList(widgets.numberOf("callsScroll"), var editor.variables.frameRows, rest, look.rowHeight, editor.variables.frames.length);
+    for (index in editor.variables.frameRows.first..editor.variables.frameRows.end)
+    {
+        val frame = &editor.variables.frames[index];
+        val place = editor.variables.frameRows.areaOf(index);
+        val touch = editor.ui.row(widgets.numberOf("call", index), widgets.withMargin(place, editor.ui.of(4)), list, index == editor.variables.shownFrame);
+        editor.ui.name(frame.name, place.common(list));
+        clicked = if (touch.isClicked) index else clicked;
+        var row = widgets.withMargin(place, editor.ui.of(12));
+        val path = if (frame.source != null && frame.source.path != null) frame.source.path.view() else null;
+        editor.ui.writeLeft(var row, frame.name, look.fixed, if (path != null) look.theme.text else look.theme.faint);
+        _ = row.takeLeft(editor.ui.of(12));
+        if (path != null)
+        {
+            editor.ui.writeSmall(row, "{paths.fileName(path.replace("\\", "/"))}, line {frame.line}", look.theme.faint);
+        }
+    }
+    editor.ui.endList();
+    if (clicked != null)
+    {
+        editor.showFrame(clicked);
+    }
+}
+
+/// What a click in the list of variables does.
+enum VariableAction
+{
+    Nothing,
+    Toggle(usize index),
+    Change(usize index),
+    Forget(usize index),
+}
+
+void showVariables(this var app.App editor, shapes.Area area)
+{
+    var rest = area;
+    val field = rest.takeBottom(editor.ui.of(38)).inside(editor.ui.of(5));
+    if (editor.ui.textField(widgets.numberOf("watched"), field, var editor.panel.watched, "Watch a value, such as: total + count"))
+    {
+        editor.watch(editor.panel.watched.content.clone());
+        editor.panel.watched.set("");
+    }
+    if (editor.variables.items.isEmpty)
+    {
+        _ = editor.showHead(var rest, "Variables");
+        editor.writeHelp(rest, "They are here while the program waits.");
+        return;
+    }
+    if (editor.changing != null && (editor.changing >= editor.variables.items.length || editor.ui.takeKey(.Escape)))
+    {
+        editor.stopChanging();
+    }
+    // There are two titles between the rows, if something is watched.
+    val watched = editor.variables.watchedCount();
+    val titles = if (watched > 0) cast<usize>(2) else 1;
+    var action = VariableAction.Nothing;
+    val list = editor.ui.startList(widgets.numberOf("variablesScroll"), var editor.variables.rows, rest, editor.ui.look.rowHeight, editor.variables.items.length + titles);
+    for (row in editor.variables.rows.first..editor.variables.rows.end)
+    {
+        val place = editor.variables.rows.areaOf(row);
+        if (row == 0 || watched > 0 && row == watched + 1)
+        {
+            val title = if (watched > 0 && row == 0) "Watched" else "Variables";
+            _ = editor.ui.screen.writeIn(widgets.withMargin(place, editor.ui.of(12)), title, editor.ui.look.title, editor.ui.look.theme.faint);
+            continue;
+        }
+        val index = row - (if (watched > 0 && row > watched) cast<usize>(2) else 1);
+        val wanted = editor.showVariable(index, place, list);
+        action = if (wanted == .Nothing) action else wanted;
+    }
+    editor.ui.endList();
+    switch (action)
+    {
+        .Nothing =>
+        {
+        }
+        .Toggle(index) => editor.toggleVariable(index),
+        .Forget(index) => editor.variables.forget(index),
+        .Change(index) =>
+        {
+            editor.newValue.set(editor.variables.items[index].value);
+            editor.newValue.selectAll();
+            editor.changing = index;
+            editor.ui.focused = widgets.numberOf("newValue");
+        }
+    }
+}
+
+void stopChanging(this var app.App editor)
+{
+    editor.changing = null;
+    editor.ui.focused = 0;
+}
+
+VariableAction showVariable(this var app.App editor, usize index, shapes.Area place, shapes.Area list)
+{
+    val look = editor.ui.look;
+    val item = &editor.variables.items[index];
+    var action = VariableAction.Nothing;
+    var row = widgets.withMargin(place, editor.ui.of(4));
+    val isOver = editor.ui.isOver(place.common(list));
+    val valuePlace = shapes.Area { x = place.x + (place.width * 0.38).round(), y = place.y, width = 0, height = place.height };
+    if (editor.changing == index)
+    {
+        val field = shapes.Area { x = valuePlace.x - editor.ui.of(6), y = place.y + 1, width = place.right - valuePlace.x, height = place.height - 2 };
+        val isDone = editor.ui.textField(widgets.numberOf("newValue"), field, var editor.newValue, "New value");
+        if (isDone && editor.session != null)
+        {
+            editor.session.change(item.owner, item.name, editor.newValue.content);
+        }
+        if (isDone || editor.ui.focused != widgets.numberOf("newValue"))
+        {
+            editor.changing = null;
+            editor.ui.focused = if (isDone) 0 else editor.ui.focused;
+        }
+    }
+    else if (isOver)
+    {
+        // The buttons are only there where the mouse is.
+        val size = editor.ui.of(24);
+        if (item.isWatched && item.depth == 0)
+        {
+            action = if (editor.ui.iconButton(widgets.numberOf("forget", index), widgets.inMiddle(row.takeRight(size), size), .Close, "Do not watch this anymore", 11)) .Forget(index) else action;
+        }
+        else if (item.owner != 0 && item.inner == 0)
+        {
+            action = if (editor.ui.iconButton(widgets.numberOf("change", index), widgets.inMiddle(row.takeRight(size), size), .Rename, "Give it another value", 13)) .Change(index) else action;
+        }
+    }
+    val touch = editor.ui.touch(widgets.numberOf("variable", index), row.common(list));
+    editor.ui.name(item.name, row.common(list));
+    if (touch.isOver && editor.changing != index)
+    {
+        editor.ui.screen.fillRound(row, editor.ui.of(4), look.theme.hovered);
+    }
+    if (item.inner != 0)
+    {
+        editor.ui.pointerShape = if (touch.isOver) .Hand else editor.ui.pointerShape;
+        action = if (touch.isClicked) .Toggle(index) else action;
+    }
+    _ = row.takeLeft(editor.ui.of(6 + cast<float32>(item.depth) * 14));
+    val arrow = row.takeLeft(editor.ui.of(16));
+    if (item.inner != 0)
+    {
+        editor.ui.screen.drawIcon(if (item.isOpen) .Down else .Right, arrow, editor.ui.of(12), look.theme.faint);
+    }
+    val x = max(valuePlace.x, row.x + editor.ui.of(40));
+    editor.ui.writeCode(shapes.Area { x = row.x, y = row.y, width = x - row.x - editor.ui.of(8), height = row.height }, item.name, look.theme.property);
+    if (editor.changing == index)
+    {
+        return action;
+    }
+    val typeWidth = min(editor.ui.screen.widthOf(item.typeName, look.small) + 1, row.width * 0.3);
+    if (!item.typeName.isEmpty && row.width > editor.ui.of(300))
+    {
+        editor.ui.writeSmall(row.takeRight(typeWidth), item.typeName, look.theme.faint);
+    }
+    val value = if (!item.isKnown) "…" else if (item.value.isEmpty) "{{…}}" else item.value.view();
+    val color = if (item.hasFailed || !item.isKnown || item.value.isEmpty) look.theme.faint else if (item.hasChanged) look.theme.accent else look.theme.text;
+    val behind = shapes.Area { x = x, y = row.y, width = max(row.right - x - editor.ui.of(8), 0), height = row.height };
+    editor.ui.writeCode(behind, value, color);
+    if (touch.isOver && editor.ui.screen.widthOf(value, look.fixed) > behind.width)
+    {
+        editor.ui.explain(widgets.numberOf("variable", index), place, value);
+    }
+    return action;
+}
+
+/// One breakpoint of any file.
+struct Listed
+{
+    string path;
+    usize line;
+    textView.StopSign sign;
+    string about;
+    bool isEnabled;
+}
+
+void showBreakpoints(this var app.App editor, shapes.Area area)
+{
+    val look = editor.ui.look;
+    var rest = area;
+    var head = editor.showHead(var rest, "Breakpoints");
+    var all = List<Listed>();
+    for (path in editor.filesWithBreakpoints())
+    {
+        val stops = editor.breakpointsOf(path) ?? continue;
+        for (stop in *stops)
+        {
+            val about = if (!stop.condition.isEmpty) "if {stop.condition}" else if (!stop.message.isEmpty) "writes: {stop.message}" else string("");
+            all.add(Listed { path = path.clone(), line = stop.line, sign = textView.signFor(stop, look), about = about, isEnabled = stop.isEnabled });
+        }
+    }
+    if (all.isEmpty)
+    {
+        editor.writeHelp(rest, "Click next to the number of a line to stop the program there.");
+        return;
+    }
+    val size = editor.ui.of(24);
+    if (editor.ui.iconButton(widgets.numberOf("removeBreakpoints"), widgets.inMiddle(head.takeRight(size), size), .Clean, "Remove all breakpoints"))
+    {
+        editor.removeBreakpoints();
+        return;
+    }
+    var ?usize shown = null;
+    var ?usize switched = null;
+    var ?usize removed = null;
+    val list = editor.ui.startList(widgets.numberOf("breakpointsScroll"), var editor.breakpointRows, rest, look.rowHeight, all.length);
+    for (index in editor.breakpointRows.first..editor.breakpointRows.end)
+    {
+        val each = &all[index];
+        val place = editor.breakpointRows.areaOf(index);
+        var row = widgets.withMargin(place, editor.ui.of(4));
+        val hint = if (each.isEnabled) "Turn it off for now" else "Turn it on again";
+        switched = if (editor.ui.button(widgets.numberOf("switchStop", index), widgets.inMiddle(row.takeLeft(size), size), each.sign.icon, "", widgets.ButtonLook { iconSize = 17, color = each.sign.color, hint = hint })) index else switched;
+        if (editor.ui.isOver(place.common(list)))
+        {
+            removed = if (editor.ui.iconButton(widgets.numberOf("removeStop", index), widgets.inMiddle(row.takeRight(size), size), .Close, "Remove it", 11)) index else removed;
+        }
+        val touch = editor.ui.row(widgets.numberOf("stop", index), row, list, false);
+        val title = "{paths.fileName(each.path)}, line {each.line + 1}";
+        editor.ui.name(title, row.common(list));
+        shown = if (touch.isClicked) index else shown;
+        _ = row.takeLeft(editor.ui.of(6));
+        editor.ui.writeLeft(var row, title, look.words, if (each.isEnabled) look.theme.text else look.theme.faint);
+        _ = row.takeLeft(editor.ui.of(8));
+        editor.ui.writeSmall(row, each.about, look.theme.faint);
+    }
+    editor.ui.endList();
+    val changed = removed ?? switched;
+    if (changed != null)
+    {
+        editor.changeBreakpoint(all[changed].path, all[changed].line, removed != null);
+    }
+    else if (shown != null)
+    {
+        val place = places.Place { line = all[shown].line, column = 0 };
+        editor.goTo(all[shown].path, places.Span { start = place, end = place });
+    }
+}

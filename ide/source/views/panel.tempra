@@ -1,32 +1,54 @@
-// The lists under the text: problems, what a search found, and what programs write.
-import drawing.canvas;
-import drawing.icons;
-import drawing.shapes;
+// What the pages under the text have in them: problems, what a search found, and what programs write.
 import language.addresses;
-import std.math;
 import std.paths;
 import text.places;
-import views.look;
+import views.field;
 import views.rows;
-import views.textView;
 
 public enum Page
 {
     Problems,
-    Found,
     Output,
     Debug, // Variables and functions, which are not in the panel itself.
+    Uses,
+    Search,
+
+    public str title()
+    {
+        return switch (this)
+        {
+            .Problems => "Problems",
+            .Output => "Output",
+            .Debug => "Debugger",
+            .Uses => "Uses",
+            .Search => "Search",
+        };
+    }
 }
 
 public struct Goal
 {
     public string path;
     public places.Span span;
+
+    public Goal clone()
+    {
+        return Goal { path = path.clone(), span = span };
+    }
+}
+
+public enum RowKind
+{
+    Usual,
+    File, // Stands above what was found in a file.
+    Good, // How something ended.
+    Bad,
 }
 
 public struct Row
 {
     public string content;
+    public RowKind kind = .Usual;
     public ?int32 severity = null;
     public ?Goal goal = null; // Where a click goes.
 }
@@ -35,26 +57,57 @@ public struct PageContent
 {
     public List<Row> items = [];
     public rows.Rows rows = rows.Rows {};
+    public float32 scrollX = 0;
+    public usize longest = 0; // How many letters the longest row has.
+
+    /// Adds something that was found, below the name of its file.
+    public void addFound(own Row row) var
+    {
+        if (row.goal == null)
+        {
+            return;
+        }
+        val last = if (items.isEmpty) null else goalAt(items.length - 1);
+        if (last == null || last.path != row.goal.path)
+        {
+            val nowhere = places.Place { line = 0, column = 0 };
+            val goal = Goal { path = row.goal.path.clone(), span = places.Span { start = nowhere, end = nowhere } };
+            items.add(Row { content = string(paths.fileName(row.goal.path)), kind = .File, goal = goal });
+        }
+        items.add(row);
+    }
+
+    /// Where a click on a row goes.
+    public ?*Goal goalAt(usize index)
+    {
+        val item = &items[index];
+        return if (item.goal != null) &item.goal else null;
+    }
+
+    /// How many rows are no names of files.
+    public usize count()
+    {
+        var usize result = 0;
+        for (item in items)
+        {
+            result += if (item.kind == .File) 0 else 1;
+        }
+        return result;
+    }
 }
 
 public struct Panel
 {
     public Page page = .Output;
     public PageContent problems = PageContent {};
+    public PageContent uses = PageContent {};
     public PageContent found = PageContent {};
     public PageContent output = PageContent {};
+    public field.Field search = field.Field {};
+    public field.Field replacement = field.Field {};
+    public field.Field watched = field.Field {};
     /// What a program wrote after its last whole line.
-    string started = "";
-
-    public *var PageContent current() var
-    {
-        return switch (page)
-        {
-            .Problems => &var problems,
-            .Found => &var found,
-            .Output, .Debug => &var output,
-        };
-    }
+    public string started = "";
 
     public void clearOutput() var
     {
@@ -72,6 +125,7 @@ public struct Panel
             addLine(string(started[..end].trimEnd()), folder);
             started = string(started[end + 1..]);
         }
+        output.rows.scroll = 1e9; // The end stays visible.
     }
 
     public void finishOutput(str folder) var
@@ -82,53 +136,19 @@ public struct Panel
         }
     }
 
+    /// Says how a program ended.
+    public void addEnd(str message, bool isGood) var
+    {
+        output.items.add(Row { content = string(message), kind = if (isGood) .Good else .Bad });
+        output.rows.scroll = 1e9;
+    }
+
     void addLine(own string line, str folder) var
     {
         val severity = if (line.contains(": error: ")) 1 else if (line.contains(": warning: ")) 2 else null;
         val goal = goalIn(line, folder);
+        output.longest = max(output.longest, line.length);
         output.items.add(Row { content = line, severity = severity, goal = goal });
-        output.rows.scroll = 1e9; // The end stays visible.
-    }
-
-    public void draw(var canvas.Canvas screen, look.Look look, shapes.Area area, ?usize hovered) var
-    {
-        val isOutput = page == .Output;
-        val shownPage = page;
-        val content = current();
-        content.rows.place(area, if (isOutput) (look.lineHeight * 0.9).round() else look.rowHeight, content.items.length);
-        screen.clip(area);
-        for (index in content.rows.first..content.rows.end)
-        {
-            val item = &content.items[index];
-            val row = content.rows.areaOf(index);
-            if (hovered == index && item.goal != null)
-            {
-                screen.fill(row, look.theme.hovered);
-            }
-            var rest = row;
-            _ = rest.takeLeft(look.of(14));
-            _ = rest.takeRight(look.of(14));
-            if (isOutput)
-            {
-                val color = if (item.severity == null) look.theme.text else textView.colorOf(item.severity, look);
-                _ = screen.writeIn(rest, item.content, look.code, color);
-                continue;
-            }
-            if (item.severity != null)
-            {
-                val icon = if (item.severity == 1) icons.Icon.Error else if (item.severity == 2) icons.Icon.Warning else icons.Icon.Hint;
-                screen.drawIcon(icon, rest.takeLeft(look.of(22)), look.of(15), textView.colorOf(item.severity, look));
-            }
-            if (item.goal != null)
-            {
-                val place = "{paths.fileName(item.goal.path)}:{item.goal.span.start.line + 1}";
-                val style = if (shownPage == .Found) look.code else look.words;
-                val end = screen.writeIn(shapes.Area { x = rest.x, y = rest.y, width = rest.width * 0.75, height = rest.height }, item.content, style, look.theme.text);
-                _ = screen.writeIn(shapes.Area { x = end + look.of(12), y = rest.y, width = rest.right - end - look.of(12), height = rest.height }, place, look.small, look.theme.faint);
-            }
-        }
-        content.rows.drawBar(var screen, look);
-        screen.clip(null);
     }
 }
 
@@ -155,4 +175,15 @@ test "places in messages"
     val goal = goalIn("source/main.tempra:3:5: error: no", "/a") ?? return expect(false);
     expect(goal.path == "/a/source/main.tempra" && goal.span.start.line == 2 && goal.span.start.column == 4);
     expect(goalIn("note: nothing", "/a") == null);
+}
+
+test "what was found, by file"
+{
+    var page = PageContent {};
+    val place = places.Place { line = 1, column = 0 };
+    for (path in ["/a/x.tempra", "/a/x.tempra", "/a/y.tempra"])
+    {
+        page.addFound(Row { content = string("here"), goal = Goal { path = string(path), span = places.Span { start = place, end = place } } });
+    }
+    expect(page.items.length == 5 && page.count() == 3 && page.items[3].content == "y.tempra");
 }

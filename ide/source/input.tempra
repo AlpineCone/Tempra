@@ -1,163 +1,150 @@
-// What the person does with keys and the mouse.
+// What the person does with keys and the mouse. What the mouse does with each part of the
+// window is decided where that part is drawn.
 import app;
 import commands;
-import debugger;
 import language.addresses;
-import text.documents;
+import pages.bars;
+import pages.popups;
+import std.files;
 import text.editing;
 import text.places;
-import views.targets;
+import views.widgets;
 import window;
+import workspace;
 
-/// Does what belongs to an event.
-internal void handle(this var app.App editor, own window.Event event)
+/// Does what belongs to an event. Returns whether the window has to be drawn before the next one,
+/// so that nothing gets lost.
+internal bool handle(this var app.App editor, own window.Event event)
 {
+    editor.needsPicture = true;
     switch (own event)
     {
-        .Key(key, modifiers) => editor.press(key, modifiers),
+        .Key(key, modifiers) =>
+        {
+            editor.press(key, modifiers);
+            return true;
+        }
         .Text(text) => editor.typeText(text),
         .Press(place, button, clicks, modifiers) =>
         {
-            editor.pointer = place;
-            editor.click(button, clicks, modifiers);
+            editor.ui.pointer = place;
+            editor.ui.modifiers = modifiers;
+            editor.ui.clicks = clicks;
+            switch (button)
+            {
+                .Left =>
+                {
+                    editor.ui.wasPressed = true;
+                    editor.ui.isDown = true;
+                }
+                .Middle => editor.ui.wasMiddlePressed = true,
+                .Right => editor.ui.wasRightPressed = true,
+            }
+            return true;
         }
-        .Release(place, _) =>
+        .Release(place, button) =>
         {
-            editor.pointer = place;
-            editor.dragging = .Nothing;
+            editor.ui.pointer = place;
+            if (button == .Left)
+            {
+                editor.ui.wasReleased = true;
+                editor.ui.isDown = false;
+            }
+            return true;
         }
-        .Move(place) =>
-        {
-            editor.pointer = place;
-            editor.movePointer();
-        }
+        .Move(place) => editor.ui.pointer = place,
         .Wheel(place, x, y, modifiers) =>
         {
-            editor.pointer = place;
-            editor.turnWheel(x, y, modifiers);
+            editor.ui.pointer = place;
+            editor.ui.modifiers = modifiers;
+            if (modifiers.control)
+            {
+                editor.run(if (y > 0) .Larger else .Smaller);
+            }
+            else
+            {
+                editor.ui.wheelX += x;
+                editor.ui.wheelY += y;
+            }
         }
         .FocusGained =>
         {
             editor.isFocused = true;
             editor.readAgain();
         }
-        .FocusLost =>
+        .FocusLost => editor.isFocused = false,
+        .Dropped(path) =>
         {
-            editor.isFocused = false;
-            editor.needsPicture = true;
+            val dropped = addresses.unified(path);
+            if (files.isFolder(dropped))
+            {
+                List<string> folders = [dropped];
+                editor.openProjects(folders);
+            }
+            else
+            {
+                _ = editor.open(dropped);
+            }
         }
-        .Dropped(path) => _ = editor.open(addresses.unified(path)),
         .Close => editor.close(),
         .Changed => editor.setLook(),
-        .Woken =>
-        {
-        }
+        .Woken => editor.needsPicture = false,
     }
+    return false;
 }
 
 // --------------------------------------------------------------------- keys
 
+/// Whether something in front of the text gets all keys.
+bool hasKeysAbove(this app.App editor)
+{
+    return editor.dialog != .Nothing || editor.picker != null || editor.renaming != null;
+}
+
 void press(this var app.App editor, window.Key key, window.Modifiers modifiers)
 {
-    editor.needsPicture = true;
     editor.caretMovedAt = window.now();
-    if (editor.picker != null)
+    editor.ui.modifiers = modifiers;
+    if (editor.hasKeysAbove() || editor.popup != .Nothing && key == .Escape)
     {
-        editor.pressInPicker(key, modifiers);
+        editor.ui.inputs.add(.Key(key, modifiers));
         return;
     }
-    if (editor.renaming != null)
-    {
-        editor.pressInRename(key, modifiers);
-        return;
-    }
+    editor.popup = .Nothing;
     if (editor.suggestions.isOpen && editor.pressInSuggestions(key, modifiers))
     {
         return;
     }
-    if (editor.focus == .Find && editor.pressInFinder(key, modifiers))
+    val command = commands.commandFor(key, modifiers);
+    if (editor.ui.focused != 0 && (command == null || isForFields(command)))
     {
+        // The fields above the text close with it themselves.
+        val isFinder = editor.ui.focused == widgets.numberOf("find") || editor.ui.focused == widgets.numberOf("replace");
+        if (key == .Escape && !isFinder && editor.changing == null)
+        {
+            editor.ui.focused = 0;
+            return;
+        }
+        editor.ui.inputs.add(.Key(key, modifiers));
         return;
     }
-    val command = commands.commandFor(key, modifiers);
     if (command != null)
     {
         editor.closeSuggestions();
-        editor.run(command);
+        editor.runHere(command);
         return;
     }
     editor.pressInText(key, modifiers);
 }
 
-void pressInPicker(this var app.App editor, window.Key key, window.Modifiers modifiers)
+/// Whether a field for one line does this itself.
+bool isForFields(commands.Command command)
 {
-    if (editor.picker == null)
+    return switch (command)
     {
-        return;
-    }
-    switch (key)
-    {
-        .Escape => editor.picker = null,
-        .Up => editor.picker.rows.choose(-1),
-        .Down => editor.picker.rows.choose(1),
-        .Enter => editor.takeRow(editor.picker.rows.chosen),
-        else =>
-        {
-            if (editor.picker.input.press(key, modifiers))
-            {
-                editor.searchInPicker();
-            }
-        }
-    }
-}
-
-/// The typed text has changed.
-void searchInPicker(this var app.App editor)
-{
-    if (editor.picker != null && editor.picker.purpose == .AllNames)
-    {
-        editor.searchNames();
-    }
-    else if (editor.picker != null)
-    {
-        editor.picker.search();
-    }
-}
-
-/// Takes a row of the list, or the typed text if there are no rows for this.
-void takeRow(this var app.App editor, usize row)
-{
-    val list = exchange(var editor.picker, null) ?? return;
-    val item = list.itemAt(row);
-    if (item != null)
-    {
-        editor.take(item.choice, list.purpose);
-    }
-    else
-    {
-        editor.takeText(list.input.content, list.purpose);
-    }
-}
-
-void pressInRename(this var app.App editor, window.Key key, window.Modifiers modifiers)
-{
-    if (editor.renaming == null)
-    {
-        return;
-    }
-    switch (key)
-    {
-        .Escape => editor.renaming = null,
-        .Enter =>
-        {
-            val input = exchange(var editor.renaming, null) ?? return;
-            if (editor.server != null && editor.current < editor.views.length)
-            {
-                editor.remember(editor.server.askRename(editor.views[editor.current].path, input.place, input.input.content));
-            }
-        }
-        else => _ = editor.renaming.input.press(key, modifiers),
-    }
+        .Undo, .Redo, .Cut, .Copy, .Paste, .SelectAll, .SelectNext, .RemoveLines, .CopyLines, .MoveLinesUp, .MoveLinesDown => true,
+        else => false,
+    };
 }
 
 bool pressInSuggestions(this var app.App editor, window.Key key, window.Modifiers modifiers)
@@ -167,6 +154,8 @@ bool pressInSuggestions(this var app.App editor, window.Key key, window.Modifier
         .Escape => editor.closeSuggestions(),
         .Up => editor.suggestions.rows.choose(-1),
         .Down => editor.suggestions.rows.choose(1),
+        .PageUp => editor.suggestions.rows.choose(-9),
+        .PageDown => editor.suggestions.rows.choose(9),
         .Enter, .Tab =>
         {
             if (modifiers.shift || modifiers.control)
@@ -181,42 +170,9 @@ bool pressInSuggestions(this var app.App editor, window.Key key, window.Modifier
     return true;
 }
 
-bool pressInFinder(this var app.App editor, window.Key key, window.Modifiers modifiers)
-{
-    if (editor.finder == null)
-    {
-        return false;
-    }
-    switch (key)
-    {
-        .Escape => editor.closeFinder(),
-        .Enter =>
-        {
-            if (editor.finder.isForAllFiles)
-            {
-                editor.findInFiles();
-            }
-            else
-            {
-                editor.findNext(modifiers.shift);
-            }
-        }
-        else =>
-        {
-            if (!editor.finder.input.press(key, modifiers))
-            {
-                return false;
-            }
-            editor.findFromCaret();
-        }
-    }
-    return true;
-}
-
 void pressInText(this var app.App editor, window.Key key, window.Modifiers modifiers)
 {
-    val isEscape = key == .Escape;
-    if (isEscape)
+    if (key == .Escape)
     {
         editor.escape();
         return;
@@ -225,19 +181,24 @@ void pressInText(this var app.App editor, window.Key key, window.Modifiers modif
     {
         return;
     }
-    val shown = &var editor.views[editor.current];
-    val page = shown.pageSize();
-    val file = &var shown.file;
     val movement = movementFor(key, modifiers);
     if (movement != null)
     {
-        file.move(movement, modifiers.shift, page);
+        val shown = &var editor.views[editor.current];
+        val page = shown.pageSize();
+        shown.file.move(movement, modifiers.shift, page);
         shown.showCaret();
-        editor.hover = null;
+        editor.closeHover();
         editor.caretMoved();
         editor.followCaret();
         return;
     }
+    if (key == .Other || editor.isLocked())
+    {
+        return;
+    }
+    val shown = &var editor.views[editor.current];
+    val file = &var shown.file;
     switch (key)
     {
         .Enter => file.newLine(),
@@ -257,9 +218,20 @@ void pressInText(this var app.App editor, window.Key key, window.Modifiers modif
         else => return,
     }
     shown.showCaret();
-    editor.hover = null;
+    editor.closeHover();
     editor.textChanged();
     editor.followCaret();
+}
+
+/// Whether nobody can write into the visible file, and says so.
+bool isLocked(this var app.App editor)
+{
+    if (!editor.views[editor.current].isReadOnly)
+    {
+        return false;
+    }
+    editor.say(string("This file does not belong to a project, so it is only for reading"));
+    return true;
 }
 
 ?editing.Movement movementFor(window.Key key, window.Modifiers modifiers)
@@ -285,15 +257,16 @@ void pressInText(this var app.App editor, window.Key key, window.Modifiers modif
 /// Closes what is open, one thing after the other.
 void escape(this var app.App editor)
 {
+    val hasFile = editor.current < editor.views.length;
     if (editor.hover != null || editor.signature != null)
     {
         editor.closePopups();
     }
-    else if (editor.finder != null)
+    else if (editor.finder.isOpen)
     {
         editor.closeFinder();
     }
-    else if (editor.current < editor.views.length && !editor.views[editor.current].file.mainCaret.isEmpty || editor.hasSeveralCarets())
+    else if (hasFile && (!editor.views[editor.current].file.mainCaret.isEmpty || editor.views[editor.current].file.carets.length > 1))
     {
         val file = &var editor.views[editor.current].file;
         val head = file.mainCaret.head;
@@ -303,57 +276,43 @@ void escape(this var app.App editor)
     }
 }
 
-bool hasSeveralCarets(this app.App editor)
-{
-    return editor.current < editor.views.length && editor.views[editor.current].file.carets.length > 1;
-}
-
 // ------------------------------------------------------------------- typing
 
-void typeText(this var app.App editor, str typed)
+void typeText(this var app.App editor, own string typed)
 {
-    editor.needsPicture = true;
     editor.caretMovedAt = window.now();
-    if (editor.picker != null)
+    if (editor.hasKeysAbove() || editor.ui.focused != 0)
     {
-        editor.picker.input.insert(typed);
-        editor.searchInPicker();
+        editor.ui.inputs.add(.Text(typed));
         return;
     }
-    if (editor.renaming != null)
-    {
-        editor.renaming.input.insert(typed);
-        return;
-    }
-    if (editor.focus == .Find && editor.finder != null)
-    {
-        editor.finder.input.insert(typed);
-        editor.findFromCaret();
-        return;
-    }
-    if (editor.current >= editor.views.length || typed.isEmpty)
+    if (editor.current >= editor.views.length || typed.isEmpty || editor.isLocked())
     {
         return;
     }
     val shown = &var editor.views[editor.current];
     shown.file.typeText(typed);
     shown.showCaret();
-    editor.hover = null;
+    editor.closeHover();
     editor.textChanged();
     editor.followCaret();
     val last = typed[typed.length - 1];
-    if (last == '(' || last == ',')
+    if ((last == '(' || last == ',') && editor.settings.options.showsParameters)
     {
         editor.askSignature();
     }
+    val suggests = editor.settings.options.suggests;
     if (last == '.' || last == '@')
     {
         editor.closeSuggestions();
-        editor.askSuggestions();
+        if (suggests)
+        {
+            editor.askSuggestions();
+        }
     }
     else if (last.isLetter() || last == '_')
     {
-        if (!editor.suggestions.isOpen)
+        if (!editor.suggestions.isOpen && suggests)
         {
             editor.askSuggestions();
         }
@@ -394,7 +353,7 @@ void followCaret(this var app.App editor)
 }
 
 /// Puts the chosen suggestion in.
-void takeSuggestion(this var app.App editor)
+internal void takeSuggestion(this var app.App editor)
 {
     val chosen = (editor.suggestions.chosen() ?? return).clone();
     val file = &var editor.views[editor.current].file;
@@ -408,302 +367,4 @@ void takeSuggestion(this var app.App editor)
         start.column -= 1;
     }
     editor.putIn(places.Span { start = start, end = head }, chosen);
-}
-
-/// Goes on from the caret, or stays if the text is still found there.
-void findFromCaret(this var app.App editor)
-{
-    if (editor.finder == null || editor.current >= editor.views.length)
-    {
-        return;
-    }
-    val shown = &var editor.views[editor.current];
-    val start = shown.file.mainCaret.span.start;
-    val found = shown.file.find(editor.finder.input.content, start, false);
-    if (found != null)
-    {
-        shown.file.select(found);
-        shown.showCaret();
-        editor.caretMoved();
-    }
-}
-
-// -------------------------------------------------------------------- mouse
-
-/// What is under the pointer.
-targets.Target targetAt(this app.App editor)
-{
-    for (i in 1..=editor.spots.length)
-    {
-        val spot = &editor.spots[editor.spots.length - i];
-        if (spot.area.contains(editor.pointer))
-        {
-            return spot.target;
-        }
-    }
-    return .Nothing;
-}
-
-void click(this var app.App editor, window.MouseButton button, uint32 clicks, window.Modifiers modifiers)
-{
-    editor.needsPicture = true;
-    val hit = editor.targetAt();
-    if (hit != .Hover)
-    {
-        editor.hover = null;
-    }
-    editor.hoverAt = 0;
-    switch (hit)
-    {
-        .Tab(index) =>
-        {
-            if (button == .Middle)
-            {
-                editor.closeFile(index);
-            }
-            else
-            {
-                editor.show(index);
-            }
-        }
-        .CloseTab(index) => editor.closeFile(index),
-        .TreeRow(index) => editor.clickTree(index),
-        .TreeEdge => editor.dragging = .TreeEdge,
-        .PanelEdge => editor.dragging = .PanelEdge,
-        .PanelPage(page) =>
-        {
-            editor.showsPanel = !(editor.showsPanel && editor.panel.page == page);
-            editor.panel.page = page;
-        }
-        .PanelRow(index) =>
-        {
-            val content = editor.panel.current();
-            val row = if (index < content.items.length) &content.items[index] else return;
-            if (row.goal != null)
-            {
-                val path = row.goal.path.clone();
-                val span = row.goal.span;
-                editor.goTo(path, span);
-            }
-        }
-        .Variable(index) =>
-        {
-            val inner = editor.variables.toggle(index);
-            if (inner != 0 && editor.session != null)
-            {
-                editor.session.askVariables(inner);
-            }
-        }
-        .Frame(index) => editor.showFrame(index),
-        .Command(command) => editor.run(command),
-        .PickerRow(index) => editor.takeRow(index),
-        .Suggestion(index) =>
-        {
-            editor.suggestions.rows.chosen = index;
-            editor.takeSuggestion();
-        }
-        .FindField => editor.focus = .Find,
-        .Outside => editor.picker = null,
-        .ScrollBar =>
-        {
-            editor.dragging = .ScrollBar;
-            editor.drag();
-        }
-        .Text => editor.clickText(button, clicks, modifiers),
-        .Hover, .Nothing =>
-        {
-        }
-    }
-}
-
-void clickTree(this var app.App editor, usize index)
-{
-    if (index >= editor.tree.nodes.length)
-    {
-        return;
-    }
-    if (editor.tree.nodes[index].isFolder)
-    {
-        editor.tree.toggle(index);
-        return;
-    }
-    val path = editor.tree.nodes[index].path.clone();
-    _ = editor.open(path);
-}
-
-void clickText(this var app.App editor, window.MouseButton button, uint32 clicks, window.Modifiers modifiers)
-{
-    editor.focus = .Text;
-    editor.closeSuggestions();
-    editor.signature = null;
-    editor.renaming = null;
-    val shown = &var editor.views[editor.current];
-    val number = shown.numberAt(editor.pointer);
-    if (number != null && button == .Left)
-    {
-        editor.toggleBreakpoint(number);
-        return;
-    }
-    val place = shown.placeAt(editor.pointer);
-    if (button != .Left)
-    {
-        shown.file.goTo(place);
-        editor.caretMoved();
-        return;
-    }
-    if (modifiers.control)
-    {
-        val letter = shown.letterAt(editor.pointer);
-        if (letter != null)
-        {
-            shown.file.goTo(letter);
-            editor.askDefinition(letter);
-        }
-        return;
-    }
-    if (modifiers.alt)
-    {
-        shown.file.addCaret(documents.caretAt(place));
-        editor.caretMoved();
-        return;
-    }
-    if (modifiers.shift)
-    {
-        val anchor = shown.file.mainCaret.anchor;
-        shown.file.select(places.Span { start = anchor, end = place });
-        editor.dragging = .Text(places.Span { start = anchor, end = anchor }, 1);
-        editor.caretMoved();
-        return;
-    }
-    val span = spanFor(shown.file, place, clicks);
-    shown.file.select(span);
-    editor.dragging = .Text(span, clicks);
-    editor.caretMoved();
-}
-
-/// What one, two or three clicks select: nothing, a word, or a line.
-places.Span spanFor(editing.Editing file, places.Place place, uint32 clicks)
-{
-    return switch (clicks)
-    {
-        0, 1 => places.Span { start = place, end = place },
-        2 => file.document.wordAt(place),
-        else => places.Span
-        {
-            start = places.Place { line = place.line, column = 0 },
-            end = file.document.nearest(places.Place { line = place.line + 1, column = 0 }),
-        },
-    };
-}
-
-void movePointer(this var app.App editor)
-{
-    if (editor.dragging != .Nothing)
-    {
-        editor.drag();
-        return;
-    }
-    val hit = editor.targetAt();
-    editor.frame.setPointer(switch (hit)
-    {
-        .Text, .FindField => .Text,
-        .TreeEdge => .SideBySide,
-        .PanelEdge => .UpAndDown,
-        .Tab(_), .CloseTab(_), .Command(_), .PanelPage(_), .PanelRow(_), .Variable(_), .Frame(_), .TreeRow(_), .PickerRow(_), .Suggestion(_) => .Hand,
-        else => .Arrow,
-    });
-    // What the pointer is on looks different, and the text explains itself after a while.
-    editor.needsPicture = true;
-    if (hit == .Text)
-    {
-        editor.hoverAt = window.now() + 350;
-        val stays = editor.hover != null && editor.isNearHover();
-        if (!stays)
-        {
-            editor.hover = null;
-        }
-    }
-    else
-    {
-        editor.hoverAt = 0;
-    }
-}
-
-bool isNearHover(this app.App editor)
-{
-    if (editor.hover == null || editor.current >= editor.views.length)
-    {
-        return false;
-    }
-    val shown = &editor.views[editor.current];
-    val under = shown.letterAt(editor.pointer) ?? return false;
-    val word = shown.file.document.wordAt(under);
-    return word.contains(editor.hover.place) || under == editor.hover.place;
-}
-
-void drag(this var app.App editor)
-{
-    editor.needsPicture = true;
-    val scale = editor.look.scale;
-    switch (editor.dragging)
-    {
-        .Nothing =>
-        {
-        }
-        .TreeEdge => editor.treeWidth = (editor.pointer.x / scale).clamp(120, 800),
-        .PanelEdge => editor.panelHeight = ((editor.textArea.bottom + editor.look.of(editor.panelHeight) - editor.pointer.y) / scale).clamp(80, 1200),
-        .ScrollBar =>
-        {
-            if (editor.current < editor.views.length)
-            {
-                editor.views[editor.current].scrollTo(editor.textArea, editor.pointer.y);
-            }
-        }
-        .Text(first, clicks) =>
-        {
-            val shown = &var editor.views[editor.current];
-            val now = spanFor(shown.file, shown.placeAt(editor.pointer), clicks);
-            val isBefore = now.start < first.start;
-            shown.file.select(if (isBefore) places.Span { start = first.end, end = now.start } else places.Span { start = first.start, end = now.end });
-            shown.showCaret();
-            editor.caretMoved();
-        }
-    }
-}
-
-void turnWheel(this var app.App editor, float32 x, float32 y, window.Modifiers modifiers)
-{
-    editor.needsPicture = true;
-    if (modifiers.control)
-    {
-        editor.run(if (y > 0) .Larger else .Smaller);
-        return;
-    }
-    val step = editor.look.lineHeight * 3;
-    if (editor.picker != null)
-    {
-        editor.picker.rows.scrollBy(y * step);
-        return;
-    }
-    switch (editor.targetAt())
-    {
-        .TreeRow(_) => editor.treeRows.scrollBy(y * step),
-        .PanelRow(_) =>
-        {
-            val content = editor.panel.current();
-            content.rows.scrollBy(y * step);
-        }
-        .Variable(_) => editor.variables.rows.scrollBy(y * step),
-        .Frame(_) => editor.variables.frameRows.scrollBy(y * step),
-        .Suggestion(_) => editor.suggestions.rows.scrollBy(y * step),
-        .Text, .ScrollBar =>
-        {
-            editor.hover = null;
-            val sideways = if (modifiers.shift) y else -x;
-            editor.views[editor.current].scroll(sideways * step, if (modifiers.shift) 0 else y * step);
-        }
-        else =>
-        {
-        }
-    }
 }

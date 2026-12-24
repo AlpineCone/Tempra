@@ -98,7 +98,10 @@ public struct SuggestionList
 public struct Hover
 {
     public Markup contents;
-    public ?Range range = null;
+    public ?Range range = null; // Only for what is in a file, and not for a link.
+    // These come only from the server of Tempra.
+    public Map<string, int64> links = Map<string, int64>();
+    public ?Location location = null;
 }
 
 public struct ParameterLabel
@@ -209,6 +212,11 @@ public struct Changed
     public List<ContentChange> contentChanges;
 }
 
+public struct AboutLink
+{
+    public int64 link;
+}
+
 public struct AboutDocument
 {
     public DocumentName textDocument;
@@ -280,6 +288,17 @@ public struct Folder
     public string name;
 }
 
+public struct FolderChange
+{
+    public List<Folder> added = [];
+    public List<Folder> removed = [];
+}
+
+public struct FoldersChanged
+{
+    public FolderChange event;
+}
+
 public struct GeneralAbilities
 {
     public List<string> positionEncodings;
@@ -293,7 +312,7 @@ public struct Abilities
 public struct Start
 {
     public ?int32 processId = null;
-    public List<Folder> workspaceFolders;
+    public List<Folder> workspaceFolders = [];
     public Abilities capabilities;
 }
 

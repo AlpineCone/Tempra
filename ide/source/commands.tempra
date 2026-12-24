@@ -1,20 +1,22 @@
-// Everything that the editor can do on request, and the keys for it.
+// Everything that menus, buttons and keys can do.
+import drawing.icons;
 import window;
 
 public enum Command
 {
-    ShowCommands,
-    OpenFile,
+    NewProject,
+    OpenFolder,
+    CloseProject,
     NewFile,
-    FindSymbol,
-    ListSymbols,
-    GoToLine,
+    NewFolder,
     Save,
     SaveAll,
     CloseFile,
-    Leave,
+    CloseOthers,
     NextFile,
     PreviousFile,
+    Settings,
+    Leave,
     Undo,
     Redo,
     Cut,
@@ -25,46 +27,74 @@ public enum Command
     Find,
     FindNext,
     FindPrevious,
+    Replace,
     FindInFiles,
+    GoTo,
+    ListSymbols,
+    GoToLine,
+    GoBack,
+    GoForward,
+    ShowCommands,
+    GoToDefinition,
+    ListReferences,
+    Rename,
+    ShowInformation,
+    Fix,
+    Suggest,
+    ShowParameters,
+    NextProblem,
     ToggleComment,
+    Format,
     CopyLines,
     RemoveLines,
     MoveLinesUp,
     MoveLinesDown,
     Indent,
     Unindent,
-    Suggest,
-    ShowParameters,
-    ShowInformation,
-    GoToDefinition,
-    GoBack,
-    GoForward,
-    ListReferences,
-    Rename,
-    Fix,
-    Format,
-    NextProblem,
-    Build,
-    Run,
-    Test,
-    Stop,
-    Debug,
-    ToggleBreakpoint,
-    StepOver,
-    StepInto,
-    StepOut,
     ToggleFiles,
     TogglePanel,
+    FoldHere,
+    FoldFunctions,
+    UnfoldAll,
     ToggleTheme,
     Larger,
     Smaller,
     NormalSize,
+    Run,
+    Debug,
+    Stop,
+    Continue,
+    Pause,
+    StepOver,
+    StepInto,
+    StepOut,
+    RunToLine,
+    Test,
+    Build,
+    ToggleBreakpoint,
+    BreakpointCondition,
+    BreakpointMessage,
+    RemoveBreakpoints,
+    Watch,
+    // These are about the file that was clicked.
+    RenameFile,
+    DeleteFile,
+    CopyPath,
+    ShowInSystem,
+    // These are about the project that was clicked.
+    ChooseProject,
+    BuildProject,
+    TestProject,
+    UseProject,
+    CloseThisProject,
+    About,
 }
 
 public ref struct Entry
 {
     public Command command;
     public str title;
+    public ?icons.Icon icon = null;
     public window.Key key = .Other;
     public window.Modifiers modifiers = window.Modifiers {};
 }
@@ -77,64 +107,178 @@ window.Modifiers alt = window.Modifiers { alt = true };
 window.Modifiers altShift = window.Modifiers { alt = true, shift = true };
 
 public []Entry entries = [
-    Entry { command = .ShowCommands, title = "Show all commands", key = .Letter('p'), modifiers = controlShift },
-    Entry { command = .OpenFile, title = "Open file", key = .Letter('p'), modifiers = control },
-    Entry { command = .NewFile, title = "New file", key = .Letter('n'), modifiers = control },
-    Entry { command = .FindSymbol, title = "Find name in the project", key = .Letter('t'), modifiers = control },
-    Entry { command = .ListSymbols, title = "Find name in this file", key = .Letter('o'), modifiers = controlShift },
-    Entry { command = .GoToLine, title = "Go to line", key = .Letter('g'), modifiers = control },
-    Entry { command = .Save, title = "Save", key = .Letter('s'), modifiers = control },
-    Entry { command = .SaveAll, title = "Save all", key = .Letter('s'), modifiers = controlShift },
-    Entry { command = .CloseFile, title = "Close file", key = .Letter('w'), modifiers = control },
-    Entry { command = .Leave, title = "Leave the editor", key = .Letter('q'), modifiers = control },
+    Entry { command = .NewProject, title = "New project…", icon = .Project },
+    Entry { command = .OpenFolder, title = "Open folder…", icon = .OpenFolder, key = .Letter('o'), modifiers = control },
+    Entry { command = .CloseProject, title = "Close all projects" },
+    Entry { command = .NewFile, title = "New file…", icon = .NewFile, key = .Letter('n'), modifiers = control },
+    Entry { command = .NewFolder, title = "New folder…", icon = .NewFolder },
+    Entry { command = .Save, title = "Save", icon = .Save, key = .Letter('s'), modifiers = control },
+    Entry { command = .SaveAll, title = "Save all", icon = .Save, key = .Letter('s'), modifiers = controlShift },
+    Entry { command = .CloseFile, title = "Close file", icon = .Close, key = .Letter('w'), modifiers = control },
+    Entry { command = .CloseOthers, title = "Close the other files" },
     Entry { command = .NextFile, title = "Next file", key = .Tab, modifiers = control },
     Entry { command = .PreviousFile, title = "Previous file", key = .Tab, modifiers = controlShift },
-    Entry { command = .Undo, title = "Undo", key = .Letter('z'), modifiers = control },
-    Entry { command = .Redo, title = "Redo", key = .Letter('z'), modifiers = controlShift },
-    Entry { command = .Redo, title = "Redo", key = .Letter('y'), modifiers = control },
-    Entry { command = .Cut, title = "Cut", key = .Letter('x'), modifiers = control },
-    Entry { command = .Copy, title = "Copy", key = .Letter('c'), modifiers = control },
-    Entry { command = .Paste, title = "Paste", key = .Letter('v'), modifiers = control },
+    Entry { command = .Settings, title = "Settings…", icon = .Settings, key = .Letter(','), modifiers = control },
+    Entry { command = .Leave, title = "Quit", key = .Letter('q'), modifiers = control },
+    Entry { command = .Undo, title = "Undo", icon = .Undo, key = .Letter('z'), modifiers = control },
+    Entry { command = .Redo, title = "Redo", icon = .Redo, key = .Letter('z'), modifiers = controlShift },
+    Entry { command = .Redo, title = "Redo", icon = .Redo, key = .Letter('y'), modifiers = control },
+    Entry { command = .Cut, title = "Cut", icon = .Cut, key = .Letter('x'), modifiers = control },
+    Entry { command = .Copy, title = "Copy", icon = .Copy, key = .Letter('c'), modifiers = control },
+    Entry { command = .Paste, title = "Paste", icon = .Paste, key = .Letter('v'), modifiers = control },
     Entry { command = .SelectAll, title = "Select all", key = .Letter('a'), modifiers = control },
-    Entry { command = .SelectNext, title = "Select word, then the next one like it", key = .Letter('d'), modifiers = control },
-    Entry { command = .Find, title = "Find in this file", key = .Letter('f'), modifiers = control },
+    Entry { command = .SelectNext, title = "Select the next one like it", key = .Letter('d'), modifiers = control },
+    Entry { command = .Find, title = "Find…", icon = .Search, key = .Letter('f'), modifiers = control },
     Entry { command = .FindNext, title = "Find next", key = .Function(3), modifiers = none },
     Entry { command = .FindPrevious, title = "Find previous", key = .Function(3), modifiers = shift },
-    Entry { command = .FindInFiles, title = "Find in all files", key = .Letter('f'), modifiers = controlShift },
-    Entry { command = .ToggleComment, title = "Turn lines into comments and back", key = .Letter('/'), modifiers = control },
-    Entry { command = .CopyLines, title = "Copy lines down", key = .Down, modifiers = altShift },
+    Entry { command = .Replace, title = "Replace…", icon = .Search, key = .Letter('h'), modifiers = control },
+    Entry { command = .FindInFiles, title = "Find in all files…", icon = .Search, key = .Letter('f'), modifiers = controlShift },
+    Entry { command = .GoTo, title = "Go to file or name…", icon = .Search, key = .Letter('p'), modifiers = control },
+    Entry { command = .ListSymbols, title = "Go to a name in this file…", icon = .Search, key = .Letter('o'), modifiers = controlShift },
+    Entry { command = .GoToLine, title = "Go to line…", key = .Letter('g'), modifiers = control },
+    Entry { command = .GoBack, title = "Back", icon = .Back, key = .Left, modifiers = alt },
+    Entry { command = .GoForward, title = "Forward", icon = .Forward, key = .Right, modifiers = alt },
+    Entry { command = .ShowCommands, title = "Search in all commands…", icon = .Search, key = .Letter('p'), modifiers = controlShift },
+    Entry { command = .GoToDefinition, title = "Go to declaration", icon = .Forward, key = .Function(12), modifiers = none },
+    Entry { command = .ListReferences, title = "Find all uses", icon = .Search, key = .Function(12), modifiers = shift },
+    Entry { command = .Rename, title = "Rename everywhere…", icon = .Rename, key = .Function(2), modifiers = none },
+    Entry { command = .ShowInformation, title = "Explain this", icon = .Hint, key = .Letter('i'), modifiers = control },
+    Entry { command = .Fix, title = "Show fixes", icon = .Bulb, key = .Letter('.'), modifiers = control },
+    Entry { command = .Suggest, title = "Suggest names", key = .Letter(' '), modifiers = control },
+    Entry { command = .ShowParameters, title = "Show the parameters", key = .Letter(' '), modifiers = controlShift },
+    Entry { command = .NextProblem, title = "Next problem", icon = .Warning, key = .Function(8), modifiers = none },
+    Entry { command = .ToggleComment, title = "Turn into comment, or back", key = .Letter('/'), modifiers = control },
+    Entry { command = .Format, title = "Put this file in order", icon = .Clean, key = .Letter('f'), modifiers = altShift },
+    Entry { command = .CopyLines, title = "Copy lines below", key = .Down, modifiers = altShift },
     Entry { command = .RemoveLines, title = "Remove lines", key = .Letter('k'), modifiers = controlShift },
-    Entry { command = .MoveLinesUp, title = "Move lines up", key = .Up, modifiers = alt },
-    Entry { command = .MoveLinesDown, title = "Move lines down", key = .Down, modifiers = alt },
-    Entry { command = .Indent, title = "Indent lines", key = .Letter(']'), modifiers = control },
-    Entry { command = .Unindent, title = "Unindent lines", key = .Letter('['), modifiers = control },
-    Entry { command = .Suggest, title = "Show suggestions", key = .Letter(' '), modifiers = control },
-    Entry { command = .ShowParameters, title = "Show parameters", key = .Letter(' '), modifiers = controlShift },
-    Entry { command = .ShowInformation, title = "Show documentation", key = .Letter('i'), modifiers = control },
-    Entry { command = .GoToDefinition, title = "Go to definition", key = .Function(12), modifiers = none },
-    Entry { command = .GoBack, title = "Go back", key = .Left, modifiers = alt },
-    Entry { command = .GoForward, title = "Go forward", key = .Right, modifiers = alt },
-    Entry { command = .ListReferences, title = "List all uses", key = .Function(12), modifiers = shift },
-    Entry { command = .Rename, title = "Rename", key = .Function(2), modifiers = none },
-    Entry { command = .Fix, title = "Show fixes", key = .Letter('.'), modifiers = control },
-    Entry { command = .Format, title = "Format file", key = .Letter('f'), modifiers = altShift },
-    Entry { command = .NextProblem, title = "Go to next problem", key = .Function(8), modifiers = none },
-    Entry { command = .Build, title = "Build", key = .Letter('b'), modifiers = controlShift },
-    Entry { command = .Run, title = "Build and run", key = .Function(5), modifiers = none },
-    Entry { command = .Test, title = "Run the tests", key = .Function(6), modifiers = none },
-    Entry { command = .Debug, title = "Debug, or go on", key = .Function(5), modifiers = control },
-    Entry { command = .ToggleBreakpoint, title = "Set or remove a breakpoint", key = .Function(9), modifiers = none },
-    Entry { command = .StepOver, title = "Step over", key = .Function(10), modifiers = none },
-    Entry { command = .StepInto, title = "Step into", key = .Function(11), modifiers = none },
-    Entry { command = .StepOut, title = "Step out", key = .Function(11), modifiers = shift },
-    Entry { command = .Stop, title = "Stop the program", key = .Function(5), modifiers = shift },
-    Entry { command = .ToggleFiles, title = "Show or hide the files", key = .Letter('b'), modifiers = control },
-    Entry { command = .TogglePanel, title = "Show or hide the panel", key = .Letter('j'), modifiers = control },
-    Entry { command = .ToggleTheme, title = "Change between dark and light" },
-    Entry { command = .Larger, title = "Larger letters", key = .Letter('='), modifiers = control },
-    Entry { command = .Smaller, title = "Smaller letters", key = .Letter('-'), modifiers = control },
-    Entry { command = .NormalSize, title = "Normal letters", key = .Letter('0'), modifiers = control },
+    Entry { command = .MoveLinesUp, title = "Move lines up", icon = .Up, key = .Up, modifiers = alt },
+    Entry { command = .MoveLinesDown, title = "Move lines down", icon = .Down, key = .Down, modifiers = alt },
+    Entry { command = .Indent, title = "Move to the right", key = .Letter(']'), modifiers = control },
+    Entry { command = .Unindent, title = "Move to the left", key = .Letter('['), modifiers = control },
+    Entry { command = .ToggleFiles, title = "Files", key = .Letter('b'), modifiers = control },
+    Entry { command = .TogglePanel, title = "Problems and output", key = .Letter('j'), modifiers = control },
+    Entry { command = .FoldHere, title = "Hide or show this part", key = .Letter('['), modifiers = controlShift },
+    Entry { command = .FoldFunctions, title = "Hide all function bodies" },
+    Entry { command = .UnfoldAll, title = "Show everything again" },
+    Entry { command = .ToggleTheme, title = "Light colors" },
+    Entry { command = .Larger, title = "Larger letters", icon = .Plus, key = .Letter('='), modifiers = control },
+    Entry { command = .Smaller, title = "Smaller letters", icon = .Minus, key = .Letter('-'), modifiers = control },
+    Entry { command = .NormalSize, title = "Usual size of letters", key = .Letter('0'), modifiers = control },
+    Entry { command = .Run, title = "Run", icon = .Play, key = .Function(5), modifiers = none },
+    Entry { command = .Debug, title = "Debug", icon = .Bug, key = .Function(6), modifiers = none },
+    Entry { command = .Stop, title = "Stop", icon = .Stop, key = .Function(5), modifiers = shift },
+    Entry { command = .Continue, title = "Continue", icon = .Play, key = .Function(5), modifiers = control },
+    Entry { command = .Pause, title = "Pause", icon = .Pause },
+    Entry { command = .StepOver, title = "Next line", icon = .StepOver, key = .Function(10), modifiers = none },
+    Entry { command = .StepInto, title = "Into the function", icon = .StepInto, key = .Function(11), modifiers = none },
+    Entry { command = .StepOut, title = "Out of the function", icon = .StepOut, key = .Function(11), modifiers = shift },
+    Entry { command = .RunToLine, title = "Run to this line", icon = .Forward },
+    Entry { command = .Test, title = "Run all tests", icon = .Test, key = .Function(7), modifiers = none },
+    Entry { command = .Build, title = "Build", icon = .Hammer, key = .Letter('b'), modifiers = controlShift },
+    Entry { command = .ToggleBreakpoint, title = "Stop at this line", icon = .Dot, key = .Function(9), modifiers = none },
+    Entry { command = .BreakpointCondition, title = "Stop only if…", icon = .Dot },
+    Entry { command = .BreakpointMessage, title = "Print a message here…", icon = .Ring },
+    Entry { command = .RemoveBreakpoints, title = "Remove all breakpoints", icon = .Trash },
+    Entry { command = .Watch, title = "Watch this value", icon = .Search },
+    Entry { command = .RenameFile, title = "Rename…", icon = .Rename },
+    Entry { command = .DeleteFile, title = "Delete…", icon = .Trash },
+    Entry { command = .CopyPath, title = "Copy the path", icon = .Copy },
+    Entry { command = .ShowInSystem, title = "Show in the file manager", icon = .OpenFolder },
+    Entry { command = .ChooseProject, title = "Choose for Run and Debug", icon = .Play },
+    Entry { command = .BuildProject, title = "Build this project", icon = .Hammer },
+    Entry { command = .TestProject, title = "Run its tests", icon = .Test },
+    Entry { command = .UseProject, title = "Use another project in it…", icon = .Project },
+    Entry { command = .CloseThisProject, title = "Close this project", icon = .Close },
+    Entry { command = .About, title = "About Tempra", icon = .Hint },
 ];
+
+/// What people open to see what they can do.
+public enum Menu
+{
+    File,
+    Edit,
+    Code,
+    View,
+    Run,
+    Help,
+    // The ones at the pointer.
+    InCode,
+    InMargin, // Next to the numbers of the lines.
+    InTab,
+    InFiles,
+    InProject,
+    InSpace, // Below the last project.
+
+    public str title()
+    {
+        return switch (this)
+        {
+            .File => "File",
+            .Edit => "Edit",
+            .Code => "Code",
+            .View => "View",
+            .Run => "Run",
+            .Help => "Help",
+            else => "",
+        };
+    }
+
+    public bool isInBar()
+    {
+        return title() != "";
+    }
+}
+
+/// What a menu offers. Null is a line between two groups.
+public []?Command commandsOf(Menu menu)
+{
+    return switch (menu)
+    {
+        .File => inFile,
+        .Edit => inEdit,
+        .Code => inCode,
+        .View => inView,
+        .Run => inRun,
+        .Help => inHelp,
+        .InCode => atCode,
+        .InMargin => atMargin,
+        .InTab => atTab,
+        .InFiles => atFile,
+        .InProject => atProject,
+        .InSpace => atSpace,
+    };
+}
+
+[]?Command inFile = [.NewProject, .OpenFolder, null, .NewFile, .NewFolder, null, .Save, .SaveAll, .CloseFile, null, .Settings, null, .CloseProject, .Leave];
+[]?Command inEdit = [
+    .Undo, .Redo, null, .Cut, .Copy, .Paste, .SelectAll, .SelectNext, null, .Find, .Replace, .FindInFiles, null, .GoTo, .ListSymbols, .GoToLine, null,
+    .GoBack, .GoForward,
+];
+[]?Command inCode = [
+    .GoToDefinition, .ListReferences, .Rename, .ShowInformation, null, .Fix, .NextProblem, .Suggest, .ShowParameters, null, .ToggleComment, .Format,
+    null, .CopyLines, .RemoveLines, .MoveLinesUp, .MoveLinesDown, .Indent, .Unindent,
+];
+[]?Command inView = [
+    .ToggleFiles, .TogglePanel, null, .FoldHere, .FoldFunctions, .UnfoldAll, null, .ToggleTheme, .Larger, .Smaller, .NormalSize, null, .NextFile,
+    .PreviousFile,
+];
+[]?Command inRun = [
+    .Run, .Debug, .Stop, null, .Continue, .Pause, .StepOver, .StepInto, .StepOut, .RunToLine, null, .ToggleBreakpoint, .BreakpointCondition,
+    .BreakpointMessage, .RemoveBreakpoints, null, .Test, .Build,
+];
+[]?Command inHelp = [.ShowCommands, null, .About];
+[]?Command atCode = [
+    .Cut, .Copy, .Paste, null, .GoToDefinition, .ListReferences, .Rename, .Fix, null, .ToggleComment, .Format, null, .RunToLine, .Watch,
+];
+[]?Command atMargin = [
+    .ToggleBreakpoint, .BreakpointCondition, .BreakpointMessage, .RunToLine, null, .RemoveBreakpoints, null, .FoldFunctions, .UnfoldAll,
+];
+[]?Command atTab = [.CloseFile, .CloseOthers, null, .CopyPath, .ShowInSystem];
+[]?Command atFile = [.NewFile, .NewFolder, null, .RenameFile, .DeleteFile, null, .CopyPath, .ShowInSystem];
+[]?Command atProject = [
+    .NewFile, .NewFolder, null, .ChooseProject, .BuildProject, .TestProject, .UseProject, null, .CopyPath, .ShowInSystem, null, .CloseThisProject,
+];
+[]?Command atSpace = [.NewProject, .OpenFolder];
 
 public ?Command commandFor(window.Key key, window.Modifiers modifiers)
 {
@@ -148,7 +292,7 @@ public ?Command commandFor(window.Key key, window.Modifiers modifiers)
     return null;
 }
 
-public ?Entry entryOf(Command command)
+public Entry entryOf(Command command)
 {
     for (entry in entries)
     {
@@ -157,7 +301,27 @@ public ?Entry entryOf(Command command)
             return entry;
         }
     }
+    return entries[0];
+}
+
+public ?Command commandNamed(str title)
+{
+    for (entry in entries)
+    {
+        if (entry.title == title)
+        {
+            return entry.command;
+        }
+    }
     return null;
+}
+
+/// The title with the keys, such as 'Save (Ctrl+S)'.
+public string describe(Command command)
+{
+    val entry = entryOf(command);
+    val keys = describeKeys(entry);
+    return if (keys == "") string(entry.title) else "{entry.title} ({keys})";
 }
 
 /// The keys as people write them, such as 'Ctrl+Shift+P'.

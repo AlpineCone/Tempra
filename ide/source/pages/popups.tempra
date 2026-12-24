@@ -1,0 +1,282 @@
+// What appears next to the text: suggestions, parameters, explanations, and the field for
+// another name. And the list in which people search.
+import app;
+import drawing.shapes;
+import input;
+import std.math;
+import views.widgets;
+
+internal void showPopups(this var app.App editor, shapes.Area area, shapes.Area whole)
+{
+    if (editor.current < editor.views.length && editor.dialog == .Nothing)
+    {
+        editor.showHover(whole);
+        editor.showSignature(area);
+        editor.showSuggestions(area);
+        editor.showRenaming(whole);
+    }
+    editor.showPicker(whole);
+}
+
+void showSuggestions(this var app.App editor, shapes.Area area)
+{
+    if (!editor.suggestions.isOpen)
+    {
+        return;
+    }
+    val caret = editor.views[editor.current].areaOf(editor.suggestions.start);
+    val list = editor.suggestions.draw(var editor.ui.screen, editor.ui.look, area, caret);
+    editor.ui.cover(list);
+    editor.ui.isAbove = true;
+    if (editor.ui.isOver(list) && editor.ui.wheelY != 0)
+    {
+        editor.suggestions.rows.scrollBy(editor.ui.wheelY * editor.ui.of(72));
+        editor.ui.drawAgainAt(editor.ui.now);
+    }
+    var ?usize taken = null;
+    for (index in editor.suggestions.rows.first..editor.suggestions.rows.end)
+    {
+        val place = editor.suggestions.rows.areaOf(index).common(list);
+        taken = if (editor.ui.touchable(widgets.numberOf("suggestion", index), place).isClicked) index else taken;
+    }
+    editor.ui.isAbove = false;
+    if (taken != null)
+    {
+        editor.suggestions.rows.chosen = taken;
+        editor.takeSuggestion();
+    }
+}
+
+/// The parameters of the function that is being called, with the current one in bold.
+void showSignature(this var app.App editor, shapes.Area area)
+{
+    if (editor.signature == null)
+    {
+        return;
+    }
+    val look = editor.ui.look;
+    val help = &editor.signature.help;
+    val shown = &help.signatures[min(help.activeSignature, help.signatures.length - 1)];
+    val label = shown.label.view();
+    var usize start = 0;
+    var usize end = 0;
+    if (help.activeParameter < shown.parameters.length)
+    {
+        start = min(shown.parameters[help.activeParameter].label[0], label.length);
+        end = min(shown.parameters[help.activeParameter].label[1], label.length);
+    }
+    val count = if (help.signatures.length > 1) "{help.activeSignature + 1} of {help.signatures.length}   " else string("");
+    val screen = &var editor.ui.screen;
+    val countWidth = screen.widthOf(count, look.small);
+    val inner = screen.widthOf(label, look.code) + countWidth;
+    val width = min(inner + look.of(24), area.width);
+    val caret = editor.views[editor.current].areaOf(editor.views[editor.current].file.mainCaret.head);
+    val height = look.lineHeight + look.of(10);
+    val isAbove = caret.y - height - look.of(4) >= area.y;
+    val box = shapes.Area
+    {
+        x = max(min(caret.x - look.of(20), area.right - width), area.x),
+        y = if (isAbove) caret.y - height - look.of(4) else caret.bottom + look.of(4),
+        width = width,
+        height = height,
+    };
+    screen.fillRaised(box, look.of(6), look.theme.raised, look.theme.line);
+    screen.clip(box.inside(1));
+    // The current parameter stays visible if there is no room for all.
+    val behind = countWidth + screen.widthOf(label[..end], look.codeBold) + look.of(50);
+    val shift = max(min(behind - width, inner + look.of(24) - width), 0);
+    var x = screen.write(count, box.x + look.of(12) - shift, screen.lineIn(box, look.small), look.small, look.theme.faint);
+    val foot = screen.lineIn(box, look.code);
+    x = screen.write(label[..start], x, foot, look.code, look.theme.faint);
+    x = screen.write(label[start..end], x, foot, look.codeBold, look.theme.accent);
+    _ = screen.write(label[end..], x, foot, look.code, look.theme.faint);
+    screen.clip(null);
+}
+
+void showRenaming(this var app.App editor, shapes.Area whole)
+{
+    if (editor.renaming == null)
+    {
+        return;
+    }
+    val place = editor.views[editor.current].areaOf(editor.renaming.place);
+    val box = shapes.Area { x = place.x - editor.ui.of(8), y = place.bottom + editor.ui.of(4), width = editor.ui.of(380), height = editor.ui.of(40) };
+    val colors = editor.ui.look.theme;
+    editor.ui.cover(box);
+    editor.ui.isAbove = true;
+    editor.ui.screen.fillRaised(box, editor.ui.of(6), colors.raised, colors.line);
+    var rest = box.inside(editor.ui.of(6));
+    val isPressed = editor.ui.buttonAtRight(var rest, "Rename", null, widgets.ButtonLook { isStrong = true, hint = "In all files of the open projects" });
+    val isCanceled = editor.ui.takeKey(.Escape) || editor.ui.wasPressed && !box.contains(editor.ui.pointer);
+    val number = widgets.numberOf("renaming");
+    editor.ui.focused = number;
+    val isDone = editor.ui.textField(number, rest, var editor.renaming.input, "New name");
+    editor.ui.isAbove = false;
+    if (!isPressed && !isDone && !isCanceled)
+    {
+        return;
+    }
+    editor.ui.focused = 0;
+    val input = exchange(var editor.renaming, null) ?? return;
+    if (!isCanceled && editor.server != null)
+    {
+        val path = editor.views[editor.current].path.clone();
+        editor.remember(editor.server.askRename(path, input.place, input.input.content));
+    }
+}
+
+internal void closeHover(this var app.App editor)
+{
+    editor.hover = null;
+    editor.earlierHovers.clear();
+    editor.hoverArea = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
+    editor.needsPicture = true;
+}
+
+/// What an explanation offers besides its text.
+enum HoverAction
+{
+    Nothing,
+    Back,
+    Declaration,
+    Fixes,
+    Link(int64 number),
+}
+
+void showHover(this var app.App editor, shapes.Area whole)
+{
+    if (editor.hover == null)
+    {
+        return;
+    }
+    val look = editor.ui.look;
+    val canGoBack = !editor.earlierHovers.isEmpty;
+    val letter = editor.views[editor.current].areaOf(editor.hover.place);
+    val hasGoal = editor.hover.goal != null;
+    val hasFixes = editor.hover.hasProblem;
+    val headHeight = if (canGoBack || hasFixes) look.of(34) else 0;
+    val textWidth = editor.hover.words.width;
+    val textHeight = editor.hover.words.height;
+    val width = max(textWidth + look.of(if (hasGoal) 64 else 34), if (headHeight > 0) look.of(200) else 0).round();
+    val wanted = textHeight + headHeight + look.of(20);
+    // It goes where there is more room, and what does not fit can be scrolled.
+    val roomAbove = letter.y - whole.y - look.of(8);
+    val roomBelow = whole.bottom - letter.bottom - look.of(8);
+    val isAbove = roomAbove >= min(wanted, look.of(440)) || roomAbove > roomBelow;
+    val height = min(min(wanted, look.of(440)), if (isAbove) roomAbove else roomBelow).round();
+    val box = shapes.Area
+    {
+        x = max(min(letter.x, whole.right - width - look.of(8)), whole.x),
+        y = if (isAbove) letter.y - height - look.of(4) else letter.bottom + look.of(4),
+        width = width,
+        height = height,
+    };
+    editor.hoverArea = box;
+    editor.ui.cover(box);
+    editor.ui.isAbove = true;
+    editor.ui.screen.fillRaised(box, look.of(6), look.theme.raised, if (hasFixes) look.theme.faint else look.theme.line);
+    var rest = box.inside(look.of(10));
+    var action = HoverAction.Nothing;
+    if (headHeight > 0)
+    {
+        var head = rest.takeTop(headHeight);
+        head.height -= look.of(6);
+        if (canGoBack && editor.ui.buttonAtLeft(var head, "Back", .Back, widgets.ButtonLook { isSolid = true }))
+        {
+            action = .Back;
+        }
+        if (hasFixes && editor.ui.buttonAtLeft(var head, "Show fixes", .Bulb, widgets.ButtonLook { isSolid = true, iconColor = look.theme.warning }))
+        {
+            action = .Fixes;
+        }
+    }
+    if (hasGoal)
+    {
+        var side = rest.takeRight(look.of(28));
+        if (editor.ui.iconButton(widgets.numberOf("hoverGoal"), side.takeTop(look.of(24)), .Forward, "Go to the declaration"))
+        {
+            action = .Declaration;
+        }
+    }
+    val bar = rest.takeRight(look.of(12));
+    if (editor.ui.isOver(box))
+    {
+        editor.hover.scroll -= editor.ui.wheelY * look.of(60);
+    }
+    editor.hover.scroll = editor.ui.scrollBar(widgets.numberOf("hoverScroll"), bar, editor.hover.scroll, rest.height, textHeight);
+    val start = shapes.Point { x = rest.x + look.of(2), y = rest.y - editor.hover.scroll };
+    val limit = shapes.Area { x = rest.x, y = rest.y, width = rest.width + look.of(4), height = rest.height };
+    editor.ui.screen.clip(limit);
+    editor.hover.words.draw(var editor.ui.screen, start);
+    editor.ui.screen.clip(null);
+    val link = if (editor.ui.isOver(limit)) editor.hover.words.linkAt(editor.ui.screen, start, editor.ui.pointer) else 0;
+    if (link != 0 && editor.ui.touchable(widgets.numberOf("hoverText"), limit).isClicked)
+    {
+        action = .Link(link);
+    }
+    editor.ui.isAbove = false;
+    switch (action)
+    {
+        .Nothing =>
+        {
+        }
+        .Back => editor.hover = editor.earlierHovers.removeLast(),
+        .Declaration =>
+        {
+            val goal = exchange(var editor.hover.goal, null) ?? return;
+            editor.closeHover();
+            editor.goTo(goal.path, goal.span);
+        }
+        .Fixes =>
+        {
+            val place = editor.hover.place;
+            editor.closeHover();
+            editor.views[editor.current].file.goTo(place);
+            editor.caretMoved();
+            editor.run(.Fix);
+        }
+        .Link(number) =>
+        {
+            if (editor.server != null)
+            {
+                editor.linkQuestion = editor.server.askLink(number);
+            }
+        }
+    }
+}
+
+void showPicker(this var app.App editor, shapes.Area whole)
+{
+    if (editor.picker == null)
+    {
+        return;
+    }
+    val before = editor.picker.input.content.clone();
+    val answer = editor.picker.show(var editor.ui, whole);
+    if (editor.picker.input.content != before && editor.picker.purpose == .Names)
+    {
+        editor.searchNames();
+    }
+    if (answer == .Nothing)
+    {
+        return;
+    }
+    editor.ui.focused = 0;
+    editor.needsPicture = true;
+    val list = exchange(var editor.picker, null) ?? return;
+    switch (answer)
+    {
+        .Row(index) =>
+        {
+            val item = list.itemAt(index);
+            if (item != null)
+            {
+                editor.take(item.choice);
+            }
+        }
+        .Text => editor.takeText(list.input.content, list.purpose),
+        else =>
+        {
+        }
+    }
+}

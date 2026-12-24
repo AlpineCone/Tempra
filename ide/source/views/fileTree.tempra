@@ -1,4 +1,4 @@
-// The files of the open folder, as a tree.
+// The files of the open projects, as a tree.
 import projectFiles;
 import std.paths;
 
@@ -13,14 +13,30 @@ public struct Node
 
 public struct FileTree
 {
-    /// Every visible row, from the top.
+    /// Every visible row, from the top. The projects themselves have a depth of 0.
     public List<Node> nodes = [];
-    string folder;
 
-    public this(str folder)
+    public void addProject(str folder) var
     {
-        this.folder = string(folder);
-        refresh();
+        nodes.add(Node { path = string(folder), name = string(paths.fileName(folder)), depth = 0, isFolder = true });
+        toggle(nodes.length - 1);
+    }
+
+    public void removeProject(str folder) var
+    {
+        val index = nodes.findWhere((node) => node.depth == 0 && node.path == folder) ?? return;
+        nodes.removeRange(index, endOf(index));
+    }
+
+    /// The row behind everything that is in a folder.
+    usize endOf(usize index)
+    {
+        var end = index + 1;
+        while (end < nodes.length && nodes[end].depth > nodes[index].depth)
+        {
+            end += 1;
+        }
+        return end;
     }
 
     /// Opens or closes a folder.
@@ -38,30 +54,42 @@ public struct FileTree
             nodes.insertAll(index + 1, nodesIn(nodes[index].path, depth + 1));
             return;
         }
-        var end = index + 1;
-        while (end < nodes.length && nodes[end].depth > depth)
+        nodes.removeRange(index + 1, endOf(index));
+    }
+
+    /// The paths of the folders that are open.
+    public List<string> openFolders()
+    {
+        var result = List<string>();
+        for (node in nodes)
         {
-            end += 1;
+            if (node.isOpen)
+            {
+                result.add(node.path.clone());
+            }
         }
-        nodes.removeRange(index + 1, end);
+        return result;
     }
 
     /// Reads everything again, and leaves the folders open that are.
     public void refresh() var
     {
-        var opened = Set<string>();
-        for (node in nodes)
+        val opened = openFolders();
+        nodes.removeWhere((node) => node.depth != 0);
+        for (var node in nodes)
         {
-            if (node.isOpen)
-            {
-                _ = opened.add(node.path.clone());
-            }
+            node.isOpen = false;
         }
-        nodes = nodesIn(folder, 0);
+        openAll(opened);
+    }
+
+    /// Opens the folders with these paths.
+    public void openAll([]string opened) var
+    {
         var usize index = 0;
         while (index < nodes.length)
         {
-            if (nodes[index].isFolder && opened.contains(nodes[index].path))
+            if (nodes[index].isFolder && !nodes[index].isOpen && opened.contains(nodes[index].path))
             {
                 toggle(index);
             }
@@ -80,8 +108,7 @@ public struct FileTree
             {
                 return index;
             }
-            val isAround = node.isFolder && path.startsWith(node.path) && path[node.path.length..].startsWith("/");
-            if (isAround && !node.isOpen)
+            if (node.isFolder && !node.isOpen && projectFiles.isInside(path, node.path))
             {
                 toggle(index);
             }

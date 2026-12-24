@@ -4,12 +4,24 @@ import drawing.shapes;
 import text.coloring;
 import views.look;
 
+/// A title without the signs in front of it.
+str withoutSigns(str line)
+{
+    var rest = line;
+    while (rest.startsWith("#"))
+    {
+        rest = rest[1..];
+    }
+    return rest.trimStart();
+}
+
 struct Run
 {
     string content;
     canvas.Style style;
     shapes.Color color;
     float32 x;
+    int64 link; // What a click leads to, or 0.
 }
 
 struct Line
@@ -25,6 +37,47 @@ public struct Words
     public float32 width = 0;
     public float32 height = 0;
 
+    /// Whether a text is in one of the lines, wherever there are spaces.
+    public bool contains(str text)
+    {
+        val wanted = text.replace(" ", "");
+        for (line in lines)
+        {
+            var whole = string("");
+            for (run in line.runs)
+            {
+                whole.append(run.content.replace(" ", ""));
+            }
+            if (whole.contains(wanted))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The link at a point, for words that start at 'place'.
+    public int64 linkAt(canvas.Canvas screen, shapes.Point place, shapes.Point point)
+    {
+        var y = place.y;
+        for (line in lines)
+        {
+            if (point.y >= y && point.y < y + line.height)
+            {
+                for (run in line.runs)
+                {
+                    val start = place.x + run.x;
+                    if (run.link != 0 && point.x >= start && point.x < start + screen.widthOf(run.content, run.style))
+                    {
+                        return run.link;
+                    }
+                }
+            }
+            y += line.height;
+        }
+        return 0;
+    }
+
     /// Draws everything from this place on.
     public void draw(var canvas.Canvas screen, shapes.Point place)
     {
@@ -34,16 +87,21 @@ public struct Words
             for (run in line.runs)
             {
                 val area = shapes.Area { x = place.x + run.x, y = y, width = 0, height = line.height };
-                _ = screen.write(run.content, area.x, screen.lineIn(area, run.style), run.style, run.color);
+                val foot = screen.lineIn(area, run.style);
+                val end = screen.write(run.content, area.x, foot, run.style, run.color);
+                if (run.link != 0)
+                {
+                    screen.fill(shapes.Area { x = area.x, y = foot + 2, width = end - area.x, height = 1 }, run.color.withAlpha(90));
+                }
             }
             y += line.height;
         }
     }
 }
 
-public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32 mostWidth)
+public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32 mostWidth, Map<string, int64> links)
 {
-    var writer = Arranger { mostWidth = mostWidth, words = Words {} };
+    var writer = Arranger { mostWidth = mostWidth, words = Words {}, screen = &screen, links = &links };
     var bool isCode = false;
     var state = coloring.State.Code;
     for (line in markdown.lines())
@@ -60,11 +118,11 @@ public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32
             var usize done = 0;
             for (piece in pieces)
             {
-                writer.add(screen, line[done..piece.start], look.code, look.theme.text);
-                writer.add(screen, line[piece.start..piece.end], look.code, look.theme.colorOf(piece.kind));
+                writer.add(line[done..piece.start], look.code, look.theme.text);
+                writer.add(line[piece.start..piece.end], look.code, look.theme.colorOf(piece.kind));
                 done = piece.end;
             }
-            writer.add(screen, line[done..], look.code, look.theme.text);
+            writer.add(line[done..], look.code, look.theme.text);
             writer.endLine(look.lineHeight);
         }
         else if (line.trim() == "" || line.startsWith("---"))
@@ -76,7 +134,7 @@ public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32
         }
         else
         {
-            addWords(var writer, screen, look, line);
+            addWords(var writer, look, line);
             writer.endLine(look.of(20));
         }
     }
@@ -91,8 +149,16 @@ public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32
 }
 
 /// A line of a paragraph, with 'code' and **strong** words in it.
-void addWords(var Arranger writer, canvas.Canvas screen, look.Look look, str line)
+void addWords(var Arranger writer, look.Look look, str whole)
 {
+    val isTitle = whole.startsWith("#");
+    val isPoint = whole.trimStart().startsWith("- ");
+    val line = if (isTitle) withoutSigns(whole) else if (isPoint) whole.trimStart()[2..] else whole;
+    if (isPoint)
+    {
+        writer.add("•", look.words, look.theme.faint);
+        writer.startPoint(look.of(14));
+    }
     var bool isCode = false;
     var bool isStrong = false;
     var usize start = 0;
@@ -105,11 +171,11 @@ void addWords(var Arranger writer, canvas.Canvas screen, look.Look look, str lin
             place += 1;
             continue;
         }
-        val style = if (isCode) canvas.Style { face = .Code, size = look.words.size } else look.words;
+        val style = if (isCode) canvas.Style { face = .Code, size = look.words.size } else if (isStrong || isTitle) look.title else look.words;
         val color = if (isCode) look.theme.typeName else if (isStrong) look.theme.text else look.theme.text.withAlpha(210);
         for (word in line[start..place].split(" "))
         {
-            writer.addWord(screen, word, style, color, look.of(20));
+            writer.addWord(word, style, color, look.of(20));
         }
         writer.joinNext();
         if (place == line.length)
@@ -130,37 +196,52 @@ void addWords(var Arranger writer, canvas.Canvas screen, look.Look look, str lin
     }
 }
 
-struct Arranger
+ref struct Arranger
 {
+    *canvas.Canvas screen;
+    *Map<string, int64> links; // The names that lead further.
     float32 mostWidth;
     Words words;
     List<Run> runs = [];
     float32 x = 0;
+    float32 indent = 0; // Of the next lines of a point in a list.
     bool needsSpace = false;
 
-    void add(canvas.Canvas screen, str content, canvas.Style style, shapes.Color color) var
+    void add(str content, canvas.Style style, shapes.Color color) var
     {
         if (content.length != 0)
         {
-            runs.add(Run { content = string(content), style = style, color = color, x = x });
+            // A function can be written with its parentheses.
+            val name = if (content.endsWith("()")) content[..content.length - 2] else content;
+            val link = if (style.face == .Code) links.get(name) else null;
+            runs.add(Run { content = string(content), style = style, color = color, x = x, link = if (link != null) *link else 0 });
             x += screen.widthOf(content, style);
         }
     }
 
     /// Adds a word after a space, or in the next line if there is no room.
-    void addWord(canvas.Canvas screen, str word, canvas.Style style, shapes.Color color, float32 height) var
+    void addWord(str word, canvas.Style style, shapes.Color color, float32 height) var
     {
         val space = if (needsSpace) screen.widthOfCharacter(' ', style) else 0;
-        if (x + space + screen.widthOf(word, style) > mostWidth && x > 0)
+        if (x + space + screen.widthOf(word, style) > mostWidth && x > indent)
         {
+            val before = indent;
             endLine(height);
+            indent = before;
+            x = before;
         }
         else
         {
             x += space;
         }
-        add(screen, word, style, color);
+        add(word, style, color);
         needsSpace = true;
+    }
+
+    void startPoint(float32 distance) var
+    {
+        x = distance;
+        indent = distance;
     }
 
     /// The height of the last line, or null if there is something in it.
@@ -186,6 +267,7 @@ struct Arranger
         words.height += height;
         words.lines.add(Line { runs = exchange(var runs, []), height = height });
         x = 0;
+        indent = 0;
         needsSpace = false;
     }
 }

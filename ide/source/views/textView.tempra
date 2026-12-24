@@ -1,6 +1,8 @@
 // Shows an open file, and knows which letter is where on the screen.
 import drawing.canvas;
+import drawing.icons;
 import drawing.shapes;
+import remembered.settings;
 import std.math;
 import text.coloring;
 import text.editing;
@@ -18,6 +20,15 @@ public struct TextView
     shapes.Area area = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
     float32 cellWidth = 8;
     float32 lineHeight = 20;
+    /// The left edge of what is next to the text: a place for breakpoints, the numbers of the
+    /// lines, and the arrows that hide what is in braces.
+    float32 marginStart = 0;
+    float32 foldStart = 0;
+    float32 stopWidth = 0;
+    /// How wide the widest line is, and for which version of the text and size of letters.
+    float32 widest = 0;
+    int32 widestVersion = -1;
+    float32 widestCell = 0;
     /// Whether the caret should come into view when it is drawn the next time.
     bool followsCaret = false;
     /// What the person is looking for in this file.
@@ -25,6 +36,10 @@ public struct TextView
     public bool distinguishesCase = false;
     /// The line where the program has stopped.
     public ?usize stoppedLine = null;
+    /// Whether that line is one that only waits for a function to end.
+    public bool isWaiting = false;
+    /// Whether nobody should change this file here.
+    public bool isReadOnly = false;
 
     public this(own string path, str content)
     {
@@ -50,12 +65,45 @@ public struct TextView
         return max(cast<usize>(area.height / lineHeight), 2) - 1;
     }
 
-    /// The first visible line and the one after the last.
+    /// How many lines are not hidden in braces.
+    public usize rowCount()
+    {
+        return file.folding.rowCount(file.document.lineCount);
+    }
+
+    /// The first visible row, and the one after the last. Without hidden lines, rows are lines.
+    usize firstRow()
+    {
+        return min(cast<usize>(scrollY / lineHeight), rowCount() - 1);
+    }
+
+    usize endRow()
+    {
+        return min(firstRow() + pageSize() + 3, rowCount());
+    }
+
+    /// The first visible line, and the last one.
     public places.Span visibleLines()
     {
-        val first = min(cast<usize>(scrollY / lineHeight), file.document.lineCount - 1);
-        val last = min(first + pageSize() + 2, file.document.lineCount - 1);
-        return places.Span { start = places.Place { line = first, column = 0 }, end = places.Place { line = last, column = file.document.lineAt(last).length } };
+        val last = file.folding.lineAt(endRow() - 1);
+        return places.Span
+        {
+            start = places.Place { line = file.folding.lineAt(firstRow()), column = 0 },
+            end = places.Place { line = last, column = file.document.lineAt(last).length },
+        };
+    }
+
+    /// The upper edge of a line on the screen.
+    float32 topOf(usize line)
+    {
+        return area.y + cast<float32>(file.folding.rowOf(line)) * lineHeight - scrollY;
+    }
+
+    /// The line at a height on the screen.
+    usize lineNear(float32 y)
+    {
+        val row = cast<usize>(max((y - area.y + scrollY) / lineHeight, 0));
+        return file.folding.lineAt(min(row, rowCount() - 1));
     }
 
     // ---------------------------------------------------------- where things are
@@ -115,7 +163,7 @@ public struct TextView
         return shapes.Area
         {
             x = area.x + distanceTo(place) - scrollX,
-            y = area.y + cast<float32>(place.line) * lineHeight - scrollY,
+            y = topOf(place.line),
             width = cellWidth,
             height = lineHeight,
         };
@@ -124,8 +172,7 @@ public struct TextView
     /// The place between two letters that is the nearest one to a point.
     public places.Place placeAt(shapes.Point point)
     {
-        val row = max((point.y - area.y + scrollY) / lineHeight, 0);
-        val line = min(cast<usize>(row), file.document.lineCount - 1);
+        val line = lineNear(point.y);
         val x = point.x - area.x + scrollX;
         var usize column = 0;
         visit(line, (cell) =>
@@ -150,11 +197,11 @@ public struct TextView
     /// The letter under a point, or null if there is none.
     public ?places.Place letterAt(shapes.Point point)
     {
-        if (!area.contains(point) || point.y - area.y + scrollY >= cast<float32>(file.document.lineCount) * lineHeight)
+        if (!area.contains(point) || point.y - area.y + scrollY >= cast<float32>(rowCount()) * lineHeight)
         {
             return null;
         }
-        val line = cast<usize>((point.y - area.y + scrollY) / lineHeight);
+        val line = lineNear(point.y);
         val x = point.x - area.x + scrollX;
         var ?usize column = null;
         visit(line, (cell) =>
@@ -173,15 +220,69 @@ public struct TextView
         return places.Place { line = line, column = column ?? return null };
     }
 
-    /// The line whose number is under a point.
-    public ?usize numberAt(shapes.Point point)
+    /// What is next to the text at a point, or null if there is nothing.
+    public ?Margin marginAt(shapes.Point point)
     {
-        if (point.x >= area.x || point.y < area.y)
+        if (point.x >= area.x || point.x < marginStart || point.y < area.y || point.y >= area.bottom)
         {
             return null;
         }
-        val line = cast<usize>((point.y - area.y + scrollY) / lineHeight);
-        return if (line < file.document.lineCount) line else null;
+        if (point.y - area.y + scrollY >= cast<float32>(rowCount()) * lineHeight)
+        {
+            return null;
+        }
+        val line = lineNear(point.y);
+        if (point.x >= foldStart && file.folding.foldAt(line) != null)
+        {
+            return .Fold(line);
+        }
+        return if (point.x < marginStart + stopWidth && isRunnable(line) && file.breakpointAt(line) == null) .Run(line) else .Stop(line);
+    }
+
+    /// Whether a click can run what starts in a line: the program or a test.
+    public bool isRunnable(usize line)
+    {
+        val letters = file.document.lineAt(line);
+        if (file.language != .Tempra || letters.startsWith(" ") || letters.startsWith("/"))
+        {
+            return false;
+        }
+        return letters.startsWith("test \"") || letters.contains(" main(");
+    }
+
+    /// Where the sign for the hidden lines behind a line is.
+    public ?shapes.Area signOf(usize line)
+    {
+        if (!file.folding.isClosed(line))
+        {
+            return null;
+        }
+        val end = areaOf(places.Place { line = line, column = file.document.lineAt(line).length });
+        return shapes.Area { x = end.x + cellWidth, y = end.y, width = cellWidth * 3, height = lineHeight };
+    }
+
+    /// How large everything is, for the scroll bars.
+    public float32 wholeHeight => cast<float32>(rowCount() - 1) * lineHeight + area.height;
+    public float32 wholeWidth => widest + cellWidth * 4;
+    public shapes.Area shownArea => area;
+
+    void measure() var
+    {
+        if (widestVersion == file.document.version && widestCell == cellWidth)
+        {
+            return;
+        }
+        widestVersion = file.document.version;
+        widestCell = cellWidth;
+        widest = 0;
+        for (line in 0..file.document.lineCount)
+        {
+            // Hints and wide letters can only make a line wider that has some letters.
+            if (cast<float32>(file.document.lineAt(line).length) * cellWidth * 1.4 > widest)
+            {
+                widest = max(widest, distanceTo(places.Place { line = line, column = file.document.lineAt(line).length }));
+            }
+        }
     }
 
     public void scroll(float32 x, float32 y) var
@@ -194,15 +295,15 @@ public struct TextView
     void limitScroll() var
     {
         // The last line can go up to the top.
-        val most = cast<float32>(file.document.lineCount - 1) * lineHeight;
+        val most = cast<float32>(rowCount() - 1) * lineHeight;
         scrollY = scrollY.clamp(0, max(most, 0)).round();
-        scrollX = scrollX.round();
+        scrollX = scrollX.clamp(0, max(wholeWidth - area.width, 0)).round();
     }
 
     void follow() var
     {
         val head = file.mainCaret.head;
-        val top = cast<float32>(head.line) * lineHeight;
+        val top = cast<float32>(file.folding.rowOf(head.line)) * lineHeight;
         val margin = min(lineHeight * 3, area.height / 4);
         if (top - margin < scrollY || top + lineHeight + margin > scrollY + area.height)
         {
@@ -227,11 +328,12 @@ public struct TextView
     // --------------------------------------------------------------- drawing
 
     /// Draws the file into an area. 'showsCaret' is false half of the time, while it blinks.
-    public void draw(var canvas.Canvas screen, look.Look look, shapes.Area whole, bool showsCaret) var
+    public void draw(var canvas.Canvas screen, look.Look look, settings.Options options, shapes.Area whole, bool showsCaret) var
     {
         val colors = &look.theme;
         cellWidth = screen.widthOfCharacter('0', look.code);
         lineHeight = look.lineHeight;
+        file.updateFolding();
         var rest = whole;
         var usize digits = 3;
         var count = file.document.lineCount;
@@ -240,8 +342,13 @@ public struct TextView
             digits += 1;
             count /= 10;
         }
-        val numbers = rest.takeLeft(cellWidth * cast<float32>(digits) + look.of(34));
+        stopWidth = look.of(22);
+        val numbersWidth = if (options.showsNumbers) cellWidth * cast<float32>(digits) else 0;
+        val margin = rest.takeLeft((stopWidth + numbersWidth + look.of(24)).round());
+        marginStart = margin.x;
+        foldStart = margin.right - look.of(22);
         area = rest;
+        measure();
         if (followsCaret)
         {
             follow();
@@ -254,28 +361,44 @@ public struct TextView
         val caretLine = file.mainCaret.head.line;
         val firstLine = visible.start.line;
         val endLine = visible.end.line + 1;
-        for (line in firstLine..endLine)
+        screen.clip(whole);
+        for (row in firstRow()..endRow())
         {
-            val top = area.y + cast<float32>(line) * lineHeight - scrollY;
-            val row = shapes.Area { x = numbers.x, y = top, width = whole.width, height = lineHeight };
-            if (line == caretLine && file.mainCaret.isEmpty)
+            val line = file.folding.lineAt(row);
+            val top = topOf(line);
+            val strip = shapes.Area { x = margin.x, y = top, width = whole.width, height = lineHeight };
+            if (line == caretLine && file.mainCaret.isEmpty && options.marksLine)
             {
-                screen.clip(whole);
-                screen.fill(row, colors.currentLine);
+                screen.fill(strip, colors.currentLine);
             }
-            screen.clip(whole);
             if (stoppedLine == line)
             {
-                screen.fill(row, colors.accent.withAlpha(45));
+                screen.fill(strip, (if (isWaiting) colors.good else colors.accent).withAlpha(45));
             }
-            if (file.breakpoints.contains(places.Place { line = line, column = 0 }))
+            val stopArea = shapes.Area { x = margin.x, y = top, width = stopWidth, height = lineHeight };
+            val stop = file.breakpointAt(line);
+            if (stop != null)
             {
-                screen.drawIcon(.Dot, shapes.Area { x = numbers.x, y = top, width = look.of(22), height = lineHeight }, look.of(20), colors.error);
+                val sign = signFor(file.breakpoints[stop], look);
+                screen.drawIcon(sign.icon, stopArea, look.of(18), sign.color);
             }
-            val number = "{line + 1}";
-            val width = cellWidth * cast<float32>(number.length);
-            val place = shapes.Area { x = numbers.right - width - look.of(20), y = top, width = width + cellWidth, height = lineHeight };
-            _ = screen.write(number, place.x, screen.lineIn(place, look.code), look.code, if (line == caretLine) colors.text else colors.faint.withAlpha(150));
+            else if (isRunnable(line))
+            {
+                screen.drawIcon(.Play, stopArea, look.of(10), colors.good);
+            }
+            if (options.showsNumbers)
+            {
+                val number = "{line + 1}";
+                val width = cellWidth * cast<float32>(number.length);
+                val place = shapes.Area { x = foldStart - width - look.of(2), y = top, width = width + cellWidth, height = lineHeight };
+                _ = screen.write(number, place.x, screen.lineIn(place, look.code), look.code, if (line == caretLine) colors.text else colors.faint.withAlpha(150));
+            }
+            if (file.folding.foldAt(line) != null)
+            {
+                val isClosed = file.folding.isClosed(line);
+                val place = shapes.Area { x = foldStart, y = top, width = look.of(18), height = lineHeight };
+                screen.drawIcon(if (isClosed) .Right else .Down, place, look.of(11), colors.faint.withAlpha(if (isClosed) 255 else 120));
+            }
         }
         screen.clip(area);
         for (span in file.highlights)
@@ -296,13 +419,21 @@ public struct TextView
                 fillSpan(var screen, caret.span, colors.selection, 0);
             }
         }
-        for (line in firstLine..endLine)
+        for (row in firstRow()..endRow())
         {
+            val line = file.folding.lineAt(row);
             drawLine(var screen, look, line);
+            val sign = signOf(line);
+            if (sign != null)
+            {
+                val place = shapes.Area { x = sign.x, y = sign.y + look.of(4), width = sign.width, height = sign.height - look.of(8) };
+                screen.fillRound(place, look.of(4), colors.hovered);
+                _ = screen.write("…", place.x + cellWidth, screen.lineIn(sign, look.code) - look.of(2), look.code, colors.faint);
+            }
         }
         for (mark in file.marks)
         {
-            if (mark.span.end.line >= firstLine && mark.span.start.line < endLine)
+            if (!file.folding.isHidden(mark.span.start.line) && mark.span.end.line >= firstLine && mark.span.start.line < endLine)
             {
                 underline(var screen, look, mark);
             }
@@ -311,22 +442,20 @@ public struct TextView
         {
             for (caret in file.carets)
             {
-                if (caret.head.line >= firstLine && caret.head.line < endLine)
+                if (caret.head.line >= firstLine && caret.head.line < endLine && !file.folding.isHidden(caret.head.line))
                 {
                     val letter = areaOf(caret.head);
                     screen.fill(shapes.Area { x = letter.x.round() - look.of(1), y = letter.y, width = look.of(2), height = lineHeight }, colors.accent);
                 }
             }
         }
-        screen.clip(whole);
-        drawScrollBar(var screen, look, whole);
         screen.clip(null);
     }
 
     void drawLine(var canvas.Canvas screen, look.Look look, usize line) var
     {
         val pieces = file.piecesOf(line);
-        val top = area.y + cast<float32>(line) * lineHeight - scrollY;
+        val top = topOf(line);
         val foot = screen.lineIn(shapes.Area { x = 0, y = top, width = 0, height = lineHeight }, look.code);
         val left = area.x - scrollX;
         val right = area.right;
@@ -391,10 +520,14 @@ public struct TextView
         val visible = visibleLines();
         for (line in max(span.start.line, visible.start.line)..min(span.end.line, visible.end.line) + 1)
         {
+            if (file.folding.isHidden(line))
+            {
+                continue;
+            }
             val from = if (line == span.start.line) distanceTo(span.start) else 0;
             val to = if (line == span.end.line) distanceTo(span.end)
                 else distanceTo(places.Place { line = line, column = file.document.lineAt(line).length }) + cellWidth / 2;
-            val top = area.y + cast<float32>(line) * lineHeight - scrollY;
+            val top = topOf(line);
             screen.fillRound(shapes.Area { x = area.x + from - scrollX, y = top, width = to - from, height = lineHeight }, radius, color);
         }
     }
@@ -419,38 +552,49 @@ public struct TextView
         }
     }
 
-    void drawScrollBar(var canvas.Canvas screen, look.Look look, shapes.Area whole)
+    /// Shows next to the scroll bar where something is wrong, found or marked.
+    public void drawMarks(var canvas.Canvas screen, look.Look look, shapes.Area track)
     {
-        val height = cast<float32>(file.document.lineCount) * lineHeight;
-        val track = scrollTrack(whole, look);
-        val all = height + area.height - lineHeight;
+        val height = max(look.of(2), 1);
+        for (span in file.highlights)
+        {
+            screen.fill(shapes.Area { x = track.x, y = placeOnTrack(span.start.line, track), width = track.width / 3, height = height }, look.theme.faint);
+        }
+        for (stop in file.breakpoints)
+        {
+            screen.fill(shapes.Area { x = track.x, y = placeOnTrack(stop.line, track), width = track.width / 2, height = height }, look.theme.error.withAlpha(150));
+        }
         for (mark in file.marks)
         {
-            val y = track.y + cast<float32>(mark.span.start.line) * lineHeight / all * track.height;
-            screen.fill(shapes.Area { x = track.x, y = y, width = track.width, height = look.of(2) }, colorOf(mark.severity, look));
+            screen.fill(shapes.Area { x = track.x, y = placeOnTrack(mark.span.start.line, track), width = track.width, height = height }, colorOf(mark.severity, look));
         }
-        if (height <= area.height)
-        {
-            return;
-        }
-        val size = max(area.height / all * track.height, look.of(24));
-        val y = track.y + scrollY / all * track.height;
-        screen.fillRound(shapes.Area { x = track.x + look.of(2), y = y, width = track.width - look.of(4), height = size }, look.of(3), look.theme.faint.withAlpha(70));
     }
 
-    public shapes.Area scrollTrack(shapes.Area whole, look.Look look)
+    float32 placeOnTrack(usize line, shapes.Area track)
     {
-        var rest = whole;
-        return rest.takeRight(look.of(12));
+        return track.y + cast<float32>(file.folding.rowOf(line)) * lineHeight / wholeHeight * track.height;
     }
+}
 
-    /// Goes to the part of the text that belongs to a place on the scroll bar.
-    public void scrollTo(shapes.Area track, float32 y) var
-    {
-        val all = cast<float32>(file.document.lineCount - 1) * lineHeight + area.height;
-        scrollY = (y - track.y) / track.height * all - area.height / 2;
-        limitScroll();
-    }
+/// What a click next to the text means, with its line.
+public enum Margin
+{
+    Stop(usize line),
+    Run(usize line),
+    Fold(usize line),
+}
+
+public struct StopSign
+{
+    public icons.Icon icon;
+    public shapes.Color color;
+}
+
+/// How a breakpoint looks: those with a message do not stop, and others only sometimes.
+public StopSign signFor(editing.Breakpoint stop, look.Look look)
+{
+    val color = if (!stop.isEnabled) look.theme.faint else if (stop.message != "") look.theme.accent else if (stop.condition != "") look.theme.warning else look.theme.error;
+    return StopSign { icon = if (stop.message != "" || !stop.isEnabled) .Ring else .Dot, color = color };
 }
 
 enum CellKind

@@ -2,8 +2,14 @@
 //
 //     type some letters
 //     key ctrl+shift+p
-//     click 100 200
-//     move 100 200
+//     press Run                a button, menu, row or field with this name
+//     menu main.tempra         a file or project, with the right mouse button
+//     click some text          the first letter of this text in the visible file
+//     menuOf some text         the same with the right mouse button
+//     rest some text           moves the mouse there
+//     line 7                   next to the number of this line, for a breakpoint
+//     hold 100 200             moves the mouse to a point
+//     drag 230 300 400 300     presses at the first point and lets go at the second one
 //     wait 500                 milliseconds
 //     picture /tmp/name.png
 //     expect some text         in the visible file
@@ -12,13 +18,20 @@
 //     expectProblems 2
 //     expectStop 7             the debugger is at this line
 //     expectVariable a = 5     while it is there
+//     expectSeen Cancel        something with this name is visible
+//     expectGone Cancel
+//     expectMessage some text  at the bottom
+//     expectFile some.tempra   is the visible one
+//     expectHover some text    in the explanation
 //     close
 //
 // What is expected may take a while. If it never comes, the editor ends with 1.
 import app;
 import drawing.shapes;
 import input;
+import picture;
 import std.console;
+import text.places;
 import window;
 
 public struct Player
@@ -47,9 +60,9 @@ public struct Player
         {
             return;
         }
-        val step = steps[next].view();
-        val parts = step.cut(" ");
-        val what = if (parts != null) parts.before else step;
+        val step = steps[next].clone();
+        val parts = step.view().cut(" ");
+        val what = if (parts != null) parts.before else step.view();
         val rest = if (parts != null) parts.after else "";
         if (what.startsWith("expect") && !isTrue(what, rest, editor))
         {
@@ -81,31 +94,95 @@ public struct Player
             {
                 for (character in rest.characters())
                 {
-                    editor.handle(.Text("{character}"));
+                    _ = editor.handle(.Text("{character}"));
                 }
             }
-            "key" => editor.handle(keyFrom(rest)),
+            "key" => _ = editor.handle(keyFrom(rest)),
             "wait" => waitsUntil = window.now() + (rest.trim().parse<uint64>() catch (_) 0),
-            "move" => editor.handle(.Move(pointFrom(rest))),
-            "click" =>
+            "press" => click(var editor, areaOf(rest, editor) ?? return stop(step), .Left),
+            "menu" => click(var editor, areaOf(rest, editor, true) ?? return stop(step), .Right),
+            "click" => click(var editor, placeOfText(rest, editor) ?? return stop(step), .Left),
+            "menuOf" => click(var editor, placeOfText(rest, editor) ?? return stop(step), .Right),
+            "rest" => _ = editor.handle(.Move((placeOfText(rest, editor) ?? return stop(step)).center)),
+            "line" =>
             {
-                editor.handle(.Move(pointFrom(rest)));
-                editor.handle(.Press(pointFrom(rest), .Left, 1, window.Modifiers {}));
-                editor.handle(.Release(pointFrom(rest), .Left));
+                if (editor.current < editor.views.length)
+                {
+                    val place = places.Place { line = max(rest.trim().parse<usize>() catch (_) 1, 1) - 1, column = 0 };
+                    val area = editor.views[editor.current].areaOf(place);
+                    val x = editor.textArea.x + editor.ui.of(12);
+                    click(var editor, shapes.Area { x = x, y = area.y, width = 1, height = area.height }, .Left);
+                }
             }
-            "double" => editor.handle(.Press(pointFrom(rest), .Left, 2, window.Modifiers {})),
+            "hold" => _ = editor.handle(.Move(pointFrom(rest))),
+            "drag" =>
+            {
+                val start = pointFrom(rest);
+                val end = pointFrom(afterWords(rest, 2));
+                _ = editor.handle(.Move(start));
+                editor.draw();
+                _ = editor.handle(.Press(start, .Left, 1, window.Modifiers {}));
+                editor.draw();
+                _ = editor.handle(.Move(end));
+                editor.draw();
+                _ = editor.handle(.Release(end, .Left));
+            }
             "picture" => editor.savePicture(rest),
             "close" => editor.isClosing = true,
-            "expect", "expectOutput", "expectSuggestion", "expectStop", "expectVariable", "expectProblems" =>
-            {
-            }
             else =>
             {
-                console.printErrorLine("no such step: {step}");
-                hasFailed = true;
+                if (!what.startsWith("expect"))
+                {
+                    stop(step);
+                }
             }
         }
     }
+
+    void stop(str step) var
+    {
+        console.printErrorLine("this is not possible: {step}");
+        hasFailed = true;
+    }
+}
+
+/// The middle of something, with one press and one release that the editor sees one after the other.
+void click(var app.App editor, shapes.Area area, window.MouseButton button)
+{
+    _ = editor.handle(.Move(area.center));
+    editor.draw();
+    _ = editor.handle(.Press(area.center, button, 1, window.Modifiers {}));
+    editor.draw();
+    _ = editor.handle(.Release(area.center, button));
+    editor.draw();
+}
+
+/// Where something with this name is. What lies above the others is drawn last, and the list of
+/// files first.
+?shapes.Area areaOf(str title, app.App editor, bool isInFiles = false)
+{
+    for (i in 1..=editor.ui.named.length)
+    {
+        val each = &editor.ui.named[if (isInFiles) i - 1 else editor.ui.named.length - i];
+        if (each.title == title && each.area.width > 0 && each.area.height > 0)
+        {
+            return each.area;
+        }
+    }
+    return null;
+}
+
+/// Where the first letter of a text is in the visible file.
+?shapes.Area placeOfText(str text, app.App editor)
+{
+    if (editor.current >= editor.views.length)
+    {
+        return null;
+    }
+    val shown = &editor.views[editor.current];
+    val found = shown.file.find(text, places.Place { line = 0, column = 0 }, true) ?? return null;
+    val area = shown.areaOf(found.start);
+    return shapes.Area { x = area.x + 2, y = area.y, width = 2, height = area.height };
 }
 
 /// How many milliseconds something may take that is expected.
@@ -149,9 +226,26 @@ bool isTrue(str what, str wanted, app.App editor)
             }
             return false;
         }
+        "expectSeen" => return areaOf(wanted, editor) != null,
+        "expectGone" => return areaOf(wanted, editor) == null,
+        "expectMessage" => return editor.message.contains(wanted),
+        "expectFile" => return editor.current < editor.views.length && editor.views[editor.current].path.endsWith(wanted),
+        "expectHover" => return editor.hover != null && editor.hover.words.contains(wanted),
         "expectProblems" => return "{editor.panel.problems.items.length}" == wanted,
         else => return true,
     }
+}
+
+/// What follows the first words of a text.
+str afterWords(str text, usize count)
+{
+    var rest = text;
+    for (_ in 0..count)
+    {
+        val parts = rest.cut(" ") ?? return "";
+        rest = parts.after;
+    }
+    return rest;
 }
 
 shapes.Point pointFrom(str text)

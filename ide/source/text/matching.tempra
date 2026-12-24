@@ -46,6 +46,29 @@ public ?int32 score(str wanted, str name)
     return if (next == wanted.length) max(total * 8 - cast<int32>(min(name.length, 100)) / 4, 0) else null;
 }
 
+/// Which letters of a name fit to the wanted ones: those next to each other if there are some.
+public List<usize> placesOf(str wanted, str name)
+{
+    var result = List<usize>();
+    val whole = name.toLower().find(wanted.toLower());
+    if (whole != null)
+    {
+        for (i in 0..wanted.length)
+        {
+            result.add(whole + i);
+        }
+        return result;
+    }
+    for (i in 0..name.length)
+    {
+        if (result.length < wanted.length && name[i].toLower() == wanted[result.length].toLower())
+        {
+            result.add(i);
+        }
+    }
+    return result;
+}
+
 bool startsWord(str name, usize place)
 {
     if (place == 0)
@@ -65,5 +88,6 @@ test "names from some letters"
     expect(exact > start && start > inner && inner > spread);
     expect((score("printL", "printLine") ?? 0) >= startScore && (score("printL", "printErrorLine") ?? 0) < startScore);
     expect(score("fv", "views/fileView.tempra") != null && score("vf", "file") == null);
+    expect(placesOf("vi", "textView")[..] == [cast<usize>(4), 5] && placesOf("tw", "textView").length == 2);
     expect((score("tv", "textView") ?? 0) > (score("tv", "activity") ?? 0));
 }

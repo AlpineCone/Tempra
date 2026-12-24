@@ -1,0 +1,185 @@
+// What the editor remembers for the next time: the projects, and everything on the page with
+// the settings.
+import std.files;
+import std.json;
+import std.paths;
+
+usize mostProjects = 10;
+
+/// What can be on or off, and how long the pointer rests before a name is explained.
+public struct Options
+{
+    public bool showsNumbers = true;
+    public bool marksLine = true;
+    public bool marksSameNames = true;
+    public bool showsHints = true;
+    public bool blinks = true;
+    public bool suggests = true;
+    public bool showsParameters = true;
+    public bool explains = true;
+    public bool closesBrackets = true;
+    public bool endsStatements = true;
+    public bool formatsOnSave = true;
+    public int32 explainDelay = 400; // In milliseconds.
+}
+
+public ref struct Option
+{
+    public str title;
+    public str about;
+}
+
+public []Option options = [
+    Option { title = "Show the numbers of lines", about = "At the left side of the code" },
+    Option { title = "Mark the line of the caret", about = "With a color behind it" },
+    Option { title = "Mark the same name elsewhere", about = "When the caret is in it" },
+    Option { title = "Show types between the code", about = "Where 'val' and 'var' leave them out" },
+    Option { title = "Let the caret blink", about = "Or show it all the time" },
+    Option { title = "Suggest names while typing", about = "Otherwise only with Ctrl+Space" },
+    Option { title = "Show the parameters of a function", about = "While a call is written" },
+    Option { title = "Explain what is under the pointer", about = "When it rests on a name" },
+    Option { title = "Close brackets and quotes", about = "The closing one comes with the opening one" },
+    Option { title = "Put ';' at the end of the statement", about = "Behind the closing brackets that follow the caret" },
+    Option { title = "Put files in order when they are saved", about = "Spaces, braces and empty lines, in the usual style" },
+];
+
+/// The option with a number, in the order of the list above.
+public *var bool optionAt(var Options all, usize index)
+{
+    return switch (index)
+    {
+        0 => &var all.showsNumbers,
+        1 => &var all.marksLine,
+        2 => &var all.marksSameNames,
+        3 => &var all.showsHints,
+        4 => &var all.blinks,
+        5 => &var all.suggests,
+        6 => &var all.showsParameters,
+        7 => &var all.explains,
+        8 => &var all.closesBrackets,
+        9 => &var all.endsStatements,
+        else => &var all.formatsOnSave,
+    };
+}
+
+/// Projects that were open together, and the one of them that ran.
+public struct Together
+{
+    public List<string> folders = [];
+    public usize chosen = 0;
+}
+
+public struct Settings
+{
+    /// What was open, with the last one at the end.
+    public List<Together> projects = [];
+    public bool reopens = false; // Whether the last one was still open at the end.
+    public string palette = "Dark";
+    /// The colors that are not those of the palette, by the title of what has them.
+    public Map<string, string> colors = Map<string, string>();
+    public float32 fontSize = 14;
+    public float32 lineSpacing = 1.5;
+    public float32 scale = 1;
+    /// The files of the chosen fonts. Empty for the ones that the editor brings along.
+    public string codeFont = "";
+    public string wordsFont = "";
+    public Options options = Options {};
+    public float32 treeWidth = 230;
+    public float32 panelHeight = 200;
+    public int32 windowWidth = 1360;
+    public int32 windowHeight = 860;
+
+    /// Puts projects at the end of the list, and forgets the oldest ones if there are many.
+    public void remember([]string folders, usize chosen) var
+    {
+        forget(folders);
+        if (folders.isEmpty)
+        {
+            return;
+        }
+        var together = Together { chosen = chosen };
+        for (folder in folders)
+        {
+            together.folders.add(folder.clone());
+        }
+        projects.add(together);
+        while (projects.length > mostProjects)
+        {
+            projects.removeAt(0);
+        }
+    }
+
+    public void forget([]string folders) var
+    {
+        projects.removeWhere((each) => isSame(each.folders, folders));
+    }
+
+    /// Sizes that make no sense come from a damaged file.
+    void limit() var
+    {
+        fontSize = fontSize.clamp(8, 40);
+        lineSpacing = lineSpacing.clamp(1, 2.5);
+        scale = scale.clamp(0.7, 2);
+        treeWidth = treeWidth.clamp(120, 800);
+        panelHeight = panelHeight.clamp(80, 1200);
+        windowWidth = windowWidth.clamp(400, 10000);
+        windowHeight = windowHeight.clamp(300, 10000);
+        options.explainDelay = options.explainDelay.clamp(100, 2000);
+        projects.removeWhere((each) => each.folders.isEmpty);
+    }
+}
+
+/// Whether two lists have the same folders, in any order.
+bool isSame([]string one, []string other)
+{
+    return one.length == other.length && one.all((folder) => other.contains(folder));
+}
+
+/// Reads the settings. A file that is missing or damaged is like one with nothing in it.
+public Settings load(str folder)
+{
+    val text = files.readText(paths.join(folder, "settings.json")) catch (_) return Settings {};
+    var result = json.read<Settings>(text) catch (_) Settings {};
+    result.limit();
+    return result;
+}
+
+/// Without a folder, nothing is remembered.
+public void save(str folder, Settings settings)
+{
+    if (folder == "")
+    {
+        return;
+    }
+    // The editor works without them too.
+    files.createFolders(folder) catch (_) return;
+    files.writeText(paths.join(folder, "settings.json"), json.write(settings, 2)) catch (_)
+    {
+    }
+}
+
+List<string> listOf([]str texts)
+{
+    var result = List<string>();
+    for (each in texts)
+    {
+        result.add(string(each));
+    }
+    return result;
+}
+
+test "projects that were open before"
+{
+    var settings = Settings {};
+    for (i in 0..12)
+    {
+        settings.remember(listOf(["/{i}"]), 0);
+    }
+    settings.remember(listOf(["/a", "/5"]), 1);
+    settings.remember(listOf(["/7"]), 0);
+    settings.remember(listOf(["/5", "/a"]), 0);
+    expect(settings.projects.length == 10 && settings.projects[9].folders[0] == "/5" && settings.projects[8].folders[0] == "/7");
+    val again = try json.read<Settings>(json.write(settings));
+    expect(again.projects[9].folders.length == 2 && again.fontSize == 14 && again.options.blinks);
+    expect((try json.read<Settings>("{{\"fontSize\": 20, \"other\": 1}}")).fontSize == 20);
+}

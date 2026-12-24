@@ -1,7 +1,7 @@
 // The window and what the person does in it.
+unsafe import c "SDL3/SDL.h" as sdl;
 import drawing.shapes;
 import std.system;
-unsafe import c "SDL3/SDL.h" as sdl;
 
 public enum Key
 {
@@ -167,6 +167,21 @@ public struct Window
         _ = sdl.SDL_SetTextInputArea(window, &place, 0);
     }
 
+    /// The size without the border, as 'this' wants it.
+    public [2]int32 size()
+    {
+        var int32 width = 0;
+        var int32 height = 0;
+        _ = sdl.SDL_GetWindowSize(window, &var width, &var height);
+        return [width, height];
+    }
+
+    /// Brings the window in front of the others.
+    public void raise() var
+    {
+        _ = sdl.SDL_RaiseWindow(window);
+    }
+
     float32 density()
     {
         val found = sdl.SDL_GetWindowPixelDensity(window);
@@ -300,6 +315,22 @@ public void wake()
     var sdl.SDL_Event event = unsafe uninitialized<sdl.SDL_Event>();
     event.user = sdl.SDL_UserEvent { type = cast<uint32>(sdl.SDL_EVENT_USER) };
     _ = sdl.SDL_PushEvent(&var event);
+}
+
+/// Shows a folder in the program that the system has for files, or a page in its browser.
+public void openInSystem(str path)
+{
+    val address = system.CText(if (path.startsWith("http")) string(path) else if (path.startsWith("/")) "file://{path}" else "file:///{path}") catch (_) return;
+    _ = sdl.SDL_OpenURL(address.pointer);
+}
+
+/// Where the settings of the editor belong on this system, or an empty text.
+public string settingsFolder()
+{
+    val path = sdl.SDL_GetPrefPath("Tempra\0".pointer, "editor\0".pointer) ?? return string("");
+    defer sdl.SDL_free(path);
+    val folder = string(unsafe system.textFromC(path)).replace("\\", "/");
+    return if (folder.endsWith("/")) string(folder[..folder.length - 1]) else folder;
 }
 
 /// Milliseconds since the program started.

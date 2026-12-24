@@ -1,4 +1,5 @@
 // Colors, points and areas. All sizes are in pixels of the screen.
+import std.math;
 
 public struct Color
 {
@@ -6,6 +7,12 @@ public struct Color
     public uint8 green;
     public uint8 blue;
     public uint8 alpha = 255;
+
+    /// From 0 to 255, as people see it.
+    public uint32 brightness()
+    {
+        return (cast<uint32>(red) * 299 + cast<uint32>(green) * 587 + cast<uint32>(blue) * 114) / 1000;
+    }
 
     /// The color with more or less of what is behind it.
     public Color withAlpha(uint8 newAlpha)
@@ -23,6 +30,52 @@ public Color colorOf(uint32 number)
         green = truncate<uint8>(number >> 8),
         blue = truncate<uint8>(number),
     };
+}
+
+/// A color by its place on the wheel of colors, how strong it is, and how light.
+public struct Hue
+{
+    public float32 angle; // From 0 to 360.
+    public float32 strength; // From 0, which is gray, to 1.
+    public float32 light; // From 0, which is black, to 1.
+
+    public Color color()
+    {
+        // Red, green and blue are each full for a third of the wheel.
+        return Color { red = part(5), green = part(3), blue = part(1) };
+    }
+
+    uint8 part(float32 shift)
+    {
+        val whole = shift + angle / 60;
+        val place = whole - (whole / 6).floor() * 6;
+        val missing = min(place, 4 - place).clamp(0, 1);
+        return cast<uint8>((light * (1 - strength * missing) * 255).round());
+    }
+}
+
+public Hue hueOf(Color color)
+{
+    val red = cast<float32>(color.red) / 255;
+    val green = cast<float32>(color.green) / 255;
+    val blue = cast<float32>(color.blue) / 255;
+    val most = max(red, max(green, blue));
+    val least = min(red, min(green, blue));
+    val range = most - least;
+    if (range == 0)
+    {
+        return Hue { angle = 0, strength = 0, light = most };
+    }
+    val third = if (most == red) (green - blue) / range else if (most == green) 2 + (blue - red) / range else 4 + (red - green) / range;
+    return Hue { angle = if (third < 0) third * 60 + 360 else third * 60, strength = range / most, light = most };
+}
+
+test "colors by their hue"
+{
+    for (number in [cast<uint32>(0xFF0000), 0x00FF00, 0x3366CC, 0x808080, 0xE58F4B, 0x000000, 0xFF00FE])
+    {
+        expect(hueOf(colorOf(number)).color() == colorOf(number));
+    }
 }
 
 public struct Point

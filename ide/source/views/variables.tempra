@@ -1,62 +1,145 @@
 // What a stopped program has in its variables, and which functions are running.
 import debugging.messages;
-import drawing.canvas;
-import drawing.shapes;
-import std.math;
-import std.paths;
-import views.look;
 import views.rows;
 
 public struct Item
 {
     public string name;
     public string value;
-    /// The names from the outermost variable to this one. Open ones stay open while the program goes on.
+    public string typeName = "";
+    /// The function and the names from the outermost variable to this one. Open ones stay open
+    /// while the program goes on.
     public string path;
     public int64 inner; // Asks for what is inside, or 0.
+    public int64 owner = 0; // What it is in, to change it, or 0.
     public usize depth;
     public bool isOpen = false;
+    public bool isWatched = false; // An expression that somebody wants to see.
+    public bool hasFailed = false; // The value is the reason why there is none.
+    public bool hasChanged = false; // Since the last stop.
+    public bool isKnown = true; // False until the answer is there.
 }
 
 public struct Variables
 {
+    /// The watched expressions come first.
     public List<Item> items = [];
     public rows.Rows rows = rows.Rows {};
     public List<messages.Frame> frames = [];
     public rows.Rows frameRows = rows.Rows {};
+    public usize shownFrame = 0;
     Set<string> openPaths = Set<string>();
+    // The values by path, at the last stop and at this one.
+    Map<string, string> earlier = Map<string, string>();
+    Map<string, string> values = Map<string, string>();
 
+    /// The program does not wait anymore. What is watched stays.
     public void clear() var
     {
-        items.clear();
         frames.clear();
+        items.removeWhere((each) => !each.isWatched || each.depth > 0);
+        for (var each in items)
+        {
+            each.isKnown = false;
+            each.isOpen = false;
+            each.inner = 0;
+        }
     }
 
     public void setFrames(own List<messages.Frame> found) var
     {
         frames = found;
         frameRows = rows.Rows {};
+        for (path, value in values)
+        {
+            earlier.set(path.clone(), value.clone());
+        }
+        values.clear();
     }
+
+    // --------------------------------------------------------------- watching
+
+    /// The watched expressions.
+    public List<string> watched()
+    {
+        var result = List<string>();
+        for (item in items)
+        {
+            if (item.isWatched && item.depth == 0)
+            {
+                result.add(item.name.clone());
+            }
+        }
+        return result;
+    }
+
+    /// How many rows are about watched expressions.
+    public usize watchedCount()
+    {
+        return items.findWhere((each) => !each.isWatched) ?? items.length;
+    }
+
+    public void watch(str expression) var
+    {
+        if (expression != "" && !watched().contains(expression))
+        {
+            items.insert(watchedCount(), Item { name = string(expression), value = string(""), path = "?/{expression}", inner = 0, depth = 0, isWatched = true, isKnown = false });
+        }
+    }
+
+    public void forget(usize index) var
+    {
+        closeAt(index);
+        _ = items.removeAt(index);
+    }
+
+    /// Takes over what a watched expression is. Returns what to ask for because it was open, or 0.
+    public int64 setValue(str expression, str value, int64 inner, bool hasFailed) var
+    {
+        val index = items.findWhere((each) => each.isWatched && each.depth == 0 && each.name == expression) ?? return 0;
+        closeAt(index);
+        val hasChanged = notice(items[index].path.clone(), value) && !hasFailed;
+        val item = &var items[index];
+        item.value = string(value);
+        item.inner = inner;
+        item.hasFailed = hasFailed;
+        item.isKnown = true;
+        item.hasChanged = hasChanged;
+        return if (inner != 0 && openPaths.contains(item.path)) inner else 0;
+    }
+
+    /// Remembers a value for the next stop. Returns whether it was another one at the last stop.
+    bool notice(own string path, str value) var
+    {
+        val before = earlier.get(path);
+        val hasChanged = before != null && *before != value;
+        values.set(path, string(value));
+        return hasChanged;
+    }
+
+    // -------------------------------------------------------------- variables
 
     /// Takes over the variables of a function, or what is inside of one if 'owner' is not 0.
     /// Returns those that were open before, so that somebody asks for what is inside of them.
-    public List<int64> add(int64 owner, []messages.Variable found) var
+    public List<int64> add(int64 owner, int64 scope, []messages.Variable found) var
     {
-        var usize place = 0;
+        var usize place = watchedCount();
         var usize depth = 0;
-        var around = string("");
+        var around = if (shownFrame < frames.length) "{frames[shownFrame].name}/" else string("");
+        var bool isWatched = false;
         if (owner == 0)
         {
-            items.clear();
+            items.shorten(place);
         }
         else
         {
-            val index = indexOf(owner) ?? return [];
+            val index = items.findWhere((each) => each.inner == owner) ?? return [];
             closeAt(index);
             items[index].isOpen = true;
             place = index + 1;
             depth = items[index].depth + 1;
             around = "{items[index].path}/";
+            isWatched = items[index].isWatched;
         }
         var open = List<int64>();
         for (each in found)
@@ -66,22 +149,22 @@ public struct Variables
             {
                 open.add(each.variablesReference);
             }
-            items.insert(place, Item { name = each.name.clone(), value = each.value.clone(), path = path, inner = each.variablesReference, depth = depth });
+            val hasChanged = notice(path.clone(), each.value);
+            items.insert(place, Item
+            {
+                name = each.name.clone(),
+                value = each.value.clone(),
+                typeName = string(if (each.type_.startsWith("struct ")) each.type_[7..] else each.type_[..]),
+                path = path,
+                inner = each.variablesReference,
+                owner = scope,
+                depth = depth,
+                isWatched = isWatched,
+                hasChanged = hasChanged,
+            });
             place += 1;
         }
         return open;
-    }
-
-    ?usize indexOf(int64 inner)
-    {
-        for (index, item in items)
-        {
-            if (item.inner == inner)
-            {
-                return index;
-            }
-        }
-        return null;
     }
 
     /// Opens or closes a row. Returns what to ask for, or 0.
@@ -117,73 +200,16 @@ public struct Variables
     {
         for (item in items)
         {
-            if (item.depth == 0 && item.name == name)
+            if (item.depth == 0 && !item.isWatched && item.name == name)
             {
                 return &item.value;
             }
         }
         return null;
     }
-
-    public void draw(var canvas.Canvas screen, look.Look look, shapes.Area area, shapes.Point pointer, usize shownFrame) var
-    {
-        var rest = area;
-        val right = rest.takeRight((area.width * 0.36).round());
-        var line = right;
-        screen.fill(line.takeLeft(1), look.theme.line);
-        rows.place(rest, look.rowHeight, items.length);
-        screen.clip(rest);
-        for (index in rows.first..rows.end)
-        {
-            val item = &items[index];
-            val row = rows.areaOf(index);
-            if (row.contains(pointer) && rest.contains(pointer) && item.inner != 0)
-            {
-                screen.fill(row, look.theme.hovered);
-            }
-            var place = row;
-            _ = place.takeLeft(look.of(8 + cast<float32>(item.depth) * 14));
-            val arrow = place.takeLeft(look.of(18));
-            if (item.inner != 0)
-            {
-                screen.drawIcon(if (item.isOpen) .Down else .Right, arrow, look.of(12), look.theme.faint);
-            }
-            val end = screen.writeIn(place, item.name, look.code, look.theme.property);
-            val start = end + look.of(14);
-            _ = screen.writeIn(shapes.Area { x = start, y = row.y, width = max(row.right - start, 0), height = row.height }, if (item.value.isEmpty) "{{…}}" else item.value.view(), look.code, if (item.value.isEmpty) look.theme.faint else look.theme.text);
-        }
-        rows.drawBar(var screen, look);
-        frameRows.place(line, look.rowHeight, frames.length);
-        screen.clip(line);
-        for (index in frameRows.first..frameRows.end)
-        {
-            val frame = &frames[index];
-            val row = frameRows.areaOf(index);
-            if (index == shownFrame)
-            {
-                screen.fill(row, look.theme.chosen);
-            }
-            else if (row.contains(pointer))
-            {
-                screen.fill(row, look.theme.hovered);
-            }
-            var place = row;
-            _ = place.takeLeft(look.of(12));
-            val path = if (frame.source != null && frame.source.path != null) frame.source.path.view() else null;
-            val end = screen.writeIn(place, frame.name, look.code, if (path != null) look.theme.text else look.theme.faint);
-            if (path != null)
-            {
-                val where = "{paths.fileName(path)}:{frame.line}";
-                val start = end + look.of(12);
-                _ = screen.writeIn(shapes.Area { x = start, y = row.y, width = max(row.right - start, 0), height = row.height }, where, look.small, look.theme.faint);
-            }
-        }
-        frameRows.drawBar(var screen, look);
-        screen.clip(null);
-    }
 }
 
-List<messages.Variable> sample(int64 inner, usize items)
+List<messages.Variable> sample(int64 inner, usize items, str value = "7")
 {
     var made = List<messages.Variable>();
     if (inner != 0)
@@ -192,7 +218,7 @@ List<messages.Variable> sample(int64 inner, usize items)
     }
     for (i in 0..items)
     {
-        made.add(messages.Variable { name = "[{i}]", value = string("7") });
+        made.add(messages.Variable { name = "[{i}]", value = string(value) });
     }
     return made;
 }
@@ -200,11 +226,28 @@ List<messages.Variable> sample(int64 inner, usize items)
 test "variables that stay open"
 {
     var shown = Variables {};
-    expect(shown.add(0, sample(3, 1)).isEmpty && shown.toggle(0) == 3);
-    expect(shown.add(3, sample(0, 1)).isEmpty && shown.items.length == 3 && shown.items[1].depth == 1);
+    expect(shown.add(0, 1, sample(3, 1)).isEmpty && shown.toggle(0) == 3);
+    expect(shown.add(3, 3, sample(0, 1)).isEmpty && shown.items.length == 3 && shown.items[1].depth == 1);
     // The next time, the program calls it by another number.
-    val open = shown.add(0, sample(9, 0));
+    val open = shown.add(0, 1, sample(9, 0));
     expect(open.length == 1 && open[0] == 9 && shown.items.length == 1);
-    _ = shown.add(9, sample(0, 2));
+    _ = shown.add(9, 9, sample(0, 2));
     expect(shown.items.length == 3 && shown.toggle(0) == 0 && shown.items.length == 1);
+}
+
+test "watched expressions, and values that changed"
+{
+    var shown = Variables {};
+    shown.watch("a + 1");
+    shown.watch("a + 1");
+    shown.setFrames([]);
+    expect(shown.watchedCount() == 1 && shown.setValue("a + 1", "3", 0, false) == 0);
+    _ = shown.add(0, 1, sample(0, 1));
+    expect(shown.items.length == 2 && !shown.items[0].hasChanged && !shown.items[1].hasChanged);
+    shown.setFrames([]);
+    _ = shown.setValue("a + 1", "4", 0, false);
+    _ = shown.add(0, 1, sample(0, 1, "8"));
+    expect(shown.items[0].hasChanged && shown.items[1].hasChanged && shown.items[1].owner == 1);
+    shown.clear();
+    expect(shown.items.length == 1 && !shown.items[0].isKnown);
 }

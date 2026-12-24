@@ -1,0 +1,676 @@
+// The open projects: opening and closing them, and making, renaming and deleting their files.
+import app;
+import language.addresses;
+import pages.dialogs;
+import programs;
+import projectFiles;
+import remembered.memories;
+import remembered.settings;
+import std.files;
+import std.paths;
+import std.processes;
+import text.documents;
+import text.editing;
+import text.places;
+import trash;
+
+// ----------------------------------------------------------- opening and closing
+
+/// Opens projects next to those that are open.
+internal void openProjects(this var app.App editor, []string folders)
+{
+    val before = editor.folders.length;
+    for (folder in folders)
+    {
+        editor.addProject(addresses.unified(folder));
+    }
+    if (editor.folders.length > before)
+    {
+        editor.rememberOpenProjects();
+    }
+}
+
+/// Opens the projects that were open together once, and chooses the one that ran.
+internal void openTogether(this var app.App editor, usize index)
+{
+    if (index >= editor.settings.projects.length)
+    {
+        return;
+    }
+    var folders = List<string>();
+    for (folder in editor.settings.projects[index].folders)
+    {
+        folders.add(folder.clone());
+    }
+    val chosen = editor.settings.projects[index].chosen;
+    val isFirst = editor.folders.isEmpty;
+    editor.openProjects(folders);
+    if (isFirst && editor.folders.length == folders.length && chosen < folders.length)
+    {
+        editor.chooseProject(chosen);
+    }
+}
+
+void addProject(this var app.App editor, str folder)
+{
+    if (!files.isFolder(folder))
+    {
+        editor.say("The folder '{folder}' is not there anymore");
+        return;
+    }
+    if (editor.folders.contains(folder))
+    {
+        editor.say("This project is open already");
+        return;
+    }
+    editor.folders.add(string(folder));
+    editor.tree.addProject(folder);
+    if (editor.server != null)
+    {
+        editor.server.changeProject(folder, true);
+    }
+    val memory = memories.load(editor.settingsFolder, folder);
+    editor.tree.openAll(memory.openFolders);
+    for (stop in memory.stops)
+    {
+        val found = editing.Breakpoint { line = stop.line, condition = stop.condition.clone(), message = stop.message.clone(), isEnabled = stop.isEnabled };
+        editor.closedBreakpoints.getOrAdd(stop.path.clone(), []).add(found);
+    }
+    for (each in memory.watched)
+    {
+        editor.variables.watch(each);
+    }
+    if (editor.folders.length == 1)
+    {
+        editor.mode = app.modeCalled(memory.mode);
+    }
+    var ?string shown = null;
+    for (index, each in memory.files)
+    {
+        val place = places.Place { line = each.line, column = each.column };
+        if (files.isFile(each.path) && editor.open(each.path))
+        {
+            val view = &var editor.views[editor.current];
+            view.file.goTo(place);
+            view.showCaret();
+            shown = if (index == memory.current || shown == null) each.path.clone() else shown;
+        }
+    }
+    // Without a memory, it starts with the program itself, or with the library.
+    for (name in ["source/main.tempra", "source/{paths.fileName(folder)}.tempra", "main.tempra"])
+    {
+        val path = paths.join(folder, name);
+        if (shown == null && files.isFile(path) && editor.open(path))
+        {
+            shown = path;
+        }
+    }
+    if (shown != null)
+    {
+        editor.show(editor.indexOfFile(shown) ?? editor.current);
+    }
+    // A library cannot run, so a program is what people want to choose.
+    if (projectFiles.isLibrary(editor.folder()) && !projectFiles.isLibrary(folder))
+    {
+        editor.chosenProject = editor.folders.length - 1;
+    }
+    editor.setTitle();
+}
+
+/// Closes a project, or all of them if 'folder' is empty, but asks before changes get lost.
+internal void closeProject(this var app.App editor, str folder)
+{
+    if (editor.hasChangesIn(folder))
+    {
+        editor.ask(.ProjectChanged, folder);
+    }
+    else
+    {
+        editor.leaveProject(folder);
+    }
+}
+
+/// Whether a file of a project has changes, or any file if 'folder' is empty.
+internal bool hasChangesIn(this app.App editor, str folder)
+{
+    for (each in editor.views)
+    {
+        if (each.file.document.isChanged && (folder == "" || projectFiles.isInside(each.path, folder)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Closes a project, or all if 'folder' is empty. Changes that are left get lost.
+internal void leaveProject(this var app.App editor, str folder)
+{
+    editor.rememberProjects();
+    if (folder != "")
+    {
+        editor.removeProject(folder);
+        editor.rememberOpenProjects();
+        return;
+    }
+    // They stay together in the list of projects.
+    while (!editor.folders.isEmpty)
+    {
+        val last = editor.folders[editor.folders.length - 1].clone();
+        editor.removeProject(last);
+    }
+    editor.rememberedAs.clear();
+}
+
+void removeProject(this var app.App editor, str folder)
+{
+    val index = editor.folders.find(folder) ?? return;
+    if (editor.runsIn == folder)
+    {
+        editor.stopPrograms();
+    }
+    val isLast = editor.folders.length == 1;
+    var place = editor.views.length;
+    while (place > 0)
+    {
+        place -= 1;
+        val owner = projectFiles.ownerOf(editor.views[place].path, editor.folders);
+        if (isLast || owner == index)
+        {
+            editor.dropFile(place);
+        }
+    }
+    editor.closedBreakpoints = editor.breakpointsWithout(folder, isLast);
+    _ = editor.folders.removeAt(index);
+    editor.tree.removeProject(folder);
+    if (editor.server != null)
+    {
+        editor.server.changeProject(folder, false);
+    }
+    if (editor.chosenProject > index)
+    {
+        editor.chosenProject -= 1;
+    }
+    else if (editor.chosenProject == index)
+    {
+        editor.chosenProject = 0;
+        for (i, each in editor.folders)
+        {
+            if (!projectFiles.isLibrary(each))
+            {
+                editor.chosenProject = i;
+                break;
+            }
+        }
+    }
+    editor.forgetProblems("");
+    editor.setTitle();
+}
+
+Map<string, List<editing.Breakpoint>> breakpointsWithout(this var app.App editor, str folder, bool isAll)
+{
+    var kept = Map<string, List<editing.Breakpoint>>();
+    var paths = List<string>();
+    for (path, _ in editor.closedBreakpoints)
+    {
+        paths.add(path.clone());
+    }
+    for (path in paths)
+    {
+        val found = editor.closedBreakpoints.remove(path) ?? continue;
+        if (!isAll && !projectFiles.isInside(path, folder))
+        {
+            kept.set(path.clone(), found);
+        }
+    }
+    return kept;
+}
+
+/// Chooses the project that a file belongs to.
+internal void chooseProjectOf(this var app.App editor, str path)
+{
+    val index = projectFiles.ownerOf(path, editor.folders);
+    if (index != null && index != editor.chosenProject)
+    {
+        editor.chooseProject(index);
+    }
+}
+
+/// Chooses the project that is built and runs.
+internal void chooseProject(this var app.App editor, usize index)
+{
+    if (index < editor.folders.length)
+    {
+        editor.chosenProject = index;
+        editor.rememberOpenProjects();
+        editor.setTitle();
+    }
+}
+
+// ------------------------------------------------------------------ remembering
+
+/// Puts the open projects together into the list for the next time.
+internal void rememberOpenProjects(this var app.App editor)
+{
+    if (!editor.rememberedAs.isEmpty)
+    {
+        editor.settings.forget(editor.rememberedAs);
+    }
+    editor.settings.remember(editor.folders, editor.chosenProject);
+    editor.rememberedAs.clear();
+    for (folder in editor.folders)
+    {
+        editor.rememberedAs.add(folder.clone());
+    }
+    editor.saveSettings();
+}
+
+internal void saveSettings(this app.App editor)
+{
+    settings.save(editor.settingsFolder, editor.settings);
+}
+
+/// Keeps the open files and the breakpoints of all projects for the next time.
+internal void rememberProjects(this app.App editor)
+{
+    if (editor.settingsFolder == "")
+    {
+        return;
+    }
+    for (index, folder in editor.folders)
+    {
+        var memory = memories.Memory { folder = folder.clone(), mode = string(editor.mode.title()) };
+        for (i, view in editor.views)
+        {
+            // What belongs to none, such as the standard library, goes with the chosen one.
+            if ((projectFiles.ownerOf(view.path, editor.folders) ?? editor.chosenProject) != index)
+            {
+                continue;
+            }
+            memory.current = if (i == editor.current) memory.files.length else memory.current;
+            val head = view.file.mainCaret.head;
+            memory.files.add(memories.OpenFile { path = view.path.clone(), line = head.line, column = head.column });
+            addStops(var memory, view.path, view.file.breakpoints);
+        }
+        for (path, stops in editor.closedBreakpoints)
+        {
+            if (projectFiles.ownerOf(path, editor.folders) == index)
+            {
+                addStops(var memory, path, stops);
+            }
+        }
+        for (each in editor.tree.openFolders())
+        {
+            if (projectFiles.isInside(each, folder))
+            {
+                memory.openFolders.add(each.clone());
+            }
+        }
+        if (index == editor.chosenProject)
+        {
+            memory.watched = editor.variables.watched();
+        }
+        memories.save(editor.settingsFolder, memory);
+    }
+}
+
+void addStops(var memories.Memory memory, str path, []editing.Breakpoint stops)
+{
+    for (stop in stops)
+    {
+        memory.stops.add(memories.Stop
+        {
+            path = string(path),
+            line = stop.line,
+            condition = stop.condition.clone(),
+            message = stop.message.clone(),
+            isEnabled = stop.isEnabled,
+        });
+    }
+}
+
+// --------------------------------------------------------------------- projects
+
+/// The folder that is shown first: the one around the open project, or that of the person.
+internal string firstFolder(this app.App editor)
+{
+    val last = editor.asked.browser.folder.view();
+    if (last != "" && files.isFolder(last))
+    {
+        return string(last);
+    }
+    if (editor.folder() != "")
+    {
+        return string(paths.folder(editor.folder()));
+    }
+    return addresses.unified(processes.environment(if (target.system == .Windows) "USERPROFILE" else "HOME") ?? string("/"));
+}
+
+/// The project that a menu or dialog is about.
+internal string projectOfSubject(this app.App editor)
+{
+    val owner = projectFiles.ownerOf(editor.subject, editor.folders);
+    return if (owner != null) editor.folders[owner].clone() else string(editor.folder());
+}
+
+/// A path without the folders around its project. With several projects, it starts with the
+/// name of its own.
+internal string shownPath(this app.App editor, str path)
+{
+    val owner = projectFiles.ownerOf(path, editor.folders) ?? return string(path);
+    val folder = editor.folders[owner].view();
+    val inner = projectFiles.innerPath(path, folder);
+    return if (editor.folders.length == 1) string(inner) else paths.join(paths.fileName(folder), inner);
+}
+
+/// Makes a project in a folder. Returns its folder, or null if that did not work.
+internal ?string makeProject(this var app.App editor, str folder, str name, bool isLibrary)
+{
+    if (!isGoodName(name))
+    {
+        editor.say("This name is not possible");
+        return null;
+    }
+    val path = paths.join(folder, name);
+    if (files.exists(path))
+    {
+        editor.say("There is something with this name already");
+        return null;
+    }
+    val compiler = editor.compiler.clone();
+    var List<str> command = [compiler, "new"];
+    if (isLibrary)
+    {
+        command.add("--library");
+    }
+    command.add(path);
+    val outcome = processes.runForOutput(command) catch (error)
+    {
+        editor.say("{compiler}: {error}");
+        return null;
+    };
+    if (outcome.exitCode != 0)
+    {
+        editor.say(string("The project cannot be made there"));
+        return null;
+    }
+    return path.clone();
+}
+
+/// Lets one project use the code of another one, by an entry in its 'project.tempra'.
+internal void useProject(this var app.App editor, str user, str used)
+{
+    val path = paths.join(user, "project.tempra");
+    if (!editor.open(path) || editor.current >= editor.views.length || editor.views[editor.current].path != path)
+    {
+        return;
+    }
+    val name = paths.fileName(used);
+    val shown = &var editor.views[editor.current];
+    val text = shown.file.document.wholeText();
+    if (text.contains("name = \"{name}\""))
+    {
+        editor.say("'{paths.fileName(user)}' uses '{name}' already");
+        return;
+    }
+    val entry = "Package {{ name = \"{name}\", path = \"{relativePath(user, used)}\" }},";
+    val changed = withPackage(text, entry);
+    if (changed == null)
+    {
+        editor.say("Add this to the project: packages = [{entry}]");
+        return;
+    }
+    shown.file.apply([documents.Change { span = places.Span { start = places.Place { line = 0, column = 0 }, end = shown.file.document.lastPlace }, text = changed }]);
+    editor.textChanged();
+    if (editor.write(editor.current))
+    {
+        editor.say("Now 'import {name}...;' works in '{paths.fileName(user)}'");
+    }
+}
+
+/// The text of a 'project.tempra' with one more package, or null if it is not clear where to put it.
+?string withPackage(str text, str entry)
+{
+    val list = text.find("packages = [");
+    if (list != null)
+    {
+        val place = list + "packages = [".length;
+        return "{text[..place]}\n        {entry}{if (text[place..].startsWith("\n")) "" else "\n        "}{text[place..]}";
+    }
+    val end = text.findLast("}};") ?? return null;
+    return "{text[..end]}    packages = [\n        {entry}\n    ],\n{text[end..]}";
+}
+
+/// How one folder is reached from another one.
+string relativePath(str from, str goal)
+{
+    var shared = from;
+    var string upwards = string("");
+    while (!projectFiles.isInside(goal, shared))
+    {
+        val outer = paths.folder(shared);
+        if (outer.length >= shared.length || outer == "")
+        {
+            return string(goal);
+        }
+        shared = outer;
+        upwards.append("../");
+    }
+    return "{upwards}{projectFiles.innerPath(goal, shared)}";
+}
+
+// ------------------------------------------------------------- files and folders
+
+/// Whether every system takes this as the name of one file or folder.
+internal bool isGoodName(str name)
+{
+    if (name == "" || name == "." || name == ".." || name.endsWith(".") || name != name.trim())
+    {
+        return false;
+    }
+    for (letter in name)
+    {
+        if (cast<uint8>(letter) < 32 || "<>:\"/\\|?*".contains(letter))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Makes an empty file or a folder, and the folders around it. Returns whether that worked.
+internal bool createPath(this var app.App editor, str path, bool isFolder)
+{
+    if (!isGoodName(paths.fileName(path)))
+    {
+        editor.say("This name is not possible");
+        return false;
+    }
+    if (files.exists(path))
+    {
+        editor.say("There is something with this name already");
+        return false;
+    }
+    files.createFolders(if (isFolder) path else paths.folder(path)) catch (error)
+    {
+        editor.say("{path}: {error}");
+        return false;
+    }
+    if (!isFolder)
+    {
+        files.writeText(path, "") catch (error)
+        {
+            editor.say("{path}: {error}");
+            return false;
+        }
+    }
+    editor.tree.refresh();
+    return true;
+}
+
+/// Makes a file and opens it, or a folder. The name may have folders in front of it.
+internal void makeFile(this var app.App editor, str folder, str name, bool isFolder)
+{
+    val hasEnding = isFolder || paths.fileName(name).contains(".");
+    val path = paths.join(folder, if (hasEnding) string(name) else "{name}.tempra");
+    if (editor.createPath(path, isFolder))
+    {
+        _ = editor.tree.reveal(path);
+        if (!isFolder)
+        {
+            _ = editor.open(path);
+        }
+    }
+}
+
+/// Gives a file or folder another name. Files that are open stay open.
+internal void renameFile(this var app.App editor, str path, str name)
+{
+    if (name == paths.fileName(path))
+    {
+        return;
+    }
+    val newPath = paths.join(paths.folder(path), name);
+    if (!isGoodName(name))
+    {
+        editor.say("This name is not possible");
+        return;
+    }
+    // On some disks, 'a.tempra' and 'A.tempra' are the same file, which can still get its new name.
+    if (files.exists(newPath) && !name.equalsIgnoringCase(paths.fileName(path)))
+    {
+        editor.say("There is something with this name already");
+        return;
+    }
+    if (editor.folders.any((folder) => projectFiles.isInside(folder, path)))
+    {
+        editor.say("This is an open project. Close it before it gets another name");
+        return;
+    }
+    files.move(path, newPath) catch (error)
+    {
+        editor.say("{path}: {error}");
+        return;
+    }
+    for (index in 0..editor.views.length)
+    {
+        // Also what is inside of a folder that got another name.
+        val old = editor.views[index].path.clone();
+        if (!projectFiles.isInside(old, path))
+        {
+            continue;
+        }
+        val moved = "{newPath}{old[path.length..]}";
+        if (editor.server != null)
+        {
+            editor.server.close(old);
+        }
+        editor.views[index].path = moved.clone();
+        if (editor.server != null && moved.endsWith(".tempra"))
+        {
+            editor.server.open(moved, editor.views[index].file.document);
+        }
+    }
+    val stops = editor.breakpointsWithout(path, false);
+    val all = exchange(var editor.closedBreakpoints, stops);
+    for (old, found in all)
+    {
+        var copied = List<editing.Breakpoint>();
+        for (each in found)
+        {
+            copied.add(each.clone());
+        }
+        editor.closedBreakpoints.set("{newPath}{old[path.length..]}", copied);
+    }
+    editor.noticeFiles(path);
+    editor.setTitle();
+}
+
+/// Moves a file or folder to the trash, or deletes it for good. Asks again if the trash does
+/// not take it.
+internal void deleteFile(this var app.App editor, str path, bool isForGood)
+{
+    if (!editor.removePath(path, isForGood) && !isForGood)
+    {
+        editor.ask(.DeleteForGood, path);
+    }
+}
+
+/// Returns whether that worked. What was open of it gets closed.
+internal bool removePath(this var app.App editor, str path, bool isForGood)
+{
+    if (!isForGood && !trash.moveToTrash(path))
+    {
+        return false;
+    }
+    if (isForGood)
+    {
+        deleteForGood(path) catch (error)
+        {
+            editor.say("{path}: {error}");
+            return false;
+        }
+    }
+    var usize index = editor.folders.length;
+    while (index > 0)
+    {
+        index -= 1;
+        if (projectFiles.isInside(editor.folders[index], path))
+        {
+            val folder = editor.folders[index].clone();
+            editor.removeProject(folder);
+            editor.rememberOpenProjects();
+        }
+    }
+    index = editor.views.length;
+    while (index > 0)
+    {
+        index -= 1;
+        if (projectFiles.isInside(editor.views[index].path, path))
+        {
+            editor.dropFile(index);
+        }
+    }
+    editor.closedBreakpoints = editor.breakpointsWithout(path, false);
+    editor.noticeFiles(path);
+    return true;
+}
+
+files.FileError!void deleteForGood(str path)
+{
+    if (files.isFolder(path))
+    {
+        try files.deleteFolder(path);
+    }
+    else
+    {
+        try files.delete(path);
+    }
+}
+
+/// Lets the compiler look again, because a file is gone or has another name.
+void noticeFiles(this var app.App editor, str path)
+{
+    editor.forgetProblems(path);
+    if (editor.server != null)
+    {
+        editor.server.save(path);
+    }
+    editor.tree.refresh();
+    editor.needsPicture = true;
+}
+
+test "one project that uses another"
+{
+    expect(relativePath("/a/b/game", "/a/lib") == "../../lib" && relativePath("/a", "/a/lib") == "lib");
+    val first = withPackage("Project project = Project\n{{\n    name = \"a\",\n}};\n", "Package {{}},") ?? return expect(false);
+    expect(first.contains("    packages = [\n        Package {{}},\n    ],\n}};"));
+    val second = withPackage(first, "Other {{}},") ?? return expect(false);
+    expect(second.contains("packages = [\n        Other {{}},\n        Package {{}},"));
+}
+
+test "names of files"
+{
+    expect(isGoodName("main.tempra") && isGoodName(".hidden") && isGoodName("two words"));
+    expect(!isGoodName("") && !isGoodName("..") && !isGoodName("a/b") && !isGoodName("what?") && !isGoodName("a."));
+}

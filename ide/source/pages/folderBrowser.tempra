@@ -1,0 +1,260 @@
+// Where people choose a folder, and put things in order on the way.
+import app;
+import drawing.shapes;
+import projectFiles;
+import std.files;
+import std.paths;
+import views.field;
+import views.rows;
+import views.widgets;
+import workspace;
+
+/// What happens to one of the files and folders.
+enum Work
+{
+    Nothing,
+    NewFolder,
+    NewFile,
+    Rename,
+    Delete,
+    DeleteForGood, // The trash did not take it.
+}
+
+public struct Browser
+{
+    public string folder = "";
+    List<files.FolderEntry> entries = [];
+    bool isRead = false; // Whether 'entries' is what is in the folder.
+    rows.Rows rows = rows.Rows {};
+    Work work = .Nothing;
+    /// The name of what is renamed or deleted.
+    string subject = "";
+    field.Field newName = field.Field {};
+
+    public void open(str newFolder) var
+    {
+        folder = string(newFolder);
+        isRead = false;
+        work = .Nothing;
+        rows.scroll = 0;
+    }
+
+    void read() var
+    {
+        if (!isRead)
+        {
+            isRead = true;
+            entries = projectFiles.sortedEntries(folder);
+            entries.removeWhere((entry) => entry.name.startsWith("."));
+        }
+    }
+
+    void start(Work newWork, str name) var
+    {
+        work = newWork;
+        subject = string(name);
+        newName.set(name);
+        newName.selectFirst(paths.withoutExtension(name).length);
+        rows.scroll = if (newWork == .NewFolder || newWork == .NewFile) 0 else rows.scroll;
+    }
+}
+
+uint64 nameField = widgets.numberOf("browsedName");
+
+/// Shows what is in the folder. A click on another folder leads into it.
+internal void browse(this var app.App editor, shapes.Area area)
+{
+    var rest = area;
+    val height = editor.ui.of(28);
+    editor.showBrowserHead(rest.takeTop(editor.ui.of(32)));
+    _ = rest.takeTop(editor.ui.of(4));
+    val foot = rest.takeBottom(editor.ui.of(22));
+    val colors = editor.ui.look.theme;
+    editor.ui.writeSmall(widgets.withMargin(foot, editor.ui.of(4)), editor.message, colors.warning);
+    editor.ui.screen.fillOutlined(rest, editor.ui.of(6), colors.line, colors.background);
+    rest = rest.inside(editor.ui.of(4));
+    editor.asked.browser.read();
+    if (editor.asked.browser.work != .Nothing && editor.ui.takeKey(.Escape))
+    {
+        editor.stopBrowserWork();
+    }
+    val isNew = editor.asked.browser.work == .NewFolder || editor.asked.browser.work == .NewFile;
+    val first = if (isNew) cast<usize>(1) else 0;
+    val count = editor.asked.browser.entries.length + first;
+    if (count == 0)
+    {
+        editor.ui.write(widgets.withMargin(rest.takeTop(height), editor.ui.of(10)), "This folder is empty.", colors.faint);
+        return;
+    }
+    val list = editor.ui.startList(widgets.numberOf("browsedScroll"), var editor.asked.browser.rows, rest, height, count);
+    for (index in editor.asked.browser.rows.first..editor.asked.browser.rows.end)
+    {
+        val row = editor.asked.browser.rows.areaOf(index);
+        if (isNew && index == 0)
+        {
+            editor.showNameField(row, editor.asked.browser.work == .NewFolder);
+            continue;
+        }
+        if (index - first >= editor.asked.browser.entries.length)
+        {
+            break; // It has changed since the start of this list.
+        }
+        val name = editor.asked.browser.entries[index - first].name.clone();
+        val isFolder = editor.asked.browser.entries[index - first].kind == .Folder;
+        val isSubject = !isNew && editor.asked.browser.work != .Nothing && editor.asked.browser.subject == name;
+        if (isSubject && editor.asked.browser.work == .Rename)
+        {
+            editor.showNameField(row, isFolder);
+        }
+        else if (isSubject)
+        {
+            editor.showDeleteQuestion(row);
+        }
+        else
+        {
+            editor.showBrowsed(index, row, list, name, isFolder);
+        }
+    }
+    editor.ui.endList();
+}
+
+void showBrowserHead(this var app.App editor, shapes.Area area)
+{
+    var head = area;
+    val solid = widgets.ButtonLook { isSolid = true };
+    if (editor.ui.buttonAtRight(var head, "New file", .NewFile, solid))
+    {
+        editor.asked.browser.start(.NewFile, "");
+        editor.ui.focused = nameField;
+    }
+    if (editor.ui.buttonAtRight(var head, "New folder", .NewFolder, solid))
+    {
+        editor.asked.browser.start(.NewFolder, "");
+        editor.ui.focused = nameField;
+    }
+    val outer = string(paths.folder(editor.asked.browser.folder));
+    val canGoUp = outer != "" && outer.length < editor.asked.browser.folder.length;
+    if (editor.ui.buttonAtLeft(var head, "Up", .Up, widgets.ButtonLook { isSolid = true, isEnabled = canGoUp, hint = "The folder around this one" }))
+    {
+        editor.asked.browser.open(outer);
+    }
+    comptime if (target.system == .Windows)
+    {
+        for (letter in "CDEFGHIJKLMNOPQRSTUVWXYZAB".bytes())
+        {
+            val drive = "{cast<char8>(letter)}:/";
+            if (files.isFolder(drive) && editor.ui.buttonAtLeft(var head, drive, null, solid))
+            {
+                editor.asked.browser.open(drive);
+            }
+        }
+    }
+    // The end of a long path says more than its start.
+    var path = editor.asked.browser.folder.view();
+    while (editor.ui.widthOf(path) > head.width - editor.ui.of(24))
+    {
+        val next = path[1..].find("/") ?? break;
+        path = path[next + 1..];
+    }
+    val isCut = path.length != editor.asked.browser.folder.length;
+    editor.ui.write(head, "{if (isCut) "…" else ""}{path}", editor.ui.look.theme.text);
+}
+
+void showBrowsed(this var app.App editor, usize index, shapes.Area area, shapes.Area list, str name, bool isFolder)
+{
+    val colors = editor.ui.look.theme;
+    var row = area;
+    if (editor.ui.isOver(area.common(list)))
+    {
+        editor.ui.screen.fillRound(area, editor.ui.of(4), colors.hovered);
+        // The buttons are only there where the mouse is, so that the list stays calm.
+        val size = editor.ui.of(24);
+        if (editor.ui.iconButton(widgets.numberOf("browsedTrash", index), widgets.inMiddle(row.takeRight(editor.ui.of(28)), size), .Trash, "Delete"))
+        {
+            editor.asked.browser.start(.Delete, name);
+            return;
+        }
+        if (editor.ui.iconButton(widgets.numberOf("browsedRename", index), widgets.inMiddle(row.takeRight(editor.ui.of(28)), size), .Rename, "Rename"))
+        {
+            editor.asked.browser.start(.Rename, name);
+            editor.ui.focused = nameField;
+            return;
+        }
+    }
+    editor.ui.name(name, row.common(list));
+    if (isFolder && editor.ui.touchable(widgets.numberOf("browsed", index), row.common(list)).isClicked)
+    {
+        editor.asked.browser.open(paths.join(editor.asked.browser.folder, name));
+        return;
+    }
+    editor.ui.screen.drawIcon(if (isFolder) .Folder else .File, row.takeLeft(editor.ui.of(30)), editor.ui.of(15), if (isFolder) colors.accent else colors.faint);
+    editor.ui.write(row, name, if (isFolder) colors.text else colors.faint);
+}
+
+/// The name of something new, or a new name.
+void showNameField(this var app.App editor, shapes.Area area, bool isFolder)
+{
+    var row = area;
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.drawIcon(if (isFolder) .Folder else .File, row.takeLeft(editor.ui.of(30)), editor.ui.of(15), colors.accent);
+    val size = editor.ui.of(24);
+    val isCanceled = editor.ui.iconButton(widgets.numberOf("browsedCancel"), widgets.inMiddle(row.takeRight(editor.ui.of(28)), size), .Close, "Do not change it");
+    val isAccepted = editor.ui.iconButton(widgets.numberOf("browsedAccept"), widgets.inMiddle(row.takeRight(editor.ui.of(28)), size), .Check, "Use this name");
+    val isDone = editor.ui.textField(nameField, widgets.inMiddle(row, size), var editor.asked.browser.newName, "Its name");
+    if (isCanceled)
+    {
+        editor.stopBrowserWork();
+    }
+    else if (isDone || isAccepted)
+    {
+        val folder = editor.asked.browser.folder.clone();
+        val name = string(editor.asked.browser.newName.content.trim());
+        val work = editor.asked.browser.work;
+        val subject = paths.join(folder, editor.asked.browser.subject);
+        editor.stopBrowserWork();
+        if (work == .Rename)
+        {
+            editor.renameFile(subject, name);
+        }
+        else if (name != "")
+        {
+            _ = editor.createPath(paths.join(folder, name), work == .NewFolder);
+        }
+    }
+}
+
+/// Asks before something is deleted, right where it is.
+void showDeleteQuestion(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    val isForGood = editor.asked.browser.work == .DeleteForGood;
+    editor.ui.screen.fillRound(area, editor.ui.of(4), colors.raised);
+    var row = area;
+    _ = row.takeRight(editor.ui.of(2));
+    val style = widgets.ButtonLook { isStrong = true, fill = colors.error };
+    val isAccepted = editor.ui.buttonAtRight(var row, if (isForGood) "Delete for good" else "Move to the trash", null, style);
+    val isCanceled = editor.ui.buttonAtRight(var row, "Keep", null, widgets.ButtonLook { isSolid = true });
+    editor.ui.screen.drawIcon(.Trash, row.takeLeft(editor.ui.of(30)), editor.ui.of(15), colors.error);
+    val name = editor.asked.browser.subject.clone();
+    editor.ui.write(row, if (isForGood) "{name}: the trash does not take it" else name.clone(), colors.text);
+    if (isCanceled)
+    {
+        editor.stopBrowserWork();
+    }
+    else if (isAccepted)
+    {
+        val path = paths.join(editor.asked.browser.folder, name);
+        editor.stopBrowserWork();
+        if (!editor.removePath(path, isForGood) && !isForGood)
+        {
+            editor.asked.browser.start(.DeleteForGood, name);
+        }
+    }
+}
+
+void stopBrowserWork(this var app.App editor)
+{
+    editor.asked.browser.work = .Nothing;
+    editor.asked.browser.isRead = false;
+    editor.ui.focused = if (editor.dialog == .NewProject) widgets.numberOf("dialog") else 0;
+}

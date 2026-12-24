@@ -92,16 +92,14 @@ public struct Client
     Map<int64, Purpose> waiting = Map<int64, Purpose>();
     bool isStarted = false;
 
-    /// Starts the compiler with this path as a server for a folder.
-    public processes.ProcessError!this(str compiler, str folder)
+    /// Starts the compiler with this path as a server.
+    public processes.ProcessError!this(str compiler)
     {
         server = try processes.start([compiler, "language-server"], processes.StartOptions { connectsInput = true, connectsOutput = true });
         var output = exchange(var server.output, null) ?? fail .NotFound;
         val reader = try threads.start(own () => read(var output));
         reader.detach();
-        var folders = List<messages.Folder>();
-        folders.add(messages.Folder { uri = addresses.addressOf(folder), name = string("project") });
-        _ = ask("initialize", messages.Start { workspaceFolders = folders, capabilities = messages.abilities() }, .Start);
+        _ = ask("initialize", messages.Start { capabilities = messages.abilities() }, .Start);
     }
 
     ~this()
@@ -110,6 +108,23 @@ public struct Client
     }
 
     // ------------------------------------------------------------ questions
+
+    /// Says that a project was opened or closed.
+    public void changeProject(str folder, bool isOpen) var
+    {
+        var folders = List<messages.Folder>();
+        folders.add(messages.Folder { uri = addresses.addressOf(folder), name = string("project") });
+        var event = messages.FolderChange {};
+        if (isOpen)
+        {
+            event.added = folders;
+        }
+        else
+        {
+            event.removed = folders;
+        }
+        tell("workspace/didChangeWorkspaceFolders", messages.FoldersChanged { event = event });
+    }
 
     public void open(str path, documents.Document document) var
     {
@@ -152,6 +167,12 @@ public struct Client
     public int64 askHover(str path, places.Place place) var
     {
         return ask("textDocument/hover", aboutPlace(path, place), .Hover);
+    }
+
+    /// Asks where a link in an explanation leads.
+    public int64 askLink(int64 link) var
+    {
+        return ask("tempra/explain", messages.AboutLink { link = link }, .Hover);
     }
 
     public int64 askSignature(str path, places.Place place) var

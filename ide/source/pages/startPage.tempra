@@ -1,0 +1,110 @@
+// What is there while no project is open.
+import app;
+import pages.bars;
+import drawing.icons;
+import drawing.shapes;
+import std.math;
+import std.paths;
+import views.widgets;
+import workspace;
+
+internal void showStart(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.background);
+    val count = editor.settings.projects.length;
+    val listHeight = editor.ui.of(if (count == 0) 0 else 44 + cast<float32>(count) * 40);
+    val middle = (area.x + area.width / 2).round();
+    var top = (area.y + max(area.height - editor.ui.of(216) - listHeight, 0) / 2.2).round();
+    val large = editor.ui.look.large;
+    val title = "Welcome to Tempra";
+    val width = editor.ui.screen.widthOf(title, large);
+    _ = editor.ui.screen.writeIn(shapes.Area { x = middle - width / 2, y = top, width = width + 4, height = editor.ui.of(40) }, title, large, colors.text);
+    val about = "Make a new project, or open a folder with your code.";
+    val aboutWidth = editor.ui.widthOf(about);
+    editor.ui.write(shapes.Area { x = middle - aboutWidth / 2, y = top + editor.ui.of(48), width = aboutWidth + 4, height = editor.ui.of(24) }, about, colors.faint);
+    top += editor.ui.of(104);
+    val card = shapes.Area { x = middle - editor.ui.of(226), y = top, width = editor.ui.of(218), height = editor.ui.of(112) };
+    if (editor.showCard(card, .Project, "New project", "Starts with a small program"))
+    {
+        editor.runHere(.NewProject);
+    }
+    if (editor.showCard(shapes.Area { x = middle + editor.ui.of(8), y = top, width = card.width, height = card.height }, .OpenFolder, "Open folder", "With code that you have"))
+    {
+        editor.runHere(.OpenFolder);
+    }
+    if (count > 0)
+    {
+        editor.showKnownProjects(shapes.Area { x = card.x, y = top + editor.ui.of(132), width = editor.ui.of(452), height = listHeight });
+    }
+}
+
+bool showCard(this var app.App editor, shapes.Area area, icons.Icon icon, str title, str about)
+{
+    val colors = editor.ui.look.theme;
+    val touch = editor.ui.touchable(widgets.numberOf(title), area);
+    editor.ui.name(title, area);
+    editor.ui.screen.fillOutlined(area, editor.ui.of(8), if (touch.isOver) colors.accent else colors.line, if (touch.isOver) colors.raised else colors.side);
+    var rest = area.inside(editor.ui.of(16));
+    val sign = rest.takeTop(editor.ui.of(28));
+    editor.ui.screen.drawIcon(icon, shapes.Area { x = sign.x, y = sign.y, width = editor.ui.of(26), height = sign.height }, editor.ui.of(26), colors.accent);
+    _ = rest.takeTop(editor.ui.of(8));
+    editor.ui.writeTitle(rest.takeTop(editor.ui.of(22)), title, colors.text);
+    editor.ui.writeSmall(rest.takeTop(editor.ui.of(20)), about, colors.faint);
+    return touch.isClicked;
+}
+
+/// The projects that were open before, with the last one at the top.
+void showKnownProjects(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    var rest = area;
+    editor.ui.writeTitle(rest.takeTop(editor.ui.of(32)), "Your projects", colors.faint);
+    var ?usize opened = null;
+    var ?usize forgotten = null;
+    val count = editor.settings.projects.length;
+    for (i in 0..count)
+    {
+        val index = count - 1 - i;
+        val place = rest.takeTop(editor.ui.of(40));
+        var row = place;
+        val close = widgets.inMiddle(row.takeRight(editor.ui.of(32)), editor.ui.of(24));
+        val touch = editor.ui.touchable(widgets.numberOf("known", index), row);
+        val isOver = editor.ui.isOver(place);
+        if (isOver)
+        {
+            editor.ui.screen.fillRound(place, editor.ui.of(6), colors.raised);
+            forgotten = if (editor.ui.iconButton(widgets.numberOf("forget", index), close, .Close, "Take it off this list", 12)) index else forgotten;
+        }
+        opened = if (touch.isClicked) index else opened;
+        editor.ui.screen.drawIcon(.Folder, row.takeLeft(editor.ui.of(40)), editor.ui.of(17), colors.accent);
+        // Several that were open together are one entry.
+        val together = &editor.settings.projects[index];
+        var names = string("");
+        for (folder in together.folders)
+        {
+            names.append(if (names == "") "" else ", ");
+            names.append(paths.fileName(folder));
+        }
+        val folder = together.folders[0].clone();
+        editor.ui.name(names, row);
+        _ = row.takeTop(editor.ui.of(3));
+        editor.ui.write(row.takeTop(editor.ui.of(18)), names, colors.text);
+        editor.ui.writeSmall(row.takeTop(editor.ui.of(16)), folder, colors.faint);
+    }
+    if (forgotten != null)
+    {
+        _ = editor.settings.projects.removeAt(forgotten);
+        editor.saveSettings();
+    }
+    else if (opened != null)
+    {
+        editor.openTogether(opened);
+        if (editor.folders.isEmpty)
+        {
+            // Its folder is gone.
+            _ = editor.settings.projects.removeAt(opened);
+            editor.saveSettings();
+        }
+    }
+}

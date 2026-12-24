@@ -2,6 +2,7 @@
 // a place in the text and moves along with it.
 import text.coloring;
 import text.documents;
+import text.folding;
 import text.places;
 import text.snippets;
 
@@ -18,6 +19,20 @@ public struct Hint
 {
     public places.Place place;
     public string text;
+}
+
+/// A line where a debugger stops.
+public struct Breakpoint
+{
+    public usize line;
+    public string condition = ""; // Stops only if this is true.
+    public string message = ""; // Is written instead of stopping.
+    public bool isEnabled = true;
+
+    public Breakpoint clone()
+    {
+        return Breakpoint { line = line, condition = condition.clone(), message = message.clone(), isEnabled = isEnabled };
+    }
 }
 
 public enum Movement
@@ -57,8 +72,13 @@ public struct Editing
     List<List<coloring.Piece>> tokens = [];
     public List<Mark> marks = [];
     public List<Hint> hints = [];
-    /// The starts of the lines where a debugger stops.
-    public List<places.Place> breakpoints = [];
+    public List<Breakpoint> breakpoints = [];
+    public folding.Folding folding = folding.Folding {};
+    ?int32 foldedVersion = null; // Of the text that the folding is about.
+    /// Whether an opening bracket brings the closing one along, and whether ';' goes behind
+    /// those that are there.
+    public bool closesBrackets = true;
+    public bool endsStatements = true;
     public List<places.Span> highlights = [];
     LastAction lastAction = .None;
     /// Where a closing bracket was added that nobody typed.
@@ -79,16 +99,113 @@ public struct Editing
     /// Adds a breakpoint, or takes it away.
     public void toggleBreakpoint(usize line) var
     {
-        val place = places.Place { line = line, column = 0 };
-        for (index, each in breakpoints)
+        val known = breakpointAt(line);
+        if (known != null)
         {
-            if (each == place)
+            _ = breakpoints.removeAt(known);
+        }
+        else
+        {
+            breakpoints.add(Breakpoint { line = line });
+        }
+    }
+
+    /// The number of the breakpoint in a line, or null.
+    public ?usize breakpointAt(usize line)
+    {
+        return breakpoints.findWhere((each) => each.line == line);
+    }
+
+    // --------------------------------------------------------------- folding
+
+    /// Finds the bodies again if the text has changed.
+    public void updateFolding() var
+    {
+        if (foldedVersion == document.version)
+        {
+            return;
+        }
+        foldedVersion = document.version;
+        var finder = folding.FoldFinder {};
+        if (language != .None)
+        {
+            for (line in 0..document.lineCount)
             {
-                _ = breakpoints.removeAt(index);
-                return;
+                val pieces = piecesOf(line);
+                finder.addLine(line, document.lineAt(line), pieces);
             }
         }
-        breakpoints.add(place);
+        folding.setFolds(finder.finish(), document.lineCount);
+    }
+
+    /// Hides a body, or shows it.
+    public void toggleFold(usize header) var
+    {
+        updateFolding();
+        folding.toggle(header, document.lineCount);
+        leaveHidden(false);
+    }
+
+    /// Hides the bodies of all functions.
+    public void foldFunctions() var
+    {
+        updateFolding();
+        folding.closeFunctions(document.lineCount);
+        leaveHidden(false);
+    }
+
+    /// Hides the body around the caret, or shows the one of its line.
+    public void foldHere() var
+    {
+        updateFolding();
+        val line = mainCaret.head.line;
+        if (folding.foldAt(line) != null)
+        {
+            toggleFold(line);
+            return;
+        }
+        var ?usize best = null;
+        for (fold in folding.folds)
+        {
+            best = if (fold.first <= line && fold.last >= line) fold.header else best;
+        }
+        if (best != null)
+        {
+            toggleFold(best);
+        }
+    }
+
+    /// Moves carets out of what is hidden: to the header, or behind the body.
+    void leaveHidden(bool isDown) var
+    {
+        if (folding.closed.isEmpty)
+        {
+            return;
+        }
+        for (var caret in carets)
+        {
+            if (folding.isHidden(caret.head.line))
+            {
+                val row = folding.rowOf(caret.head.line);
+                val hasNext = isDown && row + 1 < folding.rowCount(document.lineCount);
+                val line = folding.lineAt(if (hasNext) row + 1 else row);
+                val isAnchored = caret.isEmpty;
+                caret.head = places.Place { line = line, column = min(caret.wantedColumn ?? document.lineAt(line).length, document.lineAt(line).length) };
+                caret.head = document.nearest(caret.head);
+                caret.anchor = if (isAnchored) caret.head else caret.anchor;
+            }
+        }
+        tidyCarets();
+    }
+
+    /// Shows what the main caret is in.
+    void showAround() var
+    {
+        if (!folding.closed.isEmpty)
+        {
+            updateFolding();
+            folding.openAround(mainCaret.head.line, document.lineCount);
+        }
     }
 
     /// Where the word starts that is being typed, or the caret if there is none.
@@ -105,6 +222,7 @@ public struct Editing
         carets.add(caret);
         lastAction = .None;
         addedEnds.clear();
+        showAround();
     }
 
     public void goTo(places.Place place) var
@@ -176,9 +294,13 @@ public struct Editing
         {
             hint.place = places.moved(hint.place, span, end);
         }
-        for (var place in breakpoints)
+        for (var each in breakpoints)
         {
-            place = places.Place { line = places.moved(place, span, end).line, column = 0 };
+            each.line = places.moved(places.Place { line = each.line, column = 0 }, span, end).line;
+        }
+        for (var line in folding.closed)
+        {
+            line = places.moved(places.Place { line = line, column = 0 }, span, end).line;
         }
         for (var place in addedEnds)
         {
@@ -301,6 +423,7 @@ public struct Editing
         marks.clear();
         carets = newCarets;
         lastAction = .None;
+        showAround();
     }
 
     // ---------------------------------------------------------------- typing
@@ -312,7 +435,12 @@ public struct Editing
         val caret = mainCaret;
         val line = document.lineAt(caret.head.line);
         val next = if (caret.head.column < line.length) line[caret.head.column] else '\0';
-        if (carets.length == 1 && typed.length == 1 && next == typed[0] && addedEnds.view().contains(caret.head))
+        val isQuote = typed == "\"" || typed == "'";
+        val isInText = language == .Tempra && placeInText(line[..caret.head.column]) == .Text;
+        val isInValue = language == .Tempra && placeInText(line[..caret.head.column]) == .Value;
+        // In "{name ?? ""}", the first quote behind the '{' starts another text.
+        val isAnotherText = isQuote && isInValue;
+        if (carets.length == 1 && typed.length == 1 && next == typed[0] && !isAnotherText && addedEnds.view().contains(caret.head))
         {
             // The one that is there already is meant.
             val index = addedEnds.view().find(caret.head) ?? 0;
@@ -325,9 +453,9 @@ public struct Editing
             surround(typed, opening);
             return;
         }
-        val isQuote = typed == "\"" || typed == "'";
         val previous = if (caret.head.column > 0) line[caret.head.column - 1] else '\0';
-        val canClose = !documents.isWordLetter(next) && next != '"' && next != '(' && !(isQuote && (documents.isWordLetter(previous) || previous == '\\'));
+        val isFree = next != '"' || isAnotherText || isInText && typed == "{{" || isInValue && !isQuote;
+        val canClose = closesBrackets && !documents.isWordLetter(next) && isFree && next != '(' && !(isQuote && (documents.isWordLetter(previous) || previous == '\\'));
         if (opening != null && canClose && language != .None)
         {
             applyAtCarets(changesTo("{typed}{opening}"), .None, 1);
@@ -346,6 +474,26 @@ public struct Editing
             changes.add(documents.Change { span = places.Span { start = start, end = caret.head }, text = "{spaces}}}" });
             applyAtCarets(changes, .None);
             return;
+        }
+        val end = if (typed == ";" && endsStatements && carets.length == 1 && caret.isEmpty && language != .None) endOfStatement(line, caret.head.column) else null;
+        if (end != null && end > caret.head.column || end != null && next == ';' && end == caret.head.column)
+        {
+            // Behind the closing brackets, and only once.
+            carets[0] = documents.caretAt(places.Place { line = caret.head.line, column = end });
+            var i = addedEnds.length;
+            while (i > 0)
+            {
+                i -= 1;
+                if (addedEnds[i].line == caret.head.line && addedEnds[i].column >= caret.head.column && addedEnds[i].column < end)
+                {
+                    addedEnds.removeAt(i);
+                }
+            }
+            if (end < line.length && line[end] == ';')
+            {
+                carets[0] = documents.caretAt(places.Place { line = caret.head.line, column = end + 1 });
+                return;
+            }
         }
         val action = if (typed == " ") LastAction.Space else if (typed.length <= 4 && documents.isWordLetter(typed[0])) LastAction.Word else LastAction.None;
         applyAtCarets(changesTo(typed), action);
@@ -472,6 +620,20 @@ public struct Editing
             val before = line[..span.start.column];
             val after = document.lineAt(span.end.line)[span.end.column..];
             val width = min(indentOf(line), span.start.column);
+            val comment = if (caret.isEmpty) commentIn(before) else null;
+            if (comment != null)
+            {
+                if (before.trim() == comment.trim() && after.trim() == "")
+                {
+                    // An empty line of a comment ends it.
+                    changes.add(documents.Change { span = places.Span { start = places.Place { line = span.start.line, column = width }, end = span.end }, text = string("") });
+                }
+                else
+                {
+                    changes.add(documents.Change { span = span, text = "\n{" ".repeat(width)}{comment}" });
+                }
+                continue;
+            }
             val opens = before.trimEnd().endsWith("{{") || before.trimEnd().endsWith("(") || before.trimEnd().endsWith("[");
             val inner = " ".repeat(width + (if (opens) indentWidth else 0));
             val trimmed = after.trimStart();
@@ -778,6 +940,8 @@ public struct Editing
             carets[i] = caret;
         }
         lastAction = .None;
+        val isDown = movement == .Down || movement == .PageDown || movement == .Right || movement == .WordRight;
+        leaveHidden(isDown);
         tidyCarets();
     }
 
@@ -1014,6 +1178,146 @@ places.Place placeIn(str content, usize offset, places.Place start)
     return place;
 }
 
+/// What a comment goes on with in the next line, if the line is one: '/// ' or '// '.
+?str commentIn(str line)
+{
+    val words = line.trimStart();
+    return if (words.startsWith("///")) "/// " else if (words.startsWith("//")) "// " else null;
+}
+
+enum TextPart
+{
+    Code,
+    Text,  // Between quotes.
+    Value, // Between the braces in a text.
+}
+
+/// What the end of a part of a line is in.
+TextPart placeInText(str before)
+{
+    var opened = List<char8>(); // Quotes and the braces inside of them.
+    var usize i = 0;
+    while (i < before.length)
+    {
+        val letter = before[i];
+        val last = if (opened.isEmpty) '\0' else opened[opened.length - 1];
+        val isDouble = i + 1 < before.length && before[i + 1] == letter;
+        if (last == '"' && letter == '\\' || last == '"' && letter == '{' && isDouble)
+        {
+            i += 1;
+        }
+        else if (last == '"' && letter == '"' || last == '{' && letter == '}')
+        {
+            _ = opened.removeLast();
+        }
+        else if (letter == '"' || letter == '{' && last != '\0')
+        {
+            opened.add(letter);
+        }
+        else if (last != '"' && letter == '\'')
+        {
+            // A single letter such as '"'.
+            i += if (i + 1 < before.length && before[i + 1] == '\\') 3 else 2;
+        }
+        else if (last == '\0' && before[i..].startsWith("//"))
+        {
+            return .Code;
+        }
+        i += 1;
+    }
+    return if (opened.isEmpty) .Code else if (opened[opened.length - 1] == '"') .Text else .Value;
+}
+
+/// Where the ';' of a statement belongs if only closing brackets follow a place in its line.
+/// Null if something else follows, or if this is a text or a comment.
+?usize endOfStatement(str line, usize place)
+{
+    var char8 quote = '\0';
+    var usize i = 0;
+    while (i < place)
+    {
+        val letter = line[i];
+        if (quote != '\0')
+        {
+            i += if (letter == '\\') 1 else 0;
+            quote = if (letter == quote) '\0' else quote;
+        }
+        else if (letter == '"' || letter == '\'')
+        {
+            quote = letter;
+        }
+        else if (line[i..].startsWith("//"))
+        {
+            return null;
+        }
+        i += 1;
+    }
+    if (quote != '\0')
+    {
+        return null;
+    }
+    var end = place;
+    for (column in place..line.length)
+    {
+        val letter = line[column];
+        if (letter == ')' || letter == ']' || letter == '}' && closesValue(line, column))
+        {
+            if (letter == ']' && isRepeatedValue(line, column))
+            {
+                break; // The ';' of '[0; 8]' stands in front of the count.
+            }
+            end = column + 1;
+        }
+        else if (letter == ';')
+        {
+            return column;
+        }
+        else if (letter == '}' || line[column..].startsWith("//"))
+        {
+            break;
+        }
+        else if (letter != ' ')
+        {
+            return null;
+        }
+    }
+    return end;
+}
+
+/// The bracket that belongs to the one that closes at a place, if it is in the same line.
+?usize openingOf(str line, usize place)
+{
+    var int32 depth = 0;
+    for (i in 0..=place)
+    {
+        val letter = line[place - i];
+        depth += if (letter == ')' || letter == ']' || letter == '}') 1 else if (letter == '(' || letter == '[' || letter == '{') -1 else 0;
+        if (depth == 0)
+        {
+            return place - i;
+        }
+    }
+    return null;
+}
+
+/// Whether a bracket ends an array with a single value, which may be followed by a count.
+bool isRepeatedValue(str line, usize place)
+{
+    val start = openingOf(line, place) ?? return false;
+    val before = line[..start].trimEnd();
+    val isIndex = before.length == start && start > 0 && (documents.isWordLetter(line[start - 1]) || line[start - 1] == ')' || line[start - 1] == ']');
+    val inner = line[start + 1..place];
+    return !isIndex && inner.trim() != "" && !inner.contains(",") && !inner.contains(";");
+}
+
+/// Whether a brace ends a value, as in 'Point { x = 1 }', and not a block.
+bool closesValue(str line, usize place)
+{
+    val start = openingOf(line, place) ?? return false;
+    val before = line[..start].trimEnd();
+    return before != "" && (documents.isWordLetter(before[before.length - 1]) || before.endsWith(">")) && !before.endsWith("else") && !before.trimStart().startsWith("struct ");
+}
+
 /// How many spaces a line starts with.
 public usize indentOf(str line)
 {
@@ -1090,6 +1394,20 @@ test "typing brackets"
     expect(editing.document.wholeText() == "f(a){{}}");
 }
 
+test "typing texts with values"
+{
+    str wanted = "f(\"hi {{name ?? \"x\"}}\");";
+    var editing = editingWith("", 0, 0);
+    for (i in 0..wanted.length)
+    {
+        editing.typeText(wanted[i..i + 1]);
+    }
+    expect(editing.document.wholeText() == wanted);
+    expect(placeInText("a(\"{{") == .Value);
+    expect(placeInText("a(\"{{{{") == .Text);
+    expect(placeInText("'\"', \"") == .Text);
+}
+
 test "closing a block"
 {
     var editing = editingWith("void f()\n{{\n    a;\n", 3, 0);
@@ -1144,6 +1462,72 @@ test "searching"
     expect((editing.find("ab", places.Place { line = 0, column = 1 }, false) ?? return).start.column == 3);
     expect((editing.findBefore("ab", places.Place { line = 0, column = 1 }, true) ?? return).start.line == 1);
     expect(editing.findAll("ab", 0, 2, false).length == 3);
+}
+
+test "the end of a statement"
+{
+    for (each in ["f(a|);=f(a);|", "f(a|)=f(a);|", "x = [0|]=x = [0;|]", "x = a[0|]=x = a[0];|", "f(\"a|\")=f(\"a;|\")", "p = P {{ x = 1| }}=p = P {{ x = 1 }};|",
+        "if (a) {{ b| }}=if (a) {{ b;| }}", "a| + b=a;| + b"])
+    {
+        // In front of the last '=' that follows a bracket, a quote or a letter.
+        val cut = each.findLast("=") ?? 0;
+        var start = each[..cut];
+        var wanted = string(each[cut + 1..]);
+        for (known in ["=f(", "=x = [", "=x = a", "=p = P", "=if ", "=a;"])
+        {
+            val place = each.find(known);
+            if (place != null)
+            {
+                start = each[..place];
+                wanted = string(each[place + 1..]);
+            }
+        }
+        val caret = start.find("|") ?? 0;
+        var file = editingWith(start.replace("|", ""), 0, caret);
+        file.typeText(";");
+        var found = file.document.wholeText();
+        val column = file.mainCaret.head.column;
+        found = "{found[..column]}|{found[column..]}";
+        expect(found == wanted);
+    }
+}
+
+test "comments that go on"
+{
+    var file = editingWith("    /// One", 0, 11);
+    file.newLine();
+    file.typeText("two");
+    expect(file.document.wholeText() == "    /// One\n    /// two");
+    file.newLine();
+    file.newLine();
+    expect(file.document.wholeText() == "    /// One\n    /// two\n    ");
+}
+
+test "bodies that can be hidden"
+{
+    var file = editingWith("struct A\n{{\n    int32 x;\n\n    void f()\n    {{\n        g(\"}}\"); // }}\n    }}\n}}\n\nvoid g() {{\n    if (x) {{\n        a();\n    }} else {{\n        b();\n    }}\n}}\n", 0, 0);
+    file.updateFolding();
+    val folds = file.folding.folds.view();
+    expect(folds.length == 5);
+    expect(folds[0].header == 0 && folds[0].last == 8 && !folds[0].isFunction);
+    expect(folds[1].header == 4 && folds[1].last == 7 && folds[1].isFunction);
+    expect(folds[2].header == 10 && folds[2].last == 16 && folds[2].isFunction);
+    expect(folds[3].header == 11 && folds[3].last == 12); // '} else {' stays.
+    expect(folds[4].header == 13 && folds[4].last == 15 && !folds[4].isFunction);
+    file.foldFunctions();
+    expect(file.folding.rowCount(file.document.lineCount) == 9 && file.folding.isHidden(6) && file.folding.lineAt(5) == 8);
+    file.goTo(places.Place { line = 4, column = 4 });
+    file.move(.Down, false);
+    expect(file.mainCaret.head.line == 8);
+    file.move(.Up, false);
+    expect(file.mainCaret.head.line == 4);
+    // A line above moves everything, and going into a body shows it.
+    file.goTo(places.Place { line = 0, column = 0 });
+    file.paste("\n");
+    file.updateFolding();
+    expect(file.folding.isHidden(7) && !file.folding.isHidden(9));
+    file.goTo(places.Place { line = 7, column = 0 });
+    expect(!file.folding.isHidden(7) && file.folding.isHidden(13));
 }
 
 test "places to fill in"

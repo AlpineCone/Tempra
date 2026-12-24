@@ -12,12 +12,17 @@ public struct Look
     public canvas.Style codeBold;
     public canvas.Style words;
     public canvas.Style small;
+    public canvas.Style title;
+    public canvas.Style heading;
+    public canvas.Style large;
+    /// Code outside of the text, whose size does not change with it.
+    public canvas.Style fixed;
     /// The height of a line of code.
     public float32 lineHeight;
     /// The height of a row in a list.
     public float32 rowHeight;
 
-    public this(theme.Theme theme, float32 scale, float32 fontSize)
+    public this(own theme.Theme theme, float32 scale, float32 fontSize, float32 lineSpacing)
     {
         this.theme = theme;
         this.scale = scale;
@@ -25,8 +30,12 @@ public struct Look
         code = canvas.Style { face = .Code, size = size };
         codeBold = canvas.Style { face = .CodeBold, size = size };
         words = canvas.Style { face = .Words, size = (13 * scale).round() };
+        title = canvas.Style { face = .Title, size = (13 * scale).round() };
+        heading = canvas.Style { face = .Title, size = (16 * scale).round() };
+        large = canvas.Style { face = .Title, size = (28 * scale).round() };
+        fixed = canvas.Style { face = .Code, size = (13 * scale).round() };
         small = canvas.Style { face = .Words, size = (12 * scale).round() };
-        lineHeight = (size * 1.5).round();
+        lineHeight = (size * lineSpacing).round();
         rowHeight = (26 * scale).round();
     }
 

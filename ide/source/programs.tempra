@@ -1,69 +1,183 @@
-// How the editor and a program in the debugger work together.
+// How the editor works with the compiler, and with a program that runs or is in the debugger.
 import app;
 import commands;
+import debugging.messages;
 import debugging.session;
+import jobs;
+import std.files;
 import std.paths;
+import text.editing;
 import text.places;
+import views.panel;
 import views.picker;
 
-/// Builds the program and starts it in the debugger, or goes on if it has stopped.
-internal void startDebugger(this var app.App editor)
+// ------------------------------------------------------- building and running
+
+/// Saves everything, and lets the compiler do something with the chosen project. 'title' is
+/// the test that should run, or empty for all of them.
+internal void start(this var app.App editor, str what, str about, str title = "")
 {
-    if (editor.session != null)
+    if (editor.folders.isEmpty)
     {
-        editor.session.resume();
-        editor.forgetStop();
         return;
     }
+    editor.stopPrograms();
+    _ = editor.writeAll();
+    editor.runsIn = string(editor.folder());
+    editor.panel.clearOutput();
+    editor.openPage(.Output);
+    editor.jobTitle = string(about);
+    val compiler = editor.compiler.clone();
+    val folder = editor.runsIn.clone();
+    val mode = editor.mode;
+    var List<str> command = [compiler, what];
+    if (what != "test")
+    {
+        command.add(mode.option());
+    }
+    if (title != "")
+    {
+        command.add(title);
+    }
+    editor.job = jobs.Job(command, folder) catch (error)
+    {
+        editor.say("{compiler}: {error}");
+        return;
+    };
+}
+
+/// Takes over what a program writes.
+internal void takeOutput(this var app.App editor)
+{
+    while (editor.job != null)
+    {
+        val news = editor.job.next() ?? break;
+        editor.needsPicture = true;
+        switch (news)
+        {
+            .Text(text) => editor.panel.addOutput(text, editor.runsIn),
+            .Ended =>
+            {
+                editor.panel.finishOutput(editor.runsIn);
+                val code = editor.job.result();
+                val message = if (code == 0) "{editor.jobTitle}: done" else "{editor.jobTitle}: ended with {code}";
+                editor.panel.addEnd(message, code == 0);
+                editor.say(message);
+                editor.job = null;
+                if (code == 0 && exchange(var editor.debugsAfterBuild, false))
+                {
+                    editor.debugBuilt();
+                }
+            }
+        }
+    }
+}
+
+internal void stopPrograms(this var app.App editor)
+{
+    editor.debugsAfterBuild = false;
+    if (editor.job != null)
+    {
+        editor.job = null;
+        editor.panel.finishOutput(editor.runsIn);
+        editor.panel.addEnd("{editor.jobTitle}: stopped", false);
+    }
+    if (editor.session != null)
+    {
+        editor.endSession("The program was stopped");
+    }
+}
+
+/// Gives a line to the program that runs, as if it was typed.
+internal void writeToProgram(this var app.App editor, str line)
+{
+    if (editor.job != null)
+    {
+        editor.job.write("{line}\n");
+        editor.panel.addOutput("{line}\n", editor.runsIn);
+    }
+}
+
+// ----------------------------------------------------------------- debugging
+
+/// Builds the program and starts it in the debugger.
+internal void startDebugger(this var app.App editor)
+{
     editor.start("build", "Building");
-    editor.debugsAfterBuild = true;
+    editor.debugsAfterBuild = editor.job != null;
 }
 
 internal void step(this var app.App editor, commands.Command command)
 {
-    if (editor.session == null || !editor.session.isStopped)
+    if (editor.session == null)
     {
-        editor.say("The program has to stop at a breakpoint first");
         return;
     }
     switch (command)
     {
+        .Pause => editor.session.pause(),
         .StepOver => editor.session.stepOver(),
         .StepInto => editor.session.stepInto(),
-        else => editor.session.stepOut(),
+        .StepOut => editor.session.stepOut(),
+        else => editor.session.resume(),
+    }
+    if (command != .Pause)
+    {
+        editor.forgetStop();
     }
 }
 
-internal void toggleBreakpoint(this var app.App editor, usize line)
+/// Lets the program go on until a line of the visible file, or starts it for that.
+internal void runToLine(this var app.App editor, usize line)
 {
     if (editor.current >= editor.views.length)
     {
         return;
     }
-    val shown = &var editor.views[editor.current];
-    shown.file.toggleBreakpoint(line);
-    if (editor.session != null)
+    val path = editor.views[editor.current].path.clone();
+    val place = places.Place { line = line, column = 0 };
+    val goal = panel.Goal { path = path.clone(), span = places.Span { start = place, end = place } };
+    if (editor.session == null)
     {
-        editor.session.setBreakpoints(shown.path, linesOf(shown.file.breakpoints));
+        editor.startDebugger();
+        editor.stopOnce = goal;
+        return;
     }
+    editor.stopOnce = goal;
+    editor.sendBreakpoints(path);
+    editor.step(.Continue);
 }
 
-/// Counted from 1, and each only once.
-List<usize> linesOf([]places.Place breakpoints)
+/// Shows the value of the selected text, or of the name at the caret, whenever the program stops.
+internal void watchSelected(this var app.App editor)
 {
-    var lines = List<usize>();
-    for (place in breakpoints)
+    if (editor.current >= editor.views.length)
     {
-        if (!lines.contains(place.line + 1))
-        {
-            lines.add(place.line + 1);
-        }
+        return;
     }
-    return lines;
+    val file = &editor.views[editor.current].file;
+    val selected = file.selectedText();
+    val expression = if (selected.isEmpty) file.document.textOf(file.document.wordAt(file.mainCaret.head)) else selected;
+    editor.watch(expression);
+    editor.openPage(.Debug);
+}
+
+internal void watch(this var app.App editor, str expression)
+{
+    val wanted = expression.trim();
+    if (wanted.isEmpty || wanted.contains("\n"))
+    {
+        return;
+    }
+    editor.variables.watch(wanted);
+    if (editor.session != null && editor.session.isStopped && editor.variables.shownFrame < editor.variables.frames.length)
+    {
+        editor.session.askValue(wanted, editor.variables.frames[editor.variables.shownFrame]);
+    }
 }
 
 /// Starts the program that a build has made, or asks which one if there are several.
-internal void debugBuilt(this var app.App editor)
+void debugBuilt(this var app.App editor)
 {
     var programs = List<string>();
     for (row in editor.panel.output.items)
@@ -73,7 +187,7 @@ internal void debugBuilt(this var app.App editor)
         val isLibrary = name.endsWith(".a") || name.endsWith(".so") || name.endsWith(".lib") || name.endsWith(".dll") || name.endsWith(".dylib");
         if (made.before.isEmpty && !isLibrary)
         {
-            programs.add(paths.join(editor.folder, name));
+            programs.add(paths.join(editor.runsIn, name));
         }
     }
     if (programs.isEmpty)
@@ -89,25 +203,28 @@ internal void debugBuilt(this var app.App editor)
     var items = List<picker.Item>();
     for (program in programs)
     {
-        items.add(picker.Item { name = string(paths.fileName(program)), choice = .Program(program.clone()) });
+        items.add(picker.Item { name = string(paths.fileName(program)), icon = .Bug, choice = .Program(program.clone()) });
     }
     editor.picker = picker.Picker(.Programs, items);
 }
 
 internal void debugProgram(this var app.App editor, str program)
 {
-    var breakpoints = Map<string, List<usize>>();
-    for (path, lines in editor.closedBreakpoints)
+    var points = Map<string, List<messages.Breakpoint>>();
+    for (path in editor.filesWithBreakpoints())
     {
-        breakpoints.set(path.clone(), linesOf(lines));
+        points.set(path.clone(), editor.pointsIn(path));
     }
-    for (shown in editor.views)
+    if (editor.stopOnce != null)
     {
-        breakpoints.set(shown.path.clone(), linesOf(shown.file.breakpoints));
+        val path = editor.stopOnce.path.clone();
+        val found = editor.pointsIn(path);
+        points.set(path, found);
     }
     editor.variables.clear();
     editor.panel.clearOutput();
-    editor.session = session.Session(editor.compiler, program, editor.folder, breakpoints) catch (error)
+    editor.jobTitle = string("Debugging");
+    editor.session = session.Session(editor.compiler, program, editor.runsIn, points) catch (error)
     {
         editor.say("The debugger did not start: {error}");
         return;
@@ -121,6 +238,7 @@ void forgetStop(this var app.App editor)
     for (var shown in editor.views)
     {
         shown.stoppedLine = null;
+        shown.isWaiting = false;
     }
     editor.needsPicture = true;
 }
@@ -132,20 +250,67 @@ internal void showFrame(this var app.App editor, usize index)
     {
         return;
     }
-    editor.shownFrame = index;
+    editor.variables.shownFrame = index;
+    editor.askVariables();
     val frame = &editor.variables.frames[index];
-    if (editor.session != null)
-    {
-        editor.session.askScopes(*frame);
-    }
     val path = session.pathOf(*frame) ?? return;
     val place = places.Place { line = frame.line - 1, column = max(frame.column, 1) - 1 };
+    if (!files.isFile(path))
+    {
+        editor.say("The code of '{frame.name}' is not here");
+        return;
+    }
     editor.forgetStop();
     editor.visit(path, places.Span { start = place, end = place });
     if (editor.current < editor.views.length && editor.views[editor.current].path == path)
     {
         editor.views[editor.current].stoppedLine = place.line;
+        // The other functions only wait until the inner one is done.
+        editor.views[editor.current].isWaiting = index > 0;
     }
+}
+
+/// Asks for all values in the function that is shown.
+void askVariables(this var app.App editor)
+{
+    if (editor.session == null || editor.variables.shownFrame >= editor.variables.frames.length)
+    {
+        return;
+    }
+    val frame = &editor.variables.frames[editor.variables.shownFrame];
+    for (expression in editor.variables.watched())
+    {
+        if (editor.session != null)
+        {
+            editor.session.askValue(expression, *frame);
+        }
+    }
+    if (editor.session != null)
+    {
+        editor.session.askScopes(*frame);
+    }
+}
+
+/// Opens or closes a variable.
+internal void toggleVariable(this var app.App editor, usize index)
+{
+    val inner = editor.variables.toggle(index);
+    if (inner != 0 && editor.session != null)
+    {
+        editor.session.askVariables(inner);
+    }
+}
+
+void endSession(this var app.App editor, str message)
+{
+    editor.panel.finishOutput(editor.runsIn);
+    editor.panel.addEnd(message, true);
+    editor.session = null;
+    editor.stopOnce = null;
+    editor.variables.clear();
+    editor.forgetStop();
+    editor.openPage(.Output);
+    editor.say(string(message));
 }
 
 /// Takes over what the debugger says.
@@ -157,33 +322,29 @@ internal void takeDebugger(this var app.App editor)
         editor.needsPicture = true;
         switch (own news)
         {
-            .Output(text) => editor.panel.addOutput(text, editor.folder),
+            .Output(text) => editor.panel.addOutput(text, editor.runsIn),
             .Stopped(reason) =>
             {
                 editor.say("Stopped: {reason}");
-                editor.panel.page = .Debug;
-                editor.showsPanel = true;
+                editor.openPage(.Debug);
+                val once = exchange(var editor.stopOnce, null);
+                if (once != null)
+                {
+                    editor.sendBreakpoints(once.path);
+                }
+                // People look at the program itself while they use it.
+                editor.frame.raise();
             }
             .Continued => editor.forgetStop(),
             .Frames(frames) =>
             {
                 editor.variables.setFrames(frames);
                 // The first function whose code is known.
-                var usize first = 0;
-                for (index, frame in editor.variables.frames)
-                {
-                    if (session.pathOf(frame) != null)
-                    {
-                        first = index;
-                        break;
-                    }
-                }
-                editor.showFrame(first);
+                editor.showFrame(editor.variables.frames.findWhere((frame) => session.pathOf(frame) != null) ?? 0);
             }
-            .Variables(owner, found) =>
+            .Variables(owner, scope, found) =>
             {
-                val open = editor.variables.add(owner, found);
-                for (each in open)
+                for (each in editor.variables.add(owner, scope, found))
                 {
                     if (editor.session != null)
                     {
@@ -191,16 +352,184 @@ internal void takeDebugger(this var app.App editor)
                     }
                 }
             }
-            .Failed(message) => editor.say("Debugger: {message}"),
-            .Ended(code) =>
+            .Value(expression, value, inner, hasFailed) =>
             {
-                editor.panel.finishOutput(editor.folder);
-                editor.session = null;
-                editor.variables.clear();
-                editor.forgetStop();
-                editor.panel.page = .Output;
-                editor.say(if (code != null) "The program ended with {code}" else "The debugger has ended");
+                val open = editor.variables.setValue(expression, value, inner, hasFailed);
+                if (open != 0)
+                {
+                    editor.session.askVariables(open);
+                }
+            }
+            .Changed => editor.askVariables(),
+            .Placed(path, wanted, lines) => editor.moveBreakpoints(path, wanted, lines),
+            .Failed(message) => editor.say("Debugger: {message}"),
+            .Ended(code) => editor.endSession(if (code != null) "The program ended with {code}" else string("The debugger has ended")),
+        }
+    }
+}
+
+// --------------------------------------------------------------- breakpoints
+
+/// The breakpoints of a file, open or not, or null if it has none.
+internal ?*var List<editing.Breakpoint> breakpointsOf(this var app.App editor, str path)
+{
+    val index = editor.indexOfFile(path);
+    if (index != null)
+    {
+        return &var editor.views[index].file.breakpoints;
+    }
+    return editor.closedBreakpoints.getVar(path);
+}
+
+/// All files with breakpoints, in the order of their paths.
+internal List<string> filesWithBreakpoints(this app.App editor)
+{
+    var result = List<string>();
+    for (path, stops in editor.closedBreakpoints)
+    {
+        if (!stops.isEmpty)
+        {
+            result.add(path.clone());
+        }
+    }
+    for (each in editor.views)
+    {
+        if (!each.file.breakpoints.isEmpty)
+        {
+            result.add(each.path.clone());
+        }
+    }
+    result.sort();
+    return result;
+}
+
+/// What the debugger needs to know about a file.
+List<messages.Breakpoint> pointsIn(this var app.App editor, str path)
+{
+    var points = List<messages.Breakpoint>();
+    val stops = editor.breakpointsOf(path);
+    if (stops != null)
+    {
+        for (stop in *stops)
+        {
+            if (stop.isEnabled)
+            {
+                points.add(messages.Breakpoint
+                {
+                    line = stop.line + 1,
+                    condition = if (stop.condition.isEmpty) null else stop.condition.clone(),
+                    logMessage = if (stop.message.isEmpty) null else "{session.logSign}{stop.message}",
+                });
             }
         }
+    }
+    if (editor.stopOnce != null && editor.stopOnce.path == path)
+    {
+        points.add(messages.Breakpoint { line = editor.stopOnce.span.start.line + 1 });
+    }
+    return points;
+}
+
+/// Tells the debugger about the breakpoints of a file after they have changed.
+internal void sendBreakpoints(this var app.App editor, str path)
+{
+    editor.needsPicture = true;
+    val points = editor.pointsIn(path);
+    if (editor.session != null)
+    {
+        editor.session.setBreakpoints(path, points);
+    }
+}
+
+/// Moves breakpoints to the lines that have code. All lines are counted from 1.
+void moveBreakpoints(this var app.App editor, str path, []usize wanted, []usize lines)
+{
+    val stops = editor.breakpointsOf(path) ?? return;
+    for (index, line in wanted)
+    {
+        val isTaken = stops.any((each) => each.line + 1 == lines[index]);
+        val place = stops.findWhere((each) => each.line + 1 == line) ?? continue;
+        if (isTaken)
+        {
+            _ = stops.removeAt(place);
+        }
+        else
+        {
+            stops[place].line = lines[index] - 1;
+        }
+    }
+}
+
+internal void toggleBreakpoint(this var app.App editor, usize line)
+{
+    if (editor.current >= editor.views.length)
+    {
+        return;
+    }
+    editor.views[editor.current].file.toggleBreakpoint(line);
+    val path = editor.views[editor.current].path.clone();
+    editor.sendBreakpoints(path);
+}
+
+/// The breakpoint in a line of the visible file.
+internal ?*var editing.Breakpoint breakpointAt(this var app.App editor, usize line)
+{
+    if (editor.current >= editor.views.length)
+    {
+        return null;
+    }
+    val index = editor.views[editor.current].file.breakpointAt(line) ?? return null;
+    return &var editor.views[editor.current].file.breakpoints[index];
+}
+
+/// Sets when the breakpoint in the chosen line stops, or what it writes. Makes it if there is none.
+internal void describeBreakpoint(this var app.App editor, str text, bool isCondition)
+{
+    val line = editor.chosenLine;
+    if (editor.breakpointAt(line) == null)
+    {
+        editor.toggleBreakpoint(line);
+    }
+    val stop = editor.breakpointAt(line) ?? return;
+    if (isCondition)
+    {
+        stop.condition = string(text.trim());
+    }
+    else
+    {
+        stop.message = string(text.trim());
+    }
+    stop.isEnabled = true;
+    val path = editor.views[editor.current].path.clone();
+    editor.sendBreakpoints(path);
+}
+
+/// Turns a breakpoint in the list on or off, or removes it.
+internal void changeBreakpoint(this var app.App editor, str path, usize line, bool isRemoved)
+{
+    val stops = editor.breakpointsOf(path) ?? return;
+    val index = stops.findWhere((each) => each.line == line) ?? return;
+    if (isRemoved)
+    {
+        _ = stops.removeAt(index);
+    }
+    else
+    {
+        stops[index].isEnabled = !stops[index].isEnabled;
+    }
+    editor.sendBreakpoints(path);
+}
+
+internal void removeBreakpoints(this var app.App editor)
+{
+    val all = editor.filesWithBreakpoints();
+    editor.closedBreakpoints = Map<string, List<editing.Breakpoint>>();
+    for (var each in editor.views)
+    {
+        each.file.breakpoints.clear();
+    }
+    for (path in all)
+    {
+        editor.sendBreakpoints(path);
     }
 }
