@@ -31,13 +31,13 @@ void Generator::startDebugInfo()
     }
 }
 
-/// The module is needed at the first call, if the file belongs to one.
-llvm::DIFile* Generator::debugFileOf(const SourceFile* source, const Module* module)
+/// The owner is needed at the first call, if the file belongs to one.
+llvm::DIFile* Generator::debugFileOf(const SourceFile* source, const Module* owner)
 {
     llvm::DIFile*& result = debugFiles[source];
     if (result == nullptr)
     {
-        llvm::SmallString<256> path(module != nullptr && module->file.get() == source ? pathOf(*module) : source->path());
+        llvm::SmallString<256> path(owner != nullptr && owner->file.get() == source ? pathOf(*owner) : source->path());
         llvm::sys::fs::make_absolute(path);
         result = debug.createFile(llvm::sys::path::filename(path), llvm::sys::path::parent_path(path));
     }

@@ -362,7 +362,7 @@ private:
     llvm::DIScope* debugScopeOf(uint32_t index);
     void setLocation(SourceRange range);
     void showVariable(uint32_t variable);
-    llvm::DIFile* debugFileOf(const SourceFile* source, const Module* module = nullptr);
+    llvm::DIFile* debugFileOf(const SourceFile* source, const Module* owner = nullptr);
     llvm::DISubroutineType* debugSignature(const Type* type);
     llvm::DIType* debugType(const Type* type);
     llvm::DIType* debugTag(const Type* type);

@@ -474,9 +474,12 @@ public struct Map<K : Hashable, V>
         val position = find(key, hashOf(key)) ?? return null;
         val lastPosition = keyList.length - 1;
         val hole = slotOf(position);
-        slots[slotOf(lastPosition)] = cast<uint32>(position + 1);
         slots[hole] = 0;
-        closeGap(hole);
+        closeGap(hole); // While every position still has the hash that belongs to it.
+        if (position != lastPosition)
+        {
+            slots[slotOf(lastPosition)] = cast<uint32>(position + 1);
+        }
         hashes.swapRemoveAt(position);
         keyList.swapRemoveAt(position);
         return valueList.swapRemoveAt(position);

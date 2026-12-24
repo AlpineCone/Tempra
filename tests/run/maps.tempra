@@ -1,0 +1,40 @@
+import std.console;
+import std.random;
+
+/// Compares a map with an array that is searched by its index.
+void main()
+{
+    var random = random.Random(7);
+    var map = Map<int64, int32>();
+    var values = List<?int32>();
+    for (_ in 0..64)
+    {
+        values.add(null);
+    }
+    var mistakes = 0;
+    var usize largest = 0;
+    for (round in 0..30000)
+    {
+        val key = random.between(0, 63);
+        val known = values[cast<usize>(key)];
+        // It gets fuller and emptier in turn.
+        if (random.chance(if (round / 200 % 2 == 0) 0.7 else 0.3))
+        {
+            map.set(key, round);
+            values[cast<usize>(key)] = round;
+        }
+        else
+        {
+            mistakes += if (map.remove(key) == known) 0 else 1;
+            values[cast<usize>(key)] = null;
+        }
+        val asked = random.between(0, 63);
+        val found = map.get(asked);
+        mistakes += if ((if (found != null) *found else null) == values[cast<usize>(asked)]) 0 else 1;
+        largest = max(largest, map.length);
+    }
+    console.printLine("{mistakes} mistakes, {largest > 40}");
+}
+
+// prints:
+// 0 mistakes, true
