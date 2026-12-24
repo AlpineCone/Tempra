@@ -102,7 +102,7 @@ Project project = Project
 };
 ```
 
-Nothing is ever downloaded during a build. `tempra vendor <git address> <version>` copies a library into the project, and a library cannot bring in others silently: the project has to list each one.
+Nothing is ever downloaded during a build. `tempra vendor <git address> <version> [folder in it]` copies a library into the project, and a library cannot bring in others silently: the project has to list each one.
 
 `tempra help` lists the rest. The library has modules for files, paths, programs, time, threads, atomic values, random numbers and mathematics so far; see [library/std](library/std). Text, lists, maps and sets are always there.
 

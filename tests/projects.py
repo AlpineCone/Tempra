@@ -72,6 +72,19 @@ def main() -> int:
         change(folder / "app" / "libraries" / "adding" / "source" / "adding.tempra", "first + second", "first - second")
         expect(folder / "app", ["run"], "are not those that 'project.tempra' names", 1)
 
+        # A library from a repository that has many of them.
+        many = folder / "many"
+        shutil.copytree(folder / "adding", many / "numbers" / "summing", ignore=shutil.ignore_patterns(".git", "build"))
+        (many / "other").mkdir()
+        (many / "other" / "text.txt").write_text("nothing", encoding="utf-8")
+        for command in (["init", "--quiet"], ["config", "uploadpack.allowFilter", "true"], ["add", "."], ["commit", "--quiet", "-m", "First"], ["tag", "1.0"]):
+            subprocess.run([*git, *command], cwd=many, check=True)
+        expect(folder / "app", ["vendor", many.as_uri(), "1.0", "numbers/summing"], "copied it to 'libraries/summing'")
+        if sorted(path.name for path in (folder / "app" / "libraries").iterdir()) != ["adding", "summing"]:
+            problems.append("'vendor' left something in 'libraries'")
+        expect(folder / "app", ["vendor", many.as_uri(), "1.0", "numbers/nothing"], "has no folder 'numbers/nothing'", 1)
+        expect(folder / "app", ["vendor", many.as_uri(), "1.0", "../other"], "is not the name of a folder", 2)
+
         # What is kept of C++ headers must follow them when they change.
         headers = folder / "headers"
         headers.mkdir()

@@ -410,9 +410,15 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
 
 int vendor(const std::vector<std::string>& arguments)
 {
-    if (arguments.size() != 2 || arguments[0].starts_with("-") || arguments[1].starts_with("-"))
+    if (arguments.size() < 2 || arguments.size() > 3 || std::ranges::any_of(arguments, [](const auto& text) { return text.starts_with("-"); }))
     {
-        fail("write 'tempra vendor <address of a Git repository> <version>'; the version is a tag or a branch");
+        fail("write 'tempra vendor <address of a Git repository> <version> [folder in it]'; the version is a tag or a branch");
+        return 2;
+    }
+    const std::string folder = arguments.size() == 3 ? fs::path(arguments[2]).lexically_normal().generic_string() : "";
+    if (arguments.size() == 3 && (!fs::path(folder).is_relative() || folder.starts_with("..") || folder == "." || folder.ends_with("/")))
+    {
+        fail("'" + arguments[2] + "' is not the name of a folder in the repository");
         return 2;
     }
     const std::optional<fs::path> project = findProject(".");
@@ -421,7 +427,8 @@ int vendor(const std::vector<std::string>& arguments)
         fail("go to the folder of a project first; 'tempra new <folder>' makes one");
         return 1;
     }
-    std::string name = fs::path(arguments[0]).filename().string();
+    const std::string& source = folder.empty() ? arguments[0] : folder;
+    std::string name = fs::path(source).filename().string();
     if (name.ends_with(".git"))
     {
         name.resize(name.size() - 4);
@@ -429,7 +436,7 @@ int vendor(const std::vector<std::string>& arguments)
     std::ranges::replace_if(name, [](char c) { return !llvm::isAlnum(c) && c != '_'; }, '_');
     if (!isImportName(name))
     {
-        fail("'" + arguments[0] + "' does not end with the name of a library");
+        fail("'" + source + "' does not end with the name of a library");
         return 2;
     }
     const fs::path place = *project / "libraries" / name;
@@ -443,8 +450,14 @@ int vendor(const std::vector<std::string>& arguments)
     const fs::path unfinished = place.string() + ".unfinished";
     fs::create_directories(place.parent_path(), failure);
     fs::remove_all(unfinished, failure);
-    if (!runGit({"-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", arguments[1], "--", arguments[0],
-            unfinished.string()}))
+    std::vector<std::string> clone = {"-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", arguments[1]};
+    if (!folder.empty())
+    {
+        // Of a repository with many libraries, only one is needed.
+        clone.insert(clone.end(), {"--filter=blob:none", "--sparse"});
+    }
+    clone.insert(clone.end(), {"--", arguments[0], unfinished.string()});
+    if (!runGit(clone) || (!folder.empty() && !runGit({"-C", unfinished.string(), "sparse-checkout", "set", folder})))
     {
         fs::remove_all(unfinished, failure);
         fail(std::format("cannot get version '{}' of '{}'", arguments[1], arguments[0]));
@@ -457,7 +470,18 @@ int vendor(const std::vector<std::string>& arguments)
         fs::permissions(at->path(), fs::perms::owner_write, fs::perm_options::add, ignored);
     }
     fs::remove_all(unfinished / ".git", failure);
-    fs::rename(unfinished, place, failure);
+    if (!folder.empty() && !fs::is_directory(unfinished / folder, failure))
+    {
+        fs::remove_all(unfinished, failure);
+        fail(std::format("version '{}' of '{}' has no folder '{}'", arguments[1], arguments[0], folder));
+        return 1;
+    }
+    failure.clear();
+    fs::rename(folder.empty() ? unfinished : unfinished / folder, place, failure);
+    if (!failure && !folder.empty())
+    {
+        fs::remove_all(unfinished, failure);
+    }
     if (failure)
     {
         fail("cannot write '" + place.generic_string() + "': " + failure.message());

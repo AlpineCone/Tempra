@@ -28,7 +28,7 @@ Other commands:
   format   Put files into the usual style; without any, those in this folder. With --check, only
            name them. With -, read one and print the result
   new      Make the folder of a new project: tempra new [--library] <folder>
-  vendor   Copy a library into the project: tempra vendor <git address> <version>
+  vendor   Copy a library into the project: tempra vendor <git address> <version> [folder in it]
   language-server
            Help an editor to understand Tempra, with the Language Server Protocol
   graph    Show a function as the compiler sees it: tempra graph <file> <function>
