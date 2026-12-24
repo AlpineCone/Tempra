@@ -66,9 +66,16 @@ jobs:
       - name: Get LLVM, Clang and LLD
         run: |
           name=llvm-clang-static-$LLVM_VERSION-${{ matrix.package }}
-          curl -fsSL --retry 5 -o llvm.zip "https://github.com/AlpineCone/LlvmClangLldPackage/releases/download/llvm-static-$LLVM_VERSION/$name.zip"
-          7z x -y -ollvm llvm.zip > /dev/null || unzip -q llvm.zip -d llvm
-          # The packages for Linux and macOS have an archive inside.
+          mkdir llvm
+          for ending in tar.xz zip; do
+            address="https://github.com/AlpineCone/LlvmClangLldPackage/releases/download/$LLVM_VERSION/$name.$ending"
+            if curl -fsSL --retry 5 -o "llvm/$name.$ending" "$address"; then break; fi
+            rm -f "llvm/$name.$ending"
+          done
+          if [ -e "llvm/$name.zip" ]; then
+            7z x -y -ollvm "llvm/$name.zip" > /dev/null || unzip -q "llvm/$name.zip" -d llvm
+            rm "llvm/$name.zip"
+          fi
           for archive in llvm/*.tar.xz; do
             if [ -e "$archive" ]; then tar -xf "$archive" -C llvm; rm "$archive"; fi
           done
