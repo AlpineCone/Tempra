@@ -431,6 +431,9 @@ def test_problems(folder):
         return "no such fix, only " + str([action["title"] for action in actions])
 
     expect("add an import", "import std.files;\nimport std.console;\n\nvoid" in fixes(3, "Import 'std.console'"), fixes(3, "Import 'std.console'"))
+    editor.change(path, "void main()\n{\n    val x = 2.5;\n    _ = x.round();\n}\n")
+    changed = fixes(3, "Import 'std.math'")
+    expect("add an import for a method", changed.startswith("import std.math;\n"), changed)
     editor.change(path, "import std.files;\n\nvoid main() {}\n")
     found = editor.problems_of(path)
     expect("an import that is not used is gray", [each.get("tags") for each in found] == [[1]], found)

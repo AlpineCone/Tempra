@@ -1397,6 +1397,12 @@ json::Value Answers::fixes(const std::string& path, EditorPosition from, EditorP
                 }
             }
         }
+        if (const std::string_view needed = quotedIn(each.hint, "write 'import "); needed.ends_with(';'))
+        {
+            const std::string name(needed.substr(0, needed.size() - 1));
+            const uint32_t place = placeForImport(*module);
+            add(std::format("Import '{}'", name), {place, place}, textForImport(*module, name));
+        }
         if (each.message.starts_with("the import '") && each.severity == Severity::Warning)
         {
             for (const Node* item : module->tree.items)

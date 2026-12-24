@@ -2284,6 +2284,12 @@ private:
         default: break;
         }
         const uint32_t end = scanType(position);
+        if (end != None && isKeyword(kind(end)) && (kind(end + 1) == TokenKind::LeftParen || kind(end + 1) == TokenKind::Assign))
+        {
+            position = end;
+            parseName(kind(end + 1) == TokenKind::Assign ? "the name of a variable" : "the name of a function");
+            return errorNode();
+        }
         if (end == None || kind(end) != TokenKind::Name)
         {
             errorExpected("a declaration");

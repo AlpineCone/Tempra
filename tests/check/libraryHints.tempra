@@ -1,0 +1,6 @@
+void main()
+{
+    val a = 1.5;
+    _ = a.round(); //! a float64 has no 'round'
+    _ = 3.round(); //! an int32 has no 'round'
+}

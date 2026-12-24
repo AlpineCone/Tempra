@@ -1,5 +1,6 @@
 #include "semantic/Checker.h"
 
+#include "semantic/LibraryFiles.h"
 #include "syntax/Walk.h"
 
 #include <algorithm>
@@ -900,6 +901,10 @@ Expr* Checker::memberOf(Expr* base, const Name& member, List<Node*> arguments, S
     if (type->is(TypeKind::Optional))
     {
         hint = "it can be null; check it first, or use '\?\?'";
+    }
+    if (const std::string source = hint.empty() ? libraryModuleWith(name, toString(type)) : ""; !source.empty())
+    {
+        hint = std::format("write 'import {};' for the one of the library", source);
     }
     errorWithHint(rangeOf(member), std::format("{} has no '{}'", withArticle(type), name), hint);
     return errorExpr(range);
