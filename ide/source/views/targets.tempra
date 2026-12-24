@@ -15,6 +15,8 @@ public enum Target
     PanelRow(usize index),
     PanelPage(panel.Page page),
     PanelEdge,
+    Variable(usize index),
+    Frame(usize index),
     Command(commands.Command command),
     PickerRow(usize index),
     Suggestion(usize index),

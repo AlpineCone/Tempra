@@ -1,0 +1,133 @@
+// What an editor and a debugger tell each other. The names and shapes are those of the Debug
+// Adapter Protocol.
+
+/// The part of each message that says what the rest is about.
+public struct Header
+{
+    public string event = ""; // Something that happened, or
+    public string command = ""; // what was asked for in the message with this number.
+    public int64 request_seq = 0;
+    public bool success = true;
+    public string message = "";
+}
+
+public struct Content<T>
+{
+    public ?T body = null;
+}
+
+public struct Nothing
+{
+}
+
+public struct Source
+{
+    public ?string path = null;
+}
+
+public struct Start
+{
+    public string clientID = "tempraEditor";
+    public string adapterID = "tempra";
+    public string pathFormat = "path";
+    public bool linesStartAt1 = true;
+    public bool columnsStartAt1 = true;
+}
+
+public struct Launch
+{
+    public string program = "";
+    public string cwd = "";
+    public List<string> args = [];
+    public List<string> initCommands = []; // Only LLDB knows this.
+}
+
+public struct Breakpoint
+{
+    public usize line;
+}
+
+public struct Breakpoints
+{
+    public Source source;
+    public List<Breakpoint> breakpoints = [];
+}
+
+public struct AboutThread
+{
+    public int64 threadId;
+    public int32 startFrame = 0;
+    public int32 levels = 100;
+}
+
+public struct AboutFrame
+{
+    public int64 frameId;
+}
+
+public struct AboutVariables
+{
+    public int64 variablesReference;
+}
+
+public struct End
+{
+    public bool terminateDebuggee = true;
+}
+
+public struct Stopped
+{
+    public string reason = "";
+    public string description = "";
+    public string text = "";
+    public ?int64 threadId = null;
+}
+
+public struct Output
+{
+    public string category = "";
+    public string output = "";
+}
+
+public struct Exited
+{
+    public int32 exitCode = 0;
+}
+
+/// A function that is running, and where it is.
+public struct Frame
+{
+    public int64 id;
+    public string name;
+    public usize line = 0;
+    public usize column = 0;
+    public ?Source source = null;
+}
+
+public struct Frames
+{
+    public List<Frame> stackFrames = [];
+}
+
+public struct Scope
+{
+    public string name;
+    public int64 variablesReference;
+}
+
+public struct Scopes
+{
+    public List<Scope> scopes = [];
+}
+
+public struct Variable
+{
+    public string name;
+    public string value = "";
+    public int64 variablesReference = 0; // Asks for what is inside, or 0 if there is nothing.
+}
+
+public struct Variables
+{
+    public List<Variable> variables = [];
+}

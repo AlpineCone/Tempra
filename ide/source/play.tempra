@@ -10,6 +10,8 @@
 //     expectOutput some text   in a line of a program or the compiler
 //     expectSuggestion name    is the chosen one
 //     expectProblems 2
+//     expectStop 7             the debugger is at this line
+//     expectVariable a = 5     while it is there
 //     close
 //
 // What is expected may take a while. If it never comes, the editor ends with 1.
@@ -94,7 +96,7 @@ public struct Player
             "double" => editor.handle(.Press(pointFrom(rest), .Left, 2, window.Modifiers {})),
             "picture" => editor.savePicture(rest),
             "close" => editor.isClosing = true,
-            "expect", "expectOutput", "expectSuggestion", "expectProblems" =>
+            "expect", "expectOutput", "expectSuggestion", "expectStop", "expectVariable", "expectProblems" =>
             {
             }
             else =>
@@ -130,6 +132,22 @@ bool isTrue(str what, str wanted, app.App editor)
         {
             val chosen = editor.suggestions.chosen();
             return chosen != null && chosen.label == wanted;
+        }
+        "expectStop" =>
+        {
+            val line = if (editor.current < editor.views.length) editor.views[editor.current].stoppedLine else null;
+            return line != null && "{line + 1}" == wanted;
+        }
+        "expectVariable" =>
+        {
+            for (item in editor.variables.items)
+            {
+                if ("{item.name} = {item.value}" == wanted)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
         "expectProblems" => return "{editor.panel.problems.items.length}" == wanted,
         else => return true,

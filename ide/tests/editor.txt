@@ -43,14 +43,9 @@ key ctrl+p
 type shapes
 key enter
 expect public struct Shape
-key ctrl+g
-type 14
-key enter
-key ctrl+right
-key ctrl+right
-key ctrl+right
-key ctrl+right
-key ctrl+right
+key ctrl+f
+type makeShapes
+key escape
 wait 200
 key f2
 wait 2000

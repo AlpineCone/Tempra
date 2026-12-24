@@ -1,0 +1,320 @@
+// A program that runs in a debugger. 'tempra debug-adapter' starts the one of this system.
+import debugging.messages;
+import language.addresses;
+import language.framing;
+import std.files;
+import std.json;
+import std.processes;
+import std.threads;
+import window;
+
+public enum News
+{
+    Output(string text),
+    Stopped(string reason),
+    Continued,
+    Frames(List<messages.Frame> frames),
+    Variables(int64 owner, List<messages.Variable> variables), // What is inside of 'owner', or 0 for those of a function.
+    Failed(string message),
+    Ended(?int32 code),
+}
+
+struct Message
+{
+    uint32 session;
+    string text; // Empty after the last one.
+}
+
+threads.Queue<Message> received = threads.Queue<Message>();
+threads.Locked<uint32> sessionCount = threads.Locked<uint32>(0);
+
+public struct Session
+{
+    processes.Process adapter;
+    uint32 number;
+    int64 lastId = 0;
+    messages.Launch launch;
+    bool isGdb;
+    bool isReady = false; // Whether the program has started.
+    /// The breakpoints of each file, with lines from 1.
+    Map<string, List<usize>> breakpoints;
+    Map<int64, int64> owners = Map<int64, int64>(); // Of the variables that were asked for.
+    int64 thread = 0;
+    ?int32 code = null;
+    public bool isStopped = false;
+
+    public processes.ProcessError!this(str compiler, str program, str folder, own Map<string, List<usize>> breakpoints)
+    {
+        // The first line says which debugger that is, and the second one what LLDB has to load.
+        val described = try processes.runForOutput([compiler, "debug-adapter", "--describe"]);
+        var lines = described.output.lines();
+        isGdb = lines.next() == "gdb";
+        launch = messages.Launch { program = string(program), cwd = string(folder) };
+        launch.initCommands.add("command script import \"{lines.next() ?? ""}\"");
+        this.breakpoints = breakpoints;
+        adapter = try processes.start([compiler, "debug-adapter"], processes.StartOptions { connectsInput = true, connectsOutput = true, isSeparate = true });
+        var output = exchange(var adapter.output, null) ?? fail .NotFound;
+        var uint32 given = 0;
+        sessionCount.use((var count) =>
+        {
+            count += 1;
+            given = count;
+        });
+        number = given;
+        val reader = try threads.start(own () => read(given, var output));
+        reader.detach();
+        ask("initialize", messages.Start {});
+    }
+
+    ~this()
+    {
+        adapter.stop();
+    }
+
+    // ------------------------------------------------------------ commands
+
+    public void setBreakpoints(str path, own List<usize> lines) var
+    {
+        breakpoints.set(string(path), lines);
+        if (isReady)
+        {
+            sendBreakpoints(path);
+        }
+    }
+
+    void sendBreakpoints(str path) var
+    {
+        val lines = breakpoints.get(path) ?? return;
+        var points = List<messages.Breakpoint>();
+        for (line in *lines)
+        {
+            points.add(messages.Breakpoint { line = line });
+        }
+        ask("setBreakpoints", messages.Breakpoints { source = messages.Source { path = string(path) }, breakpoints = points });
+    }
+
+    void sendAllBreakpoints() var
+    {
+        var files = List<string>();
+        for (path, _ in breakpoints)
+        {
+            files.add(path.clone());
+        }
+        for (path in files)
+        {
+            sendBreakpoints(path);
+        }
+    }
+
+    public void resume() var
+    {
+        go("continue");
+    }
+
+    public void stepOver() var
+    {
+        go("next");
+    }
+
+    public void stepInto() var
+    {
+        go("stepIn");
+    }
+
+    public void stepOut() var
+    {
+        go("stepOut");
+    }
+
+    void go(str command) var
+    {
+        if (isStopped)
+        {
+            isStopped = false;
+            owners.clear();
+            ask(command, messages.AboutThread { threadId = thread });
+        }
+    }
+
+    /// Asks for the variables of a function that is running.
+    public void askScopes(messages.Frame frame) var
+    {
+        ask("scopes", messages.AboutFrame { frameId = frame.id });
+    }
+
+    /// Asks for what is inside of a variable.
+    public void askVariables(int64 owner) var
+    {
+        ask("variables", messages.AboutVariables { variablesReference = owner });
+        owners.set(lastId, owner);
+    }
+
+    /// Stops the program. The news end soon after that.
+    public void finish() var
+    {
+        ask("disconnect", messages.End {});
+    }
+
+    // ---------------------------------------------------------------- news
+
+    /// What happened since the last call, or null.
+    public ?News next() var
+    {
+        while (true)
+        {
+            val message = received.tryTake() ?? return null;
+            if (message.session != number)
+            {
+                continue;
+            }
+            if (message.text == "")
+            {
+                return .Ended(code);
+            }
+            // What is no message in the right shape is of no use.
+            val news = understand(message.text) catch (_) null;
+            if (news != null)
+            {
+                return news;
+            }
+        }
+    }
+
+    json.Error!?News understand(str text) var
+    {
+        val header = try json.read<messages.Header>(text);
+        switch (header.event.view())
+        {
+            "" =>
+            {
+            }
+            "initialized" =>
+            {
+                isReady = true;
+                sendAllBreakpoints();
+                ask("configurationDone", messages.Nothing {});
+                return null;
+            }
+            "output" =>
+            {
+                val written = try contentOf<messages.Output>(text) ?? return null;
+                // The rest is what the debugger says about itself. GDB does not always tell that apart.
+                val isOfProgram = written.category == "stdout" || written.category == "stderr";
+                val isOfGdb = isGdb && (written.output.startsWith("No source file named ") || written.output.startsWith("Breakpoint "));
+                return if (isOfProgram && !isOfGdb) .Output(written.output.replace("\r\n", "\n")) else null;
+            }
+            "stopped" =>
+            {
+                val stop = try contentOf<messages.Stopped>(text) ?? messages.Stopped {};
+                isStopped = true;
+                thread = stop.threadId ?? thread;
+                ask("stackTrace", messages.AboutThread { threadId = thread });
+                return .Stopped(if (!stop.text.isEmpty) stop.text else if (!stop.description.isEmpty) stop.description else stop.reason);
+            }
+            "continued" =>
+            {
+                isStopped = false;
+                return .Continued;
+            }
+            "exited" =>
+            {
+                code = (try contentOf<messages.Exited>(text) ?? messages.Exited {}).exitCode;
+                return null;
+            }
+            "terminated" =>
+            {
+                finish();
+                return null;
+            }
+            else => return null,
+        }
+        if (header.command == "disconnect")
+        {
+            adapter.stop();
+            return null;
+        }
+        if (!header.success)
+        {
+            // GDB knows this only while the program waits.
+            return if (header.command == "configurationDone") null else .Failed(header.message);
+        }
+        switch (header.command.view())
+        {
+            "initialize" =>
+            {
+                // GDB may run the program at once, so it needs to know before that where to stop.
+                // LLDB knows no files yet.
+                if (isGdb)
+                {
+                    sendAllBreakpoints();
+                }
+                ask("launch", exchange(var launch, messages.Launch {}));
+            }
+            "stackTrace" =>
+            {
+                val found = try contentOf<messages.Frames>(text) ?? messages.Frames {};
+                return .Frames(found.stackFrames);
+            }
+            "scopes" =>
+            {
+                val found = try contentOf<messages.Scopes>(text) ?? messages.Scopes {};
+                if (!found.scopes.isEmpty)
+                {
+                    ask("variables", messages.AboutVariables { variablesReference = found.scopes[0].variablesReference });
+                    owners.set(lastId, 0);
+                }
+            }
+            "variables" =>
+            {
+                val owner = owners.remove(header.request_seq) ?? return null;
+                val found = try contentOf<messages.Variables>(text) ?? messages.Variables {};
+                return .Variables(owner, found.variables);
+            }
+            else =>
+            {
+            }
+        }
+        return null;
+    }
+
+    void ask<T>(str command, T content) var
+    {
+        lastId += 1;
+        val text = "{{\"seq\":{lastId},\"type\":\"request\",\"command\":{json.write(command)},\"arguments\":{json.write(content)}}}";
+        if (adapter.input != null)
+        {
+            // If the debugger is gone, the thread that reads says so.
+            adapter.input.writeText(framing.framed(text)) catch (_)
+            {
+            }
+        }
+    }
+}
+
+json.Error!?T contentOf<T>(str text)
+{
+    val content = try json.read<messages.Content<T>>(text);
+    return content.body;
+}
+
+/// The path of the file that a function is in, as the editor writes it.
+public ?string pathOf(messages.Frame frame)
+{
+    if (frame.source == null || frame.source.path == null || frame.line == 0)
+    {
+        return null;
+    }
+    return addresses.unified(frame.source.path);
+}
+
+/// Reads what the debugger says until it ends. Runs on a thread of its own.
+void read(uint32 session, var files.File output)
+{
+    framing.readMessages(var output, (own string text) =>
+    {
+        received.add(Message { session = session, text = text });
+        window.wake();
+    });
+    received.add(Message { session = session, text = string("") });
+    window.wake();
+}

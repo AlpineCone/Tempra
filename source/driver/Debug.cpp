@@ -118,17 +118,18 @@ int debugProgram(const std::string& program, const std::vector<std::string>& arg
 
 int runDebugAdapter(const std::vector<std::string>& arguments)
 {
-    if (!arguments.empty() && arguments[0] == "--script")
+    const std::string gdb = findFirst({"gdb"});
+    const bool isGdb = !gdb.empty() && isNewGdb(gdb);
+    const std::string lldb = isGdb ? "" : findLldbAdapter();
+    if (!arguments.empty() && arguments[0] == "--describe")
     {
-        std::puts(debuggerScript().c_str());
+        std::printf("%s\n%s\n", isGdb ? "gdb" : lldb.empty() ? "none" : "lldb", debuggerScript().c_str());
         return 0;
     }
-    const std::string gdb = findFirst({"gdb"});
-    if (!gdb.empty() && isNewGdb(gdb))
+    if (isGdb)
     {
         return run(gdb, {"-q", "-i=dap", "-x", debuggerScript()});
     }
-    const std::string lldb = findLldbAdapter();
     if (lldb.empty())
     {
         fail("debugging in an editor needs GDB 14 or lldb-dap, and neither was found");

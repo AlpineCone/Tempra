@@ -23,6 +23,8 @@ public struct TextView
     /// What the person is looking for in this file.
     public string wanted = string("");
     public bool distinguishesCase = false;
+    /// The line where the program has stopped.
+    public ?usize stoppedLine = null;
 
     public this(own string path, str content)
     {
@@ -171,6 +173,17 @@ public struct TextView
         return places.Place { line = line, column = column ?? return null };
     }
 
+    /// The line whose number is under a point.
+    public ?usize numberAt(shapes.Point point)
+    {
+        if (point.x >= area.x || point.y < area.y)
+        {
+            return null;
+        }
+        val line = cast<usize>((point.y - area.y + scrollY) / lineHeight);
+        return if (line < file.document.lineCount) line else null;
+    }
+
     public void scroll(float32 x, float32 y) var
     {
         scrollX = max(scrollX - x, 0);
@@ -251,6 +264,14 @@ public struct TextView
                 screen.fill(row, colors.currentLine);
             }
             screen.clip(whole);
+            if (stoppedLine == line)
+            {
+                screen.fill(row, colors.accent.withAlpha(45));
+            }
+            if (file.breakpoints.contains(places.Place { line = line, column = 0 }))
+            {
+                screen.drawIcon(.Dot, shapes.Area { x = numbers.x, y = top, width = look.of(22), height = lineHeight }, look.of(20), colors.error);
+            }
             val number = "{line + 1}";
             val width = cellWidth * cast<float32>(number.length);
             val place = shapes.Area { x = numbers.right - width - look.of(20), y = top, width = width + cellWidth, height = lineHeight };

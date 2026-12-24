@@ -11,8 +11,9 @@ namespace tempra
 int debugProgram(const std::string& program, const std::vector<std::string>& arguments);
 
 /// Runs `tempra debug-adapter`: the debugger of this system answers an editor over the standard
-/// input and output, with the Debug Adapter Protocol. With `--script`, only prints the path of
-/// the script that shows LLDB how to print values, for the editor to load it.
+/// input and output, with the Debug Adapter Protocol. With `--describe`, only prints which
+/// debugger that is, and the path of the script that shows it how to print values. LLDB has to
+/// be told by the editor to load it.
 int runDebugAdapter(const std::vector<std::string>& arguments);
 
 } // namespace tempra

@@ -1,0 +1,39 @@
+# Debugs a program. Run it with tests/editor.sh.
+expect void main()
+wait 1000
+
+# A breakpoint with a key, and one with a click next to the number of the line.
+click 900 259
+key f9
+click 246 301
+key ctrl+f5
+expectStop 11
+expectVariable total = 0
+expectVariable list = List<Shape>, length 3
+
+# Into a function and back.
+key f11
+expectStop 10
+key shift+f11
+expectStop 11
+key f10
+expectStop 9
+expectVariable total = 1
+
+# What is open stays open.
+click 250 706
+expectVariable [0] = 
+key f5
+expectStop 11
+expectVariable [0] = 
+
+# Without the first breakpoint, it goes to the second one.
+click 246 259
+key f5
+expectStop 13
+expectVariable total = 14
+picture debugging.png
+wait 200
+key f5
+expectOutput The area of all 3 shapes is 14.00
+close

@@ -3,7 +3,9 @@
 //     tempraEditor [folder or file]
 import answers;
 import app;
+import debugger;
 import input;
+import language.addresses;
 import picture;
 import play;
 import std.console;
@@ -30,7 +32,7 @@ import std.processes;
         index += 1;
     }
     val here = try files.currentFolder();
-    val path = paths.join(here, opened ?? string(""));
+    val path = addresses.unified(paths.join(here, opened ?? string("")));
     val isFolder = files.isFolder(path);
     val folder = if (isFolder) withoutEnd(path) else projectOf(path);
     var editor = app.App(findCompiler(), folder) catch (error)
@@ -61,6 +63,7 @@ import std.processes;
         }
         editor.takeAnswers();
         editor.takeOutput();
+        editor.takeDebugger();
         editor.takeFound();
         editor.doWhatIsDue();
         editor.blink();

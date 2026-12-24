@@ -1,5 +1,11 @@
 // Between the path of a file and its address, such as 'file:///home/ada/notes.txt'.
 
+/// The only spelling of a path that the editor uses, so that it knows each file by one name.
+public string unified(str path)
+{
+    return if (target.system == .Windows) path.replace("\\", "/") else string(path);
+}
+
 public string addressOf(str path)
 {
     var result = string("file://");

@@ -101,13 +101,19 @@ void drawTabs(this var app.App editor, shapes.Area area)
     editor.screen.fill(line.takeBottom(1), look.theme.line);
     var rest = area;
     // The buttons on the right come first, because they always need their space.
-    val isRunning = editor.job != null;
-    val buttons = [
-        commands.Command.TogglePanel,
-        if (isRunning) commands.Command.Stop else commands.Command.Run,
-        commands.Command.Build,
-        commands.Command.OpenFile,
-    ];
+    val isRunning = editor.job != null || editor.session != null;
+    var buttons = List<commands.Command>();
+    buttons.addAll([commands.Command.TogglePanel, if (isRunning) .Stop else .Run]);
+    if (editor.session != null)
+    {
+        buttons.addAll([commands.Command.StepOut, .StepInto, .StepOver]);
+    }
+    buttons.add(.Debug);
+    if (editor.session == null)
+    {
+        buttons.add(.Build);
+    }
+    buttons.add(.OpenFile);
     for (button in buttons)
     {
         val place = rest.takeRight(look.of(34));
@@ -122,9 +128,13 @@ void drawTabs(this var app.App editor, shapes.Area area)
             .Run => icons.Icon.Play,
             .Stop => icons.Icon.Close,
             .Build => icons.Icon.Hammer,
+            .Debug => if (editor.session != null) icons.Icon.Play else icons.Icon.Bug,
+            .StepOver => icons.Icon.StepOver,
+            .StepInto => icons.Icon.StepInto,
+            .StepOut => icons.Icon.StepOut,
             else => icons.Icon.Search,
         };
-        val color = if (button == .Run) look.theme.string else if (button == .Stop) look.theme.error else look.theme.faint;
+        val color = if (button == .Run || button == .Debug && editor.session != null) look.theme.string else if (button == .Stop) look.theme.error else look.theme.faint;
         editor.screen.drawIcon(icon, inner, look.of(16), color);
         editor.spots.add(targets.Spot { area = place, target = .Command(button) });
     }
@@ -276,7 +286,7 @@ void drawPanel(this var app.App editor, shapes.Area area)
     editor.screen.fill(rest.takeTop(1), look.theme.line);
     var head = rest.takeTop(look.of(32));
     _ = head.takeLeft(look.of(6));
-    for (page in [panel.Page.Problems, .Found, .Output])
+    for (page in [panel.Page.Problems, .Found, .Output, .Debug])
     {
         val count = if (page == .Problems) editor.panel.problems.items.length else if (page == .Found) editor.panel.found.items.length else 0;
         val name = switch (page)
@@ -284,6 +294,7 @@ void drawPanel(this var app.App editor, shapes.Area area)
             .Problems => "Problems",
             .Found => "Found",
             .Output => "Output",
+            .Debug => "Variables",
         };
         val title = if (count > 0) "{name} ({count})" else string(name);
         val place = head.takeLeft(editor.screen.widthOf(title, look.words) + look.of(20));
@@ -298,6 +309,13 @@ void drawPanel(this var app.App editor, shapes.Area area)
         }
         editor.spots.add(targets.Spot { area = place, target = .PanelPage(page) });
     }
+    val handle = shapes.Area { x = area.x, y = area.y - look.of(3), width = area.width, height = look.of(7) };
+    editor.spots.add(targets.Spot { area = handle, target = .PanelEdge });
+    if (editor.panel.page == .Debug)
+    {
+        editor.drawVariables(rest);
+        return;
+    }
     val content = editor.panel.current();
     val hovered = if (editor.picker == null) content.rows.at(editor.pointer) else null;
     editor.panel.draw(var editor.screen, look, rest, hovered);
@@ -306,8 +324,21 @@ void drawPanel(this var app.App editor, shapes.Area area)
     {
         editor.spots.add(targets.Spot { area = shown.rows.areaOf(index).common(rest), target = .PanelRow(index) });
     }
-    val handle = shapes.Area { x = area.x, y = area.y - look.of(3), width = area.width, height = look.of(7) };
-    editor.spots.add(targets.Spot { area = handle, target = .PanelEdge });
+}
+
+void drawVariables(this var app.App editor, shapes.Area area)
+{
+    val pointer = if (editor.picker == null) editor.pointer else shapes.Point { x = -1, y = -1 };
+    editor.variables.draw(var editor.screen, editor.look, area, pointer, editor.shownFrame);
+    val shown = &editor.variables;
+    for (index in shown.rows.first..shown.rows.end)
+    {
+        editor.spots.add(targets.Spot { area = shown.rows.areaOf(index).common(area), target = .Variable(index) });
+    }
+    for (index in shown.frameRows.first..shown.frameRows.end)
+    {
+        editor.spots.add(targets.Spot { area = shown.frameRows.areaOf(index).common(area), target = .Frame(index) });
+    }
 }
 
 void drawStatus(this var app.App editor, shapes.Area area)

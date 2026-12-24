@@ -23,9 +23,13 @@ It uses the `tempra` that stands beside it, or the one that `TEMPRA` names, or t
 | `Ctrl+D` | One more caret at the next place with the same word |
 | `Ctrl+F`, `Ctrl+Shift+F` | Find in this file, in all files |
 | `Ctrl+Shift+B`, `F5`, `F6` | Build, run, test |
+| `F9`, `Ctrl+F5` | Set a breakpoint, debug |
+| `F5`, `F10`, `F11`, `Shift+F11` | While debugging: go on, step over, into and out |
 
 Files are put in order when they are saved.
 
+Debugging needs GDB 14 or newer, or LLDB with `lldb-dap`, which comes with Xcode and with LLVM. A click next to the number of a line sets a breakpoint too.
+
 ## Tests
 
-`tempra test` runs the tests of the parts. `tests/editor.sh <compiler> <editor>` starts the editor and uses it as a person would, with the steps in [tests/editor.txt](tests/editor.txt).
+`tempra test` runs the tests of the parts. `tests/editor.sh <compiler> <editor>` starts the editor and uses it as a person would, with the steps in [tests/editor.txt](tests/editor.txt), or with `debugging` as the third argument, those in [tests/debugging.txt](tests/debugging.txt).

@@ -67,7 +67,7 @@ def main():
     problems = 0
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run([compiler, "build", "-g", SOURCE, "-o", f"{folder}/values"], check=True)
-        script = run([compiler, "debug-adapter", "--script"], folder).strip()
+        script = run([compiler, "debug-adapter", "--describe"], folder).splitlines()[1]
         stop = lineOf("console.printLine")
         gdb = ["gdb", "-q", "-batch", "-x", script, "-ex", "break total", "-ex", f"break values.tempra:{stop}"]
         gdb += ["-ex", "run", "-ex", "info args", "-ex", "continue", "-ex", "info locals"]

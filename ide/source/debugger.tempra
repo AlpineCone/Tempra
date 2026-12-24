@@ -1,0 +1,206 @@
+// How the editor and a program in the debugger work together.
+import app;
+import commands;
+import debugging.session;
+import std.paths;
+import text.places;
+import views.picker;
+
+/// Builds the program and starts it in the debugger, or goes on if it has stopped.
+internal void startDebugger(this var app.App editor)
+{
+    if (editor.session != null)
+    {
+        editor.session.resume();
+        editor.forgetStop();
+        return;
+    }
+    editor.start("build", "Building");
+    editor.debugsAfterBuild = true;
+}
+
+internal void step(this var app.App editor, commands.Command command)
+{
+    if (editor.session == null || !editor.session.isStopped)
+    {
+        editor.say("The program has to stop at a breakpoint first");
+        return;
+    }
+    switch (command)
+    {
+        .StepOver => editor.session.stepOver(),
+        .StepInto => editor.session.stepInto(),
+        else => editor.session.stepOut(),
+    }
+}
+
+internal void toggleBreakpoint(this var app.App editor, usize line)
+{
+    if (editor.current >= editor.views.length)
+    {
+        return;
+    }
+    val shown = &var editor.views[editor.current];
+    shown.file.toggleBreakpoint(line);
+    if (editor.session != null)
+    {
+        editor.session.setBreakpoints(shown.path, linesOf(shown.file.breakpoints));
+    }
+}
+
+/// Counted from 1, and each only once.
+List<usize> linesOf([]places.Place breakpoints)
+{
+    var lines = List<usize>();
+    for (place in breakpoints)
+    {
+        if (!lines.contains(place.line + 1))
+        {
+            lines.add(place.line + 1);
+        }
+    }
+    return lines;
+}
+
+/// Starts the program that a build has made, or asks which one if there are several.
+internal void debugBuilt(this var app.App editor)
+{
+    var programs = List<string>();
+    for (row in editor.panel.output.items)
+    {
+        val made = row.content.cut("built ") ?? continue;
+        val name = made.after.trim();
+        val isLibrary = name.endsWith(".a") || name.endsWith(".so") || name.endsWith(".lib") || name.endsWith(".dll") || name.endsWith(".dylib");
+        if (made.before.isEmpty && !isLibrary)
+        {
+            programs.add(paths.join(editor.folder, name));
+        }
+    }
+    if (programs.isEmpty)
+    {
+        editor.say("The project has no program to debug");
+        return;
+    }
+    if (programs.length == 1)
+    {
+        editor.debugProgram(programs[0]);
+        return;
+    }
+    var items = List<picker.Item>();
+    for (program in programs)
+    {
+        items.add(picker.Item { name = string(paths.fileName(program)), choice = .Program(program.clone()) });
+    }
+    editor.picker = picker.Picker(.Programs, items);
+}
+
+internal void debugProgram(this var app.App editor, str program)
+{
+    var breakpoints = Map<string, List<usize>>();
+    for (path, lines in editor.closedBreakpoints)
+    {
+        breakpoints.set(path.clone(), linesOf(lines));
+    }
+    for (shown in editor.views)
+    {
+        breakpoints.set(shown.path.clone(), linesOf(shown.file.breakpoints));
+    }
+    editor.variables.clear();
+    editor.panel.clearOutput();
+    editor.session = session.Session(editor.compiler, program, editor.folder, breakpoints) catch (error)
+    {
+        editor.say("The debugger did not start: {error}");
+        return;
+    };
+    editor.say("Debugging {paths.fileName(program)}");
+}
+
+/// The program runs again, so nothing shows where it was.
+void forgetStop(this var app.App editor)
+{
+    for (var shown in editor.views)
+    {
+        shown.stoppedLine = null;
+    }
+    editor.needsPicture = true;
+}
+
+/// Shows a function that is running, and its variables.
+internal void showFrame(this var app.App editor, usize index)
+{
+    if (index >= editor.variables.frames.length)
+    {
+        return;
+    }
+    editor.shownFrame = index;
+    val frame = &editor.variables.frames[index];
+    if (editor.session != null)
+    {
+        editor.session.askScopes(*frame);
+    }
+    val path = session.pathOf(*frame) ?? return;
+    val place = places.Place { line = frame.line - 1, column = max(frame.column, 1) - 1 };
+    editor.forgetStop();
+    editor.visit(path, places.Span { start = place, end = place });
+    if (editor.current < editor.views.length && editor.views[editor.current].path == path)
+    {
+        editor.views[editor.current].stoppedLine = place.line;
+    }
+}
+
+/// Takes over what the debugger says.
+internal void takeDebugger(this var app.App editor)
+{
+    while (editor.session != null)
+    {
+        val news = editor.session.next() ?? break;
+        editor.needsPicture = true;
+        switch (own news)
+        {
+            .Output(text) => editor.panel.addOutput(text, editor.folder),
+            .Stopped(reason) =>
+            {
+                editor.say("Stopped: {reason}");
+                editor.panel.page = .Debug;
+                editor.showsPanel = true;
+            }
+            .Continued => editor.forgetStop(),
+            .Frames(frames) =>
+            {
+                editor.variables.setFrames(frames);
+                // The first function whose code is known.
+                var usize first = 0;
+                for (index, frame in editor.variables.frames)
+                {
+                    if (session.pathOf(frame) != null)
+                    {
+                        first = index;
+                        break;
+                    }
+                }
+                editor.showFrame(first);
+            }
+            .Variables(owner, found) =>
+            {
+                val open = editor.variables.add(owner, found);
+                for (each in open)
+                {
+                    if (editor.session != null)
+                    {
+                        editor.session.askVariables(each);
+                    }
+                }
+            }
+            .Failed(message) => editor.say("Debugger: {message}"),
+            .Ended(code) =>
+            {
+                editor.panel.finishOutput(editor.folder);
+                editor.session = null;
+                editor.variables.clear();
+                editor.forgetStop();
+                editor.panel.page = .Output;
+                editor.say(if (code != null) "The program ended with {code}" else "The debugger has ended");
+            }
+        }
+    }
+}

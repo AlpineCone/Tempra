@@ -57,6 +57,8 @@ public struct Editing
     List<List<coloring.Piece>> tokens = [];
     public List<Mark> marks = [];
     public List<Hint> hints = [];
+    /// The starts of the lines where a debugger stops.
+    public List<places.Place> breakpoints = [];
     public List<places.Span> highlights = [];
     LastAction lastAction = .None;
     /// Where a closing bracket was added that nobody typed.
@@ -73,6 +75,21 @@ public struct Editing
 
     /// The caret that the view follows.
     public documents.Caret mainCaret => carets[carets.length - 1];
+
+    /// Adds a breakpoint, or takes it away.
+    public void toggleBreakpoint(usize line) var
+    {
+        val place = places.Place { line = line, column = 0 };
+        for (index, each in breakpoints)
+        {
+            if (each == place)
+            {
+                _ = breakpoints.removeAt(index);
+                return;
+            }
+        }
+        breakpoints.add(place);
+    }
 
     /// Where the word starts that is being typed, or the caret if there is none.
     public places.Place startOfTyped()
@@ -158,6 +175,10 @@ public struct Editing
         for (var hint in hints)
         {
             hint.place = places.moved(hint.place, span, end);
+        }
+        for (var place in breakpoints)
+        {
+            place = places.Place { line = places.moved(place, span, end).line, column = 0 };
         }
         for (var place in addedEnds)
         {

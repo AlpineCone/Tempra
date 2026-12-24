@@ -1,0 +1,210 @@
+// What a stopped program has in its variables, and which functions are running.
+import debugging.messages;
+import drawing.canvas;
+import drawing.shapes;
+import std.math;
+import std.paths;
+import views.look;
+import views.rows;
+
+public struct Item
+{
+    public string name;
+    public string value;
+    /// The names from the outermost variable to this one. Open ones stay open while the program goes on.
+    public string path;
+    public int64 inner; // Asks for what is inside, or 0.
+    public usize depth;
+    public bool isOpen = false;
+}
+
+public struct Variables
+{
+    public List<Item> items = [];
+    public rows.Rows rows = rows.Rows {};
+    public List<messages.Frame> frames = [];
+    public rows.Rows frameRows = rows.Rows {};
+    Set<string> openPaths = Set<string>();
+
+    public void clear() var
+    {
+        items.clear();
+        frames.clear();
+    }
+
+    public void setFrames(own List<messages.Frame> found) var
+    {
+        frames = found;
+        frameRows = rows.Rows {};
+    }
+
+    /// Takes over the variables of a function, or what is inside of one if 'owner' is not 0.
+    /// Returns those that were open before, so that somebody asks for what is inside of them.
+    public List<int64> add(int64 owner, []messages.Variable found) var
+    {
+        var usize place = 0;
+        var usize depth = 0;
+        var around = string("");
+        if (owner == 0)
+        {
+            items.clear();
+        }
+        else
+        {
+            val index = indexOf(owner) ?? return [];
+            closeAt(index);
+            items[index].isOpen = true;
+            place = index + 1;
+            depth = items[index].depth + 1;
+            around = "{items[index].path}/";
+        }
+        var open = List<int64>();
+        for (each in found)
+        {
+            val path = "{around}{each.name}";
+            if (each.variablesReference != 0 && openPaths.contains(path))
+            {
+                open.add(each.variablesReference);
+            }
+            items.insert(place, Item { name = each.name.clone(), value = each.value.clone(), path = path, inner = each.variablesReference, depth = depth });
+            place += 1;
+        }
+        return open;
+    }
+
+    ?usize indexOf(int64 inner)
+    {
+        for (index, item in items)
+        {
+            if (item.inner == inner)
+            {
+                return index;
+            }
+        }
+        return null;
+    }
+
+    /// Opens or closes a row. Returns what to ask for, or 0.
+    public int64 toggle(usize index) var
+    {
+        if (index >= items.length || items[index].inner == 0)
+        {
+            return 0;
+        }
+        if (items[index].isOpen)
+        {
+            _ = openPaths.remove(items[index].path);
+            closeAt(index);
+            return 0;
+        }
+        _ = openPaths.add(items[index].path.clone());
+        return items[index].inner;
+    }
+
+    void closeAt(usize index) var
+    {
+        items[index].isOpen = false;
+        var usize end = index + 1;
+        while (end < items.length && items[end].depth > items[index].depth)
+        {
+            end += 1;
+        }
+        items.removeRange(index + 1, end);
+    }
+
+    /// The value of a variable of the function that is shown.
+    public ?*string valueOf(str name)
+    {
+        for (item in items)
+        {
+            if (item.depth == 0 && item.name == name)
+            {
+                return &item.value;
+            }
+        }
+        return null;
+    }
+
+    public void draw(var canvas.Canvas screen, look.Look look, shapes.Area area, shapes.Point pointer, usize shownFrame) var
+    {
+        var rest = area;
+        val right = rest.takeRight((area.width * 0.36).round());
+        var line = right;
+        screen.fill(line.takeLeft(1), look.theme.line);
+        rows.place(rest, look.rowHeight, items.length);
+        screen.clip(rest);
+        for (index in rows.first..rows.end)
+        {
+            val item = &items[index];
+            val row = rows.areaOf(index);
+            if (row.contains(pointer) && rest.contains(pointer) && item.inner != 0)
+            {
+                screen.fill(row, look.theme.hovered);
+            }
+            var place = row;
+            _ = place.takeLeft(look.of(8 + cast<float32>(item.depth) * 14));
+            val arrow = place.takeLeft(look.of(18));
+            if (item.inner != 0)
+            {
+                screen.drawIcon(if (item.isOpen) .Down else .Right, arrow, look.of(12), look.theme.faint);
+            }
+            val end = screen.writeIn(place, item.name, look.code, look.theme.property);
+            val start = end + look.of(14);
+            _ = screen.writeIn(shapes.Area { x = start, y = row.y, width = max(row.right - start, 0), height = row.height }, if (item.value.isEmpty) "{{…}}" else item.value.view(), look.code, if (item.value.isEmpty) look.theme.faint else look.theme.text);
+        }
+        rows.drawBar(var screen, look);
+        frameRows.place(line, look.rowHeight, frames.length);
+        screen.clip(line);
+        for (index in frameRows.first..frameRows.end)
+        {
+            val frame = &frames[index];
+            val row = frameRows.areaOf(index);
+            if (index == shownFrame)
+            {
+                screen.fill(row, look.theme.chosen);
+            }
+            else if (row.contains(pointer))
+            {
+                screen.fill(row, look.theme.hovered);
+            }
+            var place = row;
+            _ = place.takeLeft(look.of(12));
+            val path = if (frame.source != null && frame.source.path != null) frame.source.path.view() else null;
+            val end = screen.writeIn(place, frame.name, look.code, if (path != null) look.theme.text else look.theme.faint);
+            if (path != null)
+            {
+                val where = "{paths.fileName(path)}:{frame.line}";
+                val start = end + look.of(12);
+                _ = screen.writeIn(shapes.Area { x = start, y = row.y, width = max(row.right - start, 0), height = row.height }, where, look.small, look.theme.faint);
+            }
+        }
+        frameRows.drawBar(var screen, look);
+        screen.clip(null);
+    }
+}
+
+List<messages.Variable> sample(int64 inner, usize items)
+{
+    var made = List<messages.Variable>();
+    if (inner != 0)
+    {
+        made.add(messages.Variable { name = string("list"), value = string("some"), variablesReference = inner });
+    }
+    for (i in 0..items)
+    {
+        made.add(messages.Variable { name = "[{i}]", value = string("7") });
+    }
+    return made;
+}
+
+test "variables that stay open"
+{
+    var shown = Variables {};
+    expect(shown.add(0, sample(3, 1)).isEmpty && shown.toggle(0) == 3);
+    expect(shown.add(3, sample(0, 1)).isEmpty && shown.items.length == 3 && shown.items[1].depth == 1);
+    // The next time, the program calls it by another number.
+    val open = shown.add(0, sample(9, 0));
+    expect(open.length == 1 && open[0] == 9 && shown.items.length == 1);
+    _ = shown.add(9, sample(0, 2));
+    expect(shown.items.length == 3 && shown.toggle(0) == 0 && shown.items.length == 1);
+}

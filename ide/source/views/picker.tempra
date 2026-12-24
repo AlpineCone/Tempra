@@ -15,6 +15,7 @@ public enum Choice
     File(string path),
     Place(string path, places.Span span),
     Fix(usize index),
+    Program(string path),
     SaveAndClose,
     CloseWithoutSaving,
     Nothing,
@@ -37,6 +38,7 @@ public enum Purpose
     Line,
     NewFile,
     Fixes,
+    Programs,
     CloseFile,
     CloseEditor,
 }
@@ -167,6 +169,7 @@ str invitationOf(Purpose purpose)
         .Line => "Number of a line",
         .NewFile => "Path of the new file",
         .Fixes => "Fix",
+        .Programs => "Program to debug",
         .CloseFile => "This file has changes that are not saved",
         .CloseEditor => "Some files have changes that are not saved",
     };

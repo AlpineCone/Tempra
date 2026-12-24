@@ -1,0 +1,68 @@
+// How the messages of the Language Server Protocol and the Debug Adapter Protocol are told
+// apart: each one comes after a header with its length.
+import std.files;
+
+/// A message as it is sent.
+public string framed(str content)
+{
+    return "Content-Length: {content.length}\r\n\r\n{content}";
+}
+
+/// Reads messages until the other side is gone, and hands each one on.
+public void readMessages(var files.File file, void(own string) take)
+{
+    var buffer = List<uint8>();
+    var chunk = List<uint8>();
+    for (_ in 0..65536)
+    {
+        chunk.add(0);
+    }
+    while (true)
+    {
+        val count = file.read(chunk.varView()) catch (_) 0;
+        if (count == 0)
+        {
+            return;
+        }
+        buffer.addAll(chunk[..count]);
+        var usize start = 0;
+        while (true)
+        {
+            val message = findMessage(buffer[start..]) ?? break;
+            take(string(buffer[start + message.start..start + message.end].asText()));
+            start += message.end;
+        }
+        buffer.removeRange(0, start);
+    }
+}
+
+struct Part
+{
+    usize start;
+    usize end;
+}
+
+/// Where the content of the first message is, if all of it is there.
+?Part findMessage([]uint8 bytes)
+{
+    val text = bytes.asText();
+    val headerEnd = text.find("\r\n\r\n") ?? return null;
+    var usize length = 0;
+    for (line in text[..headerEnd].lines())
+    {
+        if (line.toLower().startsWith("content-length:"))
+        {
+            length = line[15..].trim().parse<usize>() catch (_) 0;
+        }
+    }
+    val start = headerEnd + 4;
+    return if (start + length <= bytes.length) Part { start = start, end = start + length } else null;
+}
+
+test "messages"
+{
+    val part = findMessage("Content-Length: 5\r\nOther: x\r\n\r\nhello rest".bytes());
+    expect(part != null && part.end - part.start == 5);
+    expect(findMessage("Content-Length: 50\r\n\r\nhello".bytes()) == null);
+    expect(findMessage(framed("Grüße").bytes()) != null);
+}

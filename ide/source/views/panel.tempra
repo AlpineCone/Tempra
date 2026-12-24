@@ -2,6 +2,7 @@
 import drawing.canvas;
 import drawing.icons;
 import drawing.shapes;
+import language.addresses;
 import std.math;
 import std.paths;
 import text.places;
@@ -14,6 +15,7 @@ public enum Page
     Problems,
     Found,
     Output,
+    Debug, // Variables and functions, which are not in the panel itself.
 }
 
 public struct Goal
@@ -50,7 +52,7 @@ public struct Panel
         {
             .Problems => &var problems,
             .Found => &var found,
-            .Output => &var output,
+            .Output, .Debug => &var output,
         };
     }
 
@@ -145,7 +147,7 @@ public ?Goal goalIn(str line, str folder)
         return null;
     }
     val place = places.Place { line = number - 1, column = max(column, 1) - 1 };
-    return Goal { path = paths.join(folder, line[start..colon]), span = places.Span { start = place, end = place } };
+    return Goal { path = addresses.unified(paths.join(folder, line[start..colon])), span = places.Span { start = place, end = place } };
 }
 
 test "places in messages"

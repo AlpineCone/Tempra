@@ -1,5 +1,7 @@
 // The editor as a whole: what is open, and what each command does.
 import commands;
+import debugger;
+import debugging.session;
 import drawing.canvas;
 import drawing.shapes;
 import jobs;
@@ -23,6 +25,7 @@ import views.rows;
 import views.suggestions;
 import views.targets;
 import views.textView;
+import views.variables;
 import views.words;
 import window;
 
@@ -110,6 +113,12 @@ public struct App
     internal ?RenameInput renaming = null;
     internal List<messages.Action> fixes = [];
 
+    internal ?session.Session session = null; // A program in the debugger.
+    internal variables.Variables variables = variables.Variables {};
+    internal usize shownFrame = 0;
+    internal bool debugsAfterBuild = false;
+    /// The breakpoints of files that are not open, by path.
+    internal Map<string, List<places.Place>> closedBreakpoints = Map<string, List<places.Place>>();
     internal ?jobs.Job job = null;
     internal string jobTitle = "";
     internal string message = "";
@@ -217,6 +226,7 @@ public struct App
             server.open(path, opened.file.document);
         }
         setMarks(var opened);
+        opened.file.breakpoints = closedBreakpoints.remove(path) ?? [];
         views.add(opened);
         show(views.length - 1);
         return true;
@@ -263,7 +273,7 @@ public struct App
         visit(path, span);
     }
 
-    void visit(str path, places.Span span) var
+    internal void visit(str path, places.Span span) var
     {
         if (!open(path))
         {
@@ -339,7 +349,8 @@ public struct App
 
     internal void dropFile(usize index) var
     {
-        val gone = views.removeAt(index);
+        var gone = views.removeAt(index);
+        closedBreakpoints.set(gone.path.clone(), exchange(var gone.file.breakpoints, []));
         if (server != null && gone.file.language == .Tempra)
         {
             server.close(gone.path);
@@ -517,13 +528,34 @@ public struct App
             }
             .NextProblem => goToNextProblem(),
             .Build => start("build", "Building"),
-            .Run => start("run", "Running"),
+            .Run =>
+            {
+                if (session == null)
+                {
+                    start("run", "Running");
+                }
+                else
+                {
+                    this.startDebugger();
+                }
+            }
+            .Debug => this.startDebugger(),
+            .ToggleBreakpoint =>
+            {
+                val place = here() ?? return;
+                this.toggleBreakpoint(place.span.start.line);
+            }
+            .StepOver, .StepInto, .StepOut => this.step(command),
             .Test => start("test", "Testing"),
             .Stop =>
             {
                 if (job != null)
                 {
                     job.stop();
+                }
+                if (session != null)
+                {
+                    session.finish();
                 }
             }
             .ToggleFiles => showsTree = !showsTree,
@@ -590,6 +622,7 @@ public struct App
         switch (choice)
         {
             .Command(command) => run(command),
+            .Program(path) => this.debugProgram(path),
             .File(path) => goTo(path, places.Span { start = places.Place { line = 0, column = 0 }, end = places.Place { line = 0, column = 0 } }),
             .Place(path, span) => goTo(path, span),
             .Fix(index) =>
@@ -743,8 +776,9 @@ public struct App
     // ----------------------------------------------------------------- programs
 
     /// Runs the compiler for the open folder.
-    void start(str what, str title) var
+    internal void start(str what, str title) var
     {
+        debugsAfterBuild = false;
         _ = writeAll();
         job = null;
         panel.clearOutput();
@@ -773,6 +807,10 @@ public struct App
                     val code = job.result();
                     say(if (code == 0) "{jobTitle}: done" else "{jobTitle}: ended with {code}");
                     job = null;
+                    if (code == 0 && exchange(var debugsAfterBuild, false))
+                    {
+                        this.debugBuilt();
+                    }
                 }
             }
         }
@@ -1017,6 +1055,16 @@ public struct App
         if (text.length != 0)
         {
             hover = Hover { words = words.arrange(screen, look, text, look.of(560)), place = place };
+            needsPicture = true;
+            return;
+        }
+        val file = &views[current].file;
+        val name = file.document.textOf(file.document.wordAt(place));
+        val value = if (session != null && session.isStopped) variables.valueOf(name) else null;
+        if (value != null)
+        {
+            val shownValue = "```tempra\n{name} = {*value}\n```";
+            hover = Hover { words = words.arrange(screen, look, shownValue, look.of(560)), place = place };
             needsPicture = true;
             return;
         }

@@ -1,6 +1,8 @@
 // What the person does with keys and the mouse.
 import app;
 import commands;
+import debugger;
+import language.addresses;
 import text.documents;
 import text.editing;
 import text.places;
@@ -44,7 +46,7 @@ internal void handle(this var app.App editor, own window.Event event)
             editor.isFocused = false;
             editor.needsPicture = true;
         }
-        .Dropped(path) => _ = editor.open(path),
+        .Dropped(path) => _ = editor.open(addresses.unified(path)),
         .Close => editor.close(),
         .Changed => editor.setLook(),
         .Woken =>
@@ -484,6 +486,15 @@ void click(this var app.App editor, window.MouseButton button, uint32 clicks, wi
                 editor.goTo(path, span);
             }
         }
+        .Variable(index) =>
+        {
+            val inner = editor.variables.toggle(index);
+            if (inner != 0 && editor.session != null)
+            {
+                editor.session.askVariables(inner);
+            }
+        }
+        .Frame(index) => editor.showFrame(index),
         .Command(command) => editor.run(command),
         .PickerRow(index) => editor.takeRow(index),
         .Suggestion(index) =>
@@ -527,6 +538,12 @@ void clickText(this var app.App editor, window.MouseButton button, uint32 clicks
     editor.signature = null;
     editor.renaming = null;
     val shown = &var editor.views[editor.current];
+    val number = shown.numberAt(editor.pointer);
+    if (number != null && button == .Left)
+    {
+        editor.toggleBreakpoint(number);
+        return;
+    }
     val place = shown.placeAt(editor.pointer);
     if (button != .Left)
     {
@@ -592,7 +609,7 @@ void movePointer(this var app.App editor)
         .Text, .FindField => .Text,
         .TreeEdge => .SideBySide,
         .PanelEdge => .UpAndDown,
-        .Tab(_), .CloseTab(_), .Command(_), .PanelPage(_), .PanelRow(_), .TreeRow(_), .PickerRow(_), .Suggestion(_) => .Hand,
+        .Tab(_), .CloseTab(_), .Command(_), .PanelPage(_), .PanelRow(_), .Variable(_), .Frame(_), .TreeRow(_), .PickerRow(_), .Suggestion(_) => .Hand,
         else => .Arrow,
     });
     // What the pointer is on looks different, and the text explains itself after a while.
@@ -676,6 +693,8 @@ void turnWheel(this var app.App editor, float32 x, float32 y, window.Modifiers m
             val content = editor.panel.current();
             content.rows.scrollBy(y * step);
         }
+        .Variable(_) => editor.variables.rows.scrollBy(y * step),
+        .Frame(_) => editor.variables.frameRows.scrollBy(y * step),
         .Suggestion(_) => editor.suggestions.rows.scrollBy(y * step),
         .Text, .ScrollBar =>
         {
