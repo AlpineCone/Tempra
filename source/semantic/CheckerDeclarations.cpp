@@ -1416,14 +1416,14 @@ void Checker::checkMain()
         errorWithHint(
             range, "'main' takes nothing, or what was written behind the name of the program", "write 'main([]string arguments)'");
     }
-    else if (main->isFallible && main->success->is(TypeKind::Void))
+    else if (main->isFallible && (main->success->is(TypeKind::Void) || main->success == types.int32))
     {
         // The start of the program prints the error.
     }
     else if (!main->result->is(TypeKind::Void) && main->result != types.int32 && !main->result->isError() &&
         !main->result->is(TypeKind::Never))
     {
-        error(range, "'main' returns void, int32 or !void, not {}", quoted(main->result));
+        error(range, "'main' returns void, int32, !void or !int32, not {}", quoted(main->result));
     }
     program.main = main;
 }

@@ -1,0 +1,91 @@
+// What a 'switch' takes out of a value, and what of it ends where.
+import std.console;
+
+struct Noisy
+{
+    string name;
+
+    this(str name)
+    {
+        this.name = string(name);
+    }
+
+    ~this()
+    {
+        console.print("-{name} ");
+    }
+}
+
+enum Thing
+{
+    One(own *Noisy first, List<Noisy> others),
+    Two(Noisy only),
+    Three,
+}
+
+Thing make(int32 number)
+{
+    var list = List<Noisy>();
+    list.add(Noisy("other"));
+    return switch (number)
+    {
+        1 => .One(new Noisy("first"), list),
+        2 => .Two(Noisy("only")),
+        else => .Three,
+    };
+}
+
+void main()
+{
+    for (number in 1..4)
+    {
+        console.print("{number}: ");
+        switch (make(number))
+        {
+            .One(first, others) => console.print("one {first.name} {others.length} "),
+            .Two(only) => console.print("two {only.name} "),
+            .Three => console.print("three "),
+        }
+        console.print("| ");
+        switch (make(number))
+        {
+            .One(_, others) => console.print("one {others.length} "),
+            else => console.print("else "),
+        }
+        console.print("| ");
+        val kept = make(number);
+        val name = switch (own kept)
+        {
+            .One(first, var others) => lastName(first, others),
+            .Two(_) => string("nothing"),
+            .Three => string("three"),
+        };
+        console.print("| {name} ");
+        val left = make(number);
+        if (number < 3)
+        {
+            switch (own left)
+            {
+                .Two(only) =>
+                {
+                    console.printLine("leaves with {only.name}");
+                    continue;
+                }
+                else => console.print("goes on "),
+            }
+        }
+        console.printLine("");
+    }
+}
+
+string lastName(own *Noisy first, own List<Noisy> rest)
+{
+    var others = rest;
+    others.add(Noisy("added"));
+    return "{first.name} {others.length}";
+}
+
+// prints:
+// 1: one first 1 -other -first | one 1 -first -other | -added -other -first | first 2 goes on -first -other
+// 2: -other two only -only | -other else -only | -other -only | nothing -other leaves with only
+// -only 3: -other three | -other else | -other | three -other

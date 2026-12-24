@@ -429,7 +429,13 @@ Expr* Checker::checkCatch(const CatchExpr& node, const Type* wanted)
         const bool isNothing = success->is(TypeKind::Void) && (result->b->type->is(TypeKind::Void) || result->b->type->is(TypeKind::Never));
         if (!isNothing)
         {
-            result->b = coerce(result->b, success);
+            // `f() catch (_) null` can be null, and so can the value of another optional.
+            const bool isOptional = result->b->kind == ExprKind::Null || result->b->type->is(TypeKind::Optional);
+            if (isOptional && !success->is(TypeKind::Optional) && !success->is(TypeKind::Void))
+            {
+                result->type = types.optional(success);
+            }
+            result->b = coerce(result->b, result->type);
         }
         if (result->b->kind == ExprKind::Error)
         {
@@ -839,6 +845,11 @@ Expr* Checker::memberOf(Expr* base, const Name& member, List<Node*> arguments, S
     if (type->is(TypeKind::Slice) && name == "length")
     {
         return make(ExprKind::Length, types.usize, range, base);
+    }
+    if (type->is(TypeKind::Slice) && name == "isEmpty")
+    {
+        Expr* length = make(ExprKind::Length, types.usize, range, base);
+        return binaryOperation(BinaryOperator::Equal, length, typedInteger(APSInt(APInt(64, 0), true), types.usize, range), range);
     }
     if (type->is(TypeKind::Slice) && name == "pointer")
     {

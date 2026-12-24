@@ -324,13 +324,14 @@ struct Pattern
 struct SwitchArm
 {
     List<Pattern> patterns;
-    Node* body = nullptr; ///< A Block, a JumpExpr or another expression.
+    Node* body = nullptr; ///< A Block, an AssignStmt, a JumpExpr or another expression.
 };
 
 /// A `switch`, whether it is a statement or gives a value.
 struct SwitchExpr : NodeOf<NodeKind::SwitchExpr>
 {
     Node* subject = nullptr;
+    bool isTaken = false; ///< `switch (own value)`: the cases get what is in it.
     List<SwitchArm> arms;
 };
 

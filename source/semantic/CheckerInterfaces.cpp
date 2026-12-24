@@ -139,6 +139,12 @@ bool Checker::isCore(const TypeInfo& interface, std::string_view name) const
     return interface.module == &set.core && declaration != nullptr && declaration->name.text == name;
 }
 
+bool Checker::isMap(const Type* type) const
+{
+    const auto* declaration = type->is(TypeKind::Struct) ? as<StructDecl>(type->structure->origin) : nullptr;
+    return declaration != nullptr && type->structure->module == &set.core && declaration->name.text == "Map";
+}
+
 bool Checker::hasInterface(TypeInfo& info, std::string_view name)
 {
     resolveBases(info);

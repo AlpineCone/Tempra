@@ -424,7 +424,10 @@ private:
             }
             else
             {
-                report(*graph, range, std::format("{} is only borrowed here and cannot be given away", name), copyHint);
+                const bool isOfCase = variable->local != nullptr && variable->local->isOfCase &&
+                    (place.steps.size() == 1 || (place.steps.size() == 2 && place.steps[1].kind == StepKind::Some));
+                report(*graph, range, std::format("{} is only borrowed here and cannot be given away", name),
+                    isOfCase ? "write 'switch (own ...)' to take everything out of the value" : copyHint);
             }
             break;
         case Fixed::Element:
@@ -852,10 +855,9 @@ private:
         const Type* type = parts[part].type;
         if (type->is(TypeKind::Enum))
         {
-            for (const auto& [key, inside] : std::map(parts[part].children))
-            {
-                drop(known, inside);
-            }
+            // A `switch` takes out all data or none, so the value is there or gone as a whole. Which
+            // data there is, only its tag says.
+            ifThere(known, part, [&] { certainDrop(parts[part].place); });
             return;
         }
         if (!type->is(TypeKind::Struct))

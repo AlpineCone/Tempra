@@ -341,6 +341,19 @@ public List<T> toList<T : Copyable>(this []T items)
 
 // ---------------------------------------------------------------------- maps
 
+/// The keys and values of a map, in the same order.
+public ref struct MapEntries<K, V>
+{
+    public []K keys;
+    public []V values;
+}
+
+public ref struct VarMapEntries<K, V>
+{
+    public []K keys;
+    public []var V values;
+}
+
 /// Values that are found by a key. The keys keep the order in which they were added,
 /// until one is removed: then the last one takes its place.
 ///
@@ -382,6 +395,18 @@ public struct Map<K : Hashable, V>
     public []var V varValues() var
     {
         return &var valueList[..];
+    }
+
+    /// What 'for (key, value in map)' goes over.
+    public MapEntries<K, V> entries()
+    {
+        return MapEntries<K, V> { keys = keyList[..], values = valueList[..] };
+    }
+
+    /// The same for values that can be changed, as in 'for (key, var value in map)'.
+    public VarMapEntries<K, V> varEntries() var
+    {
+        return VarMapEntries<K, V> { keys = keyList[..], values = &var valueList[..] };
     }
 
     /// The value for a key, or null.

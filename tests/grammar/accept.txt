@@ -174,3 +174,15 @@ test "adds numbers" { bool test = true; f(test, test.x); }
 extern "C" { void qsort(raw *var void items, usize size, raw int32(raw *void, raw *void) order); }
 void set(?raw void() callback, raw (*Node(int32)) find) {}
 struct Handle : unsafe Sendable, Ordered { raw *void place; }
+=== body jumps in the branches of a value, and assignments in a switch
+val a = if (b) c else return;
+val d = if (e) return else if (f) break else fail g;
+switch (x) { .A => y = 5, .B => _ = f(), .C(z) => a.b[z] += if (z) 1 else continue, else => *p = 3 }
+=== body a switch that takes its value
+switch (own a.b) { .C(var x) => f(x), else => g() }
+val y = switch (own (a)) { else => 1 };
+=== body a value whose error is handled in a block needs no semicolon
+val a = f() catch (e) { return; }
+int32 b = f() ?? g() catch (_) { fail e; }
+c.d += try f() catch (e) { break; }
+val h = f() catch (e) { return; };

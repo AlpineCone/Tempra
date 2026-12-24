@@ -130,6 +130,11 @@ void grow(var List<int32> list, int32 item)
     }
 }
 
+Choice sameChoice(own Choice choice)
+{
+    return choice;
+}
+
 int32 call(int32() work)
 {
     return work();
@@ -402,14 +407,17 @@ class Writer:
 
     def select(self, depth: int) -> None:
         found = self.find("Choice")
-        if found is None:
+        way = self.chance.choice(["", "", "own ", "value"])  # Looks at the value, takes it, or uses a new one.
+        if found is None and way != "value":
             return
         self.loops += 1
         name = f"c{self.loops}"
-        isVar = found.isVar and self.chance.random() < 0.5
-        self.add(depth, f"switch ({found.name})")
+        isVar = (way != "" or found.isVar) and self.chance.random() < 0.5
+        self.add(depth, f"switch ({f'sameChoice({self.value("Choice")})' if way == 'value' else way + found.name})")
         self.add(depth, "{")
         for variant, kind in [("One", "own *int32"), ("Many", "List<int32>")]:
+            if self.chance.random() < 0.2:
+                continue
             self.add(depth + 1, f".{variant}({'var ' if isVar else ''}{name}) =>")
             self.inside(depth + 1, [Variable(name, kind, isVar)])
         self.add(depth + 1, "else =>")

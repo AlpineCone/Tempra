@@ -816,13 +816,13 @@ private:
         {
             auto* node = make<IfExpr>();
             node->condition = parseCondition();
-            node->thenValue = parseExpr();
+            node->thenValue = startsJump() ? parseJump() : parseExpr();
             if (!at(TokenKind::Else))
             {
                 errorExpected("'else'", "an 'if' that gives a value needs both branches");
             }
             accept(TokenKind::Else);
-            node->elseValue = parseExpr();
+            node->elseValue = startsJump() ? parseJump() : parseExpr();
             return finish(node, first);
         }
         if (accept(TokenKind::Struct))
@@ -1316,25 +1316,73 @@ private:
         const uint32_t first = position;
         advance();
         auto* node = make<SwitchExpr>();
-        node->subject = parseCondition();
+        node->isTaken = peek() == TokenKind::Own && !isLambda(position + 1);
+        node->subject = parseCondition(node->isTaken);
         expect(TokenKind::LeftBrace);
         std::vector<SwitchArm> arms;
         while (!at(TokenKind::RightBrace) && !at(TokenKind::EndOfFile) && !panicking)
         {
+            const uint32_t start = position;
             SwitchArm arm;
             arm.patterns = parsePatterns();
             expect(TokenKind::Arrow);
             const bool isBlock = at(TokenKind::LeftBrace);
-            arm.body = isBlock ? parseBlock() : startsJump() ? parseJump() : parseExpr();
+            arm.body = isBlock ? parseBlock() : startsJump() ? parseJump() : parseExprOrAssignment();
             arms.push_back(arm);
             if (!accept(TokenKind::Comma) && !isBlock && !at(TokenKind::RightBrace))
             {
                 errorExpected("',' or '}'", "a case that is not a block ends with ','");
             }
+            recoverCase(start);
         }
         expect(TokenKind::RightBrace);
         node->arms = arena.copy(arms);
         return finish(node, first);
+    }
+
+    /// After an error in a case, goes on with the next one.
+    void recoverCase(uint32_t start)
+    {
+        if (!panicking)
+        {
+            return;
+        }
+        while (!at(TokenKind::EndOfFile))
+        {
+            if (at(TokenKind::RightBrace) || (position > start && findArrow()))
+            {
+                panicking = false;
+                return;
+            }
+            // The next case can begin after what ends this one.
+            while (!at(TokenKind::EndOfFile) && !at(TokenKind::RightBrace))
+            {
+                const bool isEnd = at(TokenKind::Comma) || at(TokenKind::Semicolon) || at(TokenKind::LeftBrace);
+                position = closingOf(position) != None ? closingOf(position) + 1 : position + 1;
+                if (isEnd)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Whether a '=>' follows before anything ends.
+    bool findArrow() const
+    {
+        for (uint32_t i = position; i < tokens.size() && i < position + 16; ++i)
+        {
+            const TokenKind kind = tokens[i].kind;
+            if (kind == TokenKind::Arrow)
+            {
+                return true;
+            }
+            if (kind == TokenKind::Semicolon || kind == TokenKind::LeftBrace || kind == TokenKind::RightBrace || kind == TokenKind::EndOfFile)
+            {
+                return false;
+            }
+        }
+        return false;
     }
 
     List<Pattern> parsePatterns()
@@ -1444,9 +1492,10 @@ private:
 
     // ------------------------------------------------------------ statements
 
-    Node* parseCondition()
+    Node* parseCondition(bool isTaken = false)
     {
         expect(TokenKind::LeftParen);
+        position += isTaken ? 1 : 0;
         Node* value = parseExpr();
         if (at(TokenKind::Assign))
         {
@@ -1597,11 +1646,25 @@ private:
         {
             errorHere("there is no '? :' operator", "write 'if (condition) a else b'");
         }
-        if (expect(TokenKind::Semicolon))
+        if (at(TokenKind::Semicolon) || !endsWithBlock(node))
         {
-            panicking = false;
+            if (expect(TokenKind::Semicolon))
+            {
+                panicking = false;
+            }
         }
         return finish(node, first);
+    }
+
+    /// Whether this is `val name = call() catch (error) { ... }`, or an assignment like it.
+    /// It ends with a block, like an `if`.
+    bool endsWithBlock(const Node* node) const
+    {
+        const auto* local = as<LocalStmt>(node);
+        const auto* assignment = as<AssignStmt>(node);
+        const Node* value = local != nullptr ? local->value : assignment != nullptr ? assignment->value : nullptr;
+        const auto* caught = value != nullptr ? as<CatchExpr>(value) : nullptr;
+        return !panicking && caught != nullptr && caught->fallback->kind == NodeKind::Block;
     }
 
     Node* parseLocal()
@@ -1680,6 +1743,32 @@ private:
         }
     }
 
+    /// Parses what follows the target of an assignment. Null if there is no '=' here.
+    Node* parseAssignmentTo(Node* target, uint32_t first)
+    {
+        const auto op = compoundOperator();
+        if (!op && !at(TokenKind::Assign))
+        {
+            return nullptr;
+        }
+        position += atShiftRightAssign() ? 2 : 1;
+        auto* node = make<AssignStmt>();
+        node->target = target;
+        node->isCompound = op.has_value();
+        node->op = op.value_or(BinaryOperator::Add);
+        node->value = parseExpr();
+        return finish(node, first);
+    }
+
+    /// What stands behind the '=>' of a case.
+    Node* parseExprOrAssignment()
+    {
+        const uint32_t first = position;
+        Node* value = parseExpr();
+        Node* const assignment = parseAssignmentTo(value, first);
+        return assignment != nullptr ? assignment : value;
+    }
+
     /// An assignment, or a call used as a statement.
     Node* parseSimple(bool allowsBlock)
     {
@@ -1695,16 +1784,9 @@ private:
 
         if (!isTry && !isUnsafe)
         {
-            const auto op = compoundOperator();
-            if (op || at(TokenKind::Assign))
+            if (Node* const assignment = parseAssignmentTo(value, first))
             {
-                position += atShiftRightAssign() ? 2 : 1;
-                auto* node = make<AssignStmt>();
-                node->target = value;
-                node->isCompound = op.has_value();
-                node->op = op.value_or(BinaryOperator::Add);
-                node->value = parseExpr();
-                return finish(node, first);
+                return assignment;
             }
         }
         if (value->kind != NodeKind::CallExpr)
@@ -1815,6 +1897,7 @@ private:
         case TokenKind::RightBrace:
         case TokenKind::RightParen:
         case TokenKind::RightBracket:
+        case TokenKind::Else:
         case TokenKind::EndOfFile: return true;
         // After `x ?? return`, a `catch` or a range belongs to the outside.
         case TokenKind::Catch: return true;

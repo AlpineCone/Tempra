@@ -447,6 +447,7 @@ private:
     /// of it.
     void resolveBases(TypeInfo& info);
     bool isCore(const TypeInfo& interface, std::string_view name) const;
+    bool isMap(const Type* type) const;
     bool hasInterface(TypeInfo& info, std::string_view name);
 
     bool isOrdered(const Type* type) const
@@ -546,7 +547,11 @@ private:
         Module* module = nullptr; ///< Null after an error.
     };
 
-    ModulePath asModule(const Node* node);
+    /// `wanted` is the name that is looked for in the module.
+    ModulePath asModule(const Node* node, std::string_view wanted = {});
+    /// Whether `name.member` means a type of an imported module, although a variable or a
+    /// member has the name of the module too, as in `Look look = look.Look(1);`.
+    bool meansModule(std::string_view name, std::string_view member);
 
     /// Something that `node` names in another module.
     struct Outside
@@ -792,6 +797,10 @@ private:
     Stmt* checkIteration(const ForStmt& node, Expr* sequence);
     /// A loop over a class of C++ that has `begin` and `end`. Null for everything else.
     Stmt* checkWalk(const ForStmt& node, Expr* sequence);
+    /// A loop over the keys and values of a map. Null if this is none.
+    Stmt* checkPairs(const ForStmt& node, Expr* sequence);
+    /// A loop over a range, or over a slice. `keys` is the slice with the keys of a map, or null.
+    Stmt* checkElements(const ForStmt& node, Expr* sequence, Expr* keys);
     const Type* checkSequence(const ForStmt& node, Stmt& stmt, Expr* sequence);
     Stmt* checkJump(const JumpExpr& node);
     Stmt* checkReturn(const JumpExpr& node);
@@ -944,6 +953,7 @@ private:
         std::vector<std::string_view> texts;
         std::vector<bool> variants;
         bool hasElse = false;
+        bool isTaken = false; ///< Whether the names in the cases own what they stand for.
     };
 
     Expr* checkSwitch(const SwitchExpr& node, const Type* wanted, bool isStatement);

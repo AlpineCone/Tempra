@@ -216,3 +216,37 @@ void nullable(own ?Pair pair)
 void main()
 {
 }
+
+void switches(own Shape shape)
+{
+    switch (shape)
+    {
+        .Named(name) => keep(name), //! 'name' is only borrowed here
+        else =>
+        {
+        }
+    }
+    switch (own shape)
+    {
+        .Named(name) => keep(name),
+        else =>
+        {
+        }
+    }
+    switch (shape) //! 'shape' was given away
+    {
+        else =>
+        {
+        }
+    }
+}
+
+enum Shape
+{
+    Named(string name),
+    Empty,
+}
+
+void keep(own string name)
+{
+}

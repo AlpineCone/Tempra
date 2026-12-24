@@ -42,6 +42,7 @@ struct Local
     bool isSent = false; ///< A parameter that another thread uses.
     bool isShared = false; ///< A parameter that several threads call at once.
     bool isAlias = false; ///< Another name for a place, which it does not own.
+    bool isOfCase = false; ///< Stands for data of an enum in a `switch`.
     struct Global* constant = nullptr; ///< After `comptime val`, what holds the value.
 };
 
@@ -421,6 +422,7 @@ struct Stmt
     Expr* target = nullptr;
     Expr* value = nullptr;
     Expr* end = nullptr; ///< ForRange.
+    Expr* keys = nullptr; ///< ForEach over a map: a slice, and `index` is an element of it. Else null.
     Stmt* body = nullptr;
     Stmt* elseBody = nullptr;
     Stmt* loop = nullptr; ///< Break and Continue.

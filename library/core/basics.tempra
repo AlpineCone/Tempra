@@ -382,6 +382,8 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
     /// How many bytes the text has.
     public usize length => usedLength;
 
+    public bool isEmpty => usedLength == 0;
+
     public str view()
     {
         return unsafe sliceFrom(data, usedLength);

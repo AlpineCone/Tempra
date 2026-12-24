@@ -1144,7 +1144,16 @@ Stmt* Checker::checkFor(const ForStmt& node)
         {
             return loop;
         }
+        else if (Stmt* pairs = checkPairs(node, sequence))
+        {
+            return pairs;
+        }
     }
+    return checkElements(node, sequence, nullptr);
+}
+
+Stmt* Checker::checkElements(const ForStmt& node, Expr* sequence, Expr* keys)
+{
     Stmt* stmt = makeStmt(node.isRange ? StmtKind::ForRange : StmtKind::ForEach, rangeOf(&node));
     const size_t scope = body.locals.size();
     const Type* itemType = types.error;
@@ -1162,7 +1171,9 @@ Stmt* Checker::checkFor(const ForStmt& node)
         {
             error(rangeOf(node.index), "a loop over a range has no separate index");
         }
-        stmt->index = declareLocal(node.index, types.usize, false);
+        stmt->index = declareLocal(node.index, keys != nullptr ? keys->type->element : types.usize, false);
+        stmt->index->isAlias = keys != nullptr && !isCopyable(keys->type->element);
+        stmt->keys = keys;
     }
     stmt->local = declareLocal(node.item.name, itemType, node.item.kind == BindingKind::Change);
     stmt->local->isAlias = stmt->isAlias;
@@ -1265,6 +1276,43 @@ Stmt* Checker::checkWalk(const ForStmt& node, Expr* sequence)
     {
         all.push_back(checkIteration(node, callOperator(name, list, {}, sequence->range)));
     }
+    stmt->statements = program.arena.copy(all);
+    body.locals.resize(scope);
+    return stmt;
+}
+
+Stmt* Checker::checkPairs(const ForStmt& node, Expr* sequence)
+{
+    const Type* type = sequence->type->is(TypeKind::Pointer) ? sequence->type->element : sequence->type;
+    if (!isMap(type))
+    {
+        return nullptr;
+    }
+    if (!node.index)
+    {
+        errorWithHint(sequence->range, "a loop over a map gives two things", "write names for both, as in 'for (key, value in map)'");
+        sequence = errorExpr(sequence->range);
+        return checkElements(node, sequence, nullptr);
+    }
+    const bool isChanging = node.item.kind == BindingKind::Change || node.item.kind == BindingKind::MutablePointer;
+    const size_t scope = body.locals.size();
+    std::vector<Stmt*> all;
+    if (!isPlace(sequence))
+    {
+        // A map that was made only for the loop has to live as long as the loop.
+        all.push_back(declareHidden(sequence, true, node.item.name));
+        sequence = localValue(all.back()->local, sequence->range);
+    }
+    Expr* map = followPointer(sequence);
+    if (!isChanging || requireMutable(map, "change"))
+    {
+        all.push_back(declareHidden(callOperator(isChanging ? "varEntries" : "entries", map, {}, sequence->range), false, node.item.name));
+        const auto part = [&](std::string_view name)
+        { return memberOf(localValue(all.back()->local, sequence->range), {name, node.item.name.token}, {}, sequence->range); };
+        Expr* const keys = part("keys");
+        all.push_back(checkElements(node, part("values"), keys));
+    }
+    Stmt* stmt = makeStmt(StmtKind::Block, rangeOf(&node));
     stmt->statements = program.arena.copy(all);
     body.locals.resize(scope);
     return stmt;

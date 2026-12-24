@@ -93,7 +93,7 @@ generic_args: "<" generic_arg ("," generic_arg)* ">"
 
 block: "{" stmt* "}"
 
-?stmt: local ";" | _DISCARD THIS ";" -> discard
+?stmt: local ";" | caught_local | caught_assign | _DISCARD THIS ";" -> discard
      | [TRY] call _CATCH "(" NAME ")" block -> caught_call | simple ";" | jump ";" | block | if_stmt | switch
      | [NAME ":"] loop                              -> loop_stmt
      | _DEFER (simple ";" | block)                 -> defer
@@ -104,6 +104,9 @@ block: "{" stmt* "}"
      | _COMPTIME local ";"                         -> comptime_local
 
 local: [VAR] type NAME ["=" expr] | (_VAL | VAR) NAME "=" expr -> local_inferred
+caught_local: ([VAR] type | _VAL | VAR) NAME "=" caught_value
+caught_assign: place (ASSIGN_OP | "=") caught_value
+caught_value: coalesce _CATCH "(" NAME ")" block
 ?simple: assign | call_stmt
 assign: place ASSIGN_OP expr | place "=" expr
 ?place: postfix | "*" unary                         -> deref
@@ -113,16 +116,16 @@ if_stmt: _IF "(" expr ")" block [_ELSE (block | if_stmt)]
      | _FOR "(" [NAME ","] binding _IN (expr | range) ")" block -> for
 asm: _ASM "(" (STRING | RAW_STRING) ")" ["{" [asm_operand ("," asm_operand)* [","]] "}"]
 asm_operand: (_IN | _OUT | _INOUT) "(" STRING ")" expr | _CLOBBER "(" STRING ")"
-binding: NAME | "*" NAME | "*" VAR NAME
+binding: [VAR] NAME | "*" NAME | "*" VAR NAME
 range: or_expr (RANGE | RANGE_INCLUSIVE) or_expr
 ?jump: _RETURN [expr]                              -> return
      | _FAIL expr                                  -> fail
      | _BREAK [NAME]                               -> break
      | _CONTINUE [NAME]                            -> continue
 
-switch: _SWITCH "(" expr ")" "{" arms "}"
+switch: _SWITCH "(" [OWN] expr ")" "{" arms "}"
 arms: (value_arm "," | block_arm [","])* [value_arm]
-value_arm: patterns "=>" (expr | jump)
+value_arm: patterns "=>" (expr | jump | assign)
 block_arm: patterns "=>" block
 patterns: pattern ("," pattern)* | _ELSE
 ?pattern: "." NAME ["(" binding ("," binding)* ")"] -> variant_pattern
@@ -136,7 +139,7 @@ constant: ["-"] INT | CHAR | STRING | TRUE | FALSE | NULL | path
      | "(" [lambda_param ("," lambda_param)*] ")" "=>" (expr | block) -> lambda
      | OWN "(" [lambda_param ("," lambda_param)*] ")" "=>" (expr | block) -> owning_lambda
      | coalesce _CATCH "(" NAME ")" (block | expr | jump) -> catch
-     | _IF "(" expr ")" expr _ELSE expr           -> if_expr
+     | _IF "(" expr ")" (expr | jump) _ELSE (expr | jump) -> if_expr
      | _STRUCT struct_body                          -> struct_expr
      | switch
 ?coalesce: or_expr | or_expr "??" (coalesce | jump)

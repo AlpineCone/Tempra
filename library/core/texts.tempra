@@ -172,6 +172,18 @@ public bool isLetter(this char8 letter)
     return lower >= 'a' && lower <= 'z';
 }
 
+/// Whether this is one of 'A' to 'Z'.
+public bool isUpper(this char8 letter)
+{
+    return letter >= 'A' && letter <= 'Z';
+}
+
+/// Whether this is one of 'a' to 'z'.
+public bool isLower(this char8 letter)
+{
+    return letter >= 'a' && letter <= 'z';
+}
+
 /// The small letter for one of 'A' to 'Z', and everything else as it is.
 public char8 toLower(this char8 letter)
 {

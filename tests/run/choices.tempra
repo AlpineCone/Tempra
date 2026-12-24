@@ -119,6 +119,27 @@ void main()
         length += 1;
     }
     console.printLine("{length}");
+    console.printLine("{count(Token.Plus)} {count(Token.Number(7))} {count(Token.Word("{start}"))} {halfOf(9)} {halfOf(-2)}");
+}
+
+/// Assignments can stand behind '=>' without braces.
+int32 count(Token token)
+{
+    var int32 result = 0;
+    var int32 other = 1;
+    switch (token)
+    {
+        .Number(number) => result = cast<int32>(number) + 1,
+        .Word(_) => other *= 5,
+        else => _ = halfOf(3),
+    }
+    return result * 10 + other;
+}
+
+int32 halfOf(int32 number)
+{
+    val usual = if (number >= 0) number else return -1;
+    return if (usual > 1) usual / 2 else return 0;
 }
 
 // prints:
@@ -134,3 +155,4 @@ void main()
 // 3 * 4
 // number 42
 // 111
+// 1 81 5 4 -1

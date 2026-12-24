@@ -412,6 +412,7 @@ void Checker::suggestMembers(const MemberExpr& node)
     }
     if (type->is(TypeKind::Slice))
     {
+        add("isEmpty", types.boolean);
         add("pointer", types.pointer(type->element, type->isMutable, Ownership::Raw));
     }
     for (uint64_t i = 0; type->is(TypeKind::Vector) && i < std::min<uint64_t>(type->length, 4); ++i)

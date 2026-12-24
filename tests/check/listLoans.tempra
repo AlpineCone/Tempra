@@ -36,3 +36,24 @@ void fine()
     list.swap(0, list.length - 1);
     list.insert(list.length, list.sum());
 }
+
+void mapLoops()
+{
+    var ages = Map<string, List<int32>>();
+    for (name, list in ages)
+    {
+        ages.clear(); //! 'ages'
+    }
+    for (name, var list in ages)
+    {
+        list.add(1);
+        _ = ages.length; //! 'ages'
+    }
+    var str kept = "";
+    for (name, list in ages)
+    {
+        kept = name;
+    }
+    ages.clear(); //! 'ages'
+    _ = kept.length;
+}

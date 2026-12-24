@@ -1075,7 +1075,6 @@ Expr* Checker::passArgument(const Node* node, Expr* value, const Type* type, Pas
     {
         return errorExpr(value->range);
     }
-    forget(value);
     return value;
 }
 
@@ -1114,6 +1113,14 @@ bool Checker::checkArguments(
         }
         good &= value->kind != ExprKind::Error;
         arguments.push_back(value);
+    }
+    // The function runs after all arguments were read.
+    for (size_t i = 0; i < std::min(arguments.size(), wanted); ++i)
+    {
+        if (type->modes[i] == PassMode::Change && isPlace(arguments[i]))
+        {
+            forget(arguments[i]);
+        }
     }
     for (size_t i = arguments.size(); i < wanted; ++i)
     {

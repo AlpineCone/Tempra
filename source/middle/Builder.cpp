@@ -1445,7 +1445,11 @@ void Builder::handle(const Place& target, const Expr& expr)
     enter(good);
     if (!expr.type->is(TypeKind::Void))
     {
-        assign(target, value(ValueKind::Use, expr.type, {read(with(result, {StepKind::Success, 0, 0, type->element}))}));
+        Operand content = read(with(result, {StepKind::Success, 0, 0, type->element}));
+        const bool isWrapped = expr.type != type->element; // The fallback can be null.
+        Value made = value(isWrapped ? ValueKind::Convert : ValueKind::Use, expr.type, {std::move(content)});
+        made.conversion = isWrapped ? Conversion::Wrap : made.conversion;
+        assign(target, std::move(made));
     }
     jump(after);
     enter(after);
@@ -1700,6 +1704,12 @@ void Builder::elementLoop(const Stmt& stmt)
     // The sequence is borrowed while the loop runs.
     const Place slice = temporary(sliceType);
     assign(slice, value(ValueKind::Use, sliceType, {lend(*stmt.value, isMutable, sliceType)}));
+    const Type* keysType = stmt.keys != nullptr ? stmt.keys->type : nullptr;
+    const std::optional<Place> keys = keysType != nullptr ? std::optional(temporary(keysType)) : std::nullopt;
+    if (keys)
+    {
+        assign(*keys, value(ValueKind::Use, keysType, {lend(*stmt.keys, false, keysType)}));
+    }
     const Place length = fresh(usize);
     Value count = value(ValueKind::Length, usize);
     count.place = slice;
@@ -1737,9 +1747,18 @@ void Builder::elementLoop(const Stmt& stmt)
             endLater(item);
             if (stmt.index != nullptr)
             {
+                Operand first = read(counter);
+                if (keys)
+                {
+                    const Place key = with(follow(*keys, keysType), {StepKind::Index, index.variable, 0, keysType->element});
+                    first = stmt.index->isAlias ? addressOf(key, false) : read(key);
+                }
+                const Type* firstType = first.type;
                 const uint32_t shown = declareLocal(*stmt.index);
+                graph->variables[shown].type = firstType;
+                graph->variables[shown].isAddress = stmt.index->isAlias;
                 begin(shown);
-                assign(variablePlace(shown), value(ValueKind::Use, usize, {read(counter)}));
+                assign(variablePlace(shown), value(ValueKind::Use, firstType, {std::move(first)}));
                 endLater(shown);
             }
             statement(*stmt.body);

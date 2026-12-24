@@ -10,7 +10,7 @@ namespace tempra
 Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isStatement)
 {
     const SourceRange range = rangeOf(&node);
-    const bool pointsIntoIt = std::ranges::any_of(node.arms,
+    const bool pointsIntoIt = !node.isTaken && std::ranges::any_of(node.arms,
         [](const SwitchArm& arm)
         {
             return std::ranges::any_of(arm.patterns,
@@ -19,6 +19,14 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
                 });
         });
     Expr* subject = settle(pointsIntoIt ? checkPlace(node.subject) : checkValue(node.subject, nullptr));
+    if (node.isTaken && !subject->type->isError())
+    {
+        if (!isPlace(subject))
+        {
+            errorWithHint(subject->range, "the cases get this value anyway, because nobody else has it", "leave out 'own'");
+        }
+        subject = temporary(subject);
+    }
     if (subject->type == coreType("string"))
     {
         subject = coerce(subject, types.text);
@@ -26,6 +34,7 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
     // The data stays where it is, as long as somebody else has it.
     const bool byAddress = isPlace(subject);
     SwitchState state{subject->type, {}, {}, {}};
+    state.isTaken = node.isTaken;
     const Type* type = subject->type;
     const bool isNumber = type->is(TypeKind::Integer) || type->is(TypeKind::Character) || type->is(TypeKind::Bool);
     if (type->is(TypeKind::Enum))
@@ -104,7 +113,8 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
             state.hasElse = true;
             continue;
         }
-        if (!pattern.bindings.empty() && arm.patterns.size() > 1)
+        const bool hasNames = std::ranges::any_of(pattern.bindings, [](const Binding& binding) { return binding.name.text != "_"; });
+        if (hasNames && arm.patterns.size() > 1)
         {
             error(rangeOf(pattern.variant), "a case with names for its data must be the only one of its arm");
         }
@@ -119,6 +129,14 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
         {
             errorWithHint(rangeOf(block), "this block must not reach its end, because a value is needed",
                 "leave it with 'return', 'fail', 'break' or 'continue'");
+        }
+    }
+    else if (arm.body->kind == NodeKind::AssignStmt)
+    {
+        branch.body = checkStatement(arm.body);
+        if (!isStatement)
+        {
+            errorWithHint(rangeOf(arm.body), "an assignment has no value, but this case needs one", "write '==' to compare");
         }
     }
     else
@@ -249,12 +267,17 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
             }
             type = types.pointer(type, isMutable);
         }
-        if (isChange && index >= 0 && !requireMutable(subject, "change"))
+        if (byPointer && state.isTaken)
+        {
+            errorWithHint(rangeOf(binding.name), "a pointer into this value would outlive it", "leave out '*', because the case gets it");
+        }
+        if (isChange && index >= 0 && !state.isTaken && !requireMutable(subject, "change"))
         {
             type = types.error;
         }
         Local* local = declareLocal(binding.name, type, isChange);
-        local->isAlias = isChange || (!byPointer && isPlace(subject) && !type->isError() && !isCopyable(type));
+        local->isAlias = (isChange && !state.isTaken) || (!byPointer && isPlace(subject) && !type->isError() && !isCopyable(type));
+        local->isOfCase = true;
         if (index >= 0 && binding.name.text != "_")
         {
             bindings.push_back({local, static_cast<uint32_t>(index), static_cast<uint32_t>(i), byPointer});

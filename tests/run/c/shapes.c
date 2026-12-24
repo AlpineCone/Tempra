@@ -121,7 +121,7 @@ Handle *handle_open(const char *name)
         return NULL;
     }
     Handle *result = malloc(sizeof(Handle));
-    strcpy(result->name, name);
+    memcpy(result->name, name, strlen(name) + 1);
     return result;
 }
 

@@ -136,6 +136,41 @@ void main()
     noisy.removeRange(2, 4);
     noisy.removeRange(1, 1);
     console.printLine("| {noisy.length} {noisy[1].name}");
+    mapLoops();
+}
+
+void mapLoops()
+{
+    var lists = Map<string, List<int32>>();
+    lists.set("a", [1, 2]);
+    lists.set("b", [3]);
+    for (name, var list in lists)
+    {
+        list.add(cast<int32>(name.length));
+    }
+    val again = &lists;
+    for (name, list in again)
+    {
+        console.print("{name}{list.length} ");
+    }
+    for (number, square in squares())
+    {
+        console.print("{number}-{square} ");
+    }
+    var ages = squares();
+    for (number, *var square in ages)
+    {
+        *square += number;
+    }
+    console.printLine("{ages.values().sum()}");
+}
+
+Map<int32, int32> squares()
+{
+    var result = Map<int32, int32>();
+    result.set(3, 9);
+    result.set(5, 25);
+    return result;
 }
 
 Set<int32> setTwo()
@@ -171,4 +206,5 @@ List<Noisy> makeNoisy(str names)
 // 3 true false true false true
 // 1 4 3 true false
 // -d -e | 3 c
+// a3 b2 3-9 5-25 42
 // -b -c -a

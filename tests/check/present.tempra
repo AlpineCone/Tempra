@@ -139,3 +139,24 @@ void shared(var Either either)
         }
     }
 }
+
+struct Holder
+{
+    public ?int32 number = null;
+}
+
+void changeWith(var Holder holder, int32 number)
+{
+    holder.number = number;
+}
+
+int32 argumentsComeFirst()
+{
+    var holder = Holder {};
+    if (holder.number == null)
+    {
+        return 0;
+    }
+    changeWith(var holder, holder.number);
+    return holder.number; //! expected an int32
+}

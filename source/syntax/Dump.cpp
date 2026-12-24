@@ -397,7 +397,7 @@ private:
 
     void visit(const SwitchExpr& n)
     {
-        open("switch");
+        open(n.isTaken ? "switch own" : "switch");
         node(n.subject);
         for (const SwitchArm& arm : n.arms)
         {

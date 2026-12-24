@@ -389,13 +389,49 @@ void Checker::reportHidden(Access access, const Name& name, const std::string& w
         "write 'public' or 'internal' before its declaration");
 }
 
-Checker::ModulePath Checker::asModule(const Node* node)
+bool Checker::meansModule(std::string_view name, std::string_view member)
+{
+    const auto found = symbols().find(name);
+    if (found == symbols().end() || found->second.import == nullptr || extensions.contains(member))
+    {
+        return false;
+    }
+    const auto imported = module->imports.find(found->second.import);
+    if (imported == module->imports.end() || imported->second == nullptr)
+    {
+        return false;
+    }
+    const Symbol* symbol = lookIn(*imported->second, member);
+    const bool isType = symbol != nullptr && (symbol->type != nullptr || symbol->generic != nullptr || symbol->alias != nullptr);
+    if (!isType || !isVisible(symbol->access, *imported->second))
+    {
+        return false;
+    }
+    const Type* type = nullptr;
+    if (const Local* local = findLocal(name))
+    {
+        type = local->type;
+    }
+    else if (currentType->type->is(TypeKind::Struct))
+    {
+        const auto fields = std::span(currentType->type->structure->fields.begin(), currentType->type->structure->fields.end());
+        const auto field = std::ranges::find(fields, name, &Field::name);
+        type = field != fields.end() ? field->type : nullptr;
+    }
+    while (type != nullptr && type->is(TypeKind::Pointer))
+    {
+        type = type->element;
+    }
+    return type != nullptr && !type->isError() && !hasField(type, member) && methodsOf(type, member).empty();
+}
+
+Checker::ModulePath Checker::asModule(const Node* node, std::string_view wanted)
 {
     if (const auto* name = as<NameExpr>(node))
     {
         const auto found = symbols().find(name->name.text);
         const bool isHidden = findLocal(name->name.text) != nullptr || isMember(name->name.text);
-        if (isHidden || found == symbols().end())
+        if (found == symbols().end() || (isHidden && (wanted.empty() || !meansModule(name->name.text, wanted))))
         {
             return {};
         }
@@ -442,7 +478,7 @@ Checker::ModulePath Checker::asModule(const Node* node)
 Checker::Outside Checker::asOutside(const Node* node)
 {
     const auto* member = as<MemberExpr>(node);
-    const ModulePath path = member != nullptr ? asModule(member->base) : ModulePath{};
+    const ModulePath path = member != nullptr ? asModule(member->base, member->name.text) : ModulePath{};
     if (!path.isModule)
     {
         return {};
