@@ -4,6 +4,7 @@
 #include "backend/Linker.h"
 #include "c/Compile.h"
 #include "c/ObjectFiles.h"
+#include "driver/Project.h"
 #include "semantic/Check.h"
 
 #include <llvm/ADT/ScopeExit.h>
@@ -13,9 +14,11 @@
 #include <llvm/TargetParser/Host.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
 
 namespace tempra
 {
@@ -34,10 +37,9 @@ bool readFile(const std::string& path, std::string& text)
     return true;
 }
 
-/// The name of the output if the command does not give one.
-std::string defaultOutput(const Options& options, const llvm::Triple& triple)
+/// The name of an output, with what the system adds to it.
+std::string fileName(const Options& options, const std::string& name, const llvm::Triple& triple)
 {
-    const std::string name = llvm::sys::path::stem(options.source).str();
     const bool isWindows = triple.isOSWindows();
     switch (options.target.kind)
     {
@@ -131,7 +133,7 @@ bool finish(const Options& options, const std::string& object, const llvm::Tripl
 
 bool analyze(const Options& options, Analysis& analysis)
 {
-    if (!loadModules(options.source, readFile, analysis.set))
+    if (!loadModules(options.source, readFile, analysis.set, options.package))
     {
         return fail("cannot read '" + options.source + "'");
     }
@@ -153,13 +155,16 @@ bool analyze(const Options& options, Analysis& analysis)
     return !analysis.set.hasErrors();
 }
 
-bool build(Options& options)
+namespace
+{
+
+/// The modules whose tests are done already, in a project with several outputs.
+using TestedModules = std::set<std::string>;
+
+/// Builds one output.
+bool compile(const Options& options, TestedModules* tested = nullptr)
 {
     const llvm::Triple triple(tripleOf(options));
-    if (options.output.empty())
-    {
-        options.output = defaultOutput(options, triple);
-    }
     Analysis analysis;
     if (!analyze(options, analysis))
     {
@@ -167,9 +172,15 @@ bool build(Options& options)
     }
     if (options.target.runsTests)
     {
-        if (analysis.program.tests.empty())
+        std::vector<Function*>& tests = analysis.program.tests;
+        std::erase_if(tests, [&](const Function* each) { return tested->contains(each->module->name); });
+        for (const Function* each : tests)
         {
-            return fail("'" + options.source + "' and the files that it imports have no tests");
+            tested->insert(each->module->name);
+        }
+        if (tests.empty())
+        {
+            return true;
         }
     }
     else if (options.target.kind == OutputKind::Executable && analysis.program.main == nullptr && !hasNoSystem(triple))
@@ -209,9 +220,6 @@ bool build(Options& options)
     }
     return finish(options, object, target->getTargetTriple());
 }
-
-namespace
-{
 
 /// Finds out how to start a program that was built. `command` gets what stands before its
 /// arguments.
@@ -272,16 +280,12 @@ TestCount countTests(llvm::StringRef lines)
     return count;
 }
 
-} // namespace
-
-int test(Options& options)
+/// Runs the tests of one program. Returns nothing if they could not be run.
+std::optional<TestCount> runTests(Options& options, TestedModules& tested)
 {
     options.target.runsTests = true;
-    if (options.programArguments.size() > 1)
-    {
-        fail("give only one part of the names of the tests to run");
-        return 2;
-    }
+    options.target.kind = OutputKind::Executable;
+    options.hasConsole = true;
     std::string progress;
     const llvm::scope_exit cleanup(
         [&]
@@ -289,20 +293,24 @@ int test(Options& options)
             llvm::sys::fs::remove(options.output);
             llvm::sys::fs::remove(progress);
         });
-    if (!canRun(options) || !makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output) ||
-        !makeTemporaryFile("txt", progress) || !build(options))
+    const size_t testedBefore = tested.size();
+    if (!makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output) ||
+        !makeTemporaryFile("txt", progress) || !compile(options, &tested))
     {
-        return 1;
+        return std::nullopt;
+    }
+    if (tested.size() == testedBefore)
+    {
+        return TestCount();
     }
     std::string program;
     std::vector<llvm::StringRef> before;
     if (!findRunner(options, program, before))
     {
-        return 1;
+        return std::nullopt;
     }
     // A test that stops the program is known from the file with the progress. The program is
     // started again then for the tests behind that one.
-    TestCount count;
     size_t first = 0;
     while (true)
     {
@@ -316,41 +324,239 @@ int test(Options& options)
         if (!readFile(progress, lines))
         {
             fail("the tests could not be run" + (problem.empty() ? "" : ": " + problem));
-            return 1;
+            return std::nullopt;
         }
-        count = countTests(lines);
+        const TestCount count = countTests(lines);
         if (!count.running)
         {
             if (result != 0)
             {
                 fail("the program with the tests stopped" + (problem.empty() ? "" : ": " + problem));
-                return 1;
+                return std::nullopt;
             }
-            break;
+            return count;
         }
         std::cerr << "the test stopped the program\n\n";
         first = *count.running + 1;
     }
-    const size_t sum = count.good + count.bad;
+}
+
+/// Builds one output below the folder `build` of the project.
+bool buildOutput(Options& made, const ProjectGraph& graph, const ProjectOutput& output)
+{
+    constexpr const char* levels[] = {"O0", "O1", "O2", "O3", "Os", "Oz"};
+    std::filesystem::path folder = graph.project.folder / "build";
+    if (!made.targetName.empty())
+    {
+        folder /= made.targetName;
+    }
+    folder /= levels[static_cast<size_t>(made.target.optimization)];
+    std::error_code failure;
+    std::filesystem::create_directories(folder, failure);
+    if (failure)
+    {
+        return fail("cannot make the folder '" + folder.generic_string() + "': " + failure.message());
+    }
+    made.output = (folder / fileName(made, output.name, llvm::Triple(tripleOf(made)))).generic_string();
+    return checkOptions(made) && compile(made);
+}
+
+bool buildProject(const Options& options)
+{
+    std::vector<std::string> targets = {options.targetName};
+    if (options.targetName.empty())
+    {
+        ProjectGraph graph;
+        if (!openProject(".", options.target, graph))
+        {
+            return false;
+        }
+        if (!graph.project.targets.empty())
+        {
+            targets = graph.project.targets;
+        }
+    }
+    bool isGood = true;
+    std::set<std::string> found;
+    for (const std::string& target : targets)
+    {
+        Options aimed = options;
+        aimed.targetName = target;
+        aimed.target.triple = target.empty() ? "" : fullTriple(target);
+        ProjectGraph graph;
+        if (!openProject(".", aimed.target, graph))
+        {
+            return false;
+        }
+        for (const ProjectOutput& output : graph.project.outputs)
+        {
+            if (!options.outputNames.empty() && !std::ranges::contains(options.outputNames, output.name))
+            {
+                continue;
+            }
+            found.insert(output.name);
+            Options made = optionsFor(aimed, graph, output);
+            if (!buildOutput(made, graph, output))
+            {
+                isGood = false;
+                continue;
+            }
+            std::error_code failure;
+            const std::filesystem::path shown = std::filesystem::proximate(made.output, failure);
+            std::cout << "built " << (failure ? made.output : shown.generic_string()) << "\n";
+        }
+    }
+    for (const std::string& name : options.outputNames)
+    {
+        if (!found.contains(name))
+        {
+            isGood = fail("the project has no output '" + name + "'");
+        }
+    }
+    return isGood;
+}
+
+/// Builds the program of a project that the arguments name, or the only one. Afterwards,
+/// `options` has what was built.
+bool buildProgram(Options& options)
+{
+    ProjectGraph graph;
+    if (!openProject(".", options.target, graph))
+    {
+        return false;
+    }
+    std::vector<const ProjectOutput*> programs;
+    for (const ProjectOutput& output : graph.project.outputs)
+    {
+        if (output.kind == OutputKind::Executable)
+        {
+            programs.push_back(&output);
+        }
+    }
+    std::vector<std::string>& arguments = options.programArguments;
+    const auto named = arguments.empty() ? programs.end() : std::ranges::find(programs, arguments[0], &ProjectOutput::name);
+    if (named != programs.end())
+    {
+        programs = {*named};
+        arguments.erase(arguments.begin());
+    }
+    if (programs.size() != 1)
+    {
+        return fail(programs.empty() ? "the project builds no program" : "the project builds several programs, so give the name of one");
+    }
+    options = optionsFor(options, graph, *programs[0]);
+    return buildOutput(options, graph, *programs[0]);
+}
+
+} // namespace
+
+bool check(const Options& options)
+{
+    if (!options.source.empty())
+    {
+        Analysis analysis;
+        return analyze(options, analysis);
+    }
+    ProjectGraph graph;
+    if (!openProject(".", options.target, graph))
+    {
+        return false;
+    }
+    bool isGood = true;
+    for (const ProjectOutput& output : graph.project.outputs)
+    {
+        Analysis analysis;
+        isGood &= analyze(optionsFor(options, graph, output), analysis);
+    }
+    return isGood;
+}
+
+bool build(Options& options)
+{
+    if (options.source.empty())
+    {
+        return buildProject(options);
+    }
+    if (options.output.empty())
+    {
+        options.output = fileName(options, llvm::sys::path::stem(options.source).str(), llvm::Triple(tripleOf(options)));
+    }
+    return compile(options);
+}
+
+int test(Options& options)
+{
+    if (options.programArguments.size() > 1)
+    {
+        fail("give only one part of the names of the tests to run");
+        return 2;
+    }
+    ProjectGraph graph;
+    std::vector<Options> programs = {options};
+    if (options.source.empty())
+    {
+        if (!openProject(".", options.target, graph))
+        {
+            return 1;
+        }
+        programs.clear();
+        for (const ProjectOutput& output : graph.project.outputs)
+        {
+            programs.push_back(optionsFor(options, graph, output));
+        }
+    }
+    if (!canRun(options))
+    {
+        return 1;
+    }
+    TestCount all;
+    TestedModules tested;
+    for (Options& program : programs)
+    {
+        const std::optional<TestCount> count = runTests(program, tested);
+        if (!count)
+        {
+            return 1;
+        }
+        all.good += count->good;
+        all.bad += count->bad;
+    }
+    if (tested.empty())
+    {
+        fail(options.source.empty() ? "the project has no tests" : "'" + options.source + "' and the files that it imports have no tests");
+        return 1;
+    }
+    const size_t sum = all.good + all.bad;
     if (sum == 0)
     {
         fail("no test has '" + options.programArguments[0] + "' in its name");
         return 1;
     }
-    std::cout << sum << (sum == 1 ? " test, " : " tests, ") << count.bad << " failed\n";
-    return count.bad == 0 ? 0 : 1;
+    std::cout << sum << (sum == 1 ? " test, " : " tests, ") << all.bad << " failed\n";
+    return all.bad == 0 ? 0 : 1;
 }
 
 int buildAndRun(Options& options)
 {
-    if (!canRun(options) || !makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output))
+    if (!canRun(options))
     {
         return 1;
     }
-    const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(options.output); });
+    const bool isTemporary = !options.source.empty();
+    const llvm::scope_exit cleanup(
+        [&]
+        {
+            if (isTemporary)
+            {
+                llvm::sys::fs::remove(options.output);
+            }
+        });
+    const bool isBuilt = isTemporary
+        ? makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output) && compile(options)
+        : buildProgram(options);
     std::string program;
     std::vector<llvm::StringRef> command;
-    if (!build(options) || !findRunner(options, program, command))
+    if (!isBuilt || !findRunner(options, program, command))
     {
         return 1;
     }

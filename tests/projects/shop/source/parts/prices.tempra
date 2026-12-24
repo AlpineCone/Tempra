@@ -1,0 +1,14 @@
+public int32 total([]int32 prices)
+{
+    var sum = 0;
+    for (price in prices)
+    {
+        sum += price;
+    }
+    return sum;
+}
+
+test "adding prices"
+{
+    expect(total([1, 2, 3]) == 6);
+}

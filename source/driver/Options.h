@@ -9,11 +9,16 @@
 namespace tempra
 {
 
+struct Package;
+
 /// What the user asks for on the command line.
 struct Options
 {
     std::string source; ///< The file where the program starts.
+    const Package* package = nullptr; ///< Where the imports lead in a project.
     std::string output;
+    std::vector<std::string> outputNames; ///< Those of a project that are asked for.
+    std::string targetName; ///< As it was given.
     TargetOptions target;
     std::string sysroot;
     std::string linkerScript;
@@ -38,7 +43,17 @@ bool fail(const std::string& message);
 /// Whether the name of a file has one of these endings.
 bool hasEnding(const std::string& path, std::initializer_list<std::string_view> endings);
 
+/// `x64-windows` and the like, or a triple as other compilers use it.
+std::string fullTriple(const std::string& name);
+
+/// Decides where the C library comes from. Everything else has to be known before.
+void chooseLibrary(Options& options);
+
+/// Makes sure that the parts of the options fit together.
+bool checkOptions(const Options& options);
+
 /// Reads the arguments of a command. With `runs`, what follows the file is for the program.
+/// Without a file, the command is for the project in this folder.
 bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options& options);
 
 std::string tripleOf(const Options& options);

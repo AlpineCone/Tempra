@@ -337,6 +337,7 @@ private:
     void declareItem(const Node* item, bool isExtern);
     /// A test is a function that returns `!void`, and whose name is a text.
     void declareTest(const TestDecl& test);
+    void describeProject();
     /// `expect(a == b)` tells the library what both sides are, if that is false.
     Expr* checkExpect(const CallExpr& node);
     /// A text with only this value in it, or an empty one for null.

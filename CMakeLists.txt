@@ -96,6 +96,7 @@ if(LLVMClangStatic_FOUND)
     source/comptime/Memory.cpp
     source/driver/Build.cpp
     source/driver/Options.cpp
+    source/driver/Project.cpp
     source/middle/Analyze.cpp
     source/middle/Builder.cpp
     source/middle/Glue.cpp
@@ -160,4 +161,5 @@ if(LLVMClangStatic_FOUND)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_test(NAME check COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check.py" $<TARGET_FILE:tempra>)
   add_test(NAME run COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.py" $<TARGET_FILE:tempra>)
+  add_test(NAME projects COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/projects.py" $<TARGET_FILE:tempra>)
 endif()

@@ -1,0 +1,13 @@
+import parts.prices;
+import std.console;
+import words;
+
+void main([]string arguments)
+{
+    console.printLine("{words.greeting("shop")} {prices.total([3, 4])} {arguments.length}");
+}
+
+test "the main file"
+{
+    expect(words.greeting("x") == "Hello, X");
+}

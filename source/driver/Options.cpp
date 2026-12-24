@@ -40,14 +40,11 @@ COptions cOptions(const Options& options)
         .isSelfContained = options.isSelfContained};
 }
 
-namespace
-{
-
-/// `x64-windows` and the like, or a triple as other compilers use it.
 std::string fullTriple(const std::string& name)
 {
     const auto [processor, system] = llvm::StringRef(name).split('-');
-    const std::string architecture = llvm::StringSwitch<std::string>(processor).Case("x64", "x86_64").Case("arm64", "aarch64").Default(processor.str());
+    const std::string architecture =
+        llvm::StringSwitch<std::string>(processor).Case("x64", "x86_64").Case("arm64", "aarch64").Default(processor.str());
     const std::string rest = llvm::StringSwitch<std::string>(system)
                                  .Case("linux", "-unknown-linux-gnu")
                                  .Case("android", "-unknown-linux-android29")
@@ -57,6 +54,9 @@ std::string fullTriple(const std::string& name)
                                  .Default("");
     return rest.empty() ? name : architecture + rest;
 }
+
+namespace
+{
 
 std::optional<OutputKind> kindOf(const std::string& name)
 {
@@ -82,7 +82,8 @@ std::optional<Optimization> levelOf(const std::string& argument)
         .Default(std::nullopt);
 }
 
-/// Decides where the C library comes from.
+} // namespace
+
 void chooseLibrary(Options& options)
 {
     llvm::Triple triple(tripleOf(options));
@@ -108,8 +109,6 @@ void chooseLibrary(Options& options)
     }
 }
 
-} // namespace
-
 bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options& options)
 {
     std::optional<bool> checksOverflow;
@@ -134,7 +133,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             {
                 options.objects.push_back(argument);
             }
-            else if (options.source.empty())
+            else if (options.source.empty() && hasEnding(argument, {".tempra"}))
             {
                 options.source = argument;
                 if (runs)
@@ -143,9 +142,18 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
                     break;
                 }
             }
-            else
+            else if (!options.source.empty())
             {
                 return fail("a program starts with one Tempra file, which imports the others");
+            }
+            else if (runs)
+            {
+                options.programArguments = rest(i);
+                break;
+            }
+            else
+            {
+                options.outputNames.push_back(argument);
             }
             continue;
         }
@@ -189,7 +197,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         const std::string name = argument.substr(0, equals);
         constexpr std::string_view known[] = {
             "-o", "--emit", "--target", "--overflow", "--sysroot", "--linker-script", "--runner", "--framework"};
-        if (std::ranges::find(known, name) == std::end(known) || (runs && (name == "-o" || name == "--emit")) || (!runs && name == "--runner"))
+        if (std::ranges::find(known, name) == std::end(known) || (runs && (name == "-o" || name == "--emit")) ||
+            (!runs && name == "--runner"))
         {
             return fail("unknown option '" + argument + "'");
         }
@@ -213,6 +222,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         }
         else if (name == "--target")
         {
+            options.targetName = value;
             options.target.triple = fullTriple(value);
         }
         else if (name == "--overflow")
@@ -240,17 +250,31 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             options.frameworks.push_back(value);
         }
     }
-    if (options.source.empty())
+    if (!options.source.empty() && !options.outputNames.empty())
     {
-        return fail("give the Tempra file where the program starts");
-    }
-    if (!hasEnding(options.source, {".tempra"}))
-    {
-        return fail("'" + options.source + "' is not a Tempra file; those end in '.tempra'");
+        return fail("'" + options.outputNames[0] + "' is not a Tempra file; those end in '.tempra'");
     }
     const bool isOptimized = options.target.optimization != Optimization::None;
     options.target.checksOverflow = checksOverflow.value_or(!isOptimized);
     options.target.hasDebugInfo = wantsDebugInfo || (!isOptimized && !options.isStripped);
+    if (options.source.empty())
+    {
+        if (!options.output.empty() || options.target.kind != OutputKind::Executable)
+        {
+            return fail("the outputs of a project are described in 'project.tempra', so '-o' and '--emit' need a Tempra file");
+        }
+        return true;
+    }
+    if (!checkOptions(options))
+    {
+        return false;
+    }
+    chooseLibrary(options);
+    return true;
+}
+
+bool checkOptions(const Options& options)
+{
     const OutputKind kind = options.target.kind;
     if ((kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate) &&
         !(options.cSources.empty() && options.objects.empty() && options.libraries.empty()))
@@ -267,7 +291,6 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     {
         return fail("linker scripts are only for Linux and for programs without an operating system");
     }
-    chooseLibrary(options);
     return true;
 }
 

@@ -539,6 +539,7 @@ struct Program
     std::vector<Function*> tests;
     Function* startTest = nullptr; ///< In `std.testing`. Null if there are no tests.
     Function* endTest = nullptr;
+    std::string project; ///< What `std.projects` wrote about the value in a project file.
 
     /// A function of the core that the compiler itself calls.
     const Function& coreFunction(std::string_view name) const;

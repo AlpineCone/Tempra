@@ -1,0 +1,13 @@
+import letters.cases;
+
+public string greeting(str name)
+{
+    var string text = "Hello, ";
+    text.append(cases.capital(name));
+    return text;
+}
+
+test "a test of a package belongs to its authors"
+{
+    expect(false);
+}

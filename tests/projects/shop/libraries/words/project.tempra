@@ -1,0 +1,6 @@
+Project project = Project
+{
+    name = "words",
+    outputs = [Output { name = "words", kind = .StaticLibrary }],
+    packages = [Package { name = "letters", path = "../letters" }],
+};

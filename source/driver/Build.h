@@ -20,13 +20,17 @@ struct Analysis
 /// Reads and checks a program, and prints what is wrong with it.
 bool analyze(const Options& options, Analysis& analysis);
 
-/// Builds what the options ask for.
+/// Only looks for errors, in a file or in the project of this folder.
+bool check(const Options& options);
+
+/// Builds what the options ask for, or the project of this folder.
 bool build(Options& options);
 
-/// Runs the tests of a program and of the files that it imports. Returns 1 if one failed.
+/// Runs the tests of a program and of the files that it imports, or those of a project.
+/// Returns 1 if one failed.
 int test(Options& options);
 
-/// Builds a program and runs it. Returns its exit code.
+/// Builds a program, or that of a project, and runs it. Returns its exit code.
 int buildAndRun(Options& options);
 
 } // namespace tempra

@@ -2,7 +2,7 @@
 
 Tempra is a programming language with the look of C++ and C#, and the memory safety of Rust without lifetime names. Its compiler is one program that needs nothing else: it brings along LLVM, Clang for C and C++ code, and the linker.
 
-> Tempra is at its beginning, and things still change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64. Headers of C can be imported directly. The import of C++ headers, project files, the language server and the IDE are still to come.
+> Tempra is at its beginning, and things still change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64. Headers of C can be imported directly. The import of C++ headers, the language server and the IDE are still to come.
 
 ```tempra
 import std.console;
@@ -70,6 +70,19 @@ tempra build -O2 stock.tempra -o stock              Build an executable
 tempra build -O2 --target arm64-windows stock.tempra    The same for another system
 tempra build main.tempra shapes.c -lm               Together with C and C++ files
 ```
+
+Larger programs have a project file. `tempra new stock` makes a folder with one, and then `tempra build`, `tempra run` and `tempra test` need no file. The project file is Tempra as well, and runs while compiling:
+
+```tempra
+Project project = Project
+{
+    name = "stock",
+    outputs = [Output { name = "stock" }, Output { name = "stockTool", source = "source/tool.tempra", files = ["c/*.c"] }],
+    packages = [Package { name = "json", path = "libraries/json" }],
+};
+```
+
+Nothing is ever downloaded during a build. `tempra vendor <git address> <version>` copies a library into the project, and a library cannot bring in others silently: the project has to list each one.
 
 `tempra help` lists the rest. The library has modules for files, paths, programs, time, threads, atomic values, random numbers and mathematics so far; see [library/std](library/std). Text, lists, maps and sets are always there.
 

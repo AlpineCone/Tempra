@@ -1,0 +1,9 @@
+public string capital(str name)
+{
+    var string text = "";
+    for (i, letter in name.characters())
+    {
+        text.appendCharacter(if (i == 0 && letter >= 'a' && letter <= 'z') cast<char32>(cast<uint32>(letter) - 32) else letter);
+    }
+    return text;
+}

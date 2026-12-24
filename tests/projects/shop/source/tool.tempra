@@ -1,0 +1,13 @@
+import c "limits/limit.h" as limits;
+import parts.prices;
+import std.console;
+
+void main()
+{
+    console.printLine("{prices.total([1])} {unsafe limits.limit()} {limits.TOP}");
+}
+
+test "a tool with C"
+{
+    expect(unsafe limits.limit() == limits.TOP);
+}

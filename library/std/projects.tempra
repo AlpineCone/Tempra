@@ -1,0 +1,148 @@
+// What can stand in 'project.tempra'. That file knows these names without an import, and has
+// a value 'project':
+//
+//     Project project = Project
+//     {
+//         name = "stock",
+//         outputs = [Output { name = "stock" }, Output { name = "stockTool" }],
+//     };
+//
+// It is ordinary Tempra that runs while compiling, so a function can make the value as well.
+// It can ask for 'target.system', and cannot do anything outside of its own files.
+
+/// What a build makes.
+public enum OutputKind
+{
+    Executable,
+    StaticLibrary,
+    SharedLibrary,
+    Object,
+}
+
+/// A program or library that a project builds.
+public struct Output
+{
+    /// The name of the file, without what each system adds to it.
+    public string name;
+    public OutputKind kind = .Executable;
+    /// The file that the program starts with. Without it, that is 'main.tempra' for a
+    /// program and a file with the name of the output for everything else.
+    public string source = "";
+    /// C, C++ and Objective-C files, object files and libraries that only this output needs.
+    /// 'c/*.c' means all of these files in a folder.
+    public List<string> files = [];
+    /// Names of libraries of the system that only this output needs, such as 'm'.
+    public List<string> libraries = [];
+    /// Frameworks of macOS that only this output needs, such as 'Cocoa'. Other systems skip
+    /// them.
+    public List<string> frameworks = [];
+    /// Whether Windows opens a console for the program. Those with windows of their own do
+    /// not need one.
+    public bool hasConsole = true;
+    /// Where everything goes in memory. Only for programs that need it.
+    public string linkerScript = "";
+}
+
+/// Another project whose modules this one uses. They are imported with this name in front:
+/// 'import json.parser;', or 'import json;' for the file 'json.tempra'.
+public struct Package
+{
+    public string name;
+    /// Its folder, which belongs to this project. Nothing is downloaded during a build.
+    public string path;
+    /// If this is given, the compiler makes sure that nobody changed the files. 'tempra
+    /// vendor' prints it.
+    public string hash = "";
+}
+
+/// The file 'project.tempra' has one value of this type, called 'project'. All paths start at
+/// the folder of that file.
+public struct Project
+{
+    public string name;
+    public string version = "0.1.0";
+    /// Where the Tempra files are.
+    public string sourceFolder = "source";
+    /// Without any, the project builds one program that has its name.
+    public List<Output> outputs = [];
+    /// Everything that this project uses, with what those packages use themselves. So nothing
+    /// comes in unnoticed.
+    public List<Package> packages = [];
+    /// The systems to build for, such as 'arm64-linux'. Without any, that is the one that the
+    /// compiler runs on.
+    public List<string> targets = [];
+    /// C, C++ and Objective-C files, object files and libraries that belong to the Tempra
+    /// code. 'c/*.c' means all of these files in a folder. Projects that use this one get
+    /// them as well.
+    public List<string> files = [];
+    /// Names of libraries of the system, for this project and those that use it.
+    public List<string> libraries = [];
+    /// Frameworks of macOS, for this project and those that use it. Other systems skip them.
+    public List<string> frameworks = [];
+    /// Folders with C headers.
+    public List<string> includeFolders = [];
+    /// Macros for C, such as "NDEBUG" or "LIMIT=8".
+    public List<string> definitions = [];
+    /// Whether the code loads libraries of the system while it runs, as SDL does for windows
+    /// and sound. Programs for Linux then use the C library of the system where they run. They
+    /// can still be built on every system.
+    public bool loadsLibraries = false;
+}
+
+/// How the compiler reads a project: names and values, each with a zero behind it.
+internal string describe(Project project)
+{
+    var string text = "";
+    describeText(var text, "name", project.name);
+    describeText(var text, "version", project.version);
+    describeText(var text, "sourceFolder", project.sourceFolder);
+    describeTexts(var text, "target", project.targets);
+    describeTexts(var text, "file", project.files);
+    describeTexts(var text, "library", project.libraries);
+    describeTexts(var text, "framework", project.frameworks);
+    describeTexts(var text, "includeFolder", project.includeFolders);
+    describeTexts(var text, "definition", project.definitions);
+    describeText(var text, "loadsLibraries", "{project.loadsLibraries}");
+    for (package in project.packages)
+    {
+        describeText(var text, "package", package.name);
+        describeText(var text, "path", package.path);
+        describeText(var text, "hash", package.hash);
+    }
+    // What comes behind this belongs to the output.
+    for (output in project.outputs)
+    {
+        val kind = switch (output.kind)
+        {
+            .Executable => "executable",
+            .StaticLibrary => "static-library",
+            .SharedLibrary => "shared-library",
+            .Object => "object",
+        };
+        describeText(var text, "output", output.name);
+        describeText(var text, "kind", kind);
+        describeText(var text, "source", output.source);
+        describeTexts(var text, "file", output.files);
+        describeTexts(var text, "library", output.libraries);
+        describeTexts(var text, "framework", output.frameworks);
+        describeText(var text, "hasConsole", "{output.hasConsole}");
+        describeText(var text, "linkerScript", output.linkerScript);
+    }
+    return text;
+}
+
+void describeText(var string text, str name, str value)
+{
+    text.append(name);
+    text.append("\0");
+    text.append(value);
+    text.append("\0");
+}
+
+void describeTexts(var string text, str name, []string values)
+{
+    for (value in values)
+    {
+        describeText(var text, name, value);
+    }
+}

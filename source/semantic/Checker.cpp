@@ -124,6 +124,7 @@ void Checker::run()
     checkOverloads();
     module = &set.modules[0];
     checkMain();
+    describeProject();
     reportUnusedImports();
 }
 

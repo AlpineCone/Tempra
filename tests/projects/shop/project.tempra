@@ -1,0 +1,30 @@
+// The project of the test 'tests/projects.py'.
+
+Project project = Project
+{
+    name = "shop",
+    outputs = [Output { name = "shop" }, Output { name = "stockTool", source = "source/tool.tempra", files = ["c/*.c"] }, makeLibrary()],
+    packages = [Package { name = "words", path = "libraries/words" }, Package { name = "letters", path = "libraries/letters" }],
+    includeFolders = ["c"],
+    definitions = ["LIMIT={limitOf(target.system)}"],
+};
+
+int32 limitOf(System system)
+{
+    return if (system == .Windows) 7 else 7;
+}
+
+Output makeLibrary()
+{
+    var names = List<string>();
+    for (part in ["sho", "p"])
+    {
+        names.add(string(part));
+    }
+    var string name = "";
+    for (part in names)
+    {
+        name.append(part);
+    }
+    return Output { name = "{name}Parts", kind = .StaticLibrary, source = "source/parts/prices.tempra" };
+}

@@ -1,0 +1,5 @@
+Project project = Project
+{
+    name = "letters",
+    outputs = [Output { name = "letters", kind = .StaticLibrary, source = "source/cases.tempra" }],
+};

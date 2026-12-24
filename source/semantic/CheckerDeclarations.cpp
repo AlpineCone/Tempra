@@ -1354,6 +1354,31 @@ void Checker::reportUnusedImports()
     }
 }
 
+void Checker::describeProject()
+{
+    if (module->projects == nullptr || set.hasErrors())
+    {
+        return;
+    }
+    const auto found = symbols().find("project");
+    Global* const project = found != symbols().end() ? found->second.global : nullptr;
+    Function* const describe = symbolsOf[module->projects].at("describe").functions[0];
+    if (project == nullptr || project->type != describe->parameters[0]->type || project->isMutable)
+    {
+        errorWithHint(project != nullptr ? found->second.range : SourceRange{}, "this file has to say what the project is",
+            "write 'Project project = Project { name = \"...\" };'");
+        return;
+    }
+    const SourceRange range = found->second.range;
+    Expr* call = make(ExprKind::Call, coreType("string"), range, functionValue(*describe, range, true));
+    call->items = program.arena.copy(std::vector<Expr*>{globalValue(*project, range)});
+    const Expr* text = computeConstant(call, project->declaration->value, "the project", true);
+    if (text->kind == ExprKind::Struct)
+    {
+        program.project = text->items[0]->text;
+    }
+}
+
 void Checker::checkMain()
 {
     for (const Module& each : set.modules)
