@@ -271,6 +271,7 @@ enum class Conversion : uint8_t
     Truncate, ///< Keeps the low bits.
     Wrap, ///< T to ?T.
     Succeed, ///< T to !T.
+    Reach, ///< *?T to ?*T: the address of what is in an optional.
     Unwrap, ///< ?T to T where the checker has proved that it is not null.
     Reinterpret, ///< The same bytes as another type of the same size.
     Implement, ///< *T to *I, with `table`.

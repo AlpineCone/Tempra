@@ -990,11 +990,7 @@ void Checker::declareParameter(Function& function, const Parameter& parameter)
             error(rangeOf(parameter.name), "there are two parameters named '{}'", local->name);
         }
     }
-    if (symbols().contains(local->name))
-    {
-        error(rangeOf(parameter.name), "'{}' is already the name of something in this module", local->name);
-    }
-    else if (findArgument(local->name) != nullptr)
+    if (findArgument(local->name) != nullptr)
     {
         error(rangeOf(parameter.name), "'{}' is already the name of a generic parameter", local->name);
     }

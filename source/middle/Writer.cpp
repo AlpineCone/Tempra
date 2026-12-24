@@ -77,6 +77,15 @@ Operand Writer::number(uint64_t value, const Type* type)
     return constant(*expr);
 }
 
+Operand Writer::null(const Type* optional)
+{
+    Expr* expr = program.arena.create<Expr>();
+    expr->kind = ExprKind::Null;
+    expr->type = optional;
+    expr->range = here;
+    return constant(*expr);
+}
+
 Operand Writer::copy(const Place& place, const Type* type)
 {
     return {.kind = Operand::Kind::Copy, .constant = nullptr, .place = place, .type = type};

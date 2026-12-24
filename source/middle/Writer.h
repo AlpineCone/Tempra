@@ -41,6 +41,7 @@ protected:
     const Type* typeOf(const Place& place) const { return tempra::typeOf(*graph, place); }
     static Operand constant(const Expr& expr);
     Operand number(uint64_t value, const Type* type);
+    Operand null(const Type* optional);
     static Operand copy(const Place& place, const Type* type);
     static Operand move(const Place& place, const Type* type);
     static Value value(ValueKind kind, const Type* type, std::vector<Operand> operands = {});

@@ -660,7 +660,7 @@ Expr* Checker::checkNew(const NewExpr& node, const Type* wanted)
         {
             return errorExpr(range);
         }
-        if (!isCopyable(value->type))
+        if (!isCopyable(value->type) && value->kind != ExprKind::Null)
         {
             error(value->range, "{} cannot be copied for each element", quoted(value->type));
             return errorExpr(range);
@@ -1173,6 +1173,10 @@ Expr* Checker::checkMemoryCall(const CallExpr& node, std::string_view name)
     }
     requireUnsafe(range, name);
     Expr* pointer = settle(checkValue(node.arguments[0], nullptr));
+    if (pointer->type->is(TypeKind::Pointer) && !pointer->type->isOwned())
+    {
+        pointer = coerce(pointer, types.withOwnership(pointer->type, Ownership::Raw));
+    }
     const Type* type = pointer->type->element;
     if (pointer->type->isError())
     {

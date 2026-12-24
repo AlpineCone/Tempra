@@ -316,6 +316,13 @@ Expr* Checker::tryCoerce(Expr* value, const Type* type)
         return make(ExprKind::ArraySlice, type, value->range,
             isFixed ? globalValue(*makeGlobal("list", value), value->range) : temporary(value, "a list that is written here"));
     }
+    if (from->is(TypeKind::Pointer) && !from->isOwned() && !from->isRaw() && from->element->is(TypeKind::Optional) &&
+        type->isNullable() && type->element->is(TypeKind::Pointer) &&
+        type->element->ownership == Ownership::Borrowed && type->element->element == from->element->element &&
+        (from->isMutable || !type->element->isMutable))
+    {
+        return convert(value, Conversion::Reach, type);
+    }
     if (from->is(TypeKind::Array) && type == types.slice(from->element, false) && isPlace(value))
     {
         return requireAligned(value) ? make(ExprKind::ArraySlice, type, value->range, value) : errorExpr(value->range);

@@ -655,6 +655,23 @@ void Builder::convert(const Place& target, const Expr& expr)
         assign(target, value(ValueKind::Use, expr.type, {read(place(expr))}));
         return;
     }
+    if (expr.conversion == Conversion::Reach)
+    {
+        const Type* pointer = expr.type->element;
+        const Place inside = follow(place(*expr.a), expr.a->type);
+        const auto [present, absent] = branch(ask(ValueKind::IsPresent, program.types.boolean, inside));
+        const uint32_t after = newBlock();
+        enter(present);
+        Value found = value(ValueKind::Convert, expr.type, {addressOf(with(inside, {StepKind::Some, 0, 0, pointer->element}), pointer->isMutable, pointer)});
+        found.conversion = Conversion::Wrap;
+        assign(target, std::move(found));
+        jump(after);
+        enter(absent);
+        assign(target, value(ValueKind::Use, expr.type, {null(expr.type)}));
+        jump(after);
+        enter(after);
+        return;
+    }
     if (expr.conversion == Conversion::Succeed && expr.a->type->is(TypeKind::Void))
     {
         into({}, *expr.a);
@@ -979,11 +996,7 @@ void Builder::makeNew(const Place& target, const Expr& expr)
         const uint32_t absent = newBlock();
         finish(ExitKind::Branch, {present, absent}, read(isThere));
         enter(absent);
-        Expr* null = program.arena.create<Expr>();
-        null->kind = ExprKind::Null;
-        null->type = optionalType;
-        null->range = here;
-        give(constant(*null));
+        give(null(optionalType));
         enter(present);
         assign(memory, value(ValueKind::Use, memoryType, {read(with(found, {StepKind::Some, 0, 0, memoryType}))}));
     }

@@ -208,17 +208,13 @@ Local* Checker::declareLocal(const Name& name, const Type* type, bool isMutable)
     {
         error(rangeOf(name), "'{}' already has something with the name '{}'", currentType->name, name.text);
     }
-    else if (symbols().contains(name.text))
-    {
-        error(rangeOf(name), "'{}' is already the name of something in this module", name.text);
-    }
     else if (findArgument(name.text) != nullptr)
     {
         error(rangeOf(name), "'{}' is already the name of a generic parameter", name.text);
     }
-    else if (types.find(name.text) != nullptr || isBuiltinFunction(name.text))
+    else if (types.find(name.text) != nullptr)
     {
-        error(rangeOf(name), "'{}' is a built-in name", name.text);
+        error(rangeOf(name), "'{}' is a built-in type", name.text);
     }
     body.locals.push_back(local);
     noteLocal(local->range, *local);
