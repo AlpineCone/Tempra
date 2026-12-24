@@ -100,10 +100,6 @@ public:
             }
         }
         collect();
-        if (parts.empty())
-        {
-            return;
-        }
         number();
         flow();
         writeDrops();
