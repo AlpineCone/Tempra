@@ -1,0 +1,84 @@
+// ------------------------------------------------------------------- numbers
+
+/// The smaller one of two values.
+public T min<T : Ordered + Copyable>(T first, T second)
+{
+    return if (second < first) second else first;
+}
+
+/// The larger one of two values.
+public T max<T : Ordered + Copyable>(T first, T second)
+{
+    return if (first < second) second else first;
+}
+
+/// The value, or the limit that it is beyond.
+public T clamp<T : Ordered + Copyable>(this T value, T lowest, T highest)
+{
+    return if (value < lowest) lowest else if (highest < value) highest else value;
+}
+
+/// The value without its sign.
+public N abs<N : Number>(this N value)
+{
+    return if (value < 0) 0 - value else value;
+}
+
+/// The largest number that the type holds.
+public I maxValue<I : Integer>()
+{
+    comptime if (typeInfo<I>().bits > 128)
+    {
+        compileError("this works for numbers with up to 128 bits");
+    }
+    uint32 signBits = if (isSigned<I>()) 1 else 0;
+    return cast<I>(~cast<uint128>(0) >> (128 - typeInfo<I>().bits + signBits));
+}
+
+/// The smallest number that the type holds.
+public I minValue<I : Integer>()
+{
+    return if (isSigned<I>()) ~maxValue<I>() else 0;
+}
+
+public bool isSigned<I : Integer>()
+{
+    return cast<I>(0) -% 1 < 0;
+}
+
+/// The number as another type, or null if it does not fit there.
+public ?To tryCast<To : Integer, From : Integer>(this From value)
+{
+    val fits = if (value < 0) isSigned<To>() && cast<int128>(value) >= cast<int128>(minValue<To>())
+        else cast<uint128>(value) <= cast<uint128>(maxValue<To>());
+    return if (fits) cast<To>(value) else null;
+}
+
+/// The sum, or null if it does not fit.
+public ?I tryAdd<I : Integer>(this I first, I second)
+{
+    val sum = first +% second;
+    return if (second < 0 && sum < first || second >= 0 && sum >= first) sum else null;
+}
+
+/// The difference, or null if it does not fit.
+public ?I trySubtract<I : Integer>(this I first, I second)
+{
+    val difference = first -% second;
+    return if (second < 0 && difference > first || second >= 0 && difference <= first) difference else null;
+}
+
+/// The product, or null if it does not fit.
+public ?I tryMultiply<I : Integer>(this I first, I second)
+{
+    if (first == 0 || second == 0)
+    {
+        return 0;
+    }
+    if (isSigned<I>() && second == ~cast<I>(0))
+    {
+        return if (first == minValue<I>()) null else first *% second;
+    }
+    val product = first *% second;
+    return if (product / second == first) product else null;
+}

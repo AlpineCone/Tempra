@@ -101,7 +101,7 @@ Expr* Checker::describeType(const Type* type, SourceRange range)
         known = makeGlobal("typeInfo",
             structExpr(coreType("TypeInfo"),
                 {kind, textExpr(toString(type), types.text, {}), numberExpr(layout.size, types.usize),
-                    numberExpr(layout.alignment, types.usize), listExpr(fieldType, fields), listExpr(variantType, variants),
+                    numberExpr(layout.alignment, types.usize), numberExpr(type->bits, types.find("uint32")), listExpr(fieldType, fields), listExpr(variantType, variants),
                     booleanExpr(isCopyable(type), {})}));
     }
     Expr* expr = make(ExprKind::Global, known->type, range);

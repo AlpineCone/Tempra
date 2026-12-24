@@ -44,8 +44,8 @@ void main()
     few.grow(); //! 'few' is immutable
     val x = 3;
     x.twice(); //! 'x' is immutable
-    var string s = "a";
-    s[0] = 'c'; //! this slice is read-only
+    str text = "a";
+    text[0] = 'c'; //! this slice is read-only
     var more = Few<int32> { items = [0; 8], count = 3 };
     grow(var more);
     grow(more); //! this call can change the argument

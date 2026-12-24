@@ -1,0 +1,822 @@
+// --------------------------------------------------------------------- texts
+
+// A text is UTF-8. Positions and lengths count bytes.
+
+public bool startsWith(this str text, str start)
+{
+    return text.length >= start.length && text[..start.length] == start;
+}
+
+public bool endsWith(this str text, str ending)
+{
+    return text.length >= ending.length && text[text.length - ending.length..] == ending;
+}
+
+/// Where the wanted text begins for the first time, or null.
+public ?usize find(this str text, str wanted)
+{
+    if (wanted.length == 0)
+    {
+        return 0;
+    }
+    var usize position = 0;
+    while (text.length - position >= wanted.length)
+    {
+        if (text[position] == wanted[0] && text[position..position + wanted.length] == wanted)
+        {
+            return position;
+        }
+        position += 1;
+    }
+    return null;
+}
+
+/// Where the wanted text begins for the last time, or null.
+public ?usize findLast(this str text, str wanted)
+{
+    if (wanted.length > text.length)
+    {
+        return null;
+    }
+    var position = text.length - wanted.length;
+    while (true)
+    {
+        if (text[position..position + wanted.length] == wanted)
+        {
+            return position;
+        }
+        if (position == 0)
+        {
+            return null;
+        }
+        position -= 1;
+    }
+}
+
+public bool contains(this str text, str wanted)
+{
+    return text.find(wanted) != null;
+}
+
+/// Whether both are the same when 'A' and 'a' count as equal. This is only about the
+/// letters of ASCII.
+public bool equalsIgnoringCase(this str text, str other)
+{
+    if (text.length != other.length)
+    {
+        return false;
+    }
+    for (i, letter in text)
+    {
+        if (letter.toLower() != other[i].toLower())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A copy of the text in which the letters 'A' to 'Z' are small.
+public string toLower(this str text)
+{
+    var result = string(text);
+    for (var letter in result)
+    {
+        letter = letter.toLower();
+    }
+    return result;
+}
+
+/// A copy of the text in which the letters 'a' to 'z' are capital.
+public string toUpper(this str text)
+{
+    var result = string(text);
+    for (var letter in result)
+    {
+        letter = letter.toUpper();
+    }
+    return result;
+}
+
+/// A copy of the text with something else in all places where the old text is.
+public string replace(this str text, str old, str replacement)
+{
+    var string result = "";
+    var isFirst = true;
+    for (part in text.split(old))
+    {
+        if (!isFirst)
+        {
+            result.append(replacement);
+        }
+        isFirst = false;
+        result.append(part);
+    }
+    return result;
+}
+
+/// The text as often as this in a row.
+public string repeat(this str text, usize count)
+{
+    var string result = "";
+    for (_ in 0..count)
+    {
+        result.append(text);
+    }
+    return result;
+}
+
+/// One text out of many, with a separator between them.
+///
+///     ["a", "b"].join(", ") == "a, b"
+public string join(this []str texts, str separator)
+{
+    var string result = "";
+    for (i, text in texts)
+    {
+        result.append(if (i == 0) "" else separator);
+        result.append(text);
+    }
+    return result;
+}
+
+public string join(this []string texts, str separator)
+{
+    var string result = "";
+    for (i, text in texts)
+    {
+        result.append(if (i == 0) "" else separator);
+        result.append(text);
+    }
+    return result;
+}
+
+// ------------------------------------------------------------------- letters
+
+/// Whether this is a space, a tab or the end of a line.
+public bool isSpace(this char8 letter)
+{
+    return letter == ' ' || (letter >= '\t' && letter <= '\r');
+}
+
+/// Whether this is one of '0' to '9'.
+public bool isDigit(this char8 letter)
+{
+    return letter >= '0' && letter <= '9';
+}
+
+/// Whether this is one of 'a' to 'z' and 'A' to 'Z'.
+public bool isLetter(this char8 letter)
+{
+    val lower = letter.toLower();
+    return lower >= 'a' && lower <= 'z';
+}
+
+/// The small letter for one of 'A' to 'Z', and everything else as it is.
+public char8 toLower(this char8 letter)
+{
+    return if (letter >= 'A' && letter <= 'Z') cast<char8>(cast<uint8>(letter) + 32) else letter;
+}
+
+/// The capital letter for one of 'a' to 'z', and everything else as it is.
+public char8 toUpper(this char8 letter)
+{
+    return if (letter >= 'a' && letter <= 'z') cast<char8>(cast<uint8>(letter) - 32) else letter;
+}
+
+// ------------------------------------------------------------- taking apart
+
+/// The text without the spaces and ends of lines around it.
+public str trim(this str text)
+{
+    return text.trimEnd().trimStart();
+}
+
+public str trimStart(this str text)
+{
+    var usize start = 0;
+    while (start < text.length && text[start].isSpace())
+    {
+        start += 1;
+    }
+    return text[start..];
+}
+
+public str trimEnd(this str text)
+{
+    var end = text.length;
+    while (end > 0 && text[end - 1].isSpace())
+    {
+        end -= 1;
+    }
+    return text[..end];
+}
+
+/// The two sides of a separator.
+public ref struct CutText
+{
+    public str before;
+    public str after;
+}
+
+/// Cuts at the first separator. Null if there is none.
+///
+///     val parts = "name=value=more".cut("=") ?? return;
+///     // parts.before is "name", and parts.after is "value=more".
+public ?CutText cut(this str text, str separator) from text
+{
+    val position = text.find(separator) ?? return null;
+    return CutText { before = text[..position], after = text[position + separator.length..] };
+}
+
+/// Cuts at the last separator. Null if there is none.
+public ?CutText cutLast(this str text, str separator) from text
+{
+    val position = text.findLast(separator) ?? return null;
+    return CutText { before = text[..position], after = text[position + separator.length..] };
+}
+
+/// Gives what is between the separators, for a loop. There is one part more than there
+/// are separators, and parts can be empty.
+///
+///     for (part in "1,2,3".split(",")) { ... }
+public TextParts split(this str text, str separator) from text, separator
+{
+    if (separator.length == 0)
+    {
+        panic("a separator must not be empty");
+    }
+    return TextParts { rest = text, separator = separator };
+}
+
+public ref struct TextParts : Iterable<str>
+{
+    ?str rest;
+    str separator;
+
+    public ?str next() var
+    {
+        val text = rest ?? return null;
+        val parts = text.cut(separator);
+        if (parts == null)
+        {
+            rest = null;
+            return text;
+        }
+        rest = parts.after;
+        return parts.before;
+    }
+}
+
+/// Gives each line without its end, which is "\n" or "\r\n". There is no empty line
+/// after the last end.
+public TextLines lines(this str text)
+{
+    return TextLines { rest = text };
+}
+
+public ref struct TextLines : Iterable<str>
+{
+    str rest;
+
+    public ?str next() var
+    {
+        if (rest.length == 0)
+        {
+            return null;
+        }
+        val end = rest.find('\n') ?? rest.length;
+        val line = rest[..end];
+        rest = rest[min(end + 1, rest.length)..];
+        return if (line.endsWith("\r")) line[..line.length - 1] else line;
+    }
+}
+
+/// Gives what is between spaces and ends of lines. No part is empty.
+public TextWords words(this str text)
+{
+    return TextWords { rest = text };
+}
+
+public ref struct TextWords : Iterable<str>
+{
+    str rest;
+
+    public ?str next() var
+    {
+        val text = rest.trimStart();
+        val length = text.findWhere((letter) => letter.isSpace()) ?? text.length;
+        rest = text[length..];
+        return if (length == 0) null else text[..length];
+    }
+}
+
+/// Gives each code point. Bytes that are not UTF-8 give the replacement character U+FFFD.
+public TextCharacters characters(this str text)
+{
+    return TextCharacters { rest = text };
+}
+
+public ref struct TextCharacters : Iterable<char32>
+{
+    str rest;
+
+    public ?char32 next() var
+    {
+        val text = rest;
+        if (text.length == 0)
+        {
+            return null;
+        }
+        val length = lengthOfFirstCharacter(text);
+        if (length == 0)
+        {
+            rest = text[1..];
+            return '\u{FFFD}';
+        }
+        rest = text[length..];
+        val first = cast<uint32>(text[0]);
+        if (length == 1)
+        {
+            return cast<char32>(first);
+        }
+        var code = first & (cast<uint32>(0x7F) >> length);
+        for (letter in text[1..length])
+        {
+            code = code << 6 | (cast<uint32>(letter) & 0x3F);
+        }
+        return cast<char32>(code);
+    }
+}
+
+/// Whether all of the text is UTF-8.
+public bool isUtf8(this str text)
+{
+    var rest = text;
+    while (rest.length > 0)
+    {
+        val length = lengthOfFirstCharacter(rest);
+        if (length == 0)
+        {
+            return false;
+        }
+        rest = rest[length..];
+    }
+    return true;
+}
+
+/// How many bytes the first code point has, or 0 if it is not UTF-8.
+usize lengthOfFirstCharacter(str text)
+{
+    val first = cast<uint8>(text[0]);
+    if (first < 0x80)
+    {
+        return 1;
+    }
+    if (first < 0xC2 || first > 0xF4)
+    {
+        return 0;
+    }
+    usize length = if (first < 0xE0) 2 else if (first < 0xF0) 3 else 4;
+    if (text.length < length)
+    {
+        return 0;
+    }
+    // The second byte rules out what has a shorter form, surrogates, and what is above
+    // the last code point.
+    val second = cast<uint8>(text[1]);
+    uint8 lowest = switch (first)
+    {
+        0xE0 => 0xA0,
+        0xF0 => 0x90,
+        else => 0x80,
+    };
+    uint8 highest = switch (first)
+    {
+        0xED => 0x9F,
+        0xF4 => 0x8F,
+        else => 0xBF,
+    };
+    if (second < lowest || second > highest)
+    {
+        return 0;
+    }
+    return if (text[2..length].all((letter) => cast<uint8>(letter) & 0xC0 == 0x80)) length else 0;
+}
+
+/// The bytes of a text.
+public []uint8 bytes(this str text)
+{
+    return unsafe sliceFrom(bitCast<raw *uint8>(text.pointer), text.length);
+}
+
+/// Uses bytes as a text. 'isUtf8' tells whether they are one.
+public str asText(this []uint8 bytes)
+{
+    return unsafe sliceFrom(bitCast<raw *char8>(bytes.pointer), bytes.length);
+}
+
+// ----------------------------------------------------------- reading numbers
+
+public enum NumberError
+{
+    Empty,
+    WrongCharacter(usize position),
+    TooLarge,
+}
+
+/// Reads a number, such as "-12" or "6.02e23". All of the text must belong to it. A type
+/// with a fraction gets the number that is nearest, and reads "inf" and "nan" as well.
+///
+///     val count = "12".parse<int32>() catch (_) 0;
+public NumberError!N parse<N : Number>(this str text)
+{
+    comptime if (typeInfo<N>().kind == .Integer)
+    {
+        return try text.parse<N>(10);
+    }
+    else
+    {
+        return try parseReal<N>(text);
+    }
+}
+
+/// Reads a whole number in another base from 2 to 36, such as "ff" with base 16. There is
+/// no prefix such as "0x".
+public NumberError!I parse<I : Integer>(this str text, uint32 radix)
+{
+    if (radix < 2 || radix > 36)
+    {
+        panic("the base of a number must be from 2 to 36");
+    }
+    val isNegative = text.startsWith("-");
+    usize start = if (isNegative || text.startsWith("+")) 1 else 0;
+    if (text.length == start)
+    {
+        fail .Empty;
+    }
+    // A negative number is put together below zero, because the lowest one has no opposite.
+    var I number = 0;
+    var isTooLarge = false;
+    for (i in start..text.length)
+    {
+        val digit = valueOfDigit(text[i]);
+        if (digit >= radix)
+        {
+            fail .WrongCharacter(i);
+        }
+        val shifted = number.tryMultiply(cast<I>(radix));
+        val next = if (shifted == null) null
+            else if (isNegative) shifted.trySubtract(cast<I>(digit))
+            else shifted.tryAdd(cast<I>(digit));
+        isTooLarge |= next == null;
+        number = next ?? 0;
+    }
+    if (isTooLarge)
+    {
+        fail .TooLarge;
+    }
+    return number;
+}
+
+uint32 valueOfDigit(char8 letter)
+{
+    return if (letter.isDigit()) letter - '0'
+        else if (letter.isLetter()) letter.toLower() - 'a' + 10
+        else 99;
+}
+
+NumberError!R parseReal<R : Number>(str text)
+{
+    comptime if (sizeOf<R>() > 8)
+    {
+        compileError("reading a 'float128' is not supported yet");
+    }
+    val isNegative = text.startsWith("-");
+    usize start = if (isNegative || text.startsWith("+")) 1 else 0;
+    if (text.length == start)
+    {
+        fail .Empty;
+    }
+    val sign = if (isNegative) -1.0 else 1.0;
+    if (text[start..] == "inf")
+    {
+        return cast<R>(sign * infinity);
+    }
+    if (text[start..] == "nan")
+    {
+        return cast<R>(infinity - infinity);
+    }
+    val decimal = try readDecimal(text, start);
+    val size = switch (sizeOf<R>())
+    {
+        2 => nearestReal(decimal, 11, -24, 5),
+        4 => nearestReal(decimal, 24, -149, 104),
+        else => nearestReal(decimal, 53, -1074, 971),
+    };
+    if (size == infinity)
+    {
+        fail .TooLarge;
+    }
+    return cast<R>(sign * size);
+}
+
+float64 infinity = unsafe bitCast<float64>(0x7FF0_0000_0000_0000);
+
+/// The number DIGITS * 10^exponent. No nearest number depends on more digits than these,
+/// apart from whether there are others that are not 0.
+struct DecimalDigits
+{
+    [780]uint8 digits = [0; 780];
+    usize digitCount = 0;
+    int64 exponent = 0;
+}
+
+NumberError!DecimalDigits readDecimal(str text, usize start)
+{
+    var result = DecimalDigits {};
+    var position = start;
+    var hasPoint = false;
+    var hasDigit = false;
+    var hasMore = false; // Whether a digit that is not 0 was left out.
+    while (position < text.length)
+    {
+        val letter = text[position];
+        if (letter == '.' && !hasPoint)
+        {
+            hasPoint = true;
+            position += 1;
+            continue;
+        }
+        if (!letter.isDigit())
+        {
+            break;
+        }
+        hasDigit = true;
+        position += 1;
+        val digit = letter - '0';
+        if (result.digitCount == 0 && digit == 0)
+        {
+            // Zeros at the start do not count.
+        }
+        else if (result.digitCount < result.digits.length - 1)
+        {
+            result.digits[result.digitCount] = digit;
+            result.digitCount += 1;
+        }
+        else
+        {
+            hasMore |= digit != 0;
+            result.exponent += 1;
+        }
+        if (hasPoint)
+        {
+            result.exponent -= 1;
+        }
+    }
+    if (!hasDigit)
+    {
+        fail .WrongCharacter(start);
+    }
+    if (position < text.length)
+    {
+        if (text[position].toLower() != 'e')
+        {
+            fail .WrongCharacter(position);
+        }
+        position += 1;
+        val isNegative = text[position..].startsWith("-");
+        if (isNegative || text[position..].startsWith("+"))
+        {
+            position += 1;
+        }
+        if (position == text.length)
+        {
+            fail .WrongCharacter(position);
+        }
+        var int64 power = 0;
+        while (position < text.length)
+        {
+            if (!text[position].isDigit())
+            {
+                fail .WrongCharacter(position);
+            }
+            // Far more than any text has digits.
+            power = min(power * 10 + cast<int64>(text[position] - '0'), 1 << 56);
+            position += 1;
+        }
+        result.exponent += if (isNegative) -power else power;
+    }
+    if (hasMore)
+    {
+        result.digits[result.digitCount] = 1;
+        result.digitCount += 1;
+        result.exponent -= 1;
+    }
+    return result;
+}
+
+/// The number of a type whose mantissa has 'mantissaDigits' binary digits, and which is
+/// that mantissa * 2^exponent for exponents in the range. A half goes to the even mantissa.
+float64 nearestReal(DecimalDigits decimal, int32 mantissaDigits, int32 lowestExponent, int32 highestExponent)
+{
+    val digitCount = cast<int64>(decimal.digitCount);
+    if (digitCount == 0 || digitCount + decimal.exponent < -330)
+    {
+        return 0.0;
+    }
+    if (digitCount + decimal.exponent > 310)
+    {
+        return infinity;
+    }
+    val exponent = cast<int32>(decimal.exponent);
+    if (mantissaDigits == 53 && digitCount <= 15 && exponent >= -22 && exponent <= 22)
+    {
+        // Both numbers are exact, so there is only one rounding.
+        var float64 number = 0.0;
+        for (digit in decimal.digits[..decimal.digitCount])
+        {
+            number = number * 10.0 + cast<float64>(digit);
+        }
+        var power = 1.0;
+        for (_ in 0..exponent.abs())
+        {
+            power *= 10.0;
+        }
+        return if (exponent < 0) number / power else number * power;
+    }
+
+    // The number is numerator / denominator * 2^power. The quotient gets one binary digit
+    // after the other.
+    var numerator = LongInteger {};
+    var denominator = LongInteger {};
+    denominator.multiplyAndAdd(1, 1);
+    for (digit in decimal.digits[..decimal.digitCount])
+    {
+        numerator.multiplyAndAdd(10, digit);
+    }
+    for (_ in 0..exponent)
+    {
+        numerator.multiplyAndAdd(10, 0);
+    }
+    for (_ in 0..-exponent)
+    {
+        denominator.multiplyAndAdd(10, 0);
+    }
+    // Makes the quotient at least 1 and less than 2.
+    var power = numerator.bitLength() - denominator.bitLength();
+    if (power > 0)
+    {
+        denominator.shiftLeft(cast<uint32>(power));
+    }
+    else
+    {
+        numerator.shiftLeft(cast<uint32>(-power));
+    }
+    if (numerator.isLessThan(denominator))
+    {
+        numerator.shiftLeft(1);
+        power -= 1;
+    }
+    // Small numbers have fewer digits.
+    val wantedDigits = min(mantissaDigits, power - lowestExponent + 1);
+    if (wantedDigits < 0)
+    {
+        return 0.0;
+    }
+    var uint64 mantissa = 0;
+    for (_ in 0..wantedDigits)
+    {
+        mantissa <<= 1;
+        if (!numerator.isLessThan(denominator))
+        {
+            numerator.subtract(denominator);
+            mantissa |= 1;
+        }
+        numerator.shiftLeft(1);
+    }
+    // What is left is twice the part behind the last digit.
+    val isAboveHalf = denominator.isLessThan(numerator);
+    val isHalf = !isAboveHalf && !numerator.isLessThan(denominator);
+    if (isAboveHalf || (isHalf && mantissa % 2 == 1))
+    {
+        mantissa += 1;
+    }
+    var lastExponent = power - wantedDigits + 1;
+    if (mantissa == cast<uint64>(1) << mantissaDigits)
+    {
+        mantissa >>= 1;
+        lastExponent += 1;
+    }
+    return if (lastExponent > highestExponent) infinity else timesPowerOfTwo(mantissa, lastExponent);
+}
+
+/// The result must be exact.
+float64 timesPowerOfTwo(uint64 mantissa, int32 exponent)
+{
+    var result = cast<float64>(mantissa);
+    for (_ in 0..exponent)
+    {
+        result *= 2.0;
+    }
+    for (_ in 0..-exponent)
+    {
+        result *= 0.5;
+    }
+    return result;
+}
+
+/// A whole number with room for 780 decimal digits times 10^330.
+struct LongInteger
+{
+    [128]uint32 digits = [0; 128]; // The lowest one first.
+    usize digitCount = 0; // The digits from there on are 0.
+
+    void multiplyAndAdd(uint32 factor, uint32 summand) var
+    {
+        var uint64 carry = summand;
+        for (var digit in &var digits[..digitCount])
+        {
+            carry += cast<uint64>(digit) * factor;
+            digit = truncate<uint32>(carry);
+            carry >>= 32;
+        }
+        if (carry != 0)
+        {
+            digits[digitCount] = cast<uint32>(carry);
+            digitCount += 1;
+        }
+    }
+
+    void shiftLeft(uint32 bits) var
+    {
+        val whole = cast<usize>(bits / 32);
+        val rest = bits % 32;
+        if (whole > 0 && digitCount > 0)
+        {
+            var i = digitCount;
+            while (i > 0)
+            {
+                i -= 1;
+                digits[i + whole] = digits[i];
+            }
+            (&var digits[..whole]).fill(0);
+            digitCount += whole;
+        }
+        if (rest > 0)
+        {
+            multiplyAndAdd(cast<uint32>(1) << rest, 0);
+        }
+    }
+
+    int32 bitLength()
+    {
+        if (digitCount == 0)
+        {
+            return 0;
+        }
+        var rest = digits[digitCount - 1];
+        var length = cast<int32>(digitCount - 1) * 32;
+        while (rest != 0)
+        {
+            rest >>= 1;
+            length += 1;
+        }
+        return length;
+    }
+
+    bool isLessThan(LongInteger other)
+    {
+        if (digitCount != other.digitCount)
+        {
+            return digitCount < other.digitCount;
+        }
+        var i = digitCount;
+        while (i > 0)
+        {
+            i -= 1;
+            if (digits[i] != other.digits[i])
+            {
+                return digits[i] < other.digits[i];
+            }
+        }
+        return false;
+    }
+
+    /// 'other' must not be larger.
+    void subtract(LongInteger other) var
+    {
+        var uint64 borrow = 0;
+        for (i in 0..digitCount)
+        {
+            val less = borrow + other.digits[i];
+            uint64 here = digits[i];
+            borrow = if (here < less) 1 else 0;
+            digits[i] = truncate<uint32>(here -% less);
+        }
+        while (digitCount > 0 && digits[digitCount - 1] == 0)
+        {
+            digitCount -= 1;
+        }
+    }
+}

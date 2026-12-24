@@ -1,29 +1,3 @@
-// ------------------------------------------------------------------- numbers
-
-/// The smaller one of two values.
-public T min<T : Ordered + Copyable>(T first, T second)
-{
-    return if (second < first) second else first;
-}
-
-/// The larger one of two values.
-public T max<T : Ordered + Copyable>(T first, T second)
-{
-    return if (first < second) second else first;
-}
-
-/// The value, or the limit that it is beyond.
-public T clamp<T : Ordered + Copyable>(this T value, T lowest, T highest)
-{
-    return if (value < lowest) lowest else if (highest < value) highest else value;
-}
-
-/// The value without its sign.
-public N abs<N : Number>(this N value)
-{
-    return if (value < 0) 0 - value else value;
-}
-
 // -------------------------------------------------------------------- slices
 
 public void swap<T>(this []var T items, usize first, usize second)

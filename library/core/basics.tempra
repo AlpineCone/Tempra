@@ -185,6 +185,7 @@ public ref struct TypeInfo
     public str name;
     public usize size;
     public usize alignment;
+    public uint32 bits; // Of a number or character.
     public []FieldInfo fields; // Of a struct or union.
     public []VariantInfo variants; // Of an enum.
     public bool isCopyable; // Whether a plain copy of its bytes is a second value.
@@ -292,7 +293,7 @@ uint64 hashBytes(raw *void start, usize size)
 
 /// Text that has its own memory and can grow. A literal needs none until the
 /// text changes.
-public struct string : TextWriter, Formattable, Hashable, Ordered, Sequence<char8>
+public struct string : TextWriter, Formattable, Hashable, Ordered, VarSequence<char8>
 {
     raw *var char8 data;
     usize usedLength;
@@ -325,6 +326,15 @@ public struct string : TextWriter, Formattable, Hashable, Ordered, Sequence<char
 
     public str view()
     {
+        return unsafe sliceFrom(data, usedLength);
+    }
+
+    public []var char8 varView() var
+    {
+        if (capacity == 0)
+        {
+            reserve(max(usedLength, 1)); // Nobody may change a literal.
+        }
         return unsafe sliceFrom(data, usedLength);
     }
 

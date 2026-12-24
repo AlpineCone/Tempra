@@ -1,0 +1,104 @@
+// Functions for texts and letters, and numbers read from texts.
+import std.console;
+
+void show<N : Number + Formattable>(str text, NumberError!N result)
+{
+    val number = result catch (e)
+    {
+        switch (e)
+        {
+            .Empty => console.printLine("'{text}': empty"),
+            .WrongCharacter(position) => console.printLine("'{text}': wrong at {position}"),
+            .TooLarge => console.printLine("'{text}': too large"),
+        }
+        return;
+    };
+    console.printLine("'{text}': {number}");
+}
+
+void main()
+{
+    str text = "  one, two,,three ";
+    console.printLine("[{text.trim()}] [{text.trimStart()}] [{text.trimEnd()}]");
+    for (part in text.split(","))
+    {
+        console.print("<{part}>");
+    }
+    for (word in " a  bc\td\n".words())
+    {
+        console.print("({word})");
+    }
+    for (line in "x\r\ny\n\nz".lines())
+    {
+        console.print("[{line}]");
+    }
+    console.printLine("");
+    console.printLine("{text.find("two") ?? 99} {text.find("four") == null} {"abcabc".findLast("bc") ?? 9} {"abc".contains('b')} {"abc".contains("cb")}");
+    val parts = "name=value=more".cut("=") ?? return;
+    val others = "name=value=more".cutLast("=") ?? return;
+    console.printLine("{parts.before}|{parts.after} {others.before}|{others.after}");
+    console.printLine("{"Größe".toUpper()} {"ABC".toLower()} {"Abc".equalsIgnoringCase("aBC")} {"abab".replace("b", "xy")} {"ab".repeat(3)}");
+    var count = 0;
+    for (c in "größer €".characters())
+    {
+        console.print("{c}.");
+        count += 1;
+    }
+    console.printLine("{count} {"größer".length} {"größer".isUtf8()} {"\xFF".isUtf8()}");
+    var List<string> names = ["b", "a"];
+    names.sort();
+    console.printLine("{names.join("+")} {["x", "y"][..].join(", ")} {names[0].startsWith("a")} {"file.txt".endsWith(".txt")}");
+
+    show("-17", "-17".parse<int32>());
+    show("300", "300".parse<uint8>());
+    show("-128", "-128".parse<int8>());
+    show("-129", "-129".parse<int8>());
+    show("12a", "12a".parse<int32>());
+    show("", "".parse<int32>());
+    show("ff", "ff".parse<uint8>(16));
+    show("340282366920938463463374607431768211455", "340282366920938463463374607431768211455".parse<uint128>());
+    show("340282366920938463463374607431768211456", "340282366920938463463374607431768211456".parse<uint128>());
+    show("2.5e3", "2.5e3".parse<float64>());
+    show("0.1", "0.1".parse<float32>());
+    show("-1.7976931348623157e308", "-1.7976931348623157e308".parse<float64>());
+    show("1e309", "1e309".parse<float64>());
+    show("4.9e-324", "4.9e-324".parse<float64>());
+    show("9007199254740993", "9007199254740993".parse<float64>());
+    show("1.2.3", "1.2.3".parse<float64>());
+    show("-inf", "-inf".parse<float64>());
+    comptime val known = "123.25".parse<float64>() catch (_) 0.0;
+    console.printLine("{known} {maxValue<int32>()} {minValue<int8>()} {maxValue<uint44>()} {minValue<int128>()}");
+    val big = 300;
+    console.printLine("{big.tryCast<uint8>() == null} {big.tryCast<int16>() ?? 0} {big.abs()} {(-5).abs()} {big.clamp(0, 9)}");
+    int8 low = -128;
+    console.printLine("{low.tryMultiply(-1) == null} {low.tryMultiply(1) ?? 0} {low.trySubtract(1) == null} {low.tryAdd(-1) == null} {low.tryAdd(127) ?? 9}");
+}
+
+// prints:
+// [one, two,,three] [one, two,,three ] [  one, two,,three]
+// <  one>< two><><three >(a)(bc)(d)[x][y][][z]
+// 7 true 4 true false
+// name|value=more name=value|more
+// GRößE abc true axyaxy ababab
+// g.r.ö.ß.e.r. .€.8 8 true false
+// a+b x, y true true
+// '-17': -17
+// '300': too large
+// '-128': -128
+// '-129': too large
+// '12a': wrong at 2
+// '': empty
+// 'ff': 255
+// '340282366920938463463374607431768211455': 340282366920938463463374607431768211455
+// '340282366920938463463374607431768211456': too large
+// '2.5e3': 2500.0
+// '0.1': 0.1
+// '-1.7976931348623157e308': -1.7976931348623157e+308
+// '1e309': too large
+// '4.9e-324': 5e-324
+// '9007199254740993': 9007199254740992.0
+// '1.2.3': wrong at 3
+// '-inf': -inf
+// 123.25 2147483647 -128 17592186044415 -170141183460469231731687303715884105728
+// true 300 300 5 9
+// true -128 true true -1
