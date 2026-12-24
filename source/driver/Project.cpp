@@ -312,6 +312,7 @@ bool addPackages(const TargetOptions& target, ProjectGraph& graph)
             std::ranges::copy_if(more, std::back_inserter(all), [&](const std::string& each) { return !std::ranges::contains(all, each); });
         };
         append(project.files, packages[i].files);
+        project.packageFiles.insert(packages[i].files.begin(), packages[i].files.end());
         append(project.libraries, packages[i].libraries);
         append(project.frameworks, packages[i].frameworks);
         append(project.includeFolders, packages[i].includeFolders);
@@ -387,6 +388,7 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
     made.target.kind = output.kind;
     made.linkerScript = output.linkerScript.empty() ? options.linkerScript : output.linkerScript;
     made.hasConsole = options.hasConsole && output.hasConsole;
+    made.quietSources = project.packageFiles;
     made.isDynamic = options.isDynamic || project.loadsLibraries;
     const auto append = [](std::vector<std::string>& all, const std::vector<std::string>& more)
     { all.insert(all.end(), more.begin(), more.end()); };

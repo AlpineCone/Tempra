@@ -342,6 +342,15 @@ Expr* Checker::callBest(Candidates candidates, const CallExpr& node, const Type*
     std::vector<Function*>& functions = candidates.functions;
     const auto note = [&](const Function& picked)
     {
+        if (picked.isExtension && picked.module != module && picked.module != &set.core)
+        {
+            // The import is there for this function, even if its name is nowhere.
+            for (auto& [name, symbol] : symbols())
+            {
+                symbol.isUsed |= std::ranges::any_of(
+                    module->imports, [&](const auto& each) { return each.first == symbol.import && each.second == picked.module; });
+            }
+        }
         if (noted != nullptr && picked.kind == FunctionKind::Plain)
         {
             noteUse(candidates.range, definitionOf(picked));

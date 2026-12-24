@@ -1,5 +1,6 @@
 // Functions that are called like methods, and types that work like slices.
 import std.console;
+import std.math; // Only for its functions of numbers.
 
 struct Few<T : Copyable> : VarSequence<T>
 {
@@ -77,6 +78,7 @@ void turn<T>([]var T items)
 
 void main()
 {
+    console.printLine("{(2.5).floor()}");
     string name = "hello";
     console.printLine("{name.find('l') ?? 99} {"abc".find('z') ?? 99} {name.find("x")} {name.first(3)}");
     var few = Few<int32> { items = [0; 8], count = 3 };
@@ -113,6 +115,7 @@ void main()
 }
 
 // prints:
+// 2.0
 // 2 99 77 hel
 // 5 6 7
 // 6 7

@@ -59,7 +59,7 @@ bool finish(const Options& options, const std::string& object, const llvm::Tripl
 {
     std::vector<std::string> fromC;
     std::string messages;
-    const bool isGood = compileSources(options.cSources, {}, cOptions(options), options.target, fromC, messages);
+    const bool isGood = compileSources(options.cSources, options.quietSources, cOptions(options), options.target, fromC, messages);
     std::cerr << messages;
     if (!isGood)
     {

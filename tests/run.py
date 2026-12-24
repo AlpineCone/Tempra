@@ -60,7 +60,7 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
             done = subprocess.run([program], cwd=folder, capture_output=True, encoding="utf-8", timeout=60)
         except subprocess.TimeoutExpired as slow:
             return [f"{name}: '{slow.cmd[0]}' takes too long"]
-    problems = []
+    problems = [f"{name}: {built.stderr}"] if "warning:" in built.stderr else []
     # Spaces at the end of a line do not count, because the formatter takes them away.
     wanted = output.splitlines()
     found = [line.rstrip() for line in done.stdout.splitlines()]

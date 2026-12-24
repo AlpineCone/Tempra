@@ -6,6 +6,7 @@
 #include <deque>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,7 @@ struct Project : ProjectParts
     std::vector<std::string> includeFolders;
     std::vector<std::string> definitions;
     bool loadsLibraries = false;
+    std::set<std::string> packageFiles; ///< Those of `files` that belong to a package.
 };
 
 /// A project together with what its packages need.

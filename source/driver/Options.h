@@ -3,6 +3,7 @@
 #include "backend/Target.h"
 #include "c/Clang.h"
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@ struct Options
     std::string linkerScript;
     std::string runner; ///< An emulator that runs the program.
     std::vector<std::string> cSources;
+    std::set<std::string> quietSources; ///< Those of `cSources` whose warnings nobody here can fix.
     std::vector<std::string> objects; ///< Also libraries that have a path.
     std::vector<std::string> libraries; ///< Names, as in `-lm`.
     std::vector<std::string> frameworks;
