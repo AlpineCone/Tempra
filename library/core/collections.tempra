@@ -113,7 +113,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
             return true;
         }
         val size = max(length, max(usedLength * 2, 4));
-        if (size > LargestSize / (sizeOf<T>() + 1))
+        if (size > largestSize / (sizeOf<T>() + 1))
         {
             return false;
         }
@@ -265,7 +265,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     }
 }
 
-usize LargestSize = ~cast<usize>(0) / 2;
+usize largestSize = ~cast<usize>(0) / 2;
 
 /// The memory of the items belongs to somebody else from now on.
 unsafe void forgetItems<T>(own []T items)

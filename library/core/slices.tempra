@@ -108,11 +108,11 @@ public void sortBy<T>(this []var T items, bool(T, T) comesBefore)
 }
 
 /// Up to here, moving items one by one is faster than anything else.
-usize SortedByInsertion = 12;
+usize sortedByInsertion = 12;
 
 unsafe void sortWithBuffer<T>([]var T items, raw *var T buffer, bool(T, T) comesBefore)
 {
-    if (items.length <= SortedByInsertion)
+    if (items.length <= sortedByInsertion)
     {
         for (i in 1..items.length)
         {

@@ -122,7 +122,7 @@ bool hasData(TypeInfo info)
 // --------------------------------------------------------------------- writing
 
 /// Writes a value as JSON. With an indent, everything gets a line of its own, with that many
-/// spaces for each level. Numbers that JSON does not have, such as 'math.Infinity', become null.
+/// spaces for each level. Numbers that JSON does not have, such as 'math.infinity', become null.
 public string write<T>(T value, uint32 indent = 0)
 {
     var writer = Writer { indent = indent };
@@ -371,7 +371,7 @@ public Error!T read<T>(str text)
 
 /// How deep arrays and objects can be inside each other. Nobody needs more, and a text that was
 /// made to do harm could use up the stack.
-uint32 MostDepth = 128;
+uint32 mostDepth = 128;
 
 ref struct Reader
 {
@@ -455,9 +455,9 @@ ref struct Reader
     {
         try require(bracket);
         depth += 1;
-        if (depth > MostDepth)
+        if (depth > mostDepth)
         {
-            fail error("there are more than {MostDepth} arrays and objects inside each other");
+            fail error("there are more than {mostDepth} arrays and objects inside each other");
         }
     }
 

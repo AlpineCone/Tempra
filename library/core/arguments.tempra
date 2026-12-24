@@ -1,8 +1,8 @@
 // ------------------------------------------------------- the start of a program
 
 // The start of the program puts these here on Linux and macOS.
-var int32 StartCount = 0;
-var ?raw *?raw *char8 StartValues = null;
+var int32 startCount = 0;
+var ?raw *?raw *char8 startValues = null;
 
 extern "C"
 {
@@ -27,9 +27,9 @@ internal own []string startArguments()
     {
         unsafe
         {
-            for (i in 1..StartCount)
+            for (i in 1..startCount)
             {
-                val argument = *offset(StartValues ?? break, cast<usize>(i)) ?? break;
+                val argument = *offset(startValues ?? break, cast<usize>(i)) ?? break;
                 var usize length = 0;
                 while (*offset(argument, length) != '\0')
                 {

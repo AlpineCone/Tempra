@@ -670,8 +670,8 @@ void Generator::defineStart()
         llvm::GlobalValue::ExternalLinkage, "main", *module);
     prepare(*start);
     begin(*start);
-    builder.CreateStore(code->getArg(0), globalOf(program.coreGlobal("StartCount")));
-    builder.CreateStore(code->getArg(1), globalOf(program.coreGlobal("StartValues")));
+    builder.CreateStore(code->getArg(0), globalOf(program.coreGlobal("startCount")));
+    builder.CreateStore(code->getArg(1), globalOf(program.coreGlobal("startValues")));
     if (options.runsTests)
     {
         runTests();

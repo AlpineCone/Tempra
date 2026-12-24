@@ -32,7 +32,7 @@ void main()
     val name = "Zoë";
     console.printLine("{name} {name.length} {name[..2]}");
     console.printLine("[{5:4}] [{"x":<4}] [{true}] [{255:x}] [{5:b}] [{-3:6}]");
-    val infinite = math.Infinity;
+    val infinite = math.infinity;
     console.printLine("[{7:03}] [{-7:04}] [{10:08x}] [{-1.5:07.2}] [{infinite:05}] [{12345:03}]");
     val point = Point { x = 1, y = -2 };
     string text = "at {point}!";

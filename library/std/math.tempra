@@ -48,19 +48,19 @@ extern "C"
     float64 hypotInC(float64 first, float64 second);
 }
 
-public float64 Pi = 3.14159265358979323846264338327950288;
+public float64 pi = 3.14159265358979323846264338327950288;
 
 /// The base of the natural logarithm.
-public float64 E = 2.71828182845904523536028747135266250;
+public float64 e = 2.71828182845904523536028747135266250;
 
 /// Larger than every other number.
-public float64 Infinity = unsafe bitCast<float64>(0x7FF0_0000_0000_0000);
+public float64 infinity = unsafe bitCast<float64>(0x7FF0_0000_0000_0000);
 
 /// The result of a calculation that has none, such as 0.0 / 0.0. It is not even equal to
 /// itself.
-public float64 NotANumber = unsafe bitCast<float64>(0x7FF8_0000_0000_0000);
+public float64 notANumber = unsafe bitCast<float64>(0x7FF8_0000_0000_0000);
 
-/// Whether the value is not equal to itself, as only 'NotANumber' is.
+/// Whether the value is not equal to itself, as only 'notANumber' is.
 public bool isNotANumber<R : Real>(this R value)
 {
     return value != value;
@@ -211,12 +211,12 @@ public R mix<R : Real>(R start, R end, R share)
 
 public R radians<R : Real>(this R degrees)
 {
-    return degrees * cast<R>(Pi / 180.0);
+    return degrees * cast<R>(pi / 180.0);
 }
 
 public R degrees<R : Real>(this R radians)
 {
-    return radians * cast<R>(180.0 / Pi);
+    return radians * cast<R>(180.0 / pi);
 }
 
 // ------------------------------------------------------------ whole numbers

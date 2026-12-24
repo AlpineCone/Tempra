@@ -54,12 +54,12 @@ class Broken : SentShape //! 'Broken.window' has a raw pointer
 
 atomics.Atomic<raw *void> Place = atomics.Atomic<raw *void>(unsafe bitCast<raw *void>(cast<usize>(8)));
 var threads.Locked<int32> Number = threads.Locked<int32>(1);
-var int32 Count = 0;
+var int32 count = 0;
 
 int32 total()
 {
     Number.use((value) => { value += 1; });
-    return Count; //! 'Count' can be changed from everywhere
+    return count; //! 'count' can be changed from everywhere
 }
 
 void sendIt<T>(own T value)

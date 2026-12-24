@@ -74,7 +74,7 @@ void showSettings(str text)
     val age = user.get("age") ?? return;
     console.printLine("{name.asText() ?? "?"} {age.asInteger() ?? 0} {age.asNumber() ?? 0} {user.get("size") == null}");
     console.printLine("{json.write(value, 2)}");
-    [3]float64 numbers = [1.0, 0.1, math.Infinity];
+    [3]float64 numbers = [1.0, 0.1, math.infinity];
     console.printLine("{json.write(numbers)} {json.write("tab\t\"\\\u{1}")} {json.write('é')}");
 }
 

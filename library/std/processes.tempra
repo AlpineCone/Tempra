@@ -149,7 +149,7 @@ public struct StartOptions
     public bool isSeparate = false;
 }
 
-isize NoHandle = -1;
+isize noHandle = -1;
 
 /// A program that was started and may still run. When this value ends, it waits until the
 /// program has ended.
@@ -334,7 +334,7 @@ ProcessError!Pipe openPipe()
 
 isize handleOf(?files.File end)
 {
-    return if (end != null) end.systemHandle else NoHandle;
+    return if (end != null) end.systemHandle else noHandle;
 }
 
 // ---------------------------------------------------------- Linux and macOS
@@ -409,7 +409,7 @@ ProcessError!Process startWithFork([]str command, StartOptions options)
         input = input.writeEnd,
         output = output.readEnd,
         handle = process,
-        group = NoHandle,
+        group = noHandle,
         isSeparate = options.isSeparate,
     };
     var int32 startError = 0;
@@ -505,7 +505,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
         val startError = system.lastError();
         fail if (startError == .NotAFolder && !files.exists(options.folder)) .NotFound else startError;
     }
-    var group = NoHandle;
+    var group = noHandle;
     if (options.isSeparate)
     {
         unsafe
