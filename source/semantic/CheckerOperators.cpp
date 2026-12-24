@@ -1,6 +1,7 @@
 #include "semantic/Checker.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <utility>
 
@@ -753,6 +754,15 @@ Expr* Checker::checkCoalesce(const BinaryExpr& node, const Type* wanted)
     return make(ExprKind::Coalesce, value->type, range, left, value);
 }
 
+bool Checker::wouldEndEarly(std::span<Expr* const> values, const Type* wanted)
+{
+    // A view of a new value in one branch would end with that branch. The value of the whole
+    // expression stays until the statement ends, and can be viewed then.
+    return wanted != nullptr && wanted->is(TypeKind::Slice) && !wanted->isOwned() && !values.empty() &&
+        std::ranges::all_of(values,
+            [&](Expr* value) { return value->type == values.front()->type && value->type->is(TypeKind::Struct) && !value->isUntyped && !isPlace(value); });
+}
+
 Expr* Checker::checkIfExpr(const IfExpr& node, const Type* wanted)
 {
     const SourceRange range = rangeOf(&node);
@@ -766,7 +776,7 @@ Expr* Checker::checkIfExpr(const IfExpr& node, const Type* wanted)
     {
         return errorExpr(range);
     }
-    if (wanted != nullptr && !wanted->is(TypeKind::Void))
+    if (wanted != nullptr && !wanted->is(TypeKind::Void) && !wouldEndEarly(std::array{thenValue, elseValue}, wanted))
     {
         // Each branch may convert on its own when the target is known.
         Expr* first = tryCoerce(thenValue, wanted);

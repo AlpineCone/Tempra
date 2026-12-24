@@ -402,7 +402,9 @@ const Type* Checker::joinArms(List<SwitchBranch> branches, const Type* wanted, S
         const Expr* result = value->isUntyped ? value : tryCoerce(value, type);
         return result != nullptr && result->kind != ExprKind::Error;
     };
-    const Type* type = wanted;
+    std::vector<Expr*> given;
+    std::ranges::transform(values, std::back_inserter(given), [](Expr** value) { return *value; });
+    const Type* type = wouldEndEarly(given, wanted) ? nullptr : wanted;
     const bool allFit =
         type != nullptr && std::ranges::all_of(values, [&](Expr** value) { return (*value)->isUntyped || canBecome(*value, type); });
     if (!allFit)

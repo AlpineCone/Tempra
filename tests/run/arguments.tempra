@@ -1,0 +1,38 @@
+// What a call reads is a copy where the call changes its owner, and a branch that makes a new
+// text can be read as a 'str'.
+import std.console;
+
+struct Style
+{
+    int32 size;
+    int32 name;
+}
+
+struct Look
+{
+    Style style;
+    int32 count = 0;
+
+    void write(str text, Style style, int32 more) var
+    {
+        count += more;
+        this.style.size = 9;
+        console.printLine("{text} {style.size} {style.name} {count}");
+    }
+}
+
+void main()
+{
+    var look = Look { style = Style { size = 3, name = 7 } };
+    val name = "ada";
+    look.write(if (look.count == 0) "hello {name}" else string("none"), look.style, look.count + 1);
+    look.write(switch (look.count)
+    {
+        1 => "one {name}",
+        else => string("more"),
+    }, look.style, look.count + 1);
+}
+
+// prints:
+// hello ada 3 7 1
+// one ada 9 7 3

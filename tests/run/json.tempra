@@ -15,6 +15,12 @@ struct Window
     public ?int32 height;
 }
 
+struct Kind
+{
+    public string type_;
+    public int32 size_of = 1;
+}
+
 struct Settings
 {
     public string title;
@@ -76,6 +82,8 @@ void showSettings(str text)
     console.printLine("{json.write(value, 2)}");
     [3]float64 numbers = [1.0, 0.1, math.infinity];
     console.printLine("{json.write(numbers)} {json.write("tab\t\"\\\u{1}")} {json.write('é')}");
+    val kind = try json.read<Kind>("{{\"type\": \"file\", \"size_of\": 2}}");
+    console.printLine("{kind.type_} {json.write(kind)}");
 }
 
 // prints:
@@ -106,3 +114,4 @@ void showSettings(str text)
 //   }
 // }
 // [1.0,0.1,null] "tab\t\"\\\u0001" "é"
+// file {"type":"file","size_of":2}

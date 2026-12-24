@@ -833,7 +833,26 @@ void Builder::checkShared(const Function* target, List<Expr*> items)
     }
 }
 
-std::vector<Operand> Builder::arguments(const Function* target, const Type* type, List<Expr*> items, Operand* self)
+/// Whether two places can have something in common.
+static bool canMeet(const Place& first, const Place& second)
+{
+    if (first.variable == None || first.variable != second.variable)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < std::min(first.steps.size(), second.steps.size()); ++i)
+    {
+        const Step& one = first.steps[i];
+        const Step& other = second.steps[i];
+        if (one.kind == StepKind::Field && other.kind == StepKind::Field && one.index != other.index)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<Operand> Builder::arguments(const Function* target, const Type* type, List<Expr*> items, Operand* self, const Place* changedSelf)
 {
     const bool isInC = target != nullptr ? target->isExtern || target->isExported : type->isRaw();
     std::vector<Operand> result;
@@ -849,7 +868,14 @@ std::vector<Operand> Builder::arguments(const Function* target, const Type* type
         const Expr* lent; ///< A reference that is made then, or null.
     };
 
+    struct OnlyRead
+    {
+        size_t index;
+        Place place;
+    };
+
     std::vector<Changed> changed;
+    std::vector<OnlyRead> copyable;
     for (size_t i = 0; i < items.size(); ++i)
     {
         const Expr& item = *items[i];
@@ -870,7 +896,14 @@ std::vector<Operand> Builder::arguments(const Function* target, const Type* type
         }
         else if (!isInC && Properties::isByAddress(isExtra ? item.type : type->parameters[i], mode))
         {
-            result.push_back(addressOf(place(item), false));
+            const Place read = place(item);
+            const bool isKept = target != nullptr &&
+                std::ranges::any_of(target->sources, [&](const ResultSource& source) { return source.isPlace && source.parameter == static_cast<int>(i); });
+            if (!isKept && properties.isCopyable(typeOf(read)))
+            {
+                copyable.push_back({result.size(), read});
+            }
+            result.push_back(addressOf(read, false));
         }
         else
         {
@@ -887,6 +920,15 @@ std::vector<Operand> Builder::arguments(const Function* target, const Type* type
         here = outer;
     }
     checkShared(target, items);
+    for (const OnlyRead& each : copyable)
+    {
+        // The function may change what this is in, so it gets a copy of what can be copied.
+        const auto isMet = [&](const Changed& other) { return other.lent == nullptr && canMeet(other.place, each.place); };
+        if (std::ranges::any_of(changed, isMet) || (changedSelf != nullptr && canMeet(*changedSelf, each.place)))
+        {
+            result[each.index] = addressOf(keep(read(each.place)).place, false);
+        }
+    }
     for (Changed& each : changed)
     {
         result[each.index] = each.lent != nullptr ? operand(*each.lent) : addressOf(each.place, true);
@@ -957,7 +999,7 @@ void Builder::callFunction(const Place& target, const Expr& expr)
             self = keep(read(object));
         }
     }
-    call.arguments = arguments(called, type, expr.items, self ? &*self : nullptr);
+    call.arguments = arguments(called, type, expr.items, self ? &*self : nullptr, changedSelf ? &*changedSelf : nullptr);
     if (changedSelf)
     {
         call.arguments[0] = addressOf(*changedSelf, true);
@@ -984,7 +1026,7 @@ void Builder::constructAt(const Place& object, const Expr& expr, const Failed& w
         self = isChanged ? Operand() : addressOf(owner, false);
         changedSelf = isChanged ? std::optional(owner) : std::nullopt;
     }
-    std::vector<Operand> made = arguments(&maker, maker.type, expr.items, self ? &*self : nullptr);
+    std::vector<Operand> made = arguments(&maker, maker.type, expr.items, self ? &*self : nullptr, changedSelf ? &*changedSelf : nullptr);
     if (changedSelf)
     {
         made[0] = addressOf(*changedSelf, true);

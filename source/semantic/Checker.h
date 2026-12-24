@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -1297,6 +1298,8 @@ private:
     }
 
     Expr* checkCoalesce(const BinaryExpr& node, const Type* wanted);
+    /// Whether views of new values in branches would end before the value of the whole expression.
+    bool wouldEndEarly(std::span<Expr* const> values, const Type* wanted);
     Expr* checkIfExpr(const IfExpr& node, const Type* wanted);
 
     // ---- compound values

@@ -273,6 +273,12 @@ public struct WideText
     /// Where the text begins, for as long as this exists.
     public raw *char16 pointer => units.view().pointer;
 
+    /// All units, with the zero at the end.
+    public []char16 view()
+    {
+        return units;
+    }
+
     /// The same, for the functions that change the text.
     public raw *var char16 varPointer() var
     {

@@ -13,7 +13,8 @@
 // That works for numbers, 'bool', 'char32', 'string', optionals, arrays, lists, sets, maps with
 // 'string' as the key, owned pointers, enums without data, and structs of all these. A field
 // that is missing in the text gets its default, or null. Fields that the struct does not have
-// are skipped. For JSON of any shape there is 'json.Value'.
+// are skipped. A name that Tempra needs for itself gets an '_' at its end: 'type_' is written as
+// 'type'. For JSON of any shape there is 'json.Value'.
 
 /// What is wrong with a text, and where.
 public enum Error
@@ -250,6 +251,12 @@ void writeValue<T>(var Writer writer, *T value)
     }
 }
 
+/// A name such as 'type' cannot be used for a field, so an '_' at its end is not written.
+str nameOf(str fieldName)
+{
+    return if (fieldName.length > 1 && fieldName.endsWith("_")) fieldName[..fieldName.length - 1] else fieldName;
+}
+
 void writeStruct<T>(var Writer writer, *T value)
 {
     var isFirst = true;
@@ -259,7 +266,7 @@ void writeStruct<T>(var Writer writer, *T value)
         comptime if (field.isPublic)
         {
             writer.startItem(var isFirst);
-            writer.putName(field.name);
+            writer.putName(nameOf(field.name));
             writeValue(var writer, field.of(value));
         }
     }
@@ -780,7 +787,7 @@ unsafe Error!void readStruct<T>(var Reader reader, raw *var T place)
         {
             comptime if (field.isPublic)
             {
-                if (!isKnown && name == field.name)
+                if (!isKnown && name == nameOf(field.name))
                 {
                     if (isThere[i])
                     {
