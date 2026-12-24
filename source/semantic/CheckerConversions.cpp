@@ -257,6 +257,11 @@ Expr* Checker::tryCoerce(Expr* value, const Type* type)
     {
         return value;
     }
+    if (type == coreType("Format") && (from == types.text || from == coreType("string")))
+    {
+        // 'printLine(name)' writes the same as 'printLine("{name}")'.
+        return formatOf(value, value->range);
+    }
     if (value->kind == ExprKind::Null)
     {
         if (type->is(TypeKind::Optional))
@@ -316,10 +321,9 @@ Expr* Checker::tryCoerce(Expr* value, const Type* type)
         return make(ExprKind::ArraySlice, type, value->range,
             isFixed ? globalValue(*makeGlobal("list", value), value->range) : temporary(value, "a list that is written here"));
     }
-    if (from->is(TypeKind::Pointer) && !from->isOwned() && !from->isRaw() && from->element->is(TypeKind::Optional) &&
-        type->isNullable() && type->element->is(TypeKind::Pointer) &&
-        type->element->ownership == Ownership::Borrowed && type->element->element == from->element->element &&
-        (from->isMutable || !type->element->isMutable))
+    if (from->is(TypeKind::Pointer) && !from->isOwned() && !from->isRaw() && from->element->is(TypeKind::Optional) && type->isNullable() &&
+        type->element->is(TypeKind::Pointer) && type->element->ownership == Ownership::Borrowed &&
+        type->element->element == from->element->element && (from->isMutable || !type->element->isMutable))
     {
         return convert(value, Conversion::Reach, type);
     }
@@ -383,7 +387,7 @@ Expr* Checker::coerce(Expr* value, const Type* type)
         : from->is(TypeKind::Void)       ? "nothing"
                                          : withArticle(from);
     std::string hint;
-    if (type == coreType("Format") && from->is(TypeKind::Slice) && from->element == types.char8)
+    if (type == coreType("Format") && isWritable(from))
     {
         hint = "write \"{name}\", or \"{(expression)}\"";
     }

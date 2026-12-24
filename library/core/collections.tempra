@@ -37,6 +37,25 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
         releaseSpace();
     }
 
+    /// Gives the items away, in memory of their own.
+    public own []T toItems() own
+    {
+        unsafe
+        {
+            if (usedLength != capacity || capacity == 0)
+            {
+                val memory = allocateMemory(usedLength * sizeOf<T>(), alignOf<T>());
+                copyMemory(memory, start, usedLength * sizeOf<T>());
+                releaseSpace();
+                start = bitCast<raw *var T>(memory);
+            }
+            var place = [bitCast<usize>(start), usedLength];
+            discard this;
+            raw *var [2]usize both = &var place;
+            return moveOut(bitCast<raw *var own []T>(both));
+        }
+    }
+
     void releaseSpace() var
     {
         if (capacity != 0)

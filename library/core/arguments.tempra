@@ -1,0 +1,115 @@
+// ------------------------------------------------------- the start of a program
+
+// The start of the program puts these here on Linux and macOS.
+var int32 startCount = 0;
+var ?raw *?raw *char8 startValues = null;
+
+extern "C"
+{
+    raw *char16 GetCommandLineW();
+}
+
+/// What was written behind the name of the program. 'main' gets it if it has a parameter.
+own []string startArguments()
+{
+    var arguments = List<string>();
+    comptime if (target.system == .Windows)
+    {
+        val start = unsafe GetCommandLineW();
+        var usize length = 0;
+        while (unsafe *offset(start, length) != '\0')
+        {
+            length += 1;
+        }
+        splitCommand(unsafe sliceFrom(start, length), var arguments);
+    }
+    else
+    {
+        unsafe
+        {
+            for (i in 1..startCount)
+            {
+                val argument = *offset(startValues ?? break, cast<usize>(i)) ?? break;
+                var usize length = 0;
+                while (*offset(argument, length) != '\0')
+                {
+                    length += 1;
+                }
+                arguments.add(string(sliceFrom(argument, length)));
+            }
+        }
+    }
+    return arguments.toItems();
+}
+
+/// Windows gives a program one text, and everybody splits it like this.
+void splitCommand([]char16 command, var List<string> arguments)
+{
+    var usize i = 0;
+    var isQuoted = false;
+    // The name of the program has simpler rules.
+    while (i < command.length && (isQuoted || (command[i] != ' ' && command[i] != '\t')))
+    {
+        if (command[i] == '"')
+        {
+            isQuoted = !isQuoted;
+        }
+        i += 1;
+    }
+    while (true)
+    {
+        while (i < command.length && (command[i] == ' ' || command[i] == '\t'))
+        {
+            i += 1;
+        }
+        if (i == command.length)
+        {
+            return;
+        }
+        var units = List<char16>();
+        isQuoted = false;
+        while (i < command.length && (isQuoted || (command[i] != ' ' && command[i] != '\t')))
+        {
+            var backslashCount = 0;
+            while (i < command.length && command[i] == '\\')
+            {
+                backslashCount += 1;
+                i += 1;
+            }
+            // Backslashes mean something else only in front of a quote.
+            val hasQuote = i < command.length && command[i] == '"';
+            for (_ in 0..(if (hasQuote) backslashCount / 2 else backslashCount))
+            {
+                units.add('\\');
+            }
+            if (hasQuote && backslashCount % 2 == 1)
+            {
+                units.add('"');
+                i += 1;
+            }
+            else if (hasQuote)
+            {
+                // Two quotes in quotes are one that belongs to the text.
+                if (isQuoted && i + 1 < command.length && command[i + 1] == '"')
+                {
+                    units.add('"');
+                    i += 1;
+                }
+                else
+                {
+                    isQuoted = !isQuoted;
+                }
+                i += 1;
+            }
+            else if (backslashCount == 0)
+            {
+                units.add(command[i]);
+                i += 1;
+            }
+        }
+        var string argument = "";
+        argument.appendWide(units);
+        arguments.add(argument);
+    }
+}
+

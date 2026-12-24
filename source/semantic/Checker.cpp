@@ -293,4 +293,10 @@ const Function& Program::coreFunction(std::string_view name) const
         { return each.name == name && each.owner == nullptr && each.module->isLibrary && each.module->name == "core"; });
 }
 
+const Global& Program::coreGlobal(std::string_view name) const
+{
+    return *std::ranges::find_if(globals, [&](const Global& each)
+        { return each.name == name && each.module != nullptr && each.module->isLibrary && each.module->name == "core"; });
+}
+
 } // namespace tempra

@@ -57,17 +57,7 @@ extern "C"
 public FileError!string readText(str path)
 {
     var file = try open(path);
-    var string text = "";
-    var [16384]uint8 buffer = [0; 16384];
-    while (true)
-    {
-        val size = try file.read(&var buffer[..]);
-        if (size == 0)
-        {
-            return text;
-        }
-        text.append(buffer[..size].asText());
-    }
+    return try file.readText();
 }
 
 /// All bytes of a file.
@@ -207,6 +197,10 @@ public struct File
         this.handle = handle;
     }
 
+    /// What the system calls the file: a descriptor on Linux and macOS, and a handle on
+    /// Windows.
+    public isize systemHandle => handle;
+
     ~this()
     {
         comptime if (target.system == .Windows)
@@ -256,6 +250,22 @@ public struct File
                     fail system.lastError();
                 }
             }
+        }
+    }
+
+    /// All of the text that comes until the end.
+    public FileError!string readText() var
+    {
+        var string text = "";
+        var [16384]uint8 buffer = [0; 16384];
+        while (true)
+        {
+            val readSize = try read(&var buffer[..]);
+            if (readSize == 0)
+            {
+                return text;
+            }
+            text.append(buffer[..readSize].asText());
         }
     }
 

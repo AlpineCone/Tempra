@@ -542,6 +542,7 @@ struct Program
 
     /// A function of the core that the compiler itself calls.
     const Function& coreFunction(std::string_view name) const;
+    const Global& coreGlobal(std::string_view name) const;
 };
 
 } // namespace tempra

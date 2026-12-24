@@ -19,6 +19,10 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
                 });
         });
     Expr* subject = settle(pointsIntoIt ? checkPlace(node.subject) : checkValue(node.subject, nullptr));
+    if (subject->type == coreType("string"))
+    {
+        subject = coerce(subject, types.text);
+    }
     // The data stays where it is, as long as somebody else has it.
     const bool byAddress = isPlace(subject);
     SwitchState state{subject->type, {}, {}, {}};

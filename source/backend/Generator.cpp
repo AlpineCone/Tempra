@@ -674,7 +674,17 @@ void Generator::defineStart()
     {
         to = slotFor(type);
     }
-    callFunction(main, signature, {}, to ? &*to : nullptr);
+    builder.CreateStore(code->getArg(0), globalOf(program.coreGlobal("startCount")));
+    builder.CreateStore(code->getArg(1), globalOf(program.coreGlobal("startValues")));
+    std::vector<Code*> arguments;
+    if (!program.main->parameters.empty())
+    {
+        const Function& starter = program.coreFunction("startArguments");
+        const Spot list = slotFor(starter.result);
+        callFunction(codeOf(starter), signatureOf(starter), {}, &list);
+        arguments.push_back(carry(list));
+    }
+    callFunction(main, signature, std::move(arguments), to ? &*to : nullptr);
     if (type->is(TypeKind::Never))
     {
         builder.CreateUnreachable();

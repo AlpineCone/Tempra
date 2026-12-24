@@ -1199,8 +1199,8 @@ void Checker::checkExternSignature(Function& function)
         errorWithHint(rangeOf(node),
             never ? std::format("C has no type like {}", quoted(type)) : std::format("C cannot have a value of type {}", quoted(type)),
             never && type->is(TypeKind::Slice) ? "pass its '.pointer' and '.length'"
-                : type->is(TypeKind::Function)         ? "write 'raw' before it, for a function that C can call"
-                                                       : "pass a pointer to it");
+                : type->is(TypeKind::Function) ? "write 'raw' before it, for a function that C can call"
+                                               : "pass a pointer to it");
     };
     const FunctionDecl& declaration = *function.declaration;
     examine(function.result, declaration.result);
@@ -1384,9 +1384,12 @@ void Checker::checkMain()
     {
         // Reported with its signature.
     }
-    else if (!main->parameters.empty())
+    else if (main->parameters.size() > 1 ||
+        (!main->parameters.empty() &&
+            (main->parameters[0]->type != types.slice(coreType("string"), false) || main->parameters[0]->mode != PassMode::Read)))
     {
-        error(range, "'main' takes no parameters");
+        errorWithHint(
+            range, "'main' takes nothing, or what was written behind the name of the program", "write 'main([]string arguments)'");
     }
     else if (main->isFallible && main->success->is(TypeKind::Void))
     {

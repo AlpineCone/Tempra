@@ -1,0 +1,130 @@
+// This program starts itself with different arguments, so that it needs no others.
+
+import std.console;
+import std.files;
+import std.processes;
+
+int32 main([]string arguments)
+{
+    if (arguments.length == 0)
+    {
+        testAll() catch (error)
+        {
+            console.printLine("failed: {error}");
+            return 1;
+        }
+        return 0;
+    }
+    return switch (arguments[0])
+    {
+        "show" => showArguments(arguments[1..]),
+        "copy" => copyInput(),
+        "folder" => showFolder(),
+        "exit" => processes.exit(arguments[1].parse<int32>() catch (_) 1),
+        "wait" => waitForever(),
+        else => 99,
+    };
+}
+
+int32 showArguments([]string arguments)
+{
+    for (argument in arguments)
+    {
+        console.print("<{argument}>");
+    }
+    return 7;
+}
+
+int32 copyInput()
+{
+    var count = 0;
+    while (true)
+    {
+        val line = console.readLine() ?? break;
+        count += 1;
+        console.printLine("{count}: {line}");
+    }
+    return 0;
+}
+
+int32 showFolder()
+{
+    val isThere = files.exists("inner.txt");
+    console.print("{isThere}");
+    return 0;
+}
+
+int32 waitForever()
+{
+    while (true)
+    {
+        _ = console.readLine();
+    }
+}
+
+processes.ProcessError!void testAll()
+{
+    val program = processes.programPath() ?? fail .NotFound;
+
+    // Every argument arrives as it is.
+    val shown = try processes.runForOutput(
+        [program, "show", "a b", "", "\"quoted\"", "c:\\path\\", "\\\"", "a\\\\b c\\", "grüße 🙂", "*", "%PATH%", "$HOME"]);
+    console.printLine("{shown.exitCode} {shown.output}");
+
+    for (code in [0, 3, 255])
+    {
+        console.printLine("{try processes.run([program, "exit", "{code}"])}");
+    }
+
+    // Writes and reads
+    var copier = try processes.start([program, "copy"], processes.StartOptions { connectsInput = true, connectsOutput = true });
+    if (copier.input != null)
+    {
+        try copier.input.writeText("first\nsecond\n");
+    }
+    copier.closeInput();
+    if (copier.output != null)
+    {
+        console.print(try copier.output.readText());
+    }
+    console.printLine("copier: {try copier.wait()}");
+
+    // Another folder
+    try files.createFolder("work");
+    try files.writeText("work/inner.txt", "");
+    var inFolder = try processes.start([program, "folder"], processes.StartOptions { folder = "work", connectsOutput = true });
+    if (inFolder.output != null)
+    {
+        console.printLine("in the folder: {try inFolder.output.readText()}");
+    }
+    _ = try inFolder.wait();
+
+    // Ends a program that would never end.
+    for (isSeparate in [false, true])
+    {
+        var endless = try processes.start([program, "wait"], processes.StartOptions { connectsInput = true, isSeparate = isSeparate });
+        endless.stop();
+        console.printLine("stopped: {try endless.wait()}");
+    }
+
+    // What cannot be started
+    _ = processes.run(["there-is-no-such-program"]) catch (error)
+    {
+        console.printLine("no program: {error}");
+        return;
+    };
+    console.printLine("this should not run");
+}
+
+// prints:
+// 7 <a b><><"quoted"><c:\path\><\"><a\\b c\><grüße 🙂><*><%PATH%><$HOME>
+// 0
+// 3
+// 255
+// 1: first
+// 2: second
+// copier: 0
+// in the folder: true
+// stopped: 137
+// stopped: 137
+// no program: it does not exist

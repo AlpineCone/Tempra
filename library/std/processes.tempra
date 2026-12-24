@@ -1,0 +1,521 @@
+// This program, and others that it starts. What stands behind the name of this program
+// where it was started comes to 'main([]string arguments)'.
+
+import std.files;
+import std.system;
+
+public type ProcessError = system.SystemError;
+
+extern "C"
+{
+    @name("exit")
+    never exitInC(int32 code);
+    never _exit(int32 code);
+    isize readlink(raw *char8 path, raw *var char8 buffer, usize size);
+    ?raw *char8 getenv(raw *char8 name);
+    int32 fork();
+    int32 execvp(raw *char8 program, raw *?raw *char8 arguments);
+    int32 waitpid(int32 process, raw *var int32 status, int32 options);
+    int32 pipe(raw *var int32 ends);
+    int32 dup2(int32 file, int32 place);
+    int32 chdir(raw *char8 folder);
+    int32 setpgid(int32 process, int32 group);
+    int32 kill(int32 process, int32 number);
+    isize signal(int32 number, isize action);
+    int32 fcntl(int32 file, int32 command, ...);
+    int32 close(int32 file);
+    isize read(int32 file, raw *var void buffer, usize size);
+    isize write(int32 file, raw *void data, usize size);
+
+    // Of macOS
+    int32 _NSGetExecutablePath(raw *var char8 buffer, raw *var uint32 size);
+
+    // Of Windows
+    uint32 GetModuleFileNameW(isize module, raw *var char16 buffer, uint32 size);
+    uint32 GetEnvironmentVariableW(raw *char16 name, raw *var char16 buffer, uint32 size);
+    int32 CreateProcessW(?raw *char16 program, raw *var char16 command, ?raw *void security, ?raw *void threadSecurity,
+        int32 inheritsHandles, uint32 flags, ?raw *void environment, ?raw *char16 folder, raw *void start, raw *var void result);
+    uint32 WaitForSingleObject(isize handle, uint32 milliseconds);
+    int32 GetExitCodeProcess(isize handle, raw *var uint32 code);
+    int32 CreatePipe(raw *var isize readEnd, raw *var isize writeEnd, ?raw *void security, uint32 size);
+    int32 SetHandleInformation(isize handle, uint32 mask, uint32 flags);
+    int32 CloseHandle(isize handle);
+    isize CreateJobObjectW(?raw *void security, ?raw *char16 name);
+    int32 AssignProcessToJobObject(isize job, isize process);
+    int32 TerminateJobObject(isize job, uint32 exitCode);
+    int32 TerminateProcess(isize process, uint32 exitCode);
+    uint32 ResumeThread(isize thread);
+}
+
+// ------------------------------------------------------------ this program
+
+/// Ends the program now. Nothing after this runs, not even what 'defer' says. The code is
+/// 0 if all went well.
+public never exit(int32 code)
+{
+    unsafe exitInC(code);
+}
+
+/// The path of the file that this program is in, or null if the system does not know it.
+public ?string programPath()
+{
+    comptime if (target.system == .Windows)
+    {
+        var [4096]char16 units = ['\0'; 4096];
+        val length = unsafe GetModuleFileNameW(0, &var units[0], 4096);
+        if (length == 0 || length == 4096)
+        {
+            return null;
+        }
+        var string path = "";
+        path.appendWide(units[..length]);
+        return path;
+    }
+    else
+    {
+        var [4096]char8 letters = ['\0'; 4096];
+        comptime if (target.system == .MacOs)
+        {
+            var uint32 size = 4096;
+            if (unsafe _NSGetExecutablePath(&var letters[0], &var size) != 0)
+            {
+                return null;
+            }
+            return string(unsafe system.textFromC(&letters[0]));
+        }
+        else
+        {
+            val name = system.CText("/proc/self/exe") catch (_) return null;
+            val length = unsafe readlink(name.pointer, &var letters[0], 4096);
+            if (length <= 0 || length == 4096)
+            {
+                return null;
+            }
+            return string(letters[..cast<usize>(length)]);
+        }
+    }
+}
+
+/// The value of an environment variable, or null if there is none with this name.
+public ?string environment(str name)
+{
+    comptime if (target.system == .Windows)
+    {
+        val wideName = system.WideText(name) catch (_) return null;
+        // The largest size that there can be.
+        var units = List<char16>();
+        for (_ in 0..32768)
+        {
+            units.add('\0');
+        }
+        val length = unsafe GetEnvironmentVariableW(wideName.pointer, units.varView().pointer, 32768);
+        if (length == 0 && system.lastErrorNumber() == 203)
+        {
+            return null;
+        }
+        var string value = "";
+        value.appendWide(units[..length]);
+        return value;
+    }
+    else
+    {
+        val nameInC = system.CText(name) catch (_) return null;
+        val found = unsafe getenv(nameInC.pointer) ?? return null;
+        return string(unsafe system.textFromC(found));
+    }
+}
+
+// ---------------------------------------------------------- other programs
+
+/// How a program is started.
+public struct StartOptions
+{
+    /// The folder that the program works in. Without it, that of this program.
+    public string folder = "";
+    /// Whether this program writes what the other one reads.
+    public bool connectsInput = false;
+    /// Whether this program reads what the other one writes.
+    public bool connectsOutput = false;
+    /// Whether errors go to the same place as the output.
+    public bool joinsErrors = false;
+    /// Whether 'stop' also ends what the program has started. Ctrl+C in a console does not
+    /// reach the program then.
+    public bool isSeparate = false;
+}
+
+isize noHandle = -1;
+
+/// A program that was started and may still run. When this value ends, it waits until the
+/// program has ended.
+public struct Process
+{
+    /// What the program reads, with 'connectsInput'. It must be closed with 'closeInput' if
+    /// the program reads to the end.
+    public ?files.File input;
+    /// What the program writes, with 'connectsOutput'. This should be read to the end before
+    /// 'wait', because a program that can write nothing more may stop early.
+    public ?files.File output;
+    isize handle;
+    isize group; // On Windows, the job of a program that is separate.
+    bool isSeparate;
+    bool hasEnded = false;
+
+    /// Tells the program that nothing more comes.
+    public void closeInput() var
+    {
+        input = null;
+    }
+
+    /// Ends the program now, whatever it does.
+    public void stop() var
+    {
+        comptime if (target.system == .Windows)
+        {
+            _ = if (isSeparate) unsafe TerminateJobObject(group, 137) else unsafe TerminateProcess(handle, 137);
+        }
+        else
+        {
+            val process = cast<int32>(handle);
+            _ = unsafe kill(if (isSeparate) -process else process, 9);
+        }
+    }
+
+    /// Waits until the program has ended, and returns its exit code, or 128 and the number
+    /// of the signal that ended it.
+    public ProcessError!int32 wait() own
+    {
+        return try finish();
+    }
+
+    /// Lets the program go on alone.
+    public void detach() own
+    {
+        // The system keeps the exit code on Linux and macOS until this program ends.
+        hasEnded = true;
+    }
+
+    ProcessError!int32 finish() var
+    {
+        input = null;
+        output = null;
+        hasEnded = true;
+        comptime if (target.system == .Windows)
+        {
+            _ = unsafe WaitForSingleObject(handle, 0xFFFF_FFFF);
+            var uint32 code = 0;
+            if (unsafe GetExitCodeProcess(handle, &var code) == 0)
+            {
+                fail system.lastError();
+            }
+            return truncate<int32>(code);
+        }
+        else
+        {
+            var int32 status = 0;
+            while (unsafe waitpid(cast<int32>(handle), &var status, 0) < 0)
+            {
+                if (!system.wasInterrupted())
+                {
+                    fail system.lastError();
+                }
+            }
+            val signalNumber = status & 0x7F;
+            return if (signalNumber == 0) status >> 8 & 0xFF else 128 + signalNumber;
+        }
+    }
+
+    ~this()
+    {
+        if (!hasEnded)
+        {
+            _ = finish() catch (_) 0;
+        }
+        comptime if (target.system == .Windows)
+        {
+            _ = unsafe CloseHandle(handle);
+            if (isSeparate)
+            {
+                _ = unsafe CloseHandle(group);
+            }
+        }
+    }
+}
+
+/// Starts a program and does not wait for it. The first text is its name or path, and the
+/// others are its arguments. No shell reads them, so they can have any character but zero.
+///
+///     var program = try processes.start(["sort"], processes.StartOptions { connectsInput = true });
+///     try program.input!.writeText("b\na\n");
+///     program.closeInput();
+///     val code = try program.wait();
+public ProcessError!Process start([]str command, StartOptions options = StartOptions {})
+{
+    if (command.length == 0)
+    {
+        fail .WrongName;
+    }
+    comptime if (target.system == .Windows)
+    {
+        return try startOnWindows(command, options);
+    }
+    else
+    {
+        return try startWithFork(command, options);
+    }
+}
+
+/// Runs a program and waits for its end. The first text is its name or path, and the others
+/// are its arguments. Returns the exit code of the program, which is 128 and the number of
+/// the signal if one ended it.
+public ProcessError!int32 run([]str command)
+{
+    return try (try start(command)).wait();
+}
+
+/// What a program did.
+public struct Outcome
+{
+    public int32 exitCode;
+    public string output;
+}
+
+/// Runs a program like 'run', and keeps what it writes to its output. What it reports as an
+/// error still goes where that of this program goes.
+public ProcessError!Outcome runForOutput([]str command)
+{
+    var program = try start(command, StartOptions { connectsOutput = true });
+    var output = exchange(var program.output, null) ?? panic("there is a pipe for the output");
+    val text = try output.readText();
+    return Outcome { exitCode = try program.wait(), output = text };
+}
+
+// ------------------------------------------------------------------- pipes
+
+/// Two ends of a pipe. Programs that this one starts do not get them, unless they are told
+/// to.
+struct Pipe
+{
+    ?files.File readEnd = null;
+    ?files.File writeEnd = null;
+}
+
+ProcessError!Pipe openPipe()
+{
+    comptime if (target.system == .Windows)
+    {
+        var isize readEnd = 0;
+        var isize writeEnd = 0;
+        if (unsafe CreatePipe(&var readEnd, &var writeEnd, null, 0) == 0)
+        {
+            fail system.lastError();
+        }
+        return Pipe { readEnd = unsafe files.File(readEnd), writeEnd = unsafe files.File(writeEnd) };
+    }
+    else
+    {
+        var [2]int32 ends = [0; 2];
+        if (unsafe pipe(&var ends[0]) != 0)
+        {
+            fail system.lastError();
+        }
+        for (end in ends)
+        {
+            _ = unsafe fcntl(end, 2, cast<int32>(1));
+        }
+        return Pipe { readEnd = unsafe files.File(ends[0]), writeEnd = unsafe files.File(ends[1]) };
+    }
+}
+
+isize handleOf(?files.File end)
+{
+    return if (end != null) end.systemHandle else noHandle;
+}
+
+// ---------------------------------------------------------- Linux and macOS
+
+ProcessError!Process startWithFork([]str command, StartOptions options)
+{
+    // After 'fork' only few functions may be called, so everything is made before.
+    var arguments = List<system.CText>();
+    var pointers = List<?raw *char8>();
+    for (argument in command)
+    {
+        arguments.add(try system.CText(argument));
+        pointers.add(arguments[arguments.length - 1].pointer);
+    }
+    pointers.add(null);
+    val folder = try system.CText(options.folder);
+    val program = arguments[0].pointer;
+    val list = pointers.view().pointer;
+
+    var input = if (options.connectsInput) try openPipe() else Pipe {};
+    var output = if (options.connectsOutput) try openPipe() else Pipe {};
+    // Tells why the program did not start. It is closed when that works.
+    var problems = try openPipe();
+    val inputHandle = cast<int32>(handleOf(input.readEnd));
+    val outputHandle = cast<int32>(handleOf(output.writeEnd));
+    val problemHandle = cast<int32>(handleOf(problems.writeEnd));
+    if (options.connectsInput)
+    {
+        // Writing to a program that has ended fails, instead of ending this one.
+        _ = unsafe signal(13, 1);
+    }
+    val process = unsafe fork();
+    if (process == 0)
+    {
+        unsafe
+        {
+            _ = signal(13, 0);
+            if (options.isSeparate)
+            {
+                _ = setpgid(0, 0);
+            }
+            if (options.connectsInput)
+            {
+                _ = dup2(inputHandle, 0);
+            }
+            if (options.connectsOutput)
+            {
+                _ = dup2(outputHandle, 1);
+            }
+            if (options.joinsErrors)
+            {
+                _ = dup2(1, 2);
+            }
+            if (options.folder.length == 0 || chdir(folder.pointer) == 0)
+            {
+                _ = execvp(program, list);
+            }
+            val number = system.lastErrorNumber();
+            _ = write(problemHandle, &number, sizeOf<int32>());
+            _exit(127);
+        }
+    }
+    if (process < 0)
+    {
+        fail system.lastError();
+    }
+    input.readEnd = null;
+    output.writeEnd = null;
+    problems.writeEnd = null;
+    val started = Process
+    {
+        input = input.writeEnd,
+        output = output.readEnd,
+        handle = process,
+        group = noHandle,
+        isSeparate = options.isSeparate,
+    };
+    var int32 startError = 0;
+    val problemReader = cast<int32>(handleOf(problems.readEnd));
+    while (unsafe read(problemReader, &var startError, sizeOf<int32>()) < 0 && system.wasInterrupted())
+    {
+    }
+    if (startError != 0)
+    {
+        fail system.errorFromNumber(startError);
+    }
+    return started;
+}
+
+// ----------------------------------------------------------------- Windows
+
+/// Puts an argument in quotes so that the other program gets it back as it is.
+void appendQuoted(var string command, str argument)
+{
+    if (command.length > 0)
+    {
+        command.append(" ");
+    }
+    command.append("\"");
+    var backslashCount = 0;
+    for (i, letter in argument)
+    {
+        if (letter == '\\')
+        {
+            backslashCount += 1;
+            continue;
+        }
+        // Those in front of a quote count double.
+        appendBackslashes(var command, if (letter == '"') backslashCount * 2 + 1 else backslashCount);
+        backslashCount = 0;
+        command.append(argument[i..i + 1]);
+    }
+    appendBackslashes(var command, backslashCount * 2);
+    command.append("\"");
+}
+
+void appendBackslashes(var string command, int32 count)
+{
+    for (_ in 0..count)
+    {
+        command.append("\\");
+    }
+}
+
+ProcessError!Process startOnWindows([]str command, StartOptions options)
+{
+    var string quoted = "";
+    for (argument in command)
+    {
+        appendQuoted(var quoted, argument);
+    }
+    var wideCommand = try system.WideText(quoted);
+    val folder = try system.WideText(options.folder);
+    var input = if (options.connectsInput) try openPipe() else Pipe {};
+    var output = if (options.connectsOutput) try openPipe() else Pipe {};
+
+    // STARTUPINFOW, with its size first.
+    var [13]uint64 start = [0; 13];
+    start[0] = 104;
+    val usesHandles = options.connectsInput || options.connectsOutput || options.joinsErrors;
+    if (usesHandles)
+    {
+        val inputHandle = if (options.connectsInput) handleOf(input.readEnd) else system.standardHandle(0);
+        val outputHandle = if (options.connectsOutput) handleOf(output.writeEnd) else system.standardHandle(1);
+        val errorHandle = if (options.joinsErrors) outputHandle else system.standardHandle(2);
+        for (i, handle in [inputHandle, outputHandle, errorHandle])
+        {
+            // The other program gets only what is marked like this.
+            _ = unsafe SetHandleInformation(handle, 1, 1);
+            start[10 + i] = truncate<uint64>(cast<int128>(handle));
+        }
+        start[7] = cast<uint64>(0x100) << 32; // Uses the three handles.
+    }
+    var uint32 flags = 0;
+    if (options.isSeparate)
+    {
+        flags |= 0x4; // Does not run before it is in the job.
+    }
+    if (options.connectsOutput && options.joinsErrors)
+    {
+        flags |= 0x0800_0000; // Needs no window of a console, as all goes elsewhere.
+    }
+    ?raw *char16 startFolder = if (options.folder.length > 0) folder.pointer else null;
+    var [3]isize result = [0; 3];
+    if (unsafe CreateProcessW(null, wideCommand.varPointer(), null, null, if (usesHandles) 1 else 0, flags, null,
+            startFolder, &start, &var result) == 0)
+    {
+        val startError = system.lastError();
+        fail if (startError == .NotAFolder && !files.exists(options.folder)) .NotFound else startError;
+    }
+    var group = noHandle;
+    if (options.isSeparate)
+    {
+        unsafe
+        {
+            group = CreateJobObjectW(null, null);
+            _ = AssignProcessToJobObject(group, result[0]);
+            _ = ResumeThread(result[1]);
+        }
+    }
+    _ = unsafe CloseHandle(result[1]);
+    return Process
+    {
+        input = input.writeEnd,
+        output = output.readEnd,
+        handle = result[0],
+        group = group,
+        isSeparate = options.isSeparate,
+    };
+}
