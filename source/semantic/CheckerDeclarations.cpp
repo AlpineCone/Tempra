@@ -775,7 +775,7 @@ bool Checker::isFinite(const Type* type, const Node* node)
 void Checker::checkFieldDefaults(StructInfo& info)
 {
     const Loud loud(*this);
-    if (info.defaults != State::New)
+    if (info.defaults != State::New || info.declaration == nullptr)
     {
         return;
     }
