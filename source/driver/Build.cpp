@@ -138,10 +138,12 @@ bool analyze(const Options& options, Analysis& analysis)
     const llvm::Triple triple(tripleOf(options));
     analysis.program.hasFloat128 = triple.isOSLinux();
     analysis.program.target = namesOf(options.target, triple);
+    analysis.headers = std::make_unique<Headers>(cOptions(options), analysis.program);
     // Broken syntax would only lead to more errors about the same places.
     if (!analysis.set.hasSyntaxErrors())
     {
-        check(analysis.set, analysis.program);
+        analysis.headers->read(analysis.set);
+        check(analysis.set, *analysis.headers, analysis.program);
     }
     if (!analysis.set.hasErrors())
     {
@@ -174,7 +176,10 @@ bool build(Options& options)
         return fail(problem);
     }
     llvm::LLVMContext context;
-    const std::unique_ptr<llvm::Module> module = generate(analysis.program, analysis.middle, context, *target, options.target, problem);
+    const MakeBridges makeBridges = [&](const std::string& text, bool usesHeaders, std::string& message)
+    { return analysis.headers->makeBridges(context, options.target.optimization != Optimization::None, text, usesHeaders, message); };
+    const std::unique_ptr<llvm::Module> module =
+        generate(analysis.program, analysis.middle, context, makeBridges, *target, options.target, problem);
     if (module == nullptr)
     {
         return fail(problem);

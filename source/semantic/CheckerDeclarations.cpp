@@ -171,6 +171,16 @@ void Checker::declareItem(const Node* item, bool isExtern)
     case NodeKind::HeaderImportDecl:
     {
         const auto& declaration = *as<HeaderImportDecl>(item);
+        if (declaration.isCpp)
+        {
+            errorWithHint(module->tree.source.tokens[declaration.header].range, "headers of C++ cannot be imported yet",
+                "'import c' reads headers of C");
+        }
+        if (declaration.isUnsafe)
+        {
+            const bool isForAll = declaration.modifiers.access == Access::Public || declaration.modifiers.access == Access::Internal;
+            vouchers.emplace(isForAll ? nullptr : module, module->imports.at(item));
+        }
         if (declaration.alias)
         {
             declare(declaration.alias, {.import = item, .access = declaration.modifiers.access});

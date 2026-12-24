@@ -1,5 +1,6 @@
 #pragma once
 
+#include "c/Headers.h"
 #include "comptime/Interpreter.h"
 #include "semantic/Index.h"
 #include "semantic/Ir.h"
@@ -45,12 +46,16 @@ class Checker
 {
 
 public:
-    Checker(ModuleSet& set, Program& program, Index* index) : set(set), program(program), types(program.types), noted(index) {}
+    Checker(ModuleSet& set, Headers& headers, Program& program, Index* index)
+        : set(set), headers(headers), program(program), types(program.types), noted(index)
+    {
+    }
 
     void run();
 
 private:
     ModuleSet& set;
+    Headers& headers;
     Program& program;
     TypeTable& types;
     Index* const noted; ///< Null unless an editor asks.
@@ -96,6 +101,11 @@ private:
     using Symbols = std::map<std::string_view, Symbol>;
     std::map<const Module*, Symbols> symbolsOf;
     Module* module = nullptr; ///< Where the code being checked is.
+    /// The modules with `unsafe import`, and the headers that they vouch for. Null stands
+    /// for all modules, after a public import.
+    std::set<std::pair<const Module*, const Module*>> vouchers;
+    /// The functions and variables of such headers, with the modules that may use them.
+    std::set<std::pair<const Module*, const void*>> vouchedFor;
 
     Symbols& symbols() { return symbolsOf[module]; }
 
@@ -487,6 +497,9 @@ private:
     const Type* resolveErrorType(const Node* node);
     /// Resolves a type that must have values, so not `void` or `never`.
     const Type* resolveValueType(const Node* node, std::string_view use);
+
+    /// Whether something of C needs no `unsafe` here.
+    bool isVouchedFor(const void* symbol) const { return vouchedFor.contains({module, symbol}); }
 
     static bool isOpaque(const Type* type) { return type->is(TypeKind::Struct) && type->structure->isOpaque; }
 

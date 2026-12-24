@@ -471,11 +471,13 @@ Expr* Checker::callFunction(Function& function, const Candidates& candidates, co
             std::format("call it as '{}.{}(...)'", function.owner->name, function.name));
         return errorExpr(range);
     }
-    if (function.isUnsafe && !body.inUnsafe)
+    if (function.isUnsafe && !body.inUnsafe && !isVouchedFor(&function))
     {
         errorWithHint(range, std::format("calling '{}' is unsafe", candidates.name),
-            function.isExtern ? "the compiler cannot check what C does with a pointer; write 'unsafe' before the call"
-                              : "write 'unsafe' before the call");
+            !function.isExtern ? "write 'unsafe' before the call"
+                : function.module->isHeader
+                ? "the compiler cannot check what C does with a pointer; write 'unsafe' before the call, or before the import for all calls"
+                : "the compiler cannot check what C does with a pointer; write 'unsafe' before the call");
     }
     if (hasSelf && !allowsThis(function, candidates.self, candidates.range))
     {

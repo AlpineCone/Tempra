@@ -72,7 +72,8 @@ void Generator::makeVariables()
     places.resize(graph->variables.size());
     llvm::Function::arg_iterator argument = code->arg_begin();
     const Type* result = graph->variables[0].type;
-    if (isIndirect(result))
+    const bool isInC = graph->function != nullptr && graph->function->isExported;
+    if (isIndirect(result, isInC))
     {
         places[0] = argument++;
     }
@@ -80,7 +81,7 @@ void Generator::makeVariables()
     {
         const Variable& variable = graph->variables[parameter];
         argument->setName(variable.name);
-        if (variable.isPlaceOfCaller || isIndirect(variable.type))
+        if (variable.isPlaceOfCaller || isIndirect(variable.type, isInC))
         {
             places[parameter] = argument++;
             continue;
@@ -387,13 +388,21 @@ void Generator::receive(Code* carried, const Spot& to)
     builder.CreateAlignedStore(carried, to.address, to.alignment);
 }
 
-Code* Generator::passed(const Operand& operand, const Type* type)
+Code* Generator::passed(const Operand& operand, const Type* type, bool isInC)
 {
+    const bool isByAddress = type != nullptr && isIndirect(type, isInC);
     if (type == nullptr || !isInMemory(type))
     {
-        return read(operand);
+        Code* value = read(operand);
+        if (!isByAddress)
+        {
+            return value;
+        }
+        const Spot kept = slotFor(type);
+        store(value, kept);
+        return kept.address;
     }
-    if (!isIndirect(type))
+    if (!isByAddress)
     {
         return carry(spotOf(operand));
     }
@@ -535,6 +544,7 @@ void Generator::call(const Call& call, const Action& action)
     Signature signature;
     llvm::FunctionCallee target;
     std::vector<Code*> arguments;
+    const Type* typeInC = nullptr; ///< Of a function that may need help from Clang.
     switch (call.kind)
     {
     case CallKind::Glue:
@@ -554,6 +564,7 @@ void Generator::call(const Call& call, const Action& action)
     case CallKind::Direct:
         signature = signatureOf(*call.function);
         target = codeOf(*call.function);
+        typeInC = call.function->isExtern && !call.function->isBridge ? call.function->type : nullptr;
         break;
     case CallKind::Pointer:
     {
@@ -563,6 +574,10 @@ void Generator::call(const Call& call, const Action& action)
         {
             arguments.push_back(builder.CreateExtractValue(callee, 1));
             callee = builder.CreateExtractValue(callee, 0);
+        }
+        else
+        {
+            typeInC = plain(call.callee.type);
         }
         target = {lower(signature), callee};
         break;
@@ -584,12 +599,23 @@ void Generator::call(const Call& call, const Action& action)
         break;
     }
     }
+    std::vector<const Type*> more; ///< What goes in place of '...'.
     const size_t offset = call.kind == CallKind::Pointer ? arguments.size() : 0;
     for (size_t i = arguments.size() - offset; i < call.arguments.size(); ++i)
     {
         const size_t position = i + offset;
         const Type* type = position < signature.parameters.size() ? signature.parameters[position] : call.arguments[i].type;
-        arguments.push_back(passed(call.arguments[i], type));
+        arguments.push_back(passed(call.arguments[i], type, signature.isInC));
+        if (position >= signature.parameters.size())
+        {
+            more.push_back(type);
+        }
+    }
+    Code* helped = nullptr;
+    if (typeInC != nullptr && (needsClang(typeInC) || std::ranges::any_of(more, hasRulesInC)))
+    {
+        helped = target.getCallee();
+        target = callerOf(typeInC, signature, more);
     }
     std::optional<Spot> to;
     if (hasPlace)
@@ -600,12 +626,13 @@ void Generator::call(const Call& call, const Action& action)
     {
         to = slotFor(signature.result);
     }
-    callFunction(target, signature, std::move(arguments), to ? &*to : nullptr);
+    callFunction(target, signature, std::move(arguments), to ? &*to : nullptr, helped);
 }
 
-Code* Generator::callFunction(llvm::FunctionCallee target, const Signature& signature, std::vector<Code*> arguments, const Spot* to)
+Code* Generator::callFunction(
+    llvm::FunctionCallee target, const Signature& signature, std::vector<Code*> arguments, const Spot* to, Code* helped)
 {
-    const bool isLarge = isIndirect(signature.result);
+    const bool isLarge = isIndirect(signature.result, signature.isInC);
     std::optional<Spot> kept;
     if (isLarge)
     {
@@ -615,11 +642,12 @@ Code* Generator::callFunction(llvm::FunctionCallee target, const Signature& sign
         }
         arguments.insert(arguments.begin(), kept ? kept->address : to->address);
     }
-    llvm::CallInst* result = builder.CreateCall(target, arguments);
-    if (!isLarge)
+    if (helped != nullptr)
     {
-        result->setAttributes(attributesInC(signature));
+        arguments.insert(arguments.begin(), helped);
     }
+    llvm::CallInst* result = builder.CreateCall(target, arguments);
+    result->setAttributes(attributesInC(signature, (isLarge ? 1 : 0) + (helped != nullptr ? 1 : 0)));
     if (signature.result->is(TypeKind::Never))
     {
         result->setDoesNotReturn();

@@ -32,12 +32,12 @@ private:
     Program& program;
     Properties properties;
     Memory memory;
-    Evaluation result;
+    Evaluation outcome;
     uint64_t steps = 0;
     uint64_t stepLimit;
 
     // ---- where it stops (Machine.cpp)
-    /// Thrown when the code cannot go on. The reason is in `result`.
+    /// Thrown when the code cannot go on. The reason is in `outcome`.
     struct Stop
     {
     };

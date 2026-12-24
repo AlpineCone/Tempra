@@ -1,0 +1,6 @@
+// Mistakes with names from headers of C.
+import c "nowhere/missing.h" as missing; //! there is no C header 'nowhere/missing.h'
+
+void main()
+{
+}

@@ -924,12 +924,14 @@ Stmt* Checker::checkCallStatement(const CallStmt& node)
 {
     Expr* value = checkValue(node.call, nullptr);
     const Type* type = value->type;
+    const Function* called = value->kind == ExprKind::Call && value->a->kind == ExprKind::Function ? value->a->function : nullptr;
+    const bool isOptional = called != nullptr && called->isResultOptional;
     if (type->is(TypeKind::Result))
     {
         errorWithHint(
             value->range, "this call can fail, and its error is not handled", "write 'try' before it or 'catch (e) { ... }' after it");
     }
-    else if (!type->isError() && !type->is(TypeKind::Void) && !type->is(TypeKind::Never))
+    else if (!type->isError() && !type->is(TypeKind::Void) && !type->is(TypeKind::Never) && !isOptional)
     {
         errorWithHint(
             value->range, std::format("this call gives {} that is not used", withArticle(type)), "write '_ = ...;' to discard it");

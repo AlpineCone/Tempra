@@ -272,7 +272,7 @@ Stmt* Checker::makeStmt(StmtKind kind, SourceRange range)
     return stmt;
 }
 
-void check(ModuleSet& set, Program& program, Index* index)
+void check(ModuleSet& set, Headers& headers, Program& program, Index* index)
 {
     // Code that runs while compiling may call functions much deeper than the
     // stack of the main thread allows. The rest is for the checker itself.
@@ -282,7 +282,7 @@ void check(ModuleSet& set, Program& program, Index* index)
         {
             program.stackStart = stackAddress();
             program.stackSize = size / 4 * 3;
-            Checker(set, program, index).run();
+            Checker(set, headers, program, index).run();
         });
     thread.join();
 }

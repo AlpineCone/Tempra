@@ -477,7 +477,9 @@ struct Function
     bool isIdentity = false; ///< Its own parameters stand for themselves.
     bool isRequirement = false; ///< A method of an interface.
     bool isExtern = false;
+    bool isBridge = false; ///< Clang makes it, to help with a function of C.
     bool isVariadic = false;
+    bool isResultOptional = false; ///< Whether a call may ignore the result, as most of C does.
     bool isUnsafe = false;
     bool isExported = false;
     bool isUsed = false; ///< Whether anything calls it or takes its address.

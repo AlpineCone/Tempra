@@ -1,0 +1,131 @@
+// Headers of C, whose names need no bindings.
+// with: c/shapes.c
+import std.console;
+import c "stdio.h" as stdio;
+import c "c/shapes.h" as shapes;
+unsafe import c "string.h" as strings;
+
+extern "C" shapes.Point pushed(shapes.Point point, ?raw *var void data)
+{
+    if (data != null)
+    {
+        val step = unsafe bitCast<raw *float32>(data);
+        return shapes.point_add(point, shapes.Point { x = unsafe *step, y = 1 });
+    }
+    return point;
+}
+
+extern struct Pair
+{
+    int32 first;
+    float64 second;
+}
+
+extern "C" Pair swapPair(Pair pair)
+{
+    return Pair { first = cast<int32>(pair.second), second = cast<float64>(pair.first) };
+}
+
+shapes.Point through(shapes.Point(shapes.Point, shapes.Point) function, shapes.Point start)
+{
+    return function(start, start);
+}
+
+void printPoint(shapes.Point point)
+{
+    console.printLine("({point.x}, {point.y})");
+}
+
+void main()
+{
+    // Structs by value, with every kind of rule.
+    val sum = shapes.point_add(shapes.Point { x = 1, y = 2 }, shapes.Point { x = 0.5, y = 0.25 });
+    printPoint(sum);
+    val color = shapes.color_mix(shapes.Color { x = 1, y = 1, z = 1, w = 1 }, shapes.Color { x = 0, y = 0.5, z = 1, w = 2 });
+    console.printLine("{color.x} {color.y} {color.z} {color.w}");
+    val mixed = shapes.mixed_make(2.5, 4);
+    console.printLine("{mixed.weight} {mixed.count} {shapes.mixed_total(mixed, 3, mixed)}");
+    val large = shapes.large_make(10);
+    console.printLine("{shapes.large_sum(large)} {large.values[4]}");
+    val small = shapes.small_turn(shapes.Small { bytes = [1, 2, 3] });
+    console.printLine("{small.bytes[0]} {small.bytes[1]} {small.bytes[2]}");
+    var bits = shapes.bits_make(5, 1000, -17);
+    console.printLine("{bits.kind} {bits.size} {bits.offset}");
+    bits.size = 3;
+    console.printLine("{bits.kind} {bits.size} {bits.offset}");
+    val either = shapes.either_make(1);
+    console.printLine("{unsafe either.number}");
+
+    // Functions there and back.
+    var float32 step = 2;
+    printPoint(unsafe shapes.point_apply(sum, pushed, &var step, 3));
+    val mover = unsafe shapes.point_mover();
+    if (mover != null)
+    {
+        printPoint(unsafe mover(sum, null));
+    }
+    printPoint(through(shapes.point_add, sum));
+    console.printLine("{unsafe shapes.sum_all(2, mixed, shapes.mixed_make(1, 38))}");
+    val pair = swapPair(Pair { first = 3, second = 8 });
+    console.printLine("{pair.first} {pair.second}");
+
+    // Code in the header itself.
+    console.printLine("{shapes.twice(21)}");
+    printPoint(shapes.point_scaled(sum, 10));
+
+    // Constants and variables.
+    console.printLine("{shapes.SHAPES_VERSION} {shapes.SHAPES_LIMIT} {shapes.SHAPES_NAME} {shapes.SHAPES_RATIO} {shapes.SHAPES_OTHER}");
+    printPoint(shapes.SHAPES_ORIGIN);
+    unsafe
+    {
+        shapes.shapes_counter += 1;
+        console.printLine("{shapes.shapes_counter}");
+        shapes.SHAPES_PLACE = 21; // A macro for a place in memory.
+        console.printLine("{shapes.shapes_counter} {shapes.SHAPES_DOUBLED}");
+    }
+    console.printLine("{shapes.side_sign(shapes.SIDE_LEFT)} {shapes.side_sign(shapes.SIDE_RIGHT)} {shapes.SIDE_RIGHT}");
+
+    // Pointers.
+    console.printLine("{stdio.stdout != null}");
+    val handle = unsafe shapes.handle_open("handle");
+    if (handle != null)
+    {
+        console.printLine("{strings.strlen(unsafe shapes.handle_name(handle))}");
+        unsafe shapes.handle_close(handle);
+    }
+    console.printLine("{unsafe shapes.handle_open("a name that is too long") == null}");
+    var shapes.Event event = shapes.Event { kind = 1 };
+    unsafe shapes.event_fill(&var event, 77);
+    shapes.side_sign(0); // C ignores results, so this may do it as well.
+    console.printLine("{event.kind} {unsafe event.code}");
+    var [4]int32 numbers = [0; 4];
+    unsafe shapes.fill(&var numbers[0], numbers.length, 9);
+    console.printLine("{numbers[0]} {numbers[3]}");
+}
+
+// prints:
+// (1.5, 2.25)
+// 0.5 0.75 1.0 1.5
+// 2.5 4 23.0
+// 60 14
+// 3 2 1
+// 5 1000 -17
+// 5 3 -17
+// 1065353216
+// (7.5, 5.25)
+// (2.5, 2.25)
+// (3.0, 4.5)
+// 42
+// 8 3.0
+// 42
+// (15.0, 22.5)
+// 7 1048576 shapes 0.25 7
+// (0.5, -0.5)
+// 4
+// 21 42
+// -1 1 5
+// true
+// 6
+// true
+// 2 77
+// 9 9

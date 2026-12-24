@@ -62,6 +62,7 @@ if(LLVMClangStatic_FOUND)
     source/c/Archives.cpp
     source/c/Clang.cpp
     source/c/Compile.cpp
+    source/c/Headers.cpp
     source/c/ObjectFiles.cpp
     source/c/SystemLibrary.cpp)
   set_target_properties(tempraClang PROPERTIES CXX_STANDARD 20)

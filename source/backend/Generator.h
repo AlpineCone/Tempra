@@ -1,6 +1,9 @@
 #pragma once
 
+#include "backend/CodeGenerator.h"
 #include "backend/Target.h"
+#include "c/Calls.h"
+#include "c/Headers.h"
 #include "middle/Analyze.h"
 #include "middle/Glue.h"
 #include "middle/Graph.h"
@@ -37,6 +40,11 @@ public:
     Generator(Program& program, Middle& middle, llvm::LLVMContext& context, llvm::TargetMachine& target, const TargetOptions& options);
 
     std::unique_ptr<llvm::Module> run();
+
+    const CallWriter& neededCalls() const { return calls; }
+
+    /// The functions that Clang made for calls to and from C become part of the program.
+    void addBridges(llvm::Module& whole, std::unique_ptr<llvm::Module> bridges);
 
     std::string problem; ///< What the program needs and this compiler cannot do yet.
 
@@ -86,22 +94,27 @@ private:
     // `this`, and then the arguments. Small values that live in memory travel as
     // numbers.
 
-    /// How a value goes to a function or comes back. Null if by its address.
-    llvm::Type* carrier(const Type* type);
+    // C has rules of its own for structs. Only Clang knows them all, so such calls
+    // go through functions that it makes. Those get the addresses of the values.
 
-    bool isIndirect(const Type* type) { return !isNothing(type) && carrier(type) == nullptr; }
+    /// How a value goes to a function or comes back. Null if by its address.
+    llvm::Type* carrier(const Type* type, bool isInC = false);
+
+    bool isIndirect(const Type* type, bool isInC = false) { return !isNothing(type) && carrier(type, isInC) == nullptr; }
 
     struct Signature
     {
         const Type* result = nullptr;
         std::vector<const Type*> parameters; ///< Null for an address.
         bool isVariadic = false;
+        bool isInC = false;
     };
 
     Signature signatureOf(const Function& function);
     Signature signatureOf(const Type* function);
     llvm::FunctionType* lower(const Signature& signature);
-    llvm::AttributeList attributesInC(const Signature& signature);
+    /// `extra` is the number of arguments in front of the ones in the signature.
+    llvm::AttributeList attributesInC(const Signature& signature, unsigned extra);
     std::optional<llvm::Attribute::AttrKind> extension(const Type* type) const;
 
     std::unordered_map<const Function*, llvm::Function*> functions;
@@ -111,10 +124,17 @@ private:
     std::map<std::pair<GlueKind, const Type*>, llvm::Function*> glues;
     std::vector<std::pair<const Graph*, llvm::Function*>> pendingGlues;
     std::deque<std::unique_ptr<Graph>> glueGraphs;
+    CallWriter calls{[this](const Type* type) { return sizeOf(type); }}; ///< The functions that Clang has to make.
+    std::map<std::tuple<const Type*, bool, std::vector<const Type*>>, std::string> callers;
+    std::map<const Function*, llvm::Function*> doors; ///< Where C enters functions that need help.
     std::vector<llvm::GlobalValue*> placed; ///< What has a section of its own.
 
     llvm::Function* codeOf(const Function& function);
     llvm::Function* declare(const Function& function);
+    /// What C knows as this function.
+    llvm::Function* addressOf(const Function& function);
+    /// A function that calls one of C. It gets its address first.
+    llvm::FunctionCallee callerOf(const Type* function, const Signature& signature, const std::vector<const Type*>& more);
     void giveOut(llvm::GlobalValue& made, Access access) const;
     void addPromises(llvm::Function& made, const Function& function);
     /// For a function without variables that is used as a value: ignores them.
@@ -260,12 +280,14 @@ private:
     /// A number as a usize, after checking that it is less than `length`, or at most that.
     Code* position(Code* index, const Type* type, Code* length, bool isEnd = false);
     void call(const Call& call, const Action& action);
-    Code* callFunction(llvm::FunctionCallee target, const Signature& signature, std::vector<Code*> arguments, const Spot* to);
+    /// `helped` is the address of a function of C, if `target` only helps to call it.
+    Code* callFunction(
+        llvm::FunctionCallee target, const Signature& signature, std::vector<Code*> arguments, const Spot* to, Code* helped = nullptr);
     /// What a function gets for the value in a place. For a large one, that is its address.
     Code* carry(const Spot& from);
     void receive(Code* carried, const Spot& to);
     /// The same for an operand, which the function may change if it is large.
-    Code* passed(const Operand& operand, const Type* type);
+    Code* passed(const Operand& operand, const Type* type, bool isInC);
     void drop(const Action& action);
     void openEnd(Code* closure);
     void releaseMemory(Code* address, const Type* type);

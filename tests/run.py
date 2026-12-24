@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds and runs programs, without optimization and with it. The comment at the
 end of each program says what it prints, after `// prints:`. A program that has to
-stop says so with `// stops: line: text`."""
+stop says so with `// stops: line: text`. `// with: file` names C code that belongs to it."""
 
 import concurrent.futures
 import pathlib
@@ -28,13 +28,18 @@ def expectations(text: str) -> tuple[str, str | None]:
     return "".join(line + "\n" for line in output), stop
 
 
+def additions(path: pathlib.Path) -> list[pathlib.Path]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [path.parent / line.removeprefix("// with: ") for line in lines if line.startswith("// with: ")]
+
+
 def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
     name = f"{path.name} {level}"
     output, stop = expectations(path.read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory() as folder:
         program = pathlib.Path(folder) / "program.exe"
         try:
-            built = subprocess.run([compiler, "build", level, "-o", program, path], capture_output=True, text=True, encoding="utf-8", timeout=300)
+            built = subprocess.run([compiler, "build", level, "-o", program, path, *additions(path)], capture_output=True, text=True, encoding="utf-8", timeout=300)
             if built.returncode != 0:
                 return [f"{name}: does not build ({built.returncode})\n{built.stdout}{built.stderr}"]
             done = subprocess.run([program], capture_output=True, encoding="utf-8", timeout=60)

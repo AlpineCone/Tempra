@@ -1,0 +1,23 @@
+// Mistakes with names from headers of C.
+import c "../run/c/shapes.h" as shapes;
+import c "stdio.h" as stdio;
+unsafe import c "string.h" as strings;
+
+void main()
+{
+    shapes.handle_close(null); //! calling 'handle_close' is unsafe
+    shapes.nothing(); //! has no 'nothing'
+    val square = shapes.SHAPES_SQUARE(3); //! it is a macro with parameters
+    shapes.Handle handle; //! C hides what is in 'Handle'
+    val counter = shapes.shapes_counter; //! 'shapes_counter' can be changed from everywhere
+    shapes.shapes_origin.x = 3; //! 'shapes_origin' is immutable
+    int32 text = shapes.SHAPES_NAME; //! expected an int32, found a str
+    val bits = shapes.Bits { kind = 9 }; //! 9 does not fit in the 3 bits of 'kind'
+    shapes.point_add(shapes.Point { x = 1 }); //! the argument 'b' is missing
+    stdio.puts("a"); //! calling 'puts' is unsafe
+    unsafe stdio.puts("b");
+    val length = strings.strlen("vouched for");
+    val either = shapes.either_make(2);
+    val number = either.number; //! unsafe
+    val number2 = strings.strlen(5); //! expected a ?raw *char8
+}

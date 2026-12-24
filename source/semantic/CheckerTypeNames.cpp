@@ -238,12 +238,37 @@ Checker::Symbol* Checker::findIn(Module& other, const Name& name)
 {
     Symbols& names = symbolsOf[&other];
     auto found = names.find(name.text);
+    if (found == names.end() && other.isHeader)
+    {
+        // Headers have many names, so each is looked up when it is needed.
+        std::optional<CSymbol> symbol = headers.find(other, name.text);
+        if (!symbol)
+        {
+            error(rangeOf(name), "the C header '{}' has no '{}'", other.name, name.text);
+            return nullptr;
+        }
+        Symbol made{.global = symbol->global,
+            .type = symbol->type,
+            .value = symbol->value,
+            .problem = std::move(symbol->problem),
+            .access = Access::Public};
+        if (symbol->function != nullptr)
+        {
+            made.functions = {symbol->function};
+        }
+        found = names.emplace(name.text, std::move(made)).first;
+    }
     if (found == names.end())
     {
         error(rangeOf(name), "the module '{}' has no '{}'", other.name, name.text);
         return nullptr;
     }
     noteSymbol(name, found->second, &other);
+    if (other.isHeader && (vouchers.contains({module, &other}) || vouchers.contains({nullptr, &other})))
+    {
+        const Symbol& symbol = found->second;
+        vouchedFor.emplace(module, symbol.functions.empty() ? static_cast<const void*>(symbol.global) : symbol.functions[0]);
+    }
     if (!isVisible(found->second.access, other))
     {
         reportHidden(found->second.access, name, std::format("the module '{}'", other.name));

@@ -605,7 +605,7 @@ Expr* Checker::functionValue(Function& function, SourceRange range, bool isCalle
         error(range, "a function with '...' can only be called");
         return errorExpr(range);
     }
-    if (!isCalled && function.isUnsafe && !body.inUnsafe)
+    if (!isCalled && function.isUnsafe && !body.inUnsafe && !isVouchedFor(&function))
     {
         errorWithHint(range, std::format("'{}' is unsafe, and its type does not show that", function.name), "write 'unsafe' before it");
     }
@@ -632,7 +632,7 @@ Expr* Checker::globalValue(Global& global, SourceRange range)
     {
         return errorExpr(range);
     }
-    if (global.isMutable && !body.inUnsafe && !isSharedSafely(global.type))
+    if (global.isMutable && !body.inUnsafe && !isSharedSafely(global.type) && !isVouchedFor(&global))
     {
         errorWithHint(range, std::format("'{}' can be changed from everywhere, also by two threads at once", global.name),
             "write 'unsafe' before this, or use a type such as 'Atomic' or 'Locked'");
@@ -829,11 +829,11 @@ Expr* Checker::memberOf(Expr* base, const Name& member, List<Node*> arguments, S
         if (methods[0]->kind == FunctionKind::Computed)
         {
             Candidates candidates{methods, base, arguments, std::string(name), rangeOf(member)};
-            Arguments none;
+            Arguments nothing;
             CallExpr* call = program.arena.create<CallExpr>();
             call->firstToken = member.token;
             call->endToken = member.token + 1;
-            return callFunction(*methods[0], candidates, *call, none);
+            return callFunction(*methods[0], candidates, *call, nothing);
         }
         errorWithHint(rangeOf(member), std::format("'{}' is a method and must be called", name), std::format("write '{}()'", name));
         return errorExpr(range);

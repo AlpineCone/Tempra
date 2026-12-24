@@ -48,13 +48,13 @@ bool dependsOnParameter(const Type* type)
 
 void Machine::stop(Evaluation::Status status)
 {
-    result.status = status;
+    outcome.status = status;
     throw Stop();
 }
 
 void Machine::fail(std::string problem)
 {
-    result.problem = std::move(problem);
+    outcome.problem = std::move(problem);
     int count = 0;
     // The first frame is the expression itself.
     for (const Frame& frame : frames | std::views::drop(1) | std::views::reverse)
@@ -66,11 +66,11 @@ void Machine::fail(std::string problem)
         }
         if (++count > 8)
         {
-            result.trace += ", and so on";
+            outcome.trace += ", and so on";
             break;
         }
         const LineColumn place = function->file->lineColumn(frame.here.begin);
-        result.trace += std::format(
+        outcome.trace += std::format(
             "{}{}:{}:{} in '{}'", count == 1 ? "at " : ", called at ", function->file->path(), place.line, place.column, function->name);
     }
     stop(Evaluation::Status::Failed);
@@ -462,14 +462,14 @@ Evaluation Machine::run(Function& function, bool wantsValue, bool owns)
         if (wantsValue)
         {
             wanted = function.result;
-            result.value = toExpr(spotOf(uint32_t{0}).address, wanted);
+            outcome.value = toExpr(spotOf(uint32_t{0}).address, wanted);
         }
     }
     catch (const Stop&)
     {
-        result.value = nullptr;
+        outcome.value = nullptr;
     }
-    return std::move(result);
+    return std::move(outcome);
 }
 
 // ------------------------------------------------------------- what others call

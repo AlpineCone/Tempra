@@ -55,7 +55,7 @@ llvm::Constant* Generator::functionValue(const Function& function, const Type* t
 {
     if (type->isRaw())
     {
-        return codeOf(function);
+        return addressOf(function);
     }
     return llvm::ConstantStruct::get(pairType, {thunkOf(function), llvm::ConstantPointerNull::get(pointerType)});
 }
@@ -205,7 +205,8 @@ llvm::Constant* Generator::bytesOf(const Expr& expr)
         {
             if (end > start)
             {
-                parts.push_back({start, llvm::ConstantDataArray::getString(context, llvm::StringRef(expr.text.substr(start, end - start)), false)});
+                parts.push_back(
+                    {start, llvm::ConstantDataArray::getString(context, llvm::StringRef(expr.text.substr(start, end - start)), false)});
             }
         };
         for (size_t i = 0; i < expr.items.size(); i += 2)

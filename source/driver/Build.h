@@ -1,5 +1,6 @@
 #pragma once
 
+#include "c/Headers.h"
 #include "driver/Options.h"
 #include "middle/Analyze.h"
 #include "semantic/Module.h"
@@ -12,6 +13,7 @@ struct Analysis
 {
     ModuleSet set;
     Program program{64};
+    std::unique_ptr<Headers> headers;
     Middle middle;
 };
 

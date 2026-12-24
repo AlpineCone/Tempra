@@ -1,11 +1,10 @@
 #include "backend/Generator.h"
 
-#include "backend/CodeGenerator.h"
-#include "c/Calls.h"
 #include "semantic/Floats.h"
 #include "semantic/Module.h"
 
 #include <llvm/IR/Verifier.h>
+#include <llvm/Linker/Linker.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
 
@@ -157,8 +156,12 @@ llvm::Type* Generator::withLanes(llvm::Type* type, const Code* value)
 
 // ------------------------------------------------------------------- functions
 
-llvm::Type* Generator::carrier(const Type* type)
+llvm::Type* Generator::carrier(const Type* type, bool isInC)
 {
+    if (isInC && hasRulesInC(type))
+    {
+        return nullptr;
+    }
     if (!isInMemory(type))
     {
         return lower(type);
@@ -177,7 +180,8 @@ llvm::Type* Generator::carrier(const Type* type)
 
 Generator::Signature Generator::signatureOf(const Function& function)
 {
-    Signature result{function.result, {}, function.isVariadic};
+    const bool isInC = function.isExtern || function.isExported;
+    Signature result{function.result, {}, function.isVariadic, isInC};
     if (!function.captures.empty())
     {
         result.parameters.push_back(nullptr);
@@ -190,7 +194,6 @@ Generator::Signature Generator::signatureOf(const Function& function)
         const bool isPair = self.type->is(TypeKind::Interface);
         result.parameters.push_back(isTaken ? self.type : isPair ? program.types.interfacePointer(self.type, false) : nullptr);
     }
-    const bool isInC = function.isExtern || function.isExported;
     for (const Local* parameter : function.parameters)
     {
         const bool isByAddress =
@@ -202,7 +205,7 @@ Generator::Signature Generator::signatureOf(const Function& function)
 
 Generator::Signature Generator::signatureOf(const Type* function)
 {
-    Signature result{function->element, {}, false};
+    Signature result{function->element, {}, false, function->isRaw()};
     if (!function->isRaw())
     {
         result.parameters.push_back(nullptr);
@@ -220,14 +223,14 @@ Generator::Signature Generator::signatureOf(const Type* function)
 llvm::FunctionType* Generator::lower(const Signature& signature)
 {
     std::vector<llvm::Type*> parameters;
-    const bool isLarge = isIndirect(signature.result);
+    const bool isLarge = isIndirect(signature.result, signature.isInC);
     if (isLarge)
     {
         parameters.push_back(pointerType);
     }
     for (const Type* parameter : signature.parameters)
     {
-        llvm::Type* carried = parameter != nullptr ? carrier(parameter) : nullptr;
+        llvm::Type* carried = parameter != nullptr ? carrier(parameter, signature.isInC) : nullptr;
         parameters.push_back(carried != nullptr ? carried : pointerType);
     }
     return llvm::FunctionType::get(isLarge ? builder.getVoidTy() : carrier(signature.result), parameters, signature.isVariadic);
@@ -254,7 +257,7 @@ std::optional<llvm::Attribute::AttrKind> Generator::extension(const Type* type) 
     return std::nullopt;
 }
 
-llvm::AttributeList Generator::attributesInC(const Signature& signature)
+llvm::AttributeList Generator::attributesInC(const Signature& signature, unsigned extra)
 {
     llvm::AttributeList list;
     if (const auto widening = extension(signature.result))
@@ -265,7 +268,7 @@ llvm::AttributeList Generator::attributesInC(const Signature& signature)
     {
         if (const auto widening = extension(signature.parameters[i]))
         {
-            list = list.addParamAttribute(context, i, *widening);
+            list = list.addParamAttribute(context, i + extra, *widening);
         }
     }
     return list;
@@ -290,22 +293,18 @@ llvm::Function* Generator::declare(const Function& function)
 {
     const Signature signature = signatureOf(function);
     const bool isInC = function.isExtern || function.isExported;
-    if (isInC)
-    {
-        const auto isHard = [](const Type* type) { return type != nullptr && isInMemory(type); };
-        if (isHard(signature.result) || std::ranges::any_of(signature.parameters, isHard))
-        {
-            problem = std::format("'{}' passes a struct by value to or from C, which is not supported yet", function.name);
-        }
-    }
-    llvm::Function* known = isInC ? module->getFunction(function.linkName) : nullptr;
+    const bool isHelped = function.isExported && needsClang(function.type);
+    llvm::Function* known = isInC && !isHelped ? module->getFunction(function.linkName) : nullptr;
     if (known != nullptr && function.isExtern)
     {
         return known;
     }
     llvm::Function* made =
         llvm::Function::Create(lower(signature), isInC ? llvm::GlobalValue::ExternalLinkage : llvm::GlobalValue::InternalLinkage,
-            known != nullptr ? "" : function.linkName, *module);
+            known != nullptr ? ""
+                : isHelped   ? std::format("{}function{}", bridgePrefix, functions.size())
+                             : function.linkName,
+            *module);
     if (known != nullptr)
     {
         // Another module knows it as a function of C.
@@ -315,13 +314,21 @@ llvm::Function* Generator::declare(const Function& function)
     }
     if (isInC)
     {
-        made->setAttributes(attributesInC(signature));
+        made->setAttributes(attributesInC(signature, isIndirect(signature.result, true) ? 1 : 0));
     }
     if (function.result->is(TypeKind::Never))
     {
         made->setDoesNotReturn();
     }
-    if (function.isExported)
+    if (isHelped)
+    {
+        const std::string name = std::format("{}door{}", bridgePrefix, doors.size());
+        calls.addFunction(name, function.type, made->getName());
+        // Only its address matters.
+        doors[&function] =
+            llvm::Function::Create(llvm::FunctionType::get(builder.getVoidTy(), false), llvm::GlobalValue::ExternalLinkage, name, *module);
+    }
+    else if (function.isExported)
     {
         giveOut(*made, function.access);
     }
@@ -347,6 +354,71 @@ llvm::Function* Generator::declare(const Function& function)
         made->addFnAttr(llvm::Attribute::NoInline);
     }
     return made;
+}
+
+llvm::Function* Generator::addressOf(const Function& function)
+{
+    llvm::Function* made = codeOf(function);
+    const auto door = doors.find(&function);
+    return door != doors.end() ? door->second : made;
+}
+
+llvm::FunctionCallee Generator::callerOf(const Type* function, const Signature& signature, const std::vector<const Type*>& more)
+{
+    std::string& name = callers[{function, signature.isVariadic, more}];
+    if (name.empty())
+    {
+        name = std::format("{}call{}", bridgePrefix, callers.size());
+        calls.addCall(name, function, more, signature.isVariadic);
+    }
+    std::vector<llvm::Type*> parameters = lower(signature)->params().vec();
+    parameters.insert(parameters.begin(), pointerType);
+    for (const Type* each : more)
+    {
+        parameters.push_back(hasRulesInC(each) ? static_cast<llvm::Type*>(pointerType) : lower(each));
+    }
+    return module->getOrInsertFunction(name, llvm::FunctionType::get(lower(signature)->getReturnType(), parameters, false));
+}
+
+void Generator::addBridges(llvm::Module& whole, std::unique_ptr<llvm::Module> bridges)
+{
+    std::vector<std::string> names;
+    for (const llvm::Function& function : *bridges)
+    {
+        if (function.getName().starts_with(bridgePrefix))
+        {
+            names.push_back(function.getName().str());
+        }
+    }
+    // Clang writes the same system in another way, such as macosx15 for darwin24.
+    bridges->setTargetTriple(whole.getTargetTriple());
+    if (llvm::Linker::linkModules(whole, std::move(bridges)))
+    {
+        problem = "the functions for C could not be added";
+        return;
+    }
+    for (const std::string& name : names)
+    {
+        llvm::Function* made = whole.getFunction(name);
+        if (made != nullptr && !made->isDeclaration())
+        {
+            made->setVisibility(llvm::GlobalValue::DefaultVisibility);
+            made->setLinkage(llvm::GlobalValue::InternalLinkage);
+        }
+    }
+    for (const auto& [function, unused] : doors)
+    {
+        llvm::Function* made = whole.getFunction(unused->getName());
+        // Headers and other modules may know it as well.
+        if (llvm::Function* known = whole.getFunction(function->linkName))
+        {
+            known->replaceAllUsesWith(made);
+            known->eraseFromParent();
+        }
+        made->setName(function->linkName);
+        made->setLinkage(llvm::GlobalValue::ExternalLinkage);
+        giveOut(*made, function->access);
+    }
 }
 
 /// Decides who can see something that C can use.
@@ -458,31 +530,59 @@ llvm::Function* Generator::thunkOf(const Function& function)
     {
         return made;
     }
-    Signature signature = signatureOf(function);
-    llvm::Function* target = codeOf(function);
-    signature.parameters.insert(signature.parameters.begin(), nullptr);
-    made = makeInternal(lower(signature), function.linkName + ".value");
-    const Aside aside(*this, *made);
-    std::vector<Code*> arguments;
-    const unsigned unused = isIndirect(signature.result) ? 1 : 0;
-    for (llvm::Argument& argument : made->args())
+    const Signature signature = signatureOf(function);
+    const Signature outer = signatureOf(program.types.withOwnership(function.type, Ownership::Borrowed));
+    const bool isHelped = function.isExtern && !function.isBridge && needsClang(function.type);
+    llvm::Function* own = codeOf(function);
+    const llvm::FunctionCallee target = isHelped ? callerOf(function.type, signature, {}) : own;
+    llvm::Function* const thunk = makeInternal(lower(outer), function.linkName + ".value");
+    made = thunk;
+    const Aside aside(*this, *thunk);
+    const auto slot = [&](const Type* type)
     {
-        if (argument.getArgNo() != unused)
-        {
-            arguments.push_back(&argument);
-        }
+        llvm::AllocaInst* place = builder.CreateAlloca(llvm::ArrayType::get(builder.getInt8Ty(), sizeOf(type)));
+        place->setAlignment(alignmentOf(type));
+        return Spot{place, type, alignmentOf(type)};
+    };
+    llvm::Function::arg_iterator argument = thunk->arg_begin();
+    const Type* type = function.result;
+    std::optional<Spot> to;
+    if (isIndirect(type))
+    {
+        to = Spot{argument++, type, alignmentOf(type)};
     }
-    llvm::CallInst* result = builder.CreateCall(target, arguments);
-    result->setAttributes(attributesInC(signatureOf(function)));
-    if (result->getType()->isVoidTy())
+    else if (!isNothing(type))
     {
-        builder.CreateRetVoid();
+        to = slot(type);
+    }
+    ++argument; // The variables, which it does not have.
+    std::vector<Code*> arguments;
+    for (size_t i = 0; i < signature.parameters.size(); ++i)
+    {
+        Code* given = argument++;
+        const Type* wanted = signature.parameters[i];
+        if (outer.parameters[i + 1] != nullptr && wanted != nullptr && isIndirect(wanted, signature.isInC) && !isIndirect(wanted))
+        {
+            const Spot kept = slot(wanted);
+            receive(given, kept);
+            given = kept.address;
+        }
+        else if (outer.parameters[i + 1] == nullptr && wanted != nullptr && !isIndirect(wanted, signature.isInC))
+        {
+            given = carry({given, wanted, alignmentOf(wanted)});
+        }
+        arguments.push_back(given);
+    }
+    callFunction(target, signature, std::move(arguments), to ? &*to : nullptr, isHelped ? own : nullptr);
+    if (to && !isIndirect(type))
+    {
+        builder.CreateRet(carry(*to));
     }
     else
     {
-        builder.CreateRet(result);
+        builder.CreateRetVoid();
     }
-    return made;
+    return thunk;
 }
 
 llvm::Function* Generator::glueOf(GlueKind kind, const Type* type)
@@ -803,8 +903,8 @@ void Generator::releaseMemory(Code* address, const Type* type)
 
 // --------------------------------------------------------------------- program
 
-std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::LLVMContext& context, llvm::TargetMachine& target,
-    const TargetOptions& options, std::string& problem)
+std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::LLVMContext& context, const MakeBridges& makeBridges,
+    llvm::TargetMachine& target, const TargetOptions& options, std::string& problem)
 {
     Generator generator(program, middle, context, target, options);
     std::unique_ptr<llvm::Module> module = generator.run();
@@ -818,6 +918,17 @@ std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::L
     if (llvm::verifyModule(*module, &stream))
     {
         problem = "the compiler made code that is not valid\n" + mistakes;
+        return nullptr;
+    }
+    const CallWriter& calls = generator.neededCalls();
+    std::unique_ptr<llvm::Module> bridges = makeBridges(calls.isEmpty() ? "" : calls.text(), calls.usesHeaders(), problem);
+    if (problem.empty() && bridges != nullptr)
+    {
+        generator.addBridges(*module, std::move(bridges));
+        problem = generator.problem;
+    }
+    if (!problem.empty())
+    {
         return nullptr;
     }
     return module;
