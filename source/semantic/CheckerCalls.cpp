@@ -251,19 +251,24 @@ Checker::Candidates Checker::findExtensions(Expr* base, const MemberExpr& member
     }
     const bool changes = readers.empty();
     result.functions = std::move(changes ? changers : readers);
+    result.receiver = itemsOf(base, changes);
+    return result;
+}
+
+Expr* Checker::itemsOf(Expr* base, bool isMutable)
+{
     if (base->type->isRow())
     {
         base = isPlace(base) ? base : temporary(base);
-        const bool isFine = (!changes || requireMutable(base, "change")) && requireAligned(base);
-        result.receiver = isFine ? make(ExprKind::ArraySlice, types.slice(item, changes), base->range, base) : errorExpr(base->range);
-        return result;
+        const bool isFine = (!isMutable || requireMutable(base, "change")) && requireAligned(base);
+        return isFine ? make(ExprKind::ArraySlice, types.slice(base->type->element, isMutable), base->range, base) : errorExpr(base->range);
     }
-    result.receiver = viewOf(base);
-    if (changes && !requireChangeableView(result.receiver))
+    Expr* view = viewOf(base);
+    if (view == nullptr)
     {
-        result.receiver = errorExpr(base->range);
+        return base;
     }
-    return result;
+    return !isMutable || requireChangeableView(view) ? view : errorExpr(base->range);
 }
 
 bool Checker::hasField(const Type* type, std::string_view name)
@@ -870,6 +875,16 @@ Expr* Checker::passArgument(const Node* node, Expr* value, const Type* type, Pas
     const auto* changed = as<VarArgument>(node);
     if (mode != PassMode::Change)
     {
+        if (changed != nullptr && type->is(TypeKind::Slice) && type->isMutable && !type->isOwned())
+        {
+            // 'shuffle(var cards)' for a list or an array lends its items.
+            if (!isPlace(value) && !value->type->is(TypeKind::Slice))
+            {
+                errorWithHint(value->range, "this is a temporary value, so nobody would see the change", "store it in a variable first");
+                return errorExpr(value->range);
+            }
+            return coerce(itemsOf(followPointer(value), true), type);
+        }
         if (changed != nullptr)
         {
             errorWithHint(rangeOf(node), "this parameter is only read", "leave out 'var'");

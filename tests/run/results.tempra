@@ -1,0 +1,75 @@
+// Parts of what a function returns, without a variable for it.
+import std.console;
+
+struct Pair
+{
+    int64 first;
+    string second;
+    [3]int32 third = [7, 8, 9];
+}
+
+struct Maker
+{
+    int64 start;
+
+    Pair make()
+    {
+        return Pair { first = start + 1, second = "made {start}" };
+    }
+
+    [3]int32 row()
+    {
+        return [1, 2, 3];
+    }
+}
+
+struct Loud
+{
+    string name;
+
+    ~this()
+    {
+        console.printLine("end {name}");
+    }
+}
+
+struct Holder
+{
+    Loud left;
+    Loud right;
+}
+
+Holder hold()
+{
+    return Holder { left = Loud { name = "left" }, right = Loud { name = "right" } };
+}
+
+int64 firstOf(Maker maker)
+{
+    return maker.make().first;
+}
+
+void main()
+{
+    val maker = Maker { start = 5 };
+    val hundred = maker.make();
+    val text = maker.make().second;
+    var usize index = 1;
+    console.printLine("{firstOf(maker)} {100 - maker.make().first} {hundred.first - maker.make().first} {text}");
+    console.printLine("{maker.row()[index]} {maker.make().third[2]} {maker.make().third[index]} {maker.make().second.length}");
+    index = 0;
+    if (maker.make().first == 6 && maker.row()[index] == 1)
+    {
+        val kept = hold().left;
+        console.printLine("kept {kept.name}");
+    }
+    console.printLine("done");
+}
+
+// prints:
+// 6 94 0 made 5
+// 2 9 8 6
+// end right
+// kept left
+// end left
+// done

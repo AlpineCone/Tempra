@@ -982,7 +982,8 @@ void Checker::declareParameter(Function& function, const Parameter& parameter)
     local->isMutable = local->mode == PassMode::Change;
     if (parameter.thisToken != 0 && (!function.isExtension || !function.parameters.empty()))
     {
-        errorWithHint(module->tree.source.tokens[parameter.thisToken].range, "'this' is only for the first parameter of a function outside of types",
+        errorWithHint(module->tree.source.tokens[parameter.thisToken].range,
+            "'this' is only for the first parameter of a function outside of types",
             "it lets the function be called on a value, as if it were a method");
     }
     for (const Name& attribute : parameter.attributes)
@@ -1164,6 +1165,17 @@ void Checker::checkExternSignature(Function& function)
         const Type* inner = type->is(TypeKind::Optional) ? type->element : type;
         const bool isPointer = inner->is(TypeKind::Pointer) || (inner->is(TypeKind::Function) && inner->isRaw());
         hasPointer |= isPointer;
+        const Type* target = inner->is(TypeKind::Pointer) ? inner->element : nullptr;
+        if (target != nullptr && target->is(TypeKind::Struct) && !target->structure->isClass)
+        {
+            resolveStruct(*target->structure);
+            if (!existsInC(target))
+            {
+                errorWithHint(rangeOf(node), std::format("the fields of {} may be in another order than C expects", quoted(target)),
+                    "write 'extern' before its 'struct', or pass a '*void' if C does not look into it");
+                return;
+            }
+        }
         if (isPointer || type->isError() || type->is(TypeKind::Void) || type->is(TypeKind::Never) || type->is(TypeKind::Bool) ||
             type->is(TypeKind::Character) || type->isNumber() || isPlainEnum(type))
         {

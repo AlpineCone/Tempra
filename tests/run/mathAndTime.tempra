@@ -1,0 +1,42 @@
+// Mathematics, random numbers, the clock and dates.
+import std.console;
+import std.math;
+import std.random;
+import std.time;
+
+void main()
+{
+    console.printLine("{math.sqrt(2.0)} {(2.0).pow(10.0)} {(9.0).sqrt()} {math.sin(math.pi / 2)} {cast<float32>(2).sqrt()} {(2.5).round()} {(-2.5).floor()}");
+    console.printLine("{math.divideDown(-7, 2)} {math.remainderDown(-7, 2)} {(3).power(4)} {math.greatestCommonDivisor(12, -18)} {(12).countOnes()} {(1).leadingZeros()} {(8).trailingZeros()} {math.notANumber.isNotANumber()} {math.infinity.isFinite()}");
+    comptime val root = math.sqrt(2.0);
+    console.printLine("{root} {math.degrees(math.pi)} {math.hypot(3.0, 4.0)} {math.atan2(1.0, 0.0)}");
+    var random = random.Random(42);
+    console.printLine("{random.next()} {random.between(1, 6)} {random.between(-5, 5)} {random.fraction() < 1.0}");
+    var List<int32> cards = [1, 2, 3, 4, 5, 6];
+    random.shuffle(var cards);
+    var usize counts = 0;
+    for (_ in 0..1000)
+    {
+        val x = random.between(1, 3);
+        counts += if (x == 2) 1 else 0;
+    }
+    cards.sort();
+    console.printLine("{counts > 250 && counts < 420} {cards == [1, 2, 3, 4, 5, 6]} {(random.pick(cards) ?? return).abs() > 0}");
+    val watch = time.Stopwatch();
+    time.sleep(time.milliseconds(5));
+    console.printLine("{watch.elapsed() >= time.milliseconds(5)} {watch.elapsed() < time.seconds(5)} {time.milliseconds(1500)} {time.microseconds(20)} {time.seconds(1) / 3:.2} {time.minutes(2)}");
+    val moment = time.Time { nanoseconds = 1_700_000_000_123_456_789 };
+    val date = moment.toUtc();
+    console.printLine("{date} {date:.3} {date.weekday()} {date.utcTime() == time.Time { nanoseconds = 1_700_000_000_123_456_789 }} {time.now() > moment}");
+    console.printLine("{(moment.toLocal().localTime() - moment).nanoseconds} {(moment + time.days(1)).toUtc()}");
+}
+
+// prints:
+// 1.4142135623730951 1024.0 3.0 1.0 1.4142135 3.0 -3.0
+// -4 1 81 6 2 31 3 true false
+// 1.4142135623730951 180.0 5.0 1.5707963267948966
+// 15021278609987233951 6 -2 true
+// true true true
+// true true 1.5 s 20 µs 333.33 ms 120 s
+// 2023-11-14 22:13:20 2023-11-14 22:13:20.123 Tuesday true true
+// 0 2023-11-15 22:13:20

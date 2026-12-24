@@ -1,0 +1,78 @@
+// Parts of paths.
+//
+// Paths are UTF-8, and '/' separates their parts on every system. Windows takes '\' as well.
+
+/// Whether this separates two parts of a path.
+public bool isSeparator(char8 letter)
+{
+    return letter == '/' || (target.system == .Windows && letter == '\\');
+}
+
+/// Puts two paths together, with a separator between them if one is missing. A second path
+/// that is absolute stands alone.
+///
+///     paths.join("photos", "sea.jpg") == "photos/sea.jpg"
+public string join(str folder, str path)
+{
+    if (folder.length == 0 || isAbsolute(path))
+    {
+        return string(path);
+    }
+    return "{folder}{if (isSeparator(folder[folder.length - 1])) "" else "/"}{path}";
+}
+
+/// The last part of a path, such as "c.txt" of "a/b/c.txt".
+public str fileName(str path)
+{
+    return path[startOfName(path)..];
+}
+
+/// Everything in front of the last part, such as "a/b" of "a/b/c.txt". It is empty if there
+/// is only one part, and "/" for a path right below that.
+public str folder(str path)
+{
+    val start = startOfName(path);
+    var end = start;
+    while (end > 0 && isSeparator(path[end - 1]))
+    {
+        end -= 1;
+    }
+    return if (end == 0) path[..start] else path[..end];
+}
+
+/// What follows the last point in the name, such as "txt". It is empty if there is none, and
+/// for names such as ".settings".
+public str extension(str path)
+{
+    val name = fileName(path);
+    val position = name.findLast(".") ?? 0;
+    return if (position == 0) "" else name[position + 1..];
+}
+
+/// The path without the last point in the name and what follows it.
+public str withoutExtension(str path)
+{
+    val length = extension(path).length;
+    return if (length == 0) path else path[..path.length - length - 1];
+}
+
+/// Whether the path does not depend on the current folder.
+public bool isAbsolute(str path)
+{
+    if (path.length > 0 && isSeparator(path[0]))
+    {
+        return true;
+    }
+    return target.system == .Windows && path.length > 2 && path[1] == ':' && isSeparator(path[2]);
+}
+
+/// Where the last part of a path begins.
+usize startOfName(str path)
+{
+    var start = path.length;
+    while (start > 0 && !isSeparator(path[start - 1]))
+    {
+        start -= 1;
+    }
+    return start;
+}

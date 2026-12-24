@@ -1149,6 +1149,8 @@ private:
     /// The elements of a value that has them next to each other, such as a `List`. Null if it
     /// has none. What only reads becomes `varView` when something is changed.
     Expr* viewOf(Expr* value);
+    /// The items of an array, or of a type that works like a slice.
+    Expr* itemsOf(Expr* base, bool isMutable);
     /// The type of those elements, or null.
     const Type* itemOf(const Type* type);
     bool hasField(const Type* type, std::string_view name);

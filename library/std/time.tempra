@@ -1,0 +1,457 @@
+// The clock, waiting, and dates.
+
+extern "C"
+{
+    int32 clock_gettime(int32 clock, raw *var SecondsAndNanoseconds result);
+    int32 nanosleep(raw *SecondsAndNanoseconds duration, ?raw *var SecondsAndNanoseconds rest);
+    ?raw *var void localtime_r(raw *int64 seconds, raw *var DateFields result);
+
+    // Of Windows
+    void GetSystemTimePreciseAsFileTime(raw *var int64 result);
+    int32 QueryPerformanceCounter(raw *var int64 result);
+    int32 QueryPerformanceFrequency(raw *var int64 result);
+    void Sleep(uint32 milliseconds);
+    int32 _localtime64_s(raw *var DateFields result, raw *int64 seconds);
+}
+
+extern struct SecondsAndNanoseconds
+{
+    int64 seconds = 0;
+    int64 nanoseconds = 0;
+}
+
+int64 nanosecondsPerSecond = 1_000_000_000;
+int64 nanosecondsPerDay = 86_400 * nanosecondsPerSecond;
+
+// ---------------------------------------------------------------- durations
+
+/// How long something takes, up to 292 years. In a text it looks like "1.5 s" or "20 ms".
+///
+///     time.sleep(time.milliseconds(20));
+public struct Duration : Ordered, Formattable
+{
+    public int64 nanoseconds;
+
+    public float64 inSeconds()
+    {
+        return cast<float64>(nanoseconds) / 1e9;
+    }
+
+    public float64 inMilliseconds()
+    {
+        return cast<float64>(nanoseconds) / 1e6;
+    }
+
+    public Duration operator +(Duration other)
+    {
+        return Duration { nanoseconds = nanoseconds + other.nanoseconds };
+    }
+
+    public Duration operator -(Duration other)
+    {
+        return Duration { nanoseconds = nanoseconds - other.nanoseconds };
+    }
+
+    public Duration operator *(int64 factor)
+    {
+        return Duration { nanoseconds = nanoseconds * factor };
+    }
+
+    public Duration operator /(int64 divisor)
+    {
+        return Duration { nanoseconds = nanoseconds / divisor };
+    }
+
+    public Order operator<=>(Duration other)
+    {
+        return compare(nanoseconds, other.nanoseconds);
+    }
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        val size = nanoseconds.abs();
+        val value = cast<float64>(nanoseconds);
+        val places = FormatOptions { precision = if (options.precision >= 0) options.precision else -1 };
+        if (size >= nanosecondsPerSecond)
+        {
+            writer.write("{shortened(value / 1e9, places)} s");
+        }
+        else if (size >= 1_000_000)
+        {
+            writer.write("{shortened(value / 1e6, places)} ms");
+        }
+        else if (size >= 1000)
+        {
+            writer.write("{shortened(value / 1e3, places)} µs");
+        }
+        else
+        {
+            writer.write("{nanoseconds} ns");
+        }
+    }
+}
+
+/// A number with a certain count of digits behind the point, or as many as it needs.
+string shortened(float64 value, FormatOptions options)
+{
+    var string text = "";
+    comptime val digits = 53;
+    if (options.precision < 0 && value == cast<float64>(cast<int64>(value)))
+    {
+        return "{cast<int64>(value)}";
+    }
+    FormatPart.Real(value, digits, options).writeTo(&var text);
+    return text;
+}
+
+public Duration nanoseconds(int64 count)
+{
+    return Duration { nanoseconds = count };
+}
+
+public Duration microseconds(int64 count)
+{
+    return Duration { nanoseconds = count * 1000 };
+}
+
+public Duration milliseconds(int64 count)
+{
+    return Duration { nanoseconds = count * 1_000_000 };
+}
+
+public Duration seconds(int64 count)
+{
+    return Duration { nanoseconds = count * nanosecondsPerSecond };
+}
+
+public Duration minutes(int64 count)
+{
+    return seconds(count * 60);
+}
+
+public Duration hours(int64 count)
+{
+    return seconds(count * 3600);
+}
+
+public Duration days(int64 count)
+{
+    return seconds(count * 86_400);
+}
+
+/// Lets this thread wait for at least this long.
+public void sleep(Duration duration)
+{
+    val watch = Stopwatch();
+    while (true)
+    {
+        // The system may stop waiting too early.
+        val rest = duration.nanoseconds - watch.elapsed().nanoseconds;
+        if (rest <= 0)
+        {
+            return;
+        }
+        comptime if (target.system == .Windows)
+        {
+            unsafe Sleep(cast<uint32>(min((rest + 999_999) / 1_000_000, 1_000_000_000)));
+        }
+        else
+        {
+            val parts = SecondsAndNanoseconds { seconds = rest / nanosecondsPerSecond, nanoseconds = rest % nanosecondsPerSecond };
+            _ = unsafe nanosleep(&parts, null);
+        }
+    }
+}
+
+/// Measures how much time goes by, whatever happens to the clock.
+///
+///     val watch = time.Stopwatch();
+///     work();
+///     console.printLine("It took {watch.elapsed()}.");
+public struct Stopwatch
+{
+    int64 start;
+
+    public this()
+    {
+        start = steadyTime();
+    }
+
+    /// The time since this was made, or since the last 'restart'.
+    public Duration elapsed()
+    {
+        return Duration { nanoseconds = steadyTime() - start };
+    }
+
+    /// Starts from zero again. Returns the time until now.
+    @optionalResult
+    public Duration restart() var
+    {
+        val now = steadyTime();
+        val result = Duration { nanoseconds = now - start };
+        start = now;
+        return result;
+    }
+}
+
+/// Nanoseconds since some moment. They only go forward.
+int64 steadyTime()
+{
+    comptime if (target.system == .Windows)
+    {
+        var int64 ticks = 0;
+        var int64 ticksPerSecond = 1;
+        _ = unsafe QueryPerformanceCounter(&var ticks);
+        _ = unsafe QueryPerformanceFrequency(&var ticksPerSecond);
+        return ticks / ticksPerSecond * nanosecondsPerSecond + ticks % ticksPerSecond * nanosecondsPerSecond / ticksPerSecond;
+    }
+    else
+    {
+        return readClock(if (target.system == .Linux) 1 else 6);
+    }
+}
+
+int64 readClock(int32 clock)
+{
+    var now = SecondsAndNanoseconds {};
+    _ = unsafe clock_gettime(clock, &var now);
+    return now.seconds * nanosecondsPerSecond + now.nanoseconds;
+}
+
+// -------------------------------------------------------------------- times
+
+/// A moment, from the year 1677 to 2262. The difference of two is a 'Duration'.
+public struct Time : Ordered
+{
+    /// Since the start of 1970 in UTC, without leap seconds.
+    public int64 nanoseconds;
+
+    public Duration operator -(Time other)
+    {
+        return Duration { nanoseconds = nanoseconds - other.nanoseconds };
+    }
+
+    public Time operator +(Duration duration)
+    {
+        return Time { nanoseconds = nanoseconds + duration.nanoseconds };
+    }
+
+    public Order operator<=>(Time other)
+    {
+        return compare(nanoseconds, other.nanoseconds);
+    }
+
+    /// The date in UTC.
+    public DateTime toUtc()
+    {
+        return DateTime.fromNanoseconds(nanoseconds);
+    }
+
+    /// The date where the user of this computer is.
+    public DateTime toLocal()
+    {
+        return DateTime.fromNanoseconds(nanoseconds + differenceToUtc(this).nanoseconds);
+    }
+}
+
+/// What the clock of the computer shows. Somebody may set it, so this can jump. A
+/// 'Stopwatch' measures how long something takes.
+public Time now()
+{
+    comptime if (target.system == .Windows)
+    {
+        var int64 fileTime = 0;
+        unsafe GetSystemTimePreciseAsFileTime(&var fileTime);
+        // Windows counts steps of 100 nanoseconds since 1601.
+        return Time { nanoseconds = (fileTime - 116_444_736_000_000_000) * 100 };
+    }
+    else
+    {
+        return Time { nanoseconds = readClock(0) };
+    }
+}
+
+// -------------------------------------------------------------------- dates
+
+/// A date and a time of day. In a text it looks like "2026-12-22 23:33:21", and with a
+/// precision such as '{date:.3}' there are that many digits after the seconds.
+///
+///     val date = time.now().toLocal();
+///     console.printLine("{date.year}, on a {date.weekday()}");
+public struct DateTime : Ordered, Formattable
+{
+    public int32 year;
+    public int32 month; // From 1 to 12.
+    public int32 day; // From 1 to 31.
+    public int32 hour = 0;
+    public int32 minute = 0;
+    public int32 second = 0;
+    public int32 nanosecond = 0;
+
+    static DateTime fromNanoseconds(int64 time)
+    {
+        var daysSince1970 = time / nanosecondsPerDay;
+        var rest = time % nanosecondsPerDay;
+        if (rest < 0)
+        {
+            rest += nanosecondsPerDay;
+            daysSince1970 -= 1;
+        }
+        // Years start in March here, so that a leap day is the last one. An era has 400
+        // years, after which everything repeats.
+        val shiftedDays = daysSince1970 + 719_468;
+        val era = shiftedDays / 146_097;
+        val dayOfEra = shiftedDays % 146_097;
+        val yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36_524 - dayOfEra / 146_096) / 365;
+        val dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+        val shiftedMonth = (5 * dayOfYear + 2) / 153;
+        val monthNumber = if (shiftedMonth < 10) shiftedMonth + 3 else shiftedMonth - 9;
+        val secondOfDay = cast<int32>(rest / nanosecondsPerSecond);
+        return DateTime
+        {
+            year = cast<int32>(era * 400 + yearOfEra + (if (monthNumber <= 2) 1 else 0)),
+            month = cast<int32>(monthNumber),
+            day = cast<int32>(dayOfYear - (153 * shiftedMonth + 2) / 5 + 1),
+            hour = secondOfDay / 3600,
+            minute = secondOfDay / 60 % 60,
+            second = secondOfDay % 60,
+            nanosecond = cast<int32>(rest % nanosecondsPerSecond),
+        };
+    }
+
+    /// The moment, if this is a date in UTC. Values outside of their range count on, so day
+    /// 32 of January is February 1.
+    public Time utcTime()
+    {
+        val monthsSinceYear0 = cast<int64>(year) * 12 + month - 1;
+        val shiftedMonths = monthsSinceYear0 - 2;
+        val shiftedYear = shiftedMonths / 12;
+        val shiftedMonth = shiftedMonths % 12;
+        val dayOfYear = (153 * shiftedMonth + 2) / 5 + day - 1;
+        val days = shiftedYear * 365 + shiftedYear / 4 - shiftedYear / 100 + shiftedYear / 400 + dayOfYear - 719_468;
+        val seconds = days * 86_400 + cast<int64>(hour) * 3600 + cast<int64>(minute) * 60 + second;
+        return Time { nanoseconds = seconds * nanosecondsPerSecond + nanosecond };
+    }
+
+    /// The moment, if this is a date where the user of this computer is.
+    public Time localTime()
+    {
+        val asUtc = utcTime();
+        val first = Time { nanoseconds = asUtc.nanoseconds - differenceToUtc(asUtc).nanoseconds };
+        // Summer time may start or end between the two.
+        return Time { nanoseconds = asUtc.nanoseconds - differenceToUtc(first).nanoseconds };
+    }
+
+    public Weekday weekday()
+    {
+        val midnight = DateTime { year = year, month = month, day = day };
+        val days = midnight.utcTime().nanoseconds / nanosecondsPerDay;
+        // The first day of 1970 was a Thursday.
+        return cast<Weekday>(((days + 3) % 7 + 7) % 7);
+    }
+
+    public Order operator<=>(DateTime other)
+    {
+        return compare(utcTime().nanoseconds, other.utcTime().nanoseconds);
+    }
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        writeDigits(writer, year, 4);
+        writer.writeText("-");
+        writeDigits(writer, month, 2);
+        writer.writeText("-");
+        writeDigits(writer, day, 2);
+        writer.writeText(" ");
+        writeDigits(writer, hour, 2);
+        writer.writeText(":");
+        writeDigits(writer, minute, 2);
+        writer.writeText(":");
+        writeDigits(writer, second, 2);
+        if (options.precision > 0)
+        {
+            writer.writeText(".");
+            var divisor = 100_000_000;
+            for (_ in 0..options.precision)
+            {
+                writeDigits(writer, if (divisor == 0) 0 else nanosecond / divisor % 10, 1);
+                divisor /= 10;
+            }
+        }
+    }
+}
+
+public enum Weekday
+{
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+/// A number with zeros in front of it.
+void writeDigits(*var TextWriter writer, int32 number, int32 digitCount)
+{
+    var limit = 10;
+    for (_ in 1..digitCount)
+    {
+        limit *= 10;
+    }
+    while (limit > 10 && number * 10 < limit)
+    {
+        writer.writeText("0");
+        limit /= 10;
+    }
+    writer.write("{number}");
+}
+
+/// What the C library calls 'struct tm', which has more fields on some systems.
+extern struct DateFields
+{
+    int32 second = 0;
+    int32 minute = 0;
+    int32 hour = 0;
+    int32 day = 0;
+    int32 month = 0; // From 0.
+    int32 year = 0; // Since 1900.
+    int32 weekday = 0;
+    int32 dayOfYear = 0;
+    int32 isSummerTime = 0;
+    [4]int64 others = [0; 4];
+}
+
+/// How much later clocks show it here than in UTC. That depends on the time, because of
+/// summer time. It is 0 if the system does not know.
+public Duration differenceToUtc(Time time)
+{
+    val rest = (time.nanoseconds % nanosecondsPerSecond + nanosecondsPerSecond) % nanosecondsPerSecond;
+    val seconds = (time.nanoseconds - rest) / nanosecondsPerSecond;
+    var fields = DateFields {};
+    comptime if (target.system == .Windows)
+    {
+        if (unsafe _localtime64_s(&var fields, &seconds) != 0)
+        {
+            return nanoseconds(0);
+        }
+    }
+    else
+    {
+        if (unsafe localtime_r(&seconds, &var fields) == null)
+        {
+            return nanoseconds(0);
+        }
+    }
+    val here = DateTime
+    {
+        year = fields.year + 1900,
+        month = fields.month + 1,
+        day = fields.day,
+        hour = fields.hour,
+        minute = fields.minute,
+        second = fields.second,
+    };
+    return nanoseconds(here.utcTime().nanoseconds - seconds * nanosecondsPerSecond);
+}

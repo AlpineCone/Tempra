@@ -139,9 +139,9 @@ private:
         {
             if (each->name == name)
             {
-                std::string path = name + ".tempra";
-                std::ranges::replace(path.begin(), path.end() - 4, '.', '/');
-                Module& module = add(name, path, each->text, nullptr);
+                std::string path = name;
+                std::ranges::replace(path, '.', '/');
+                Module& module = add(name, path + ".tempra", each->text, nullptr);
                 module.isLibrary = true;
                 return &module;
             }

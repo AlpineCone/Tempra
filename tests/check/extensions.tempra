@@ -91,3 +91,26 @@ void hashes()
 void misplaced(int32 a, this int32 b) //! is only for the first parameter of a function
 {
 }
+
+void turn<T>([]var T items)
+{
+    items.reverse();
+}
+
+void wrongItems()
+{
+    val fixed = [1, 2];
+    turn(var fixed); //! 'fixed' is immutable
+    turn(var [1, 2]); //! temporary
+}
+
+struct AnyOrder
+{
+    int8 small;
+    int64 large;
+}
+
+extern "C"
+{
+    void look(raw *AnyOrder value); //! may be in another order
+}

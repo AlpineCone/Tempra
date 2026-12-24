@@ -301,7 +301,8 @@ Checker::ModulePath Checker::asModule(const Node* node)
     if (const auto* name = as<NameExpr>(node))
     {
         const auto found = symbols().find(name->name.text);
-        if (found == symbols().end() || found->second.import == nullptr)
+        const bool isHidden = findLocal(name->name.text) != nullptr || isMember(name->name.text);
+        if (isHidden || found == symbols().end() || found->second.import == nullptr)
         {
             return {};
         }

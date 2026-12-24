@@ -1,0 +1,312 @@
+// Calculations with numbers, beyond the operators.
+
+extern "C"
+{
+    @name("sqrt")
+    float64 sqrtInC(float64 value);
+    @name("cbrt")
+    float64 cbrtInC(float64 value);
+    @name("exp")
+    float64 expInC(float64 value);
+    @name("log")
+    float64 logInC(float64 value);
+    @name("log2")
+    float64 log2InC(float64 value);
+    @name("log10")
+    float64 log10InC(float64 value);
+    @name("sin")
+    float64 sinInC(float64 value);
+    @name("cos")
+    float64 cosInC(float64 value);
+    @name("tan")
+    float64 tanInC(float64 value);
+    @name("asin")
+    float64 asinInC(float64 value);
+    @name("acos")
+    float64 acosInC(float64 value);
+    @name("atan")
+    float64 atanInC(float64 value);
+    @name("sinh")
+    float64 sinhInC(float64 value);
+    @name("cosh")
+    float64 coshInC(float64 value);
+    @name("tanh")
+    float64 tanhInC(float64 value);
+    @name("floor")
+    float64 floorInC(float64 value);
+    @name("ceil")
+    float64 ceilInC(float64 value);
+    @name("trunc")
+    float64 truncInC(float64 value);
+    @name("round")
+    float64 roundInC(float64 value);
+    @name("pow")
+    float64 powInC(float64 first, float64 second);
+    @name("atan2")
+    float64 atan2InC(float64 first, float64 second);
+    @name("hypot")
+    float64 hypotInC(float64 first, float64 second);
+}
+
+public float64 pi = 3.14159265358979323846264338327950288;
+
+/// The base of the natural logarithm.
+public float64 e = 2.71828182845904523536028747135266250;
+
+/// Larger than every other number.
+public float64 infinity = unsafe bitCast<float64>(0x7FF0_0000_0000_0000);
+
+/// The result of a calculation that has none, such as 0.0 / 0.0. It is not even equal to
+/// itself.
+public float64 notANumber = unsafe bitCast<float64>(0x7FF8_0000_0000_0000);
+
+/// Whether the value is not equal to itself, as only 'notANumber' is.
+public bool isNotANumber<R : Real>(this R value)
+{
+    return value != value;
+}
+
+/// Whether this is a number, and not infinite.
+public bool isFinite<R : Real>(this R value)
+{
+    return value - value == 0;
+}
+
+// --------------------------------------------------------- with a fraction
+
+/// The square root.
+public R sqrt<R : Real>(this R value)
+{
+    return cast<R>(unsafe sqrtInC(cast<float64>(value)));
+}
+
+/// The cube root.
+public R cbrt<R : Real>(this R value)
+{
+    return cast<R>(unsafe cbrtInC(cast<float64>(value)));
+}
+
+/// 'e' to the power of the value.
+public R exp<R : Real>(this R value)
+{
+    return cast<R>(unsafe expInC(cast<float64>(value)));
+}
+
+/// The natural logarithm.
+public R log<R : Real>(this R value)
+{
+    return cast<R>(unsafe logInC(cast<float64>(value)));
+}
+
+/// The logarithm to base 2.
+public R log2<R : Real>(this R value)
+{
+    return cast<R>(unsafe log2InC(cast<float64>(value)));
+}
+
+/// The logarithm to base 10.
+public R log10<R : Real>(this R value)
+{
+    return cast<R>(unsafe log10InC(cast<float64>(value)));
+}
+
+/// Of an angle in radians.
+public R sin<R : Real>(this R value)
+{
+    return cast<R>(unsafe sinInC(cast<float64>(value)));
+}
+
+/// Of an angle in radians.
+public R cos<R : Real>(this R value)
+{
+    return cast<R>(unsafe cosInC(cast<float64>(value)));
+}
+
+/// Of an angle in radians.
+public R tan<R : Real>(this R value)
+{
+    return cast<R>(unsafe tanInC(cast<float64>(value)));
+}
+
+/// The angle whose sine this is.
+public R asin<R : Real>(this R value)
+{
+    return cast<R>(unsafe asinInC(cast<float64>(value)));
+}
+
+/// The angle whose cosine this is.
+public R acos<R : Real>(this R value)
+{
+    return cast<R>(unsafe acosInC(cast<float64>(value)));
+}
+
+/// The angle whose tangent this is.
+public R atan<R : Real>(this R value)
+{
+    return cast<R>(unsafe atanInC(cast<float64>(value)));
+}
+
+public R sinh<R : Real>(this R value)
+{
+    return cast<R>(unsafe sinhInC(cast<float64>(value)));
+}
+
+public R cosh<R : Real>(this R value)
+{
+    return cast<R>(unsafe coshInC(cast<float64>(value)));
+}
+
+public R tanh<R : Real>(this R value)
+{
+    return cast<R>(unsafe tanhInC(cast<float64>(value)));
+}
+
+/// The whole number below, or the value itself.
+public R floor<R : Real>(this R value)
+{
+    return cast<R>(unsafe floorInC(cast<float64>(value)));
+}
+
+/// The whole number above, or the value itself.
+public R ceil<R : Real>(this R value)
+{
+    return cast<R>(unsafe ceilInC(cast<float64>(value)));
+}
+
+/// The whole number next to it, in the direction of zero.
+public R trunc<R : Real>(this R value)
+{
+    return cast<R>(unsafe truncInC(cast<float64>(value)));
+}
+
+/// The nearest whole number. A half goes away from zero.
+public R round<R : Real>(this R value)
+{
+    return cast<R>(unsafe roundInC(cast<float64>(value)));
+}
+
+/// 'x' to the power of 'exponent'.
+public R pow<R : Real>(this R x, R exponent)
+{
+    return cast<R>(unsafe powInC(cast<float64>(x), cast<float64>(exponent)));
+}
+
+/// The angle from the positive x axis to the point (x, y), from -pi to pi.
+public R atan2<R : Real>(R y, R x)
+{
+    return cast<R>(unsafe atan2InC(cast<float64>(y), cast<float64>(x)));
+}
+
+/// How far the point (x, y) is from zero, without an overflow on the way.
+public R hypot<R : Real>(R x, R y)
+{
+    return cast<R>(unsafe hypotInC(cast<float64>(x), cast<float64>(y)));
+}
+
+/// The value between 'start' and 'end', where 0 is at the start and 1 at the end.
+public R mix<R : Real>(R start, R end, R share)
+{
+    return start + (end - start) * share;
+}
+
+public R radians<R : Real>(this R degrees)
+{
+    return degrees * cast<R>(pi / 180.0);
+}
+
+public R degrees<R : Real>(this R radians)
+{
+    return radians * cast<R>(180.0 / pi);
+}
+
+// ------------------------------------------------------------ whole numbers
+
+/// The quotient, rounded down. '/' rounds toward zero.
+///
+///     math.divideDown(-7, 2) == -4
+public I divideDown<I : Integer>(I dividend, I divisor)
+{
+    val quotient = dividend / divisor;
+    return if (dividend % divisor != 0 && (dividend < 0) != (divisor < 0)) quotient - 1 else quotient;
+}
+
+/// What is left after 'divideDown'. It has the sign of the divisor.
+public I remainderDown<I : Integer>(I dividend, I divisor)
+{
+    val remainder = dividend % divisor;
+    return if (remainder != 0 && (remainder < 0) != (divisor < 0)) remainder + divisor else remainder;
+}
+
+/// 'x' multiplied with itself this often. This is exact, and an overflow like any other if
+/// it does not fit.
+public I power<I : Integer>(this I x, uint32 exponent)
+{
+    var I result = 1;
+    var factor = x;
+    var rest = exponent;
+    while (rest != 0)
+    {
+        if (rest % 2 == 1)
+        {
+            result *= factor;
+        }
+        rest /= 2;
+        if (rest != 0)
+        {
+            factor *= factor;
+        }
+    }
+    return result;
+}
+
+/// The largest number that divides both. It is 0 only if both are.
+public I greatestCommonDivisor<I : Integer>(I first, I second)
+{
+    var larger = first;
+    var smaller = second;
+    while (smaller != 0)
+    {
+        val remainder = larger % smaller;
+        larger = smaller;
+        smaller = remainder;
+    }
+    return larger.abs();
+}
+
+// --------------------------------------------------------------------- bits
+
+/// How many bits of the number are 1.
+public uint32 countOnes<I : Integer>(this I value)
+{
+    var uint32 count = 0;
+    var rest = value;
+    while (rest != 0)
+    {
+        rest &= rest -% 1;
+        count += 1;
+    }
+    return count;
+}
+
+/// How many bits are 0 in front of the highest one that is 1.
+public uint32 leadingZeros<I : Integer>(this I value)
+{
+    if (value < 0)
+    {
+        return 0;
+    }
+    var count = typeInfo<I>().bits;
+    var rest = value;
+    while (rest != 0)
+    {
+        rest >>= 1;
+        count -= 1;
+    }
+    return count;
+}
+
+/// How many bits are 0 behind the lowest one that is 1.
+public uint32 trailingZeros<I : Integer>(this I value)
+{
+    return if (value == 0) typeInfo<I>().bits else ((value & (0 -% value)) -% 1).countOnes();
+}

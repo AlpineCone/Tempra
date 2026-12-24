@@ -1,0 +1,134 @@
+// Numbers that nobody can guess easily. They are good for games, tests and simulations, and
+// not for passwords or keys.
+
+extern "C"
+{
+    isize getrandom(raw *var void buffer, usize size, uint32 flags);
+    int32 getentropy(raw *var void buffer, usize size);
+    int32 BCryptGenRandom(?raw *var void algorithm, raw *var uint8 buffer, uint32 size, uint32 flags);
+}
+
+/// Gives numbers one after the other. This is xoshiro256++ by Blackman and Vigna.
+///
+///     var random = Random();
+///     val dice = random.between(1, 6);
+///     random.shuffle(&var cards[..]);
+public struct Random
+{
+    [4]uint64 state;
+
+    /// Starts anywhere, so every run of the program gets other numbers.
+    public this()
+    {
+        state = seedOfSystem();
+    }
+
+    /// Always gives the same numbers for the same seed.
+    public this(uint64 seed)
+    {
+        // SplitMix64, so that similar seeds are far apart.
+        var counter = seed;
+        state = [0; 4];
+        for (var part in &var state[..])
+        {
+            counter = counter +% 0x9E37_79B9_7F4A_7C15;
+            var mixed = counter;
+            mixed = (mixed ^ mixed >> 30) *% 0xBF58_476D_1CE4_E5B9;
+            mixed = (mixed ^ mixed >> 27) *% 0x94D0_49BB_1331_11EB;
+            part = mixed ^ mixed >> 31;
+        }
+    }
+
+    /// Any of all the numbers with 64 bits.
+    public uint64 next() var
+    {
+        val sum = state[0] +% state[3];
+        val result = (sum << 23 | sum >> 41) +% state[0];
+        val shifted = state[1] << 17;
+        state[2] ^= state[0];
+        state[3] ^= state[1];
+        state[1] ^= state[2];
+        state[0] ^= state[3];
+        state[2] ^= shifted;
+        state[3] = state[3] << 45 | state[3] >> 19;
+        return result;
+    }
+
+    /// Any whole number from 'lowest' to 'highest', both included.
+    public I between<I : Integer>(I lowest, I highest) var
+    {
+        if (highest < lowest)
+        {
+            panic("the lowest number is above the highest one");
+        }
+        val distance = truncate<uint64>(cast<int128>(highest) - cast<int128>(lowest));
+        return cast<I>(cast<int128>(lowest) + cast<int128>(below(distance)));
+    }
+
+    /// Any number up to a limit, which is included. Every one is equally likely.
+    uint64 below(uint64 limit) var
+    {
+        if (limit == ~cast<uint64>(0))
+        {
+            return next();
+        }
+        val count = limit + 1;
+        // The last numbers would make some results more likely.
+        val tooHigh = ~cast<uint64>(0) - (0 -% count) % count;
+        while (true)
+        {
+            val number = next();
+            if (number <= tooHigh)
+            {
+                return number % count;
+            }
+        }
+    }
+
+    /// Any number from 0.0 up to 1.0, which is not included.
+    public float64 fraction() var
+    {
+        return cast<float64>(next() >> 11) / 9007199254740992.0;
+    }
+
+    /// True with this likelihood, from 0.0 for never to 1.0 for always.
+    public bool chance(float64 likelihood) var
+    {
+        return fraction() < likelihood;
+    }
+
+    /// Puts the items in any order.
+    public void shuffle<T>([]var T items) var
+    {
+        var rest = items.length;
+        while (rest > 1)
+        {
+            items.swap(cast<usize>(below(cast<uint64>(rest - 1))), rest - 1);
+            rest -= 1;
+        }
+    }
+
+    /// One of the items, or null if there are none.
+    public ?*T pick<T>([]T items) var from items
+    {
+        return if (items.length == 0) null else &items[cast<usize>(below(cast<uint64>(items.length - 1)))];
+    }
+}
+
+[4]uint64 seedOfSystem()
+{
+    var [4]uint64 seed = [1; 4];
+    comptime if (target.system == .Windows)
+    {
+        _ = unsafe BCryptGenRandom(null, bitCast<raw *var uint8>(bitCast<usize>(&var seed)), 32, 2);
+    }
+    else if (target.system == .Linux)
+    {
+        _ = unsafe getrandom(&var seed, 32, 0);
+    }
+    else
+    {
+        _ = unsafe getentropy(&var seed, 32);
+    }
+    return seed;
+}

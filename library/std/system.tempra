@@ -1,0 +1,315 @@
+// What the systems do in different ways. Most programs need only the modules that are
+// built on this one, such as 'std.files'.
+
+extern "C"
+{
+    isize write(int32 file, raw *void data, usize size);
+    raw *var int32 __errno_location();
+    raw *var int32 __error();
+
+    // Of Windows
+    int32 WriteFile(isize handle, raw *void data, uint32 size, raw *var uint32 doneSize, ?raw *void overlapped);
+    uint32 GetLastError();
+    int32 SetConsoleOutputCP(uint32 codePage);
+    isize GetStdHandle(uint32 number);
+}
+
+public int32 standardInput = 0;
+public int32 standardOutput = 1;
+public int32 standardErrorOutput = 2;
+
+/// The handle of the input, the output or the error output on Windows.
+public isize standardHandle(int32 number)
+{
+    comptime if (target.system == .Windows)
+    {
+        return unsafe GetStdHandle(0xFFFF_FFF6 - cast<uint32>(number));
+    }
+    else
+    {
+        return number;
+    }
+}
+
+var bool isConsolePrepared = false;
+
+/// Writes all of the text to the output or the error output, exactly as it is. Returns
+/// false if that fails.
+public bool writeAll(int32 file, str text)
+{
+    comptime if (target.system == .Windows)
+    {
+        unsafe
+        {
+            if (!isConsolePrepared)
+            {
+                // Consoles expect the letters of one country otherwise.
+                isConsolePrepared = true;
+                _ = SetConsoleOutputCP(65001);
+            }
+        }
+    }
+    var rest = text;
+    while (rest.length > 0)
+    {
+        // Some systems take no more than this at once.
+        val chunkSize = min(rest.length, 1 << 30);
+        var isize writtenSize = 0;
+        comptime if (target.system == .Windows)
+        {
+            // The C library would turn every '\n' into two characters.
+            var uint32 doneSize = 0;
+            if (unsafe WriteFile(standardHandle(file), rest.pointer, cast<uint32>(chunkSize), &var doneSize, null) != 0)
+            {
+                writtenSize = cast<isize>(doneSize);
+            }
+        }
+        else
+        {
+            writtenSize = unsafe write(file, rest.pointer, chunkSize);
+        }
+        if (writtenSize <= 0)
+        {
+            return false;
+        }
+        rest = rest[cast<usize>(writtenSize)..];
+    }
+    return true;
+}
+
+// -------------------------------------------------------------------- errors
+
+/// Why the system refused something. In a text, it stands for a few words that a person
+/// can understand, such as "it does not exist".
+public enum SystemError : Formattable
+{
+    NotFound,
+    NotAllowed,
+    AlreadyExists,
+    IsFolder,
+    NotAFolder,
+    NotEmpty,
+    NoSpace,
+    InUse,
+    WrongName,
+    Other(int32 code), // The number that the system gives this.
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        val words = switch (this)
+        {
+            .NotFound => "it does not exist",
+            .NotAllowed => "it is not allowed",
+            .AlreadyExists => "it already exists",
+            .IsFolder => "it is a folder",
+            .NotAFolder => "it is not a folder",
+            .NotEmpty => "the folder is not empty",
+            .NoSpace => "there is no space left",
+            .InUse => "something else is using it",
+            .WrongName => "the name is not possible",
+            .Other(code) =>
+            {
+                writer.write("the system reports the error {code}");
+                return;
+            },
+        };
+        writePadded(writer, words, options, .Left);
+    }
+}
+
+/// Why the last call to the system failed. This must be asked right after it.
+public SystemError lastError()
+{
+    comptime if (target.system == .Windows)
+    {
+        val code = unsafe GetLastError();
+        return switch (code)
+        {
+            2, 3 => .NotFound,
+            5 => .NotAllowed,
+            80, 183 => .AlreadyExists,
+            267 => .NotAFolder,
+            145 => .NotEmpty,
+            39, 112 => .NoSpace,
+            32, 33 => .InUse,
+            87, 123, 161, 206 => .WrongName,
+            else => .Other(truncate<int32>(code)),
+        };
+    }
+    else
+    {
+        return errorFromNumber(lastErrorNumber());
+    }
+}
+
+/// What a value of 'errno' means on Linux or macOS.
+public SystemError errorFromNumber(int32 code)
+{
+    val isLinux = target.system == .Linux;
+    if (code == (if (isLinux) 39 else 66))
+    {
+        return .NotEmpty;
+    }
+    if (code == (if (isLinux) 36 else 63))
+    {
+        return .WrongName;
+    }
+    return switch (code)
+    {
+        2 => .NotFound,
+        1, 13, 30 => .NotAllowed,
+        17 => .AlreadyExists,
+        21 => .IsFolder,
+        20 => .NotAFolder,
+        28 => .NoSpace,
+        16, 26 => .InUse,
+        else => .Other(code),
+    };
+}
+
+/// 'errno' of C on Linux and macOS, and the last error of Windows.
+public int32 lastErrorNumber()
+{
+    comptime if (target.system == .Linux)
+    {
+        return unsafe *__errno_location();
+    }
+    else if (target.system == .MacOs)
+    {
+        return unsafe *__error();
+    }
+    else if (target.system == .Windows)
+    {
+        return truncate<int32>(unsafe GetLastError());
+    }
+    else
+    {
+        return 0;
+    }
+}
+
+/// Sets 'errno' to 0, for the functions of C that report errors only there.
+public void clearLastError()
+{
+    unsafe
+    {
+        comptime if (target.system == .Linux)
+        {
+            *__errno_location() = 0;
+        }
+        else if (target.system == .MacOs)
+        {
+            *__error() = 0;
+        }
+    }
+}
+
+/// Whether a signal came in between on Linux or macOS, so that the call has to be repeated.
+public bool wasInterrupted()
+{
+    return target.system != .Windows && lastErrorNumber() == 4;
+}
+
+// ---------------------------------------------------------- texts for systems
+
+/// A text with a zero at the end, as C wants it.
+public struct CText
+{
+    string letters;
+
+    /// Fails with 'WrongName' if the text has a zero in it.
+    public SystemError!this(str text)
+    {
+        if (text.contains('\0'))
+        {
+            fail .WrongName;
+        }
+        letters = string(text);
+        letters.append("\0");
+    }
+
+    /// Where the text begins, for as long as this exists.
+    public raw *char8 pointer => letters.view().pointer;
+}
+
+/// A text from C, which ends in front of the first zero.
+public unsafe str textFromC(raw *char8 start)
+{
+    var usize length = 0;
+    while (unsafe *offset(start, length) != '\0')
+    {
+        length += 1;
+    }
+    return unsafe sliceFrom(start, length);
+}
+
+/// A text as Windows wants it, in UTF-16 with a zero at the end.
+public struct WideText
+{
+    List<char16> units;
+
+    /// Fails with 'WrongName' if the text has a zero in it.
+    public SystemError!this(str text)
+    {
+        if (text.contains('\0'))
+        {
+            fail .WrongName;
+        }
+        units = List<char16>();
+        for (character in text.characters())
+        {
+            val code = cast<uint32>(character);
+            if (code < 0x10000)
+            {
+                units.add(cast<char16>(code));
+                continue;
+            }
+            units.add(cast<char16>(0xD800 + (code - 0x10000 >> 10)));
+            units.add(cast<char16>(0xDC00 + (code & 0x3FF)));
+        }
+        units.add('\0');
+    }
+
+    /// Where the text begins, for as long as this exists.
+    public raw *char16 pointer => units.view().pointer;
+}
+
+/// Adds a text in UTF-16. What is wrong in it becomes U+FFFD.
+public void appendWide(this var string text, []char16 units)
+{
+    var usize i = 0;
+    while (i < units.length)
+    {
+        val unit = cast<uint32>(units[i]);
+        i += 1;
+        if (unit < 0xD800 || unit > 0xDFFF)
+        {
+            text.appendCharacter(cast<char32>(unit));
+            continue;
+        }
+        val next = if (i < units.length) cast<uint32>(units[i]) else 0;
+        if (unit < 0xDC00 && next >= 0xDC00 && next <= 0xDFFF)
+        {
+            i += 1;
+            text.appendCharacter(cast<char32>(0x10000 + ((unit & 0x3FF) << 10) + (next & 0x3FF)));
+        }
+        else
+        {
+            text.appendCharacter('\u{FFFD}');
+        }
+    }
+}
+
+/// Memory for a structure of the system, which is read by the positions of its fields.
+public struct SystemBuffer
+{
+    public [80]uint64 words = [0; 80];
+
+    /// The number with 'size' bytes that starts at a position. All systems here store the
+    /// lowest byte first.
+    public uint64 numberAt(usize position, uint32 size)
+    {
+        val shifted = words[position / 8] >> cast<uint32>(position % 8 * 8);
+        return if (size == 8) shifted else shifted & ((cast<uint64>(1) << size * 8) - 1);
+    }
+}

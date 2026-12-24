@@ -582,7 +582,9 @@ void Checker::learnFromArguments(
         {
             const bool isList = value->kind == ExprKind::Array || value->kind == ExprKind::Fill;
             const auto* slice = as<SliceType>(patternOf(i));
-            isList&& slice != nullptr ? learn(slice->element, value->type->element) : learn(patternOf(i), value->type);
+            const bool isLent = value->type->is(TypeKind::Array) && as<VarArgument>(node.arguments[i]) != nullptr;
+            const Type* item = isList || isLent ? value->type->element : slice != nullptr ? itemOf(value->type) : nullptr;
+            slice != nullptr&& item != nullptr ? learn(slice->element, item) : learn(patternOf(i), value->type);
         }
     }
     learnFromBounds(generic, arguments);

@@ -70,6 +70,11 @@ void show([]int32 items)
     console.printLine("");
 }
 
+void turn<T>([]var T items)
+{
+    items.reverse();
+}
+
 void main()
 {
     string name = "hello";
@@ -99,6 +104,12 @@ void main()
         console.print("{c}.");
     }
     console.printLine("");
+    var [3]int32 row = [1, 2, 3];
+    var List<int32> list = [4, 5, 6];
+    turn(var row);
+    turn(var list);
+    turn(var few);
+    console.printLine("{row[0]} {list[0]} {list == [6, 5, 4]}");
 }
 
 // prints:
@@ -109,3 +120,4 @@ void main()
 // 9 9 9 
 // 8 e el
 // h.e.l.l.o.
+// 3 6 true

@@ -1,61 +1,15 @@
-// Text for the user of the program.
+// Text for the user of the program, and from the user.
+
+import std.system;
 
 extern "C"
 {
-    isize write(int32 file, raw *char8 text, usize length);
+    isize read(int32 file, raw *var void buffer, usize size);
+
     // Of Windows
-    ?raw *var void GetStdHandle(uint32 number);
-    int32 SetConsoleOutputCP(uint32 codePage);
-    int32 WriteFile(?raw *var void file, raw *char8 text, uint32 length, ?raw *var uint32 written, ?raw *var void overlapped);
-}
-
-int32 standardOutput = 1;
-int32 standardErrorOutput = 2;
-
-var bool isConsolePrepared = false;
-
-/// Writes all of the text exactly as it is. Returns false if that fails.
-bool writeAll(int32 file, str text)
-{
-    comptime if (target.system == .Windows)
-    {
-        unsafe
-        {
-            if (!isConsolePrepared)
-            {
-                // Consoles expect the letters of one country otherwise.
-                isConsolePrepared = true;
-                _ = SetConsoleOutputCP(65001);
-            }
-        }
-    }
-    var rest = text;
-    while (rest.length > 0)
-    {
-        // Some systems take no more than this at once.
-        usize chunkSize = if (rest.length > 1 << 30) 1 << 30 else rest.length;
-        var isize writtenSize = 0;
-        comptime if (target.system == .Windows)
-        {
-            // The C library would turn every '\n' into two characters.
-            val handle = unsafe GetStdHandle(if (file == standardErrorOutput) 0xFFFF_FFF4 else 0xFFFF_FFF5);
-            var uint32 doneSize = 0;
-            if (unsafe WriteFile(handle, rest.pointer, cast<uint32>(chunkSize), &var doneSize, null) != 0)
-            {
-                writtenSize = cast<isize>(doneSize);
-            }
-        }
-        else
-        {
-            writtenSize = unsafe write(file, rest.pointer, chunkSize);
-        }
-        if (writtenSize <= 0)
-        {
-            return false;
-        }
-        rest = rest[cast<usize>(writtenSize)..];
-    }
-    return true;
+    int32 ReadFile(isize handle, raw *var void buffer, uint32 size, raw *var uint32 doneSize, ?raw *void overlapped);
+    int32 GetConsoleMode(isize handle, raw *var uint32 mode);
+    int32 ReadConsoleW(isize handle, raw *var char16 buffer, uint32 size, raw *var uint32 doneSize, ?raw *void control);
 }
 
 /// Collects small pieces, because each write to a file takes long.
@@ -72,7 +26,7 @@ struct BufferedOutput : TextWriter
             flush();
             if (text.length > buffer.length)
             {
-                _ = writeAll(file, text);
+                _ = system.writeAll(file, text);
                 return;
             }
         }
@@ -85,7 +39,7 @@ struct BufferedOutput : TextWriter
 
     void flush() var
     {
-        _ = writeAll(file, buffer[..usedLength]);
+        _ = system.writeAll(file, buffer[..usedLength]);
         usedLength = 0;
     }
 }
@@ -102,17 +56,133 @@ void writeFormatted(int32 file, Format text, str ending)
 /// 'console.printLine("Hello, {name}! 2 + 2 is {2 + 2}.");'.
 public void printLine(Format text)
 {
-    writeFormatted(standardOutput, text, "\n");
+    writeFormatted(system.standardOutput, text, "\n");
 }
 
 /// Writes to the output of the program without starting a new line after it.
 public void print(Format text)
 {
-    writeFormatted(standardOutput, text, "");
+    writeFormatted(system.standardOutput, text, "");
 }
 
 /// Writes a line where programs report problems.
 public void printErrorLine(Format text)
 {
-    writeFormatted(standardErrorOutput, text, "\n");
+    writeFormatted(system.standardErrorOutput, text, "\n");
+}
+
+/// The same without starting a new line after it.
+public void printError(Format text)
+{
+    writeFormatted(system.standardErrorOutput, text, "");
+}
+
+// -------------------------------------------------------------------- input
+
+/// What was read from the input, and not used yet.
+struct BufferedInput
+{
+    [4096]char8 buffer = ['\0'; 4096];
+    usize start = 0;
+    usize end = 0;
+
+    /// Returns false if there is no more.
+    bool fill() var
+    {
+        start = 0;
+        end = 0;
+        comptime if (target.system == .Windows)
+        {
+            var uint32 size = 0;
+            if (unsafe ReadFile(system.standardHandle(system.standardInput), &var buffer[0], 4096, &var size, null) != 0)
+            {
+                end = cast<usize>(size);
+            }
+        }
+        else
+        {
+            while (true)
+            {
+                val size = unsafe read(system.standardInput, &var buffer[0], buffer.length);
+                if (size >= 0 || !system.wasInterrupted())
+                {
+                    end = cast<usize>(max(size, 0));
+                    break;
+                }
+            }
+        }
+        return end > 0;
+    }
+}
+
+var bufferedInput = BufferedInput {};
+
+/// Reads what the user types into a console of Windows, which gives UTF-16. Null if the
+/// input comes from somewhere else.
+?string readFromWindowsConsole()
+{
+    comptime if (target.system == .Windows)
+    {
+        val handle = system.standardHandle(system.standardInput);
+        var uint32 mode = 0;
+        if (unsafe GetConsoleMode(handle, &var mode) == 0)
+        {
+            return null;
+        }
+        var string line = "";
+        var [1024]char16 units = ['\0'; 1024];
+        while (!line.endsWith("\n"))
+        {
+            var uint32 size = 0;
+            if (unsafe ReadConsoleW(handle, &var units[0], 1024, &var size, null) == 0 || size == 0)
+            {
+                break;
+            }
+            line.appendWide(units[..size]);
+        }
+        return line;
+    }
+    else
+    {
+        return null;
+    }
+}
+
+/// Reads the next line of the input, without its end. Null if there is no more. Only one
+/// thread may do this at a time.
+public ?string readLine()
+{
+    val typed = readFromWindowsConsole();
+    if (typed != null)
+    {
+        return if (typed.length == 0) null else string(typed.trimLineEnd());
+    }
+    var string line = "";
+    unsafe
+    {
+        while (true)
+        {
+            if (bufferedInput.start == bufferedInput.end && !bufferedInput.fill())
+            {
+                return if (line.length == 0) null else line;
+            }
+            val waiting = bufferedInput.buffer[bufferedInput.start..bufferedInput.end];
+            val position = waiting.find('\n');
+            line.append(waiting[..(position ?? waiting.length)]);
+            if (position != null)
+            {
+                bufferedInput.start += position + 1;
+                line.shorten(line.trimLineEnd().length);
+                return line;
+            }
+            bufferedInput.start = bufferedInput.end;
+        }
+    }
+}
+
+/// The line without "\n" or "\r\n" at its end.
+str trimLineEnd(this str line)
+{
+    val withoutEnd = if (line.endsWith("\n")) line[..line.length - 1] else line;
+    return if (withoutEnd.endsWith("\r")) withoutEnd[..withoutEnd.length - 1] else withoutEnd;
 }

@@ -363,6 +363,20 @@ public struct string : TextWriter, Formattable, Hashable, Ordered, VarSequence<c
         usedLength += text.length;
     }
 
+    /// Adds one letter in UTF-8.
+    public void appendCharacter(char32 character) var
+    {
+        var letters = NumberText {};
+        letters.addCharacter(character);
+        append(letters.writtenText());
+    }
+
+    /// Removes the bytes from this position on.
+    public void shorten(usize length) var
+    {
+        usedLength = min(usedLength, length);
+    }
+
     public void clear() var
     {
         usedLength = 0;

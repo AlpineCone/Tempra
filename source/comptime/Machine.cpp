@@ -313,8 +313,9 @@ void Machine::release(Address address)
 
 bool Machine::callKnown(const Function& function, const std::vector<Argument>& arguments, const Spot& result)
 {
-    const bool isCore = function.module != nullptr && function.module->isLibrary && function.module->name == "core" && function.owner == nullptr;
-    const std::string_view name = function.name;
+    const bool isCore =
+        function.module != nullptr && function.module->isLibrary && function.module->name == "core" && function.owner == nullptr;
+    std::string_view name = function.name;
     if (isCore && (name == "allocateMemory" || name == "tryAllocateMemory"))
     {
         const uint64_t size = word(arguments[0]);
@@ -333,6 +334,7 @@ bool Machine::callKnown(const Function& function, const std::vector<Argument>& a
     {
         return false;
     }
+    name = function.linkName;
     const auto give = [&](uint64_t value)
     {
         if (result.type != nullptr)
@@ -384,8 +386,8 @@ bool Machine::callKnown(const Function& function, const std::vector<Argument>& a
         {"asin", std::asin}, {"acos", std::acos}, {"atan", std::atan}, {"sinh", std::sinh}, {"cosh", std::cosh}, {"tanh", std::tanh},
         {"floor", std::floor}, {"ceil", std::ceil}, {"trunc", std::trunc}, {"round", std::round}};
     static const std::map<std::string_view, Two> twos = {{"pow", std::pow}, {"atan2", std::atan2}, {"hypot", std::hypot}};
-    const bool isMath = result.type != nullptr && result.type->is(TypeKind::Float) && !arguments.empty() && arguments[0].from.type != nullptr &&
-        arguments[0].from.type->is(TypeKind::Float);
+    const bool isMath = result.type != nullptr && result.type->is(TypeKind::Float) && !arguments.empty() &&
+        arguments[0].from.type != nullptr && arguments[0].from.type->is(TypeKind::Float);
     if (!isMath)
     {
         return false;

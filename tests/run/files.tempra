@@ -1,0 +1,61 @@
+// Files and folders, and their paths.
+import std.console;
+import std.files;
+import std.paths;
+
+!void main()
+{
+    val folder = "tempra test folder";
+    if (files.exists(folder))
+    {
+        try files.deleteFolder(folder);
+    }
+    try files.createFolders(paths.join(folder, "a/b"));
+    val path = paths.join(folder, "note.txt");
+    try files.writeText(path, "one: 1\ntwo: 2\n");
+    try files.appendText(path, "three: 3");
+    val text = try files.readText(path);
+    for (line in text.lines())
+    {
+        console.print("[{line}]");
+    }
+    val found = try files.information(path);
+    console.printLine(" {found.size} {found.kind == .File} {found.changedAt.toUtc().year >= 2026}");
+    try files.copy(path, paths.join(folder, "a/copy.txt"));
+    try files.move(paths.join(folder, "a/copy.txt"), paths.join(folder, "größe.txt"));
+    for (entry in try files.entries(folder))
+    {
+        console.print("{entry.name} {entry.kind == .Folder}; ");
+    }
+    console.printLine("");
+    val missing = files.readText("does not exist") catch (error) string("none {error}");
+    console.printLine("{missing}");
+    files.createFolder(folder) catch (error) { console.printLine("{error}"); }
+    console.printLine("{files.readText(folder) catch (error) string("{error}")}");
+    {
+        var writer = files.FileWriter(try files.open(path, .Write));
+        for (i in 0..2000)
+        {
+            writer.write("{i},");
+        }
+        try writer.finish();
+    }
+    var file = try files.open(path, .Change);
+    try file.moveTo(2);
+    var [4]uint8 buffer = [0; 4];
+    val size = try file.read(&var buffer[..]);
+    console.printLine("{try file.size()} {size} {buffer[..].asText()} {try file.position()}");
+    try files.deleteFolder(folder);
+    console.printLine("{files.exists(folder)} {paths.fileName("a/b.c")} {paths.folder("a/b.c")} {paths.extension("a/b.c")} {paths.withoutExtension("a/b.c")} {paths.isAbsolute("/a")}");
+    console.printLine("{(try files.currentFolder()).length > 0}");
+}
+
+// prints:
+// [one: 1][two: 2][three: 3] 22 true true
+// a true; größe.txt false; note.txt false; 
+// none it does not exist
+// it already exists
+// it is a folder
+// 8890 4 1,2, 6
+// false b.c a c a/b true
+// true

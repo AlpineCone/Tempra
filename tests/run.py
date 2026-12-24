@@ -42,7 +42,7 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
             built = subprocess.run([compiler, "build", level, "-o", program, path, *additions(path)], capture_output=True, text=True, encoding="utf-8", timeout=300)
             if built.returncode != 0:
                 return [f"{name}: does not build ({built.returncode})\n{built.stdout}{built.stderr}"]
-            done = subprocess.run([program], capture_output=True, encoding="utf-8", timeout=60)
+            done = subprocess.run([program], cwd=folder, capture_output=True, encoding="utf-8", timeout=60)
         except subprocess.TimeoutExpired as slow:
             return [f"{name}: '{slow.cmd[0]}' takes too long"]
     problems = []

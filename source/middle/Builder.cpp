@@ -2,6 +2,8 @@
 
 #include "middle/Glue.h"
 
+#include <llvm/Support/ErrorHandling.h>
+
 #include <algorithm>
 #include <ranges>
 
@@ -662,7 +664,9 @@ void Builder::compute(const Place& target, const Expr& expr)
     case ExprKind::Uninitialized: assign(target, value(ValueKind::Uninitialized, expr.type)); break;
     case ExprKind::Offset: assign(target, value(ValueKind::Offset, expr.type, operands({expr.a, expr.b}))); break;
     case ExprKind::MakeSlice: assign(target, value(ValueKind::MakeSlice, expr.type, operands({expr.a, expr.b}))); break;
-    default: break;
+    case ExprKind::Field:
+    case ExprKind::Element: use(read(place(expr))); break; // Of a value that has no place yet
+    default: llvm::reportFatalInternalError("a kind of expression has no instructions");
     }
 }
 
