@@ -118,9 +118,20 @@ Expr* Checker::checkMemberCall(const CallExpr& node, const MemberExpr& member, c
         {
             return callValue(node, errorExpr(range));
         }
-        if (!outside.symbol->functions.empty())
+        Symbol* symbol = outside.symbol;
+        if (symbol->genericInCpp != nullptr && symbol->type == nullptr && !member.arguments.empty())
         {
-            candidates.functions = outside.symbol->functions;
+            // 'x.vector<int32>()' names a type, and 'x.max<int32>(a, b)' functions.
+            symbol = instantiateCpp(*symbol, member.name, outside.module, member.arguments);
+            if (symbol == nullptr)
+            {
+                return callValue(node, errorExpr(range));
+            }
+            candidates.written = symbol->functions.empty() ? candidates.written : List<Node*>();
+        }
+        if (!symbol->functions.empty())
+        {
+            candidates.functions = symbol->functions;
             std::erase_if(candidates.functions, [&](const Function* each) { return !isVisible(each->access, *outside.module); });
             return callBest(std::move(candidates), node, wanted);
         }
@@ -606,10 +617,12 @@ Expr* Checker::callFunction(Function& function, const Candidates& candidates, co
             std::format("call it as '{}.{}(...)'", function.owner->name, function.name));
         return errorExpr(range);
     }
-    if (function.isUnsafe && !body.inUnsafe && !isVouchedFor(&function))
+    if (function.isUnsafe && !body.inUnsafe && !isVouchedFor(function))
     {
         errorWithHint(range, std::format("calling '{}' is unsafe", candidates.name),
-            !function.isExtern ? "write 'unsafe' before the call"
+            !function.isExtern           ? "write 'unsafe' before the call"
+                : function.module->isCpp ? "the compiler cannot check how long C++ keeps an address; write 'unsafe' before the call, or "
+                                           "before the import for all calls"
                 : function.module->isHeader
                 ? "the compiler cannot check what C does with a pointer; write 'unsafe' before the call, or before the import for all calls"
                 : "the compiler cannot check what C does with a pointer; write 'unsafe' before the call");
@@ -646,6 +659,14 @@ Expr* Checker::callFunction(Function& function, const Candidates& candidates, co
     }
     Expr* call = make(ExprKind::Call, function.result, range, callee, hasSelf ? candidates.self : nullptr);
     call->items = program.arena.copy(arguments);
+    if (function.made != nullptr)
+    {
+        // The object has to stay where C++ makes it.
+        const Type* failure = function.isFallible ? function.result->failure : nullptr;
+        const Type* pointer = types.pointer(function.made, true, Ownership::Owned);
+        call->type = failure != nullptr ? types.result(function.made, failure) : function.made;
+        return make(ExprKind::New, failure != nullptr ? types.result(pointer, failure) : pointer, range, call);
+    }
     const bool isInterface = function.owner != nullptr && function.owner->type->is(TypeKind::Interface);
     if (isInterface)
     {
@@ -672,11 +693,14 @@ Expr* Checker::callFunction(Function& function, const Candidates& candidates, co
 Expr* Checker::callOperator(std::string_view name, Expr* self, const std::vector<Expr*>& arguments, SourceRange range)
 {
     Candidates candidates{.self = self, .name = std::format("operator {}", name == "[" ? "[]" : name), .range = range};
+    const auto countOf = [](const Function* method)
+    { return method->declaration != nullptr ? method->declaration->parameters.size() : method->parameters.size(); };
     for (Function* method : methodsOf(self->type, name))
     {
         // A '-' can have one side or two. What changes the value is chosen when
         // that is needed.
-        if (method->declaration->parameters.size() == arguments.size() && (method->declaration->receiver == PassMode::Read || name != "["))
+        const PassMode receiver = method->declaration != nullptr ? method->declaration->receiver : method->self->mode;
+        if (countOf(method) == arguments.size() && (receiver == PassMode::Read || name != "["))
         {
             candidates.functions.push_back(method);
         }
@@ -684,8 +708,7 @@ Expr* Checker::callOperator(std::string_view name, Expr* self, const std::vector
     if (candidates.functions.empty())
     {
         candidates.functions = methodsOf(self->type, name);
-        std::erase_if(
-            candidates.functions, [&](const Function* method) { return method->declaration->parameters.size() != arguments.size(); });
+        std::erase_if(candidates.functions, [&](const Function* method) { return countOf(method) != arguments.size(); });
     }
     if (candidates.functions.empty())
     {
@@ -742,6 +765,10 @@ Expr* Checker::construct(TypeInfo& info, const CallExpr& node, SourceRange name)
     const SourceRange range = rangeOf(&node);
     infoOf(info.type);
     StructInfo& structure = *info.type->structure;
+    if (structure.isCpp)
+    {
+        headers.addConstructors(structure);
+    }
     if (info.constructors.empty())
     {
         // Without a constructor, the defaults of the fields can be enough.
@@ -755,7 +782,9 @@ Expr* Checker::construct(TypeInfo& info, const CallExpr& node, SourceRange name)
                 fields += std::format("{} {} = ...", fields.empty() ? "" : ",", field.name);
             }
             errorWithHint(range, std::format("'{}' has no constructor", info.name),
-                structure.isClass ? "write one, as in 'public this() { ... }'" : std::format("write '{} {{{} }}'", info.name, fields));
+                structure.isCpp && (structure.isClass || structure.needsConstructor) ? "C++ does not let others make one"
+                    : structure.isClass                                              ? "write one, as in 'public this() { ... }'"
+                                        : std::format("write '{} {{{} }}'", info.name, fields));
             return errorExpr(range);
         }
         std::vector<Expr*> items;

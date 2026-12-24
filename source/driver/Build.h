@@ -12,6 +12,7 @@ namespace tempra
 /// A program that was read and checked.
 struct Analysis
 {
+    Options options; ///< Changed to what the imports of the program need.
     ModuleSet set;
     Program program{64};
     std::unique_ptr<Headers> headers;

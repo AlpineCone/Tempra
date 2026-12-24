@@ -283,6 +283,12 @@ Expr* Checker::checkStruct(const StructLiteral& node)
         error(range, "the fields of '{}' depend on this value", type->name);
         return errorExpr(range);
     }
+    if (type->structure->needsConstructor)
+    {
+        errorWithHint(
+            range, std::format("only the constructors of C++ make a '{}'", type->name), std::format("write '{}(...)'", type->name));
+        return errorExpr(range);
+    }
     checkFieldDefaults(*type->structure);
     const List<Field> fields = type->structure->fields;
     std::vector<Expr*> given(fields.size(), nullptr);
@@ -298,7 +304,7 @@ Expr* Checker::checkStruct(const StructLiteral& node)
         {
             if (const auto hidden = type->structure->hidden.find(item.name.text); hidden != type->structure->hidden.end())
             {
-                error(rangeOf(item.name), "the field '{}' cannot be used: {}", item.name.text, hidden->second);
+                error(rangeOf(item.name), "'{}' cannot be used: {}", item.name.text, hidden->second);
             }
             else if (item.name)
             {

@@ -8,13 +8,15 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace tempra
 {
 
-/// Compiles C code that helps with calls to C. Returns null if there is none, or
-/// if that fails, and then sets `problem`.
-using MakeBridges = std::function<std::unique_ptr<llvm::Module>(const std::string& text, bool usesHeaders, std::string& problem)>;
+/// Compiles C and C++ code that helps with calls. `isWanted` tells whether something calls
+/// one of these functions. Sets `problem` if that fails.
+using MakeBridges = std::function<std::vector<std::unique_ptr<llvm::Module>>(
+    const std::string& text, bool usesHeaders, const std::function<bool(const std::string&)>& isWanted, std::string& problem)>;
 
 /// Turns the graphs of a program without errors into code of LLVM, which is not
 /// optimized yet. Returns null and sets `problem` if the result is not valid.

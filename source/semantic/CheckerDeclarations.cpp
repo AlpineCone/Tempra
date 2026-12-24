@@ -175,11 +175,6 @@ void Checker::declareItem(const Node* item, bool isExtern)
     case NodeKind::HeaderImportDecl:
     {
         const auto& declaration = *as<HeaderImportDecl>(item);
-        if (declaration.isCpp)
-        {
-            errorWithHint(module->tree.source.tokens[declaration.header].range, "headers of C++ cannot be imported yet",
-                "'import c' reads headers of C");
-        }
         if (declaration.isUnsafe)
         {
             const bool isForAll = declaration.modifiers.access == Access::Public || declaration.modifiers.access == Access::Internal;
@@ -553,6 +548,11 @@ void Checker::resolveStruct(StructInfo& info)
     const Loud loud(*this);
     if (info.state != State::New)
     {
+        return;
+    }
+    if (info.isCpp)
+    {
+        headers.complete(info);
         return;
     }
     info.state = State::Busy;

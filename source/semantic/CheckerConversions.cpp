@@ -232,6 +232,13 @@ Expr* Checker::upcast(Expr* value, const Type* type)
     {
         return nullptr;
     }
+    if (type->isOwned() && type->element->structure->isCpp && !type->element->structure->endsVirtually)
+    {
+        errorWithHint(value->range,
+            std::format("C++ cannot end a '{}' that is known only as '{}'", from->element->name, type->element->name),
+            std::format("the destructor of '{}' would have to be virtual", type->element->name));
+        return errorExpr(value->range);
+    }
     return convert(lend(value, types.pointer(from->element, type->isMutable, type->ownership)), Conversion::Upcast, type);
 }
 
@@ -257,7 +264,7 @@ Expr* Checker::tryCoerce(Expr* value, const Type* type)
     {
         return value;
     }
-    if (type == coreType("Format") && (from == types.text || from == coreType("string")))
+    if (type == coreType("Format") && (from == types.text || from == coreType("string") || isCppText(value)))
     {
         // 'printLine(name)' writes the same as 'printLine("{name}")'.
         return formatOf(value, value->range);
@@ -293,6 +300,12 @@ Expr* Checker::tryCoerce(Expr* value, const Type* type)
     if (Expr* result = upcast(value, type))
     {
         return result;
+    }
+    if (from->is(TypeKind::Struct) && from->structure->isCpp && from->structure->isClass && type->is(TypeKind::Pointer) &&
+        type->ownership == Ownership::Borrowed && !type->isMutable && isPlace(value))
+    {
+        // C++ takes the object itself for a reference, such as one that is a field.
+        return tryCoerce(make(ExprKind::Address, types.pointer(from, false), value->range, value), type);
     }
     if (from->is(TypeKind::Function) && type->is(TypeKind::Function) && types.withOwnership(from, type->ownership) == type)
     {
@@ -372,7 +385,22 @@ Expr* Checker::coerceText(Expr* value, const Type* type)
         return result;
     }
     const bool isView = type->is(TypeKind::Slice) && !type->isMutable && !type->isOwned();
+    value = isView ? objectOf(value) : value;
     return isView && itemOf(value->type) == type->element ? viewOf(value) : nullptr;
+}
+
+Expr* Checker::objectOf(Expr* value)
+{
+    const Type* type = value->type;
+    const bool isObject = type->is(TypeKind::Pointer) && !type->isRaw() && type->element->is(TypeKind::Struct) &&
+        type->element->structure->isCpp && !isOpaque(type->element) && type->element->structure->isClass;
+    return isObject ? followPointer(value) : value;
+}
+
+bool Checker::isCppText(Expr* value)
+{
+    const Type* type = objectOf(value)->type;
+    return type->is(TypeKind::Struct) && type->structure->isCpp && itemOf(type) == types.char8;
 }
 
 Expr* Checker::coerce(Expr* value, const Type* type)

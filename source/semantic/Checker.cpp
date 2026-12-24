@@ -14,6 +14,14 @@ void Checker::run()
 {
     program.file = set.modules[0].file.get();
     loadCore();
+    headers.setCore(
+        [this](std::string_view name)
+        {
+            const Type* type = coreType(name);
+            infoOf(type);
+            infoOf(coreType("string")); // The message of an exception.
+            return type;
+        });
     for (Module& item : set.modules)
     {
         module = &item;
@@ -39,10 +47,14 @@ void Checker::run()
             resolveAlias(name, symbol);
         }
     }
-    // By index, because C headers, generic code and sets of errors add more.
+    // By index, because C headers, generic code and sets of errors add more. What C++ has
+    // is only looked at when it is needed, because one template can lead to endless others.
     for (size_t i = 0; i < program.structs.size(); ++i)
     {
-        resolveStruct(program.structs[i]);
+        if (!program.structs[i].isCpp)
+        {
+            resolveStruct(program.structs[i]);
+        }
     }
     for (size_t i = 0; i < program.enums.size(); ++i)
     {
@@ -63,6 +75,10 @@ void Checker::run()
         known = declarationCount();
         for (size_t i = 0; i < program.structs.size(); ++i)
         {
+            if (program.structs[i].isCpp)
+            {
+                continue;
+            }
             resolveStruct(program.structs[i]);
             checkFieldDefaults(program.structs[i]);
             checkConformance(program.structs[i]);

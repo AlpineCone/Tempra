@@ -54,7 +54,7 @@ bool holdsPointer(const Type* type)
 
 bool hasRulesInC(const Type* type)
 {
-    return type->is(TypeKind::Struct) || type->is(TypeKind::Vector) ||
+    return type->is(TypeKind::Struct) || type->is(TypeKind::Vector) || type->is(TypeKind::Slice) || type->is(TypeKind::Result) ||
         (type->isNumber() && (type->bits == 128 || (type->is(TypeKind::Float) && type->bits == 16)));
 }
 

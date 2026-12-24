@@ -101,7 +101,7 @@ bool finish(const Options& options, const std::string& object, const llvm::Tripl
         }
         return makeArchive(members, options.output, triple, problem) || fail("cannot write '" + options.output + "': " + problem);
     }
-    linking.usesCpp = std::ranges::any_of(options.cSources, isCppSource);
+    linking.usesCpp = options.usesCpp || std::ranges::any_of(options.cSources, isCppSource);
     linking.isSelfContained = options.isSelfContained;
     linking.isShared = options.target.kind == OutputKind::SharedLibrary;
     linking.libraries = options.libraries;
@@ -126,10 +126,16 @@ bool readProgram(const Options& options, const FileReader& read, Analysis& analy
     {
         return false;
     }
-    const llvm::Triple triple(tripleOf(options));
+    analysis.options = options;
+    if (std::ranges::any_of(analysis.set.headers, &Module::isCpp))
+    {
+        analysis.options.usesCpp = true;
+        chooseLibrary(analysis.options);
+    }
+    const llvm::Triple triple(tripleOf(analysis.options));
     analysis.program.hasFloat128 = triple.isOSLinux();
-    analysis.program.target = namesOf(options.target, triple);
-    analysis.headers = std::make_unique<Headers>(cOptions(options), analysis.program);
+    analysis.program.target = namesOf(analysis.options.target, triple);
+    analysis.headers = std::make_unique<Headers>(cOptions(analysis.options), analysis.program);
     return true;
 }
 
@@ -165,14 +171,15 @@ namespace
 using TestedModules = std::set<std::string>;
 
 /// Builds one output.
-bool compile(const Options& options, TestedModules* tested = nullptr)
+bool compile(const Options& wanted, TestedModules* tested = nullptr)
 {
-    const llvm::Triple triple(tripleOf(options));
     Analysis analysis;
-    if (!analyze(options, analysis))
+    if (!analyze(wanted, analysis))
     {
         return false;
     }
+    const Options& options = analysis.options;
+    const llvm::Triple triple(tripleOf(options));
     if (options.target.runsTests)
     {
         std::vector<Function*>& tests = analysis.program.tests;
@@ -197,8 +204,11 @@ bool compile(const Options& options, TestedModules* tested = nullptr)
         return fail(problem);
     }
     llvm::LLVMContext context;
-    const MakeBridges makeBridges = [&](const std::string& text, bool usesHeaders, std::string& message)
-    { return analysis.headers->makeBridges(context, options.target.optimization != Optimization::None, text, usesHeaders, message); };
+    const MakeBridges makeBridges = [&](const std::string& text, bool usesHeaders, const std::function<bool(const std::string&)>& isWanted,
+                                        std::string& message) {
+        return analysis.headers->makeBridges(
+            context, options.target.optimization != Optimization::None, text, usesHeaders, isWanted, message);
+    };
     const std::unique_ptr<llvm::Module> module =
         generate(analysis.program, analysis.middle, context, makeBridges, *target, options.target, problem);
     if (module == nullptr)

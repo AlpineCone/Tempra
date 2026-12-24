@@ -27,7 +27,9 @@ struct Module
 {
     std::string name; ///< As it is imported: `app.model.user`, or as it is written for a C header.
     bool isLibrary = false; ///< Whether the compiler brings it along.
-    bool isHeader = false; ///< A C header, which has nothing of what follows.
+    bool isHeader = false; ///< A header of C or C++, which has nothing of what follows.
+    bool isCpp = false; ///< Whether that is a header of C++.
+    bool throws = false; ///< Whether its exceptions are errors here.
     std::string headerPath{}; ///< Empty if the header is one of the system.
     std::unique_ptr<SourceFile> file;
     Diagnostics diagnostics;

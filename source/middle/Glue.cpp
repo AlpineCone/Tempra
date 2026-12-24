@@ -34,7 +34,7 @@ const Function* methodOf(const Type* type, std::string_view name, size_t paramet
     const auto method = std::ranges::find_if(all,
         [&](const Function* each)
         {
-            return each->parameters.size() == parameterCount && !each->isStatic && each->declaration->generics.empty() &&
+            return each->parameters.size() == parameterCount && !each->isStatic && (each->declaration == nullptr || each->declaration->generics.empty()) &&
                 std::ranges::all_of(each->parameters, [&](const Local* one) { return one->type == type && one->mode == PassMode::Read; });
         });
     return method != all.end() ? *method : nullptr;
@@ -214,6 +214,10 @@ private:
             call.function = info.destructor;
             call.arguments.push_back(address(whole, true));
             add(ActionKind::Call).call.push_back(std::move(call));
+        }
+        if (info.isForeign)
+        {
+            return; // C++ also ends the parts.
         }
         for (size_t i = info.fields.size(); i-- > info.inheritedFields;)
         {

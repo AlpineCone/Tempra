@@ -101,7 +101,10 @@ std::optional<Optimization> levelOf(const std::string& argument)
 
 void chooseLibrary(Options& options)
 {
-    llvm::Triple triple(tripleOf(options));
+    // A second call, when more is known, starts from what the user asked for.
+    options.givenTriple = options.givenTriple.empty() ? tripleOf(options) : options.givenTriple;
+    options.target.triple = options.givenTriple;
+    llvm::Triple triple(options.givenTriple);
     if (!hasOwnLibrary(triple) || !options.sysroot.empty())
     {
         return;
@@ -113,7 +116,8 @@ void chooseLibrary(Options& options)
     }
     // A program that uses libraries of the system needs its C library too.
     const bool usesGlibc = options.isDynamic || options.target.kind == OutputKind::SharedLibrary;
-    const bool needsSystem = std::ranges::any_of(options.cSources, isCppSource) || !std::ranges::all_of(options.libraries, isPartOfGlibc) ||
+    const bool needsSystem = options.usesCpp || std::ranges::any_of(options.cSources, isCppSource) ||
+        !std::ranges::all_of(options.libraries, isPartOfGlibc) ||
         std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".so"}); });
     options.isSelfContained =
         triple.isMusl() || triple.isWindowsGNUEnvironment() || (triple.isOSLinux() && !needsSystem) || !hasSystemLibrary(triple);

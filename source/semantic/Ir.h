@@ -163,6 +163,10 @@ struct StructInfo : TypeInfo
     bool isOpaque = false; ///< Only declared, so nothing is known about it.
     std::map<std::string_view, std::string> hidden; ///< Unusable fields, and why.
     bool hidesPointer = false; ///< Whether one of those may be a pointer.
+    bool isCpp = false; ///< From a C++ header. Its methods are looked for when they are needed.
+    bool needsConstructor = false; ///< Whether C++ forbids to set its fields when it is made.
+    bool endsVirtually = false; ///< Whether a pointer to it can own an object of a derived class.
+    std::vector<StructInfo*> basesInCpp{}; ///< Those at the start of its objects.
 };
 
 struct Variant
@@ -460,6 +464,8 @@ struct Function
     bool isVirtual = false; ///< Also when it overrides another one.
     bool isPure = false; ///< An abstract method, which has no body.
     size_t slot = 0; ///< Of a virtual method.
+    const Type* made = nullptr; ///< The class of C++ whose object it makes in memory that it is given.
+    Function* changer = nullptr; ///< The same method for an object that is changed through its result.
     /// Null while the errors of a function that returns `!T` are not known.
     const Type* result = nullptr;
     const Type* success = nullptr; ///< `result` without its errors.

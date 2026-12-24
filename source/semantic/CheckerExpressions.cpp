@@ -563,7 +563,11 @@ Expr* Checker::symbolValue(Symbol& symbol, const Name& name, const Node* node, L
     {
         return errorExpr(range);
     }
-    error(range, "'{}' is a {}, and a value is needed here", name.text, symbol.import != nullptr ? "module" : "type");
+    error(range, "'{}' is a {}, and a value is needed here", name.text,
+        symbol.import != nullptr                                ? "module"
+            : symbol.scope != nullptr && symbol.type == nullptr ? "namespace"
+            : symbol.genericInCpp != nullptr                    ? "template"
+                                                                : "type");
     return errorExpr(range);
 }
 
@@ -610,7 +614,13 @@ Expr* Checker::functionValue(Function& function, SourceRange range, bool isCalle
         error(range, "other threads use an argument of '{}', and its type does not show that, so it can only be called", function.name);
         return errorExpr(range);
     }
-    if (!isCalled && function.isUnsafe && !body.inUnsafe && !isVouchedFor(&function))
+    if (!isCalled && function.made != nullptr)
+    {
+        errorWithHint(range, std::format("'{}' gives an object of C++, so it can only be called", function.name),
+            "write a short function that calls it");
+        return errorExpr(range);
+    }
+    if (!isCalled && function.isUnsafe && !body.inUnsafe && !isVouchedFor(function))
     {
         errorWithHint(range, std::format("'{}' is unsafe, and its type does not show that", function.name), "write 'unsafe' before it");
     }
@@ -698,6 +708,11 @@ const Type* Checker::itemOf(const Type* type)
     if (info == nullptr)
     {
         return nullptr;
+    }
+    if (type->is(TypeKind::Struct) && type->structure->isCpp)
+    {
+        const Headers::Items* items = headers.itemsOf(*type->structure);
+        return items != nullptr ? items->element : nullptr;
     }
     resolveBases(*info);
     const auto found = std::ranges::find_if(info->interfaces, [&](const TypeInfo* one) { return isCore(*one, "Sequence"); });
@@ -840,7 +855,7 @@ Expr* Checker::memberOf(Expr* base, const Name& member, List<Node*> arguments, S
         }
         if (type->structure->hidden.contains(name))
         {
-            error(rangeOf(member), "the field '{}' cannot be used: {}", name, type->structure->hidden.at(name));
+            error(rangeOf(member), "'{}' cannot be used: {}", name, type->structure->hidden.at(name));
             return errorExpr(range);
         }
     }
@@ -905,6 +920,11 @@ Expr* Checker::fieldOf(Expr* base, size_t index, const Name& name, SourceRange r
 std::vector<Function*> Checker::methodsOf(const Type* type, std::string_view name)
 {
     std::vector<Function*> result;
+    if (type->is(TypeKind::Struct) && type->structure->isCpp)
+    {
+        resolveStruct(*type->structure);
+        headers.addMethods(*type->structure, name); // There can be hundreds of others.
+    }
     for (TypeInfo* info = infoOf(type); info != nullptr;)
     {
         if (const auto found = info->methods.find(name); found != info->methods.end())
@@ -943,7 +963,8 @@ const Type* Checker::asTypeName(const Node* node)
     if (const Outside outside = asOutside(node); outside.symbol != nullptr)
     {
         const Symbol& symbol = *outside.symbol;
-        const bool isType = symbol.type != nullptr || symbol.alias != nullptr || symbol.generic != nullptr;
+        const bool isType = symbol.type != nullptr || symbol.alias != nullptr || symbol.generic != nullptr ||
+            (symbol.genericInCpp != nullptr && symbol.functions.empty());
         const auto* member = as<MemberExpr>(node);
         return isType ? typeOf(*outside.symbol, member->name, outside.module, member->arguments) : nullptr;
     }
@@ -985,7 +1006,8 @@ Expr* Checker::checkIndex(const IndexExpr& node)
 {
     const SourceRange range = rangeOf(&node);
     Expr* base = followPointer(settle(checkValue(node.base, nullptr)));
-    Expr* index = methodsOf(base->type, "[").empty() ? checkIndexValue(node.index) : checkValue(node.index, nullptr);
+    const bool isOwn = base->type->isError() || !methodsOf(base->type, "[").empty();
+    Expr* index = isOwn ? checkValue(node.index, nullptr) : checkIndexValue(node.index);
     if (base->type->isError() || index->kind == ExprKind::Error)
     {
         return errorExpr(range);

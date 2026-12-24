@@ -70,6 +70,8 @@ if(LLVMClangStatic_FOUND)
     source/c/Archives.cpp
     source/c/Clang.cpp
     source/c/Compile.cpp
+    source/c/CppReader.cpp
+    source/c/HeaderReader.cpp
     source/c/Headers.cpp
     source/c/ObjectFiles.cpp
     source/c/SystemLibrary.cpp)

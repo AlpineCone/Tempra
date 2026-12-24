@@ -40,7 +40,7 @@ public:
     uint64_t flagOffset(const Type* optional) { return of(optional->element).size; }
 
     /// Whether objects of a class know their class.
-    static bool hasHeader(const StructInfo& info) { return info.isClass && (info.isOpen || info.base != nullptr); }
+    static bool hasHeader(const StructInfo& info) { return info.isClass && !info.isForeign && (info.isOpen || info.base != nullptr); }
 
     /// Of value `index` of a variant. The tag is at the start.
     uint64_t dataOffset(const Type* enumeration, uint32_t variant, uint32_t index);

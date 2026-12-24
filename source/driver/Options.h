@@ -33,6 +33,8 @@ struct Options
     bool isStripped = false;
     /// Whether the program for Linux uses the C library of the system where it runs.
     bool isDynamic = false;
+    std::string givenTriple; ///< Before `chooseLibrary` changed the one in `target`.
+    bool usesCpp = false; ///< Whether the program imports headers of C++.
     bool isSelfContained = false; ///< Whether nothing comes from the system where the program is built.
     bool hasConsole = true;
     bool isForEditor = false; ///< Whether someone wants to read the comments of C headers.

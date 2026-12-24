@@ -283,6 +283,7 @@ bool Checker::isWritable(const Type* type)
 
 Expr* Checker::formatPart(Expr* value, Expr* options)
 {
+    value = isCppText(value) ? coerce(value, types.text) : value;
     const Type* type = value->type;
     const SourceRange range = value->range;
     const Type* pointer = types.interfacePointer(coreType("Formattable"), false);

@@ -144,6 +144,13 @@ public unsafe own *T takeBack<T>(raw *var T pointer)
     }
 }
 
+/// What a function of C++ gives instead of a value when it throws, if its header is imported
+/// with 'throws'.
+public enum CppError
+{
+    Exception(string message),
+}
+
 public enum System
 {
     Linux,

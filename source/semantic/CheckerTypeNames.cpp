@@ -236,48 +236,134 @@ Module* Checker::follow(Symbol& symbol)
 
 Checker::Symbol* Checker::findIn(Module& other, const Name& name)
 {
-    Symbols& names = symbolsOf[&other];
-    auto found = names.find(name.text);
-    if (found == names.end() && other.isHeader)
+    Symbol* const found = lookIn(other, name.text);
+    if (found == nullptr)
     {
-        // Headers have many names, so each is looked up when it is needed.
-        std::optional<CSymbol> symbol = headers.find(other, name.text);
-        if (!symbol)
-        {
-            error(rangeOf(name), "the C header '{}' has no '{}'", other.name, name.text);
-            return nullptr;
-        }
-        Symbol made{.global = symbol->global,
-            .type = symbol->type,
-            .value = symbol->value,
-            .problem = std::move(symbol->problem),
-            .access = Access::Public};
-        if (symbol->function != nullptr)
-        {
-            made.functions = {symbol->function};
-        }
-        found = names.emplace(name.text, std::move(made)).first;
-    }
-    if (found == names.end())
-    {
-        error(rangeOf(name), "the module '{}' has no '{}'", other.name, name.text);
+        error(rangeOf(name), "{}'{}' has no '{}'",
+            other.isCpp          ? ""
+                : other.isHeader ? "the C header "
+                                 : "the module ",
+            other.name, name.text);
         return nullptr;
     }
-    if (found->second.functions.size() < 2)
+    if (found->functions.size() < 2)
     {
-        noteSymbol(name, found->second, &other); // A call finds out which one of several is meant.
+        noteSymbol(name, *found, &other); // A call finds out which one of several is meant.
     }
     if (other.isHeader && (vouchers.contains({module, &other}) || vouchers.contains({nullptr, &other})))
     {
-        const Symbol& symbol = found->second;
-        vouchedFor.emplace(module, symbol.functions.empty() ? static_cast<const void*>(symbol.global) : symbol.functions[0]);
+        vouchedFor.emplace(module, found->functions.empty() ? static_cast<const void*>(found->global) : found->functions[0]);
     }
-    if (!isVisible(found->second.access, other))
+    if (!isVisible(found->access, other))
     {
-        reportHidden(found->second.access, name, std::format("the module '{}'", other.name));
+        reportHidden(found->access, name, std::format("the module '{}'", other.name));
+        return nullptr;
+    }
+    return found;
+}
+
+Checker::Symbol* Checker::lookIn(Module& other, std::string_view name)
+{
+    Symbols& names = symbolsOf[&other];
+    if (const auto found = names.find(name); found != names.end())
+    {
+        return &found->second;
+    }
+    // Headers have many names, so each is looked up when it is needed.
+    std::optional<CSymbol> found = other.isHeader ? headers.find(other, name) : std::nullopt;
+    return found ? &names.emplace(program.texts.emplace_back(name), symbolFor(std::move(*found))).first->second : nullptr;
+}
+
+Checker::Symbol Checker::symbolFor(CSymbol found)
+{
+    return {.functions = std::move(found.functions),
+        .global = found.global,
+        .type = found.type,
+        .value = found.value,
+        .genericInCpp = found.generic,
+        .scope = found.scope,
+        .problem = std::move(found.problem),
+        .access = Access::Public};
+}
+
+Checker::Symbol* Checker::instantiateCpp(Symbol& generic, const Name& name, Module* where, List<Node*> nodes)
+{
+    if (nodes.empty())
+    {
+        errorWithHint(rangeOf(name), std::format("'{}' is a template and needs arguments", name.text),
+            std::format("write them, as in '{}<int32>'", name.text));
+        return nullptr;
+    }
+    GenericArguments arguments;
+    for (size_t i = 0; i < nodes.size(); ++i)
+    {
+        GenericArgument argument;
+        if (headers.takesType(*generic.genericInCpp, i))
+        {
+            argument.type = resolveType(nodes[i]);
+            if (argument.type->isError())
+            {
+                return nullptr;
+            }
+        }
+        else
+        {
+            const auto* named = as<NamedType>(nodes[i]);
+            argument.value = checkConstant(named != nullptr ? asExpression(*named) : nodes[i], types.int64, "a template argument");
+            if (argument.value->kind == ExprKind::Error)
+            {
+                return nullptr;
+            }
+        }
+        arguments.push_back(argument);
+    }
+    // Each set of arguments gives a symbol of its own.
+    const std::string key = std::format("{}<{}", name.text, keyOf(arguments));
+    Symbols& names = symbolsOf[where];
+    auto found = names.find(key);
+    if (found == names.end())
+    {
+        found =
+            names.emplace(program.texts.emplace_back(key), symbolFor(headers.instantiate(*where, *generic.genericInCpp, arguments))).first;
+    }
+    if (!found->second.problem.empty())
+    {
+        error(rangeOf(name), "'{}' cannot be used: {}", name.text, found->second.problem);
         return nullptr;
     }
     return &found->second;
+}
+
+bool Checker::isOpaque(const Type* type)
+{
+    if (!type->is(TypeKind::Struct))
+    {
+        return false;
+    }
+    if (type->structure->isCpp)
+    {
+        resolveStruct(*type->structure);
+    }
+    return type->structure->isOpaque;
+}
+
+bool Checker::isVouchedFor(const Function& function)
+{
+    if (isVouchedFor(&function))
+    {
+        return true;
+    }
+    if (function.module == nullptr || !function.module->isCpp)
+    {
+        return false;
+    }
+    const bool isKnown = std::ranges::any_of(vouchers,
+        [&](const auto& each) { return (each.first == nullptr || each.first == module) && headers.declares(*each.second, function); });
+    if (isKnown)
+    {
+        vouchedFor.emplace(module, &function);
+    }
+    return isKnown;
 }
 
 bool Checker::isVisible(Access access, const Module& where) const
@@ -322,6 +408,16 @@ Checker::ModulePath Checker::asModule(const Node* node)
     {
         return base;
     }
+    if (base.module->isCpp)
+    {
+        const auto isInHeader = [&](const Symbol* symbol) { return symbol != nullptr && symbol->scope != nullptr; };
+        Symbol* symbol = lookIn(*base.module, member->name.text);
+        if (symbol != nullptr && symbol->genericInCpp != nullptr && !member->arguments.empty() && symbol->functions.empty())
+        {
+            symbol = instantiateCpp(*symbol, member->name, base.module, member->arguments);
+        }
+        return isInHeader(symbol) ? ModulePath{true, const_cast<Module*>(symbol->scope)} : ModulePath{};
+    }
     // Not every member of a module is a module, so nothing is reported.
     const auto found = symbolsOf[base.module].find(member->name.text);
     if (found == symbolsOf[base.module].end() || found->second.import == nullptr || !isVisible(found->second.access, *base.module))
@@ -358,6 +454,15 @@ const Type* Checker::typeOf(Symbol& symbol, const Name& name, Module* where, Lis
     {
         error(rangeOf(name), "'{}' cannot be used: {}", name.text, symbol.problem);
         return types.error;
+    }
+    if (symbol.genericInCpp != nullptr && symbol.type == nullptr)
+    {
+        const Symbol* made = instantiateCpp(symbol, name, where, arguments);
+        if (made != nullptr && made->type == nullptr)
+        {
+            error(rangeOf(name), "'{}' is not a type", name.text);
+        }
+        return made != nullptr && made->type != nullptr ? made->type : types.error;
     }
     if (symbol.generic != nullptr)
     {
@@ -404,11 +509,16 @@ const Type* Checker::resolvePath(const NamedType& named)
         {
             return types.error;
         }
-        if (symbol->import == nullptr)
+        if (symbol->import == nullptr && symbol->scope == nullptr)
         {
             error(rangeOf(name), "'{}' is not a module", name.text);
             return types.error;
         }
+        if (symbol->scope != nullptr)
+        {
+            where = const_cast<Module*>(symbol->scope);
+        }
+        else
         {
             const Visit visit(*this, where, nullptr);
             where = follow(*symbol);
@@ -477,6 +587,11 @@ bool Checker::derivesFrom(const Type* type, const Type* base)
     if (!type->is(TypeKind::Struct))
     {
         return false;
+    }
+    if (type->structure->isCpp)
+    {
+        return type == base ||
+            std::ranges::any_of(type->structure->basesInCpp, [&](const StructInfo* one) { return derivesFrom(one->type, base); });
     }
     for (StructInfo* info = type->structure; info != nullptr; info = info->base)
     {

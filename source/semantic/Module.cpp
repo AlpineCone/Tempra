@@ -116,8 +116,9 @@ private:
         const std::string path = isLocal ? std::filesystem::absolute(local, failure).lexically_normal().generic_string() : "";
         for (Module& header : set.headers)
         {
-            if (header.headerPath == path && (isLocal || header.name == text))
+            if (header.isCpp == import.isCpp && header.headerPath == path && (isLocal || header.name == text))
             {
+                header.throws |= import.throws;
                 return &header;
             }
         }
@@ -125,6 +126,8 @@ private:
         header.name = text;
         header.headerPath = path;
         header.isHeader = true;
+        header.isCpp = import.isCpp;
+        header.throws = import.throws;
         return &header;
     }
 

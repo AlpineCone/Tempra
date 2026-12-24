@@ -161,6 +161,10 @@ Function* Checker::changerFor(const Expr* call)
         return nullptr;
     }
     const Function& reading = *call->a->function;
+    if (reading.changer != nullptr)
+    {
+        return reading.changer;
+    }
     const bool isView = reading.name == "view" && itemOf(call->b->type) != nullptr;
     if ((reading.kind != FunctionKind::Operator && !isView) || reading.self->mode != PassMode::Read)
     {
@@ -308,6 +312,17 @@ Expr* Checker::checkPlace(const Node* node)
         }
     }
     Expr* value = checkValue(node, nullptr);
+    if (Function* changer = changerFor(value); changer != nullptr && changer->result->is(TypeKind::Pointer) && !value->type->is(TypeKind::Pointer))
+    {
+        // C++ has the same method twice. The one that only reads gave a copy.
+        if (requireMutable(value->b, "change"))
+        {
+            value->a = functionValue(*changer, value->range, true);
+            value->type = changer->result;
+            value = make(ExprKind::Dereference, value->type->element, value->range, value);
+        }
+        return value;
+    }
     return value->kind == ExprKind::Convert && value->conversion == Conversion::Unwrap ? value->a : value;
 }
 

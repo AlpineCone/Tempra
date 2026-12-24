@@ -186,6 +186,10 @@ Generator::Signature Generator::signatureOf(const Function& function)
     {
         result.parameters.push_back(nullptr);
     }
+    if (function.made != nullptr)
+    {
+        result.parameters.push_back(nullptr); // Where the object goes.
+    }
     if (function.self != nullptr)
     {
         const Local& self = *function.self;
@@ -976,11 +980,14 @@ std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::L
         return nullptr;
     }
     const CallWriter& calls = generator.neededCalls();
-    std::unique_ptr<llvm::Module> bridges = makeBridges(calls.isEmpty() ? "" : calls.text(), calls.usesHeaders(), problem);
-    if (problem.empty() && bridges != nullptr)
+    const auto isWanted = [&](const std::string& name) { return module->getFunction(name) != nullptr; };
+    for (std::unique_ptr<llvm::Module>& bridges : makeBridges(calls.isEmpty() ? "" : calls.text(), calls.usesHeaders(), isWanted, problem))
     {
-        generator.addBridges(*module, std::move(bridges));
-        problem = generator.problem;
+        if (problem.empty())
+        {
+            generator.addBridges(*module, std::move(bridges));
+            problem = generator.problem;
+        }
     }
     if (!problem.empty())
     {

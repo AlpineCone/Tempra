@@ -968,11 +968,26 @@ void Builder::callFunction(const Place& target, const Expr& expr)
 template <typename Failed>
 void Builder::constructAt(const Place& object, const Expr& expr, const Failed& whenFailed)
 {
-    const Function& maker = *expr.function;
+    // A function of C++ that gives an object also makes it in place.
+    const bool isCall = expr.kind == ExprKind::Call;
+    const Function& maker = isCall ? *expr.a->function : *expr.function;
     Call call;
     call.function = &maker;
     call.isConstruction = true;
-    std::vector<Operand> made = arguments(&maker, maker.type, expr.items, nullptr);
+    std::optional<Operand> self;
+    std::optional<Place> changedSelf;
+    if (isCall && expr.b != nullptr)
+    {
+        const bool isChanged = maker.self->mode == PassMode::Change;
+        const Place owner = place(*expr.b);
+        self = isChanged ? Operand() : addressOf(owner, false);
+        changedSelf = isChanged ? std::optional(owner) : std::nullopt;
+    }
+    std::vector<Operand> made = arguments(&maker, maker.type, expr.items, self ? &*self : nullptr);
+    if (changedSelf)
+    {
+        made[0] = addressOf(*changedSelf, true);
+    }
     const Place address = fresh(program.types.pointer(typeOf(object), true));
     Value start = value(ValueKind::AddressOf, typeOf(address));
     start.place = object;
@@ -1060,7 +1075,8 @@ void Builder::makeNew(const Place& target, const Expr& expr)
 
     const Expr& content = *expr.a;
     const bool isFilled = expr.b != nullptr;
-    const bool isMade = content.kind == ExprKind::Construct;
+    const bool isMade = content.kind == ExprKind::Construct ||
+        (content.kind == ExprKind::Call && content.a->kind == ExprKind::Function && content.a->function->made != nullptr);
     std::optional<Operand> first;
     std::optional<Operand> count;
     if (isFilled)

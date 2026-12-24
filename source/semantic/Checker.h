@@ -91,6 +91,8 @@ private:
         struct Template* generic = nullptr; ///< A type with parameters.
         const Node* import = nullptr;
         Expr* value = nullptr; ///< A constant from a C header.
+        const clang::NamedDecl* genericInCpp = nullptr;
+        const Module* scope = nullptr; ///< A namespace, class or enum of C++, which has more names.
         std::string problem{}; ///< Why a name from a C header cannot be used.
         Access access = Access::File;
         SourceRange range{};
@@ -509,7 +511,15 @@ private:
     /// Whether something of C needs no `unsafe` here.
     bool isVouchedFor(const void* symbol) const { return vouchedFor.contains({module, symbol}); }
 
-    static bool isOpaque(const Type* type) { return type->is(TypeKind::Struct) && type->structure->isOpaque; }
+    /// The same for a function, which in C++ belongs to a type and not only to a header.
+    bool isVouchedFor(const Function& function);
+
+    bool isOpaque(const Type* type);
+    /// An object of C++ in place of a pointer to it, because it takes part in expressions like
+    /// a value. Other values stay as they are.
+    Expr* objectOf(Expr* value);
+    /// Whether a value is a text of C++, such as `std::string`.
+    bool isCppText(Expr* value);
 
     const Type* targetOf(const AliasDecl& alias);
     Expr* typeExpr(const Type* type, SourceRange range);
@@ -523,6 +533,11 @@ private:
     Module* follow(Symbol& symbol);
     /// Finds a public name of another module, or reports that there is none.
     Symbol* findIn(Module& other, const Name& name);
+    /// The same, but returns null without a report.
+    Symbol* lookIn(Module& other, std::string_view name);
+    /// What a template of C++ gives with these arguments.
+    Symbol* instantiateCpp(Symbol& generic, const Name& name, Module* where, List<Node*> arguments);
+    static Symbol symbolFor(CSymbol found);
 
     /// What an expression such as `user` or `app.user` says about modules.
     struct ModulePath

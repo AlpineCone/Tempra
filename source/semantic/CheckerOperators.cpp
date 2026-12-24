@@ -105,9 +105,9 @@ Expr* Checker::checkUnary(const UnaryExpr& node, const Type* wanted)
     {
         return errorExpr(range);
     }
-    if (!value->isUntyped && infoOf(type) != nullptr)
+    if (Expr* object = objectOf(value); !value->isUntyped && infoOf(object->type) != nullptr)
     {
-        if (Expr* call = callOperator(spelling(node.op), value, {}, range))
+        if (Expr* call = callOperator(spelling(node.op), object, {}, range))
         {
             return call;
         }
@@ -367,6 +367,12 @@ Expr* Checker::binaryOperation(BinaryOperator op, Expr* left, Expr* right, Sourc
 Expr* Checker::callOverloaded(BinaryOperator op, Expr* left, Expr* right, SourceRange range)
 {
     using enum BinaryOperator;
+    const bool isOrdered = op == Less || op == LessEqual || op == Greater || op == GreaterEqual;
+    const std::string_view method = op == NotEqual ? "==" : isOrdered ? "<=>" : spelling(op);
+    if (Expr* object = objectOf(left); object != left && !methodsOf(object->type, method).empty())
+    {
+        left = object;
+    }
     const auto hasOperator = [&](const Expr* side, std::string_view name)
     { return !side->isUntyped && side->kind != ExprKind::Null && infoOf(side->type) != nullptr && !methodsOf(side->type, name).empty(); };
     const auto negated = [&](Expr* value)

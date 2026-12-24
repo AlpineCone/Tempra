@@ -682,7 +682,8 @@ private:
         const std::string& by = graph.variables[holder].name;
         const std::string holderName = by.empty() ? "" : std::format("'{}'", by);
         const std::optional<SourceRange> use = findUse(holder);
-        const std::string useText = use ? std::format("{} used in line {}", by.empty() ? "it is still" : holderName + " is", lineOf(graph, *use)) : "";
+        const std::string useText =
+            use ? std::format("{} used in line {}", by.empty() ? "it is still" : holderName + " is", lineOf(graph, *use)) : "";
         if (kind == Access::End)
         {
             if (holder == 0)
@@ -712,8 +713,8 @@ private:
             : kind == Access::Move                         ? "given away"
                                                            : "replaced";
         complain(range,
-            std::format("{} cannot be {} here, because it is {} {}", name, what,
-                loan.isMutable ? "borrowed with 'var'" : "borrowed", where),
+            std::format(
+                "{} cannot be {} here, because it is {} {}", name, what, loan.isMutable ? "borrowed with 'var'" : "borrowed", where),
             useText);
     }
 
@@ -771,13 +772,15 @@ private:
         {
             if (value.place.variable != none)
             {
-                const bool isLoan = value.kind == ValueKind::AddressOf || value.kind == ValueKind::Reborrow || value.kind == ValueKind::Closure;
+                const bool isLoan =
+                    value.kind == ValueKind::AddressOf || value.kind == ValueKind::Reborrow || value.kind == ValueKind::Closure;
                 const Place place = isLoan ? placeOfLoan(value) : simple(value.place);
                 access(known, later, place, isLoan && value.isMutable ? Access::Lend : Access::Read, action.range);
             }
             const Held held = compute(known, value);
             const Type* type = typeOf(graph, action.place);
-            const bool isHidden = value.kind == ValueKind::Closure || (value.kind == ValueKind::Convert && value.conversion == Conversion::Implement);
+            const bool isHidden =
+                value.kind == ValueKind::Closure || (value.kind == ValueKind::Convert && value.conversion == Conversion::Implement);
             if (isHidden && value.type->isOwned() && !held.empty())
             {
                 complain(action.range, std::format("this would hide that {} points to something that may end", withArticle(value.type)),
@@ -794,9 +797,7 @@ private:
             }
             break;
         case ActionKind::Drop:
-        case ActionKind::ReleaseMemory:
-            access(known, later, action.place, action.isLast ? Access::End : Access::Drop, action.range);
-            break;
+        case ActionKind::ReleaseMemory: access(known, later, action.place, action.isLast ? Access::End : Access::Drop, action.range); break;
         case ActionKind::Begin: known.erase(action.place.variable); break;
         case ActionKind::End:
             access(known, later, action.place, Access::End, action.range);
@@ -861,17 +862,21 @@ private:
         const auto isAddress = [&](size_t i)
         {
             const Function* function = call.function;
+            const bool isMade = function != nullptr && function->made != nullptr; // Before 'this' is the new object.
             const bool hasSelf = call.isConstruction || (function != nullptr && function->self != nullptr);
-            if (hasSelf && i == 0)
+            const size_t first = isMade ? function->self != nullptr ? 2 : 1 : hasSelf ? 1 : 0;
+            if (i < first)
             {
                 return call.isConstruction || function->self->mode != PassMode::Take;
             }
-            const size_t index = i - (hasSelf ? 1 : 0);
+            const size_t index = i - first;
             if (call.kind == CallKind::Glue)
             {
                 return true;
             }
-            const Type* type = function != nullptr ? function->type : call.callee.type->isNullable() ? call.callee.type->element : call.callee.type;
+            const Type* type = function != nullptr ? function->type
+                : call.callee.type->isNullable()   ? call.callee.type->element
+                                                   : call.callee.type;
             return index < type->parameters.size() && Properties::isByAddress(type->parameters[index], type->modes[index]);
         };
         for (const ResultSource& source : call.sources)
@@ -907,7 +912,8 @@ private:
         {
             const Type* type = call.arguments[i].type;
             type = type != nullptr ? reference(type) : nullptr;
-            const bool isMutable = type != nullptr && type->isReference() && type->isMutable && !type->is(TypeKind::Function) && !type->isRaw();
+            const bool isMutable =
+                type != nullptr && type->isReference() && type->isMutable && !type->is(TypeKind::Function) && !type->isRaw();
             if (!isMutable || type->element == nullptr || !properties.holdsBorrow(type->element))
             {
                 continue;
@@ -984,8 +990,8 @@ private:
         {
             for (const Action& action : graph.blocks[i].actions)
             {
-                if (action.place.variable == 0 && (action.kind == ActionKind::Assign || action.kind == ActionKind::Call) && isReachable[i] &&
-                    resultLoans.contains({&action, number}))
+                if (action.place.variable == 0 && (action.kind == ActionKind::Assign || action.kind == ActionKind::Call) &&
+                    isReachable[i] && resultLoans.contains({&action, number}))
                 {
                     return action.range;
                 }
@@ -1034,7 +1040,8 @@ private:
             isVisited[block] = true;
             Known known = starts[block];
             runBlock(block, known);
-            std::erase_if(known, [&](const auto& each) { return each.second.empty() || !(usedAfter[block].test(each.first) || alwaysUsed.test(each.first)); });
+            std::erase_if(known, [&](const auto& each)
+                { return each.second.empty() || !(usedAfter[block].test(each.first) || alwaysUsed.test(each.first)); });
             for (const uint32_t next : graph.blocks[block].exit.targets)
             {
                 Known& start = starts[next];

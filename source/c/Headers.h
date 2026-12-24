@@ -6,12 +6,22 @@
 
 #include <llvm/IR/Module.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
+
+namespace clang
+{
+class NamedDecl;
+}
 
 namespace tempra
 {
+
+class HeaderReader;
+class CppReader;
 
 /// What the functions that Clang makes for calls to C start with.
 inline constexpr const char* bridgePrefix = "tempraBridge_";
@@ -21,15 +31,17 @@ inline constexpr const char* bridgePrefix = "tempraBridge_";
 struct CSymbol
 {
     const Type* type = nullptr;
-    Function* function = nullptr;
+    std::vector<Function*> functions{}; ///< C++ can have several with one name.
     Global* global = nullptr;
     Expr* value = nullptr; ///< A constant.
+    const Module* scope = nullptr; ///< A namespace, a class or an enum of C++, where more names are.
+    const clang::NamedDecl* generic = nullptr; ///< A template of C++.
     std::string problem{}; ///< Why the name cannot be used, when all others are null.
 };
 
-/// The C headers of a program. Clang reads all of them as one file, so a type
-/// that two headers mention is the same type. The program refers to names in
-/// here, so this must outlive it.
+/// The C and C++ headers of a program. Clang reads all headers of one language as one
+/// file, so a type that two of them mention is the same type. The program refers to names
+/// in here, so this must outlive it.
 class Headers
 {
 public:
@@ -64,15 +76,41 @@ public:
     /// All names that a header or one that it includes declares.
     std::vector<std::string> list(const Module& header);
 
-    /// C functions which this compiler cannot call directly are called through
-    /// functions that Clang makes, together with those in `text`. Returns null if
-    /// there are none, or if that fails, and then sets `problem`.
-    std::unique_ptr<llvm::Module> makeBridges(
-        llvm::LLVMContext& context, bool isOptimized, const std::string& text, bool usesHeaders, std::string& problem);
+    /// C functions which this compiler cannot call directly are called through functions that
+    /// Clang makes, together with those in `text`. All functions of C++ are called that way.
+    /// `isWanted` tells whether the program calls one of them. Sets `problem` if that fails.
+    std::vector<std::unique_ptr<llvm::Module>> makeBridges(llvm::LLVMContext& context, bool isOptimized, const std::string& text,
+        bool usesHeaders, const std::function<bool(const std::string&)>& isWanted, std::string& problem);
+
+    // ---- only for C++
+
+    /// Values that a class has next to each other in memory, as `std::vector` does.
+    struct Items
+    {
+        const Type* element = nullptr;
+        bool isMutable = false; ///< Whether an object that can be changed gives them for changing.
+    };
+
+    /// Finds out what is in a class that was only mentioned until now.
+    void complete(StructInfo& info);
+    /// Adds the methods with a name, or the operators that start with a token.
+    void addMethods(StructInfo& info, std::string_view name);
+    void addConstructors(StructInfo& info);
+    /// Null if the class is not like a list.
+    const Items* itemsOf(const StructInfo& info);
+    /// Whether an argument of a template is a type, and not a number.
+    bool takesType(const clang::NamedDecl& generic, size_t index) const;
+    CSymbol instantiate(const Module& header, const clang::NamedDecl& generic, const std::vector<GenericArgument>& arguments);
+    /// Whether a header has a function, also through the headers that it includes.
+    bool declares(const Module& header, const Function& function);
+    /// How to find a type of the core, which stands for errors and orders of C++.
+    void setCore(std::function<const Type*(std::string_view)> coreType);
 
 private:
-    class Reader;
-    std::unique_ptr<Reader> reader;
+    std::unique_ptr<HeaderReader> c;
+    std::unique_ptr<CppReader> cpp;
+
+    HeaderReader& readerOf(const Module& header) const;
 };
 
 } // namespace tempra
