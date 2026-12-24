@@ -28,7 +28,7 @@ function(embed_library output)
   set(core "")
   foreach(part IN LISTS parts)
     quote_file("${part}" text)
-    string(APPEND core "${text}")
+    string(APPEND core "    ${text},\n")
   endforeach()
   file(GLOB_RECURSE modules RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/library" CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/library/std/*.tempra")
@@ -51,7 +51,8 @@ const char* const linuxRuntime = @linux@;
 const char* const glibcRuntime = @glibc@;
 const char* const androidRuntime = @android@;
 const char* const macosRuntime = @macos@;
-const char* const coreSource = @core@;
+const char* const coreSources[] = {
+@core@    nullptr};
 const LibraryModule libraryModules[] = {
 @all@    {nullptr, nullptr}};
 

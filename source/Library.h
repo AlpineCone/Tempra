@@ -12,8 +12,8 @@ struct LibraryModule
 /// The modules of `library/std`. The last one has no name.
 extern const LibraryModule libraryModules[];
 
-/// The text of `library/core.tempra`.
-extern const char* const coreSource;
+/// The files of `library/core`, which are one module. The last one is null. Compilers have a limit for the length of one literal.
+extern const char* const coreSources[];
 
 /// The text of `runtime/windows.c`.
 extern const char* const windowsRuntime;

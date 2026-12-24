@@ -17,10 +17,15 @@ void Checker::loadCore()
     set.core.name = "core";
     set.core.isLibrary = true;
     const TargetNames& target = program.target;
+    std::string text;
+    for (const char* const* part = coreSources; *part != nullptr; ++part)
+    {
+        text += *part;
+    }
     set.core.file = std::make_unique<SourceFile>("core.tempra",
         std::format("{}public Target target = Target {{ system = .{}, architecture = .{}, optimization = .{}, checksOverflow = {}, "
                     "isAndroid = {} }};\n",
-            coreSource, target.operatingSystem, target.architecture, target.optimization, target.checksOverflow, target.isAndroid));
+            text, target.operatingSystem, target.architecture, target.optimization, target.checksOverflow, target.isAndroid));
     parse(*set.core.file, set.core.diagnostics, set.core.tree);
     module = &set.core;
     for (const Node* node : set.core.tree.items)

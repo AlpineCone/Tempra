@@ -390,6 +390,12 @@ void Generator::addBridges(llvm::Module& whole, std::unique_ptr<llvm::Module> br
             names.push_back(function.getName().str());
         }
     }
+    // Linking replaces the declarations of the doors.
+    std::vector<std::pair<const Function*, std::string>> doorNames;
+    for (const auto& [function, door] : doors)
+    {
+        doorNames.emplace_back(function, door->getName().str());
+    }
     // Clang writes the same system in another way, such as macosx15 for darwin24.
     bridges->setTargetTriple(whole.getTargetTriple());
     if (llvm::Linker::linkModules(whole, std::move(bridges)))
@@ -406,9 +412,9 @@ void Generator::addBridges(llvm::Module& whole, std::unique_ptr<llvm::Module> br
             made->setLinkage(llvm::GlobalValue::InternalLinkage);
         }
     }
-    for (const auto& [function, unused] : doors)
+    for (const auto& [function, name] : doorNames)
     {
-        llvm::Function* made = whole.getFunction(unused->getName());
+        llvm::Function* made = whole.getFunction(name);
         // Headers and other modules may know it as well.
         if (llvm::Function* known = whole.getFunction(function->linkName))
         {
