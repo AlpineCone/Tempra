@@ -1,0 +1,161 @@
+=== file inventory
+import std.collections;
+public enum LoadError { NotFound, BadLine(usize line) }
+public struct Inventory
+{
+    Map<string, int32> counts;
+    public LoadError!this(str path)
+    {
+        val text = files.readText(path) catch (_) fail .NotFound;
+        var counts = Map<string, int32>();
+        for (i, line in text.lines())
+        {
+            val cut = line.find(':') ?? fail .BadLine(i);
+            val amount = line[cut + 1..].parse<int32>() catch (_) fail .BadLine(i);
+            counts.set(string(line[..cut]), amount);
+        }
+        this.counts = counts;
+    }
+    public ?int32 find(str name) { return counts.get(name); }
+    public void add(own string name, int32 amount) var { *counts.getOrAdd(name, 0) += amount; }
+}
+!void main()
+{
+    var inventory = try Inventory("stock.txt");
+    inventory.add("apples", 3);
+    val apples = inventory.find("apples") ?? 0;
+    console.printLine("{apples} apples");
+}
+=== file imports
+import c "SDL3/SDL.h" as sdl;
+import cpp "physics/World.hpp" as physics;
+public import app.colors as colors;
+=== file borrowed result
+*Person older(Person a, Person b) from a, b { return if (a.age > b.age) &a else &b; }
+ref struct Words { str text; public ?str next() var from this { return null; } }
+=== file struct with everything
+public struct Socket : Writer
+{
+    int32 handle = -1;
+    public NetError!this(str host, uint16 port) { this.handle = try os.connect(host, port); }
+    public !this(int32 handle) { this.handle = handle; }
+    public this() : this(0, 1) {}
+    ~this() { os.closeSocket(handle); }
+    public NetError!usize send([]uint8 bytes) var { return try os.send(handle, bytes); }
+    public NetError!void close() own { discard this; }
+    public static Socket invalid() { return Socket(); }
+    public bool operator==(Socket other) { return handle == other.handle; }
+    public *var uint8 operator[](usize i) var from this { return &var bytes[i]; }
+}
+=== file classes
+public open class Widget
+{
+    protected Rect area;
+    own []own *Widget children;
+    public this(Rect area) { this.area = area; }
+    public virtual void draw(var Canvas canvas) { for (child in children) { child.draw(var canvas); } }
+    public abstract Size measure();
+}
+class Button : Widget, Clickable
+{
+    string text;
+    ?own void() onClick;
+    public this(Rect area, own string text) : base(area) { this.text = text; }
+    public override void draw(var Canvas canvas) { base.draw(var canvas); }
+}
+=== file generics and interfaces
+T largest<T : Ordered + Copyable>([]T items) { var T best = items[0]; return best; }
+interface Writer { WriteError!usize write([]uint8 bytes) var; void flush() var {} }
+struct Buffer<T, usize size> { [size]T items; }
+type Handler = void(var Event, own Message);
+=== file layout
+packed struct Rgb565 { uint5 blue; uint6 green; uint5 red; }
+extern struct Vertex { [3]float32 position; }
+union Bits { uint32 whole; [4]uint8 bytes; }
+extern "C" int32 printf(raw *char8 format, ...);
+public extern "C" int32 add(int32 a, int32 b) { return a + b; }
+never crash(str message) { abort(); }
+=== file every prefix together
+?*[]int32 a() { return null; }
+?own *Node b() { return null; }
+E!?own []uint8 c() { return null; }
+!*[4]?raw *var float33 d() { fail .X; }
+var ?*[]int32 g = null;
+=== body declaration or statement
+*Node n = first;
+*n = second;
+**p = 3;
+*n.next = third;
+?*Node m = null;
+!int32 r = f();
+[4]int32 a = [1, 2, 3, 4];
+a[0] = 5;
+int32 later;
+Map<string, int32> m = Map<string, int32>();
+raw *uint8 q = unsafe address();
+own *Node k = new Node(1);
+own []int32 z = new [0; 10];
+val l = new [1, 2, 3];
+val s = new(arena) Node(1, 2);
+=== body generic or comparison
+f(a<b, c>(d));
+f((a < b), (c > d));
+val x = a < b;
+val y = g<Map<int32, Map<int32, int32>>>(1);
+val z = a << 2 >> 1;
+val w = max<int64>(3, 7);
+=== body arguments
+rename(var ada);
+swap(var a[0], var b.c);
+list.sort((a, b) => a.age < b.age);
+list.each((var Person p) => { p.age += 1; });
+threads.start(own () => run(server));
+val f = (int32 x) => x * 2;
+=== body switch with short functions
+val g = switch (kind)
+{
+    .Twice => (x) => x * 2,
+    .Pair(a, *var b) => a + *b,
+    3..=5, 7 => 1,
+    else => fail .Bad,
+};
+switch (x) { .A => { go(); } .B => return, else => run(), }
+=== body cleanup
+defer file.close();
+errdefer { release(pixels); }
+try file.readInto(var pixels.bytes);
+save(x) catch (e) { return; }
+comptime if (target.system == .Windows) { useConsole(); }
+_ = f();
+outer: while (true) { break outer; }
+=== body optional and error values
+val a = b ?? c ?? return;
+val p = Point { x = 1, y = -2 };
+val q = if (a == null) 1 else 2;
+val r = !done && *flag;
+val s = x & mask == 0;
+=== file own in parameters
+void a(own *Node n) {}
+void b(var own *Node n) {}
+void c(own []uint8 bytes, own ?Node n, own [4]Node four) {}
+void d(own void(var Event) handler, *var Node n, var *Node p) {}
+void e(void() callback, raw *var void data) {}
+own void() f() { return own () => run(); }
+=== body pointers in conditions
+if (*p > 0 && !*q) { *p = -*p; }
+val v = (a) * b;
+val w = a ?? !b;
+val h = (a, b) => (a);
+=== file computed values and imports
+unsafe import c "SDL3/SDL.h" as sdl;
+struct Rect { float32 width; float32 height; public float32 area => width * height; public str name => { return "rect"; } }
+interface Shape { float32 area; void draw(); }
+void keep(own (*Node(int32)) find, ?own void() done) {}
+=== file exceptions of a header
+import cpp "physics/World.hpp" as physics throws;
+import cpp "math/Matrix.hpp" as matrix;
+=== body checked allocation
+?own *Node a = new? Node(1);
+val b = try new? Inventory("stock.txt") ?? fail .OutOfMemory;
+val c = new?(arena) Node(1) ?? return;
+val d = new? [0; 1000];

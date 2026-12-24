@@ -1,0 +1,38 @@
+=== body product as statement
+a * b;
+=== body assignment inside condition
+if (a = b) { go(); }
+=== body missing braces
+if (a) go();
+=== body chained comparison
+val x = a < b < c;
+=== body increment
+i++;
+=== body unused value
+a + b;
+=== body var as value
+val x = var y;
+=== body keyword as name
+int32 own = 5;
+=== body two variables at once
+int32 a = 1, b = 2;
+=== file destructor with parameter
+struct A { ~this(int32 x) {} }
+=== file destructor with error
+struct A { !~this() {} }
+=== file constructor with result type
+struct A { void this() {} }
+=== file own pointer without target
+own Node f() {}
+=== file code outside functions
+run();
+=== file own twice
+void a(own own *Node n) {}
+=== body negated short function
+val t = -(x) => x;
+=== body own on a local value
+own int32 x = 5;
+=== file var after own
+own *var Node f() {}
+=== body name reserved for later
+int32 await = 5;

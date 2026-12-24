@@ -1,0 +1,40 @@
+name: Test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  syntax:
+    name: Parser (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux with GCC, runner: ubuntu-24.04, options: -DCMAKE_CXX_COMPILER=g++ }
+          - { name: Linux with sanitizers, runner: ubuntu-24.04, options: -DCMAKE_CXX_COMPILER=clang++ -DTEMPRA_SANITIZE=ON }
+          - { name: macOS, runner: macos-15 }
+          - { name: Windows, runner: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+      - run: cmake --build build --config Release --parallel 4
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Parser against the formal grammar
+        if: matrix.name == 'Linux with GCC'
+        run: |
+          pip install lark
+          python3 tests/grammar/check.py
+          python3 tests/grammar/check.py --compare build/parserTests

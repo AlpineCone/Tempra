@@ -1,0 +1,254 @@
+// Formal grammar of Tempra, draft 1.
+//
+// Based on the grammar of Crucio (Apache License v2.0 with LLVM Exceptions).
+// check.py parses the samples next to this file, and fails if one of them has two readings.
+
+start: item*
+statements: stmt*
+
+// ---------------------------------------------------------------- items
+
+?item: import_decl | declaration | test_decl | extern_block | comptime_block
+declaration: _attrs [ACCESS] (function | struct_decl | class_decl | enum_decl | union_decl | interface_decl | alias | global)
+_attrs: (ATTR | attr_call)*
+
+import_decl: [ACCESS] _IMPORT path [_AS NAME] ";"
+           | [ACCESS] [UNSAFE] _IMPORT HEADER_KIND STRING _AS NAME [THROWS] ";"             -> import_header
+path: NAME ("." NAME)*
+test_decl: _TEST STRING block
+extern_block: _EXTERN STRING "{" (declaration | extern_global)* "}"
+extern_global: _attrs [ACCESS] [VAR] type NAME ";"
+comptime_block: _COMPTIME block
+
+function: [_EXTERN STRING] [UNSAFE] type NAME [generic_params] "(" [params] ")" [from_clause] (block | ";")
+params: param ("," param)* ["," | "," VARARGS]
+param: ATTR* parameter_type NAME ["=" expr]
+// `own` in front of `*`, `[]` or a function type is part of that type. Such a parameter
+// is always taken over, so `own own *T` does not exist.
+?parameter_type: type | VAR type -> changed | OWN value_type -> taken
+?mode: VAR | OWN
+from_clause: _FROM source ("," source)*
+?source: NAME | THIS
+generic_params: "<" generic_param ("," generic_param)* ">"
+generic_param: NAME [":" named ("+" named)*]                            -> type_param
+             | type NAME                                                -> value_param
+
+struct_decl: [STRUCT_KIND] _STRUCT NAME [generic_params] [bases] struct_body
+class_decl: [CLASS_KIND] _CLASS NAME [generic_params] [bases] struct_body
+bases: ":" named ("," named)*
+struct_body: "{" member* "}"
+?member: field | computed | method | constructor | destructor | operator | declaration_inside
+declaration_inside: _attrs [ACCESS] (struct_decl | class_decl | enum_decl | alias)
+field: _attrs [ACCESS] type NAME ["=" expr] ";"
+computed: _attrs [ACCESS] [METHOD_KIND] type NAME "=>" expr ";"
+        | _attrs [ACCESS] [METHOD_KIND] type NAME "=>" block
+method: _attrs [ACCESS] [METHOD_KIND] [UNSAFE] type NAME [generic_params] "(" [params] ")" [mode] [from_clause] (block | ";")
+operator: _attrs [ACCESS] type _OPERATOR OVERLOADABLE "(" [params] ")" [mode] [from_clause] block
+constructor: _attrs [ACCESS] [UNSAFE] [[named] "!"] THIS "(" [params] ")" [":" (THIS | BASE) "(" [arguments] ")"] block
+destructor: "~" THIS "(" ")" block
+enum_decl: _ENUM NAME [generic_params] [bases] "{" enum_body "}"
+enum_body: [variant ("," variant)* [","]] | (variant ",")+ method+
+variant: NAME ["(" params ")"] ["=" expr]
+union_decl: _UNION NAME [generic_params] "{" field* "}"
+interface_decl: _INTERFACE NAME [generic_params] [bases] "{" signature* "}"
+signature: _attrs type NAME ";" -> computed_signature
+         | _attrs [UNSAFE] type NAME [generic_params] "(" [params] ")" [mode] [from_clause] (";" | block)
+
+alias: _TYPE NAME [generic_params] "=" (type | _COMPTIME postfix) ";"
+global: [VAR] type NAME "=" expr ";" | (_VAL | VAR) NAME "=" expr ";"  -> global_inferred
+
+attr_call: ATTR_OPEN expr ("," expr)* [","] ")"
+
+// ---------------------------------------------------------------- types
+
+// A function type is a declaration with its names removed, so the prefixes
+// belong to the result: *Node(int32) returns *Node. Parentheses change that.
+// `own` in front of `*` or `[]` always belongs to the pointer. A function that is owned
+// and returns a pointer therefore needs parentheses: own (*Node(int32)).
+?type: prefix_type | function_type | owned_function | "?" owned_function -> optional
+owned_function: OWN plain_result "(" [parameter_type ("," parameter_type)*] ")"
+              | OWN "(" function_type ")"
+?plain_result: named
+function_type: prefix_type "(" [parameter_type ("," parameter_type)*] ")"
+?prefix_type: [POINTER] "*" [VAR] prefix_type      -> pointer
+            | [POINTER] "[" "]" [VAR] prefix_type  -> slice
+            | OWN "*" prefix_type                  -> owned_pointer
+            | OWN "[" "]" prefix_type              -> owned_slice
+            | "[" expr "]" prefix_type       -> array
+            | "?" prefix_type                -> optional
+            | "!" prefix_type                -> result
+            | named "!" prefix_type          -> result
+            | named
+            | "(" type ")"
+?value_type: named | "[" expr "]" value_type -> array | "?" value_type -> optional
+named: path [generic_args]
+generic_args: "<" generic_arg ("," generic_arg)* ">"
+?generic_arg: type | INT | CHAR | TRUE | FALSE
+
+// ---------------------------------------------------------------- statements
+
+block: "{" stmt* "}"
+
+?stmt: local ";" | _DISCARD THIS ";" -> discard
+     | [TRY] call _CATCH "(" NAME ")" block -> caught_call | simple ";" | jump ";" | block | if_stmt | switch
+     | [NAME ":"] loop                              -> loop_stmt
+     | _DEFER (simple ";" | block)                 -> defer
+     | _ERRDEFER (simple ";" | block)              -> errdefer
+     | _UNSAFE block                               -> unsafe_block
+     | [UNSAFE] asm ";"
+     | _COMPTIME (block | if_stmt | loop)          -> comptime_stmt
+     | _COMPTIME local ";"                         -> comptime_local
+
+local: [VAR] type NAME ["=" expr] | (_VAL | VAR) NAME "=" expr -> local_inferred
+?simple: assign | call_stmt
+assign: place ASSIGN_OP expr | place "=" expr
+?place: postfix | "*" unary                         -> deref
+call_stmt: [TRY] call | [TRY] call _CATCH "(" NAME ")" jump | _UNSAFE call
+if_stmt: _IF "(" expr ")" block [_ELSE (block | if_stmt)]
+?loop: _WHILE "(" expr ")" block                   -> while
+     | _FOR "(" [NAME ","] binding _IN (expr | range) ")" block -> for
+asm: _ASM "(" (STRING | RAW_STRING) ")" ["{" [asm_operand ("," asm_operand)* [","]] "}"]
+asm_operand: (_IN | _OUT | _INOUT) "(" STRING ")" expr | _CLOBBER "(" STRING ")"
+binding: NAME | "*" NAME | "*" VAR NAME
+range: or_expr (RANGE | RANGE_INCLUSIVE) or_expr
+?jump: _RETURN [expr]                              -> return
+     | _FAIL expr                                  -> fail
+     | _BREAK [NAME]                               -> break
+     | _CONTINUE [NAME]                            -> continue
+
+switch: _SWITCH "(" expr ")" "{" arms "}"
+arms: (value_arm "," | block_arm [","])* [value_arm]
+value_arm: patterns "=>" (expr | jump)
+block_arm: patterns "=>" block
+patterns: pattern ("," pattern)* | _ELSE
+?pattern: "." NAME ["(" binding ("," binding)* ")"] -> variant_pattern
+        | constant
+        | constant RANGE_INCLUSIVE constant         -> range_pattern
+constant: ["-"] INT | CHAR | STRING | TRUE | FALSE | NULL | path
+
+// ---------------------------------------------------------------- expressions
+
+?expr: coalesce
+     | "(" [lambda_param ("," lambda_param)*] ")" "=>" (expr | block) -> lambda
+     | OWN "(" [lambda_param ("," lambda_param)*] ")" "=>" (expr | block) -> owning_lambda
+     | coalesce _CATCH "(" NAME ")" (block | expr | jump) -> catch
+     | _IF "(" expr ")" expr _ELSE expr           -> if_expr
+     | _STRUCT struct_body                          -> struct_expr
+     | switch
+?coalesce: or_expr | or_expr "??" (coalesce | jump)
+?or_expr: and_expr | or_expr "||" and_expr
+?and_expr: compare | and_expr "&&" compare
+?compare: bit_or | bit_or COMPARE bit_or | bit_or "<" bit_or -> less | bit_or ">" bit_or -> greater
+?bit_or: bit_xor | bit_or "|" bit_xor
+?bit_xor: bit_and | bit_xor "^" bit_and
+?bit_and: shift | bit_and AMP shift
+?shift: sum | shift SHIFT sum
+?sum: product | sum SUM product
+?product: unary | product PRODUCT unary | product "*" unary
+?unary: postfix
+      | "-" unary -> negate | "!" unary -> not | "~" unary -> complement
+      | "*" unary -> deref | AMP unary -> address | AMP VAR unary -> var_address
+      | _TRY unary -> try | _COMPTIME unary -> comptime_expr | _UNSAFE unary -> unsafe_expr
+?postfix: primary | call
+        | postfix "." WORD -> member
+        | postfix "[" expr "]" -> index
+        | postfix "[" [or_expr] RANGE [or_expr] "]" -> slice_of
+        | postfix "." WORD "<" generic_arg ("," generic_arg)* GENERIC_CLOSE -> member_generic
+call: postfix "(" [arguments] ")"
+arguments: argument ("," argument)* [","]
+?argument: expr | VAR unary -> var_argument
+lambda_param: [parameter_type] NAME
+?primary: NAME | THIS | BASE | INT | new | FLOAT | CHAR | STRING | RAW_STRING | TRUE | FALSE | NULL
+        | NAME "<" generic_arg ("," generic_arg)* GENERIC_CLOSE -> name_generic
+        | "(" expr ")"
+        | "." NAME -> variant_name
+        | "[" [expr ("," expr)* [","]] "]" -> array_literal
+        | "[" expr ";" expr "]" -> array_fill
+        | named "{" [field_init ("," field_init)* [","]] "}" -> struct_literal
+field_init: WORD "=" expr
+new: _NEW [CHECKED] ["(" expr ")"] named "(" [arguments] ")"
+   | _NEW [CHECKED] ["(" expr ")"] "[" expr ";" expr "]"  -> new_filled
+   | _NEW [CHECKED] ["(" expr ")"] "[" [expr ("," expr)* [","]] "]"  -> new_list
+
+// ---------------------------------------------------------------- tokens
+
+// Keywords match whole words only.
+_ASM: /\basm\b/
+_OUT: /\bout\b/
+_INOUT: /\binout\b/
+_CLOBBER: /\bclobber\b/
+_AS: /\bas\b/
+_BREAK: /\bbreak\b/
+_CATCH: /\bcatch\b/
+_COMPTIME: /\bcomptime\b/
+_CONTINUE: /\bcontinue\b/
+_DEFER: /\bdefer\b/
+_ELSE: /\belse\b/
+_ENUM: /\benum\b/
+_ERRDEFER: /\berrdefer\b/
+_EXTERN: /\bextern\b/
+_FAIL: /\bfail\b/
+_FOR: /\bfor\b/
+_IF: /\bif\b/
+_IMPORT: /\bimport\b/
+_IN: /\bin\b/
+_INTERFACE: /\binterface\b/
+_RETURN: /\breturn\b/
+_STRUCT: /\bstruct\b/
+_SWITCH: /\bswitch\b/
+_TEST: /\btest\b/
+_TRY: /\btry\b/
+_TYPE: /\btype\b/
+_UNION: /\bunion\b/
+_UNSAFE: /\bunsafe\b/
+_VAL: /\bval\b/
+_WHILE: /\bwhile\b/
+
+VAR: /\bvar\b/
+OWN: /\bown\b/
+THIS: /\bthis\b/
+BASE: /\bbase\b/
+_NEW: /\bnew\b/
+CHECKED: "?"
+THROWS: /\bthrows\b/
+_FROM: /\bfrom\b/
+_CLASS: /\bclass\b/
+_DISCARD: /\bdiscard\b/
+_OPERATOR: /\boperator\b/
+HEADER_KIND: /\b(c|cpp)\b/
+ACCESS: /\b(public|private|protected|internal)\b/
+STRUCT_KIND: /\b(ref|packed|extern)\b/
+CLASS_KIND: /\b(open|abstract)\b/
+METHOD_KIND: /\b(static|virtual|override|abstract)\b/
+POINTER: /\braw\b/
+OVERLOADABLE: /\[\]|==|<=>|<<|>>|[-+*\/%&|^~]/
+TRY: /\btry\b/
+UNSAFE: /\bunsafe\b/
+TRUE: /\btrue\b/
+FALSE: /\bfalse\b/
+NULL: /\bnull\b/
+VARARGS: "..."
+// In an expression, a < b > is a generic only when one of these follows.
+GENERIC_CLOSE: />(?=\s*[().,;\]}])/
+AMP: /&(?!&)/
+RANGE_INCLUSIVE: "..="
+RANGE: /\.\.(?![.=])/
+COMPARE: "==" | "!=" | "<=" | ">="
+SHIFT: "<<" | ">>"
+SUM: "+" | "-" | "+%" | "-%"
+PRODUCT: "/" | "%" | "*%"
+ASSIGN_OP: /(\+%|-%|\*%|<<|>>|[-+*\/%&|^])=/
+ATTR: /@[a-z]\w*(?![\w(])/
+ATTR_OPEN: /@[a-z]\w*\(/
+NAME: /\b(?!(as|asm|base|break|catch|class|comptime|continue|defer|discard|else|enum|errdefer|extern|fail|false|for|if|import|in|interface|new|null|operator|own|private|protected|public|internal|raw|return|struct|switch|test|this|true|try|type|union|unsafe|val|var|while|abstract|override|virtual|static|ref|async|await|yield)\b)[A-Za-z_]\w*\b/
+// Any word, keywords included. C libraries have fields with names such as type.
+WORD: /\b[A-Za-z_]\w*\b/
+INT: /\b(0x[0-9A-Fa-f_]+|0b[01_]+|0o[0-7_]+|0|[1-9][0-9_]*)(?![\w])(?!\.[0-9])/
+FLOAT: /\b(0|[1-9][0-9_]*)(\.[0-9][0-9_]*([eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)/
+CHAR: /'([^'\\\n]|\\([nrt0'"\\]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}))'/
+STRING: /"(?!"")([^"\\\n]|\\([nrt0'"\\]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}))*"/
+RAW_STRING: /"""(.|\n)*?"""/
+COMMENT: /\/\/[^\n]*/ | /\/\*(.|\n)*?\*\//
+
+%ignore /\s+/
+%ignore COMMENT
