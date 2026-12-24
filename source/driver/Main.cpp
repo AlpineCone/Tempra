@@ -1,72 +1,82 @@
-#include "middle/Analyze.h"
-#include "semantic/Check.h"
+#include "driver/Build.h"
 
 #include <cstdio>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace tempra;
 
 namespace
 {
 
-constexpr std::string_view usage = "Usage: tempra check <file>\n"
-                                   "       tempra graph <file> <function>   shows a function as the compiler sees it\n";
+constexpr std::string_view usage = R"(Usage: tempra <command> [options] <file>
 
-bool readFile(const std::string& path, std::string& text)
-{
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
-    {
-        return false;
-    }
-    text.assign(std::istreambuf_iterator<char>(file), {});
-    return true;
-}
+Commands:
+  build    Compile a program, together with C and C++ files, objects and libraries
+  run      Compile a program and run it; what follows the file is for the program
+  check    Only look for errors
+  graph    Show a function as the compiler sees it: tempra graph <file> <function>
 
-int checkFile(const std::string& path, std::string_view shown)
+Options:
+  -O0 -O1 -O2 -O3 -Os -Oz     How much to optimize (default: -O0)
+  -o <file>                   The name of the output
+  --emit <kind>               executable, static-library, shared-library, object, assembly or llvm
+  --target <target>           x64 or arm64, and linux, windows, macos, android or none, as in arm64-linux
+  --overflow <stop|wrap>      What a number does that gets too large (default: stop with -O0, or else wrap)
+  -g                          Add debug information (always with -O0)
+  --strip                     Leave out debug information and names
+  --dynamic                   Use the C library of the system where the program runs (Linux)
+  --no-console                Open no console for the program (Windows)
+  -l<library> -I<folder> -D<name>
+  --framework <name>  --sysroot <folder>  --linker-script <file>  --runner <emulator>
+)";
+
+int showGraph(const Options& options, std::string_view name)
 {
-    ModuleSet set;
-    if (!loadModules(path, readFile, set))
+    Analysis analysis;
+    const bool isGood = analyze(options, analysis);
+    for (const auto& [function, graph] : analysis.middle.graphs)
     {
-        std::fprintf(stderr, "The file '%s' cannot be read.\n", path.c_str());
-        return 1;
-    }
-    Program program(64);
-    Middle middle;
-    if (!set.hasSyntaxErrors())
-    {
-        check(set, program);
-    }
-    if (!set.hasErrors())
-    {
-        analyze(program, middle);
-    }
-    for (const auto& [function, graph] : middle.graphs)
-    {
-        if (function->name == shown)
+        if (function->name == name)
         {
             std::fputs(dump(*graph).c_str(), stdout);
         }
     }
-    std::fputs(set.render().c_str(), stderr);
-    return set.hasErrors() ? 1 : 0;
+    return isGood ? 0 : 1;
 }
 
 } // namespace
 
-int main(int count, char** arguments)
+int main(int count, char** values)
 {
-    if (count == 3 && std::string_view(arguments[1]) == "check")
+    const std::string_view command = count > 1 ? values[1] : "";
+    std::vector<std::string> arguments(values + std::min(count, 2), values + count);
+    const bool isKnown = command == "build" || command == "run" || command == "check" || command == "graph";
+    if (!isKnown || arguments.empty())
     {
-        return checkFile(arguments[2], "");
+        std::fputs(usage.data(), command == "help" || command == "--help" ? stdout : stderr);
+        return command == "help" || command == "--help" ? 0 : 2;
     }
-    if (count == 4 && std::string_view(arguments[1]) == "graph")
+    std::string shown;
+    if (command == "graph")
     {
-        return checkFile(arguments[2], arguments[3]);
+        shown = arguments.back();
+        arguments.pop_back();
     }
-    std::fputs(usage.data(), stderr);
-    return 1;
+    Options options;
+    if (!parseOptions(arguments, command == "run", options))
+    {
+        return 2;
+    }
+    if (command == "graph")
+    {
+        return showGraph(options, shown);
+    }
+    if (command == "check")
+    {
+        Analysis analysis;
+        return analyze(options, analysis) ? 0 : 1;
+    }
+    return command == "run" ? buildAndRun(options) : build(options) ? 0 : 1;
 }

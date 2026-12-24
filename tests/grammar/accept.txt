@@ -96,6 +96,7 @@ raw *uint8 q = unsafe address();
 own *Node k = new Node(1);
 own []int32 z = new [0; 10];
 val l = new [1, 2, 3];
+val n = new Node { value = 1, next = null };
 val s = new(arena) Node(1, 2);
 === body generic or comparison
 f(a<b, c>(d));

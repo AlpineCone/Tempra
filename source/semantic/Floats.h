@@ -21,4 +21,10 @@ uint32_t fractionBitsOf(const Type* type);
 /// number has any format, and the result has the one of `semanticsOf`.
 llvm::APFloat roundedTo(const Type* type, llvm::APFloat value);
 
+/// The bits of a rounded number, in the format of its type.
+llvm::APInt packedBits(const llvm::APFloat& value, const Type* type);
+
+/// The number that these bits stand for.
+llvm::APFloat unpackedBits(const llvm::APInt& bits, const Type* type);
+
 } // namespace tempra

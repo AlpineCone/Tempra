@@ -1,0 +1,826 @@
+#include "backend/Generator.h"
+
+#include "backend/CodeGenerator.h"
+#include "c/Calls.h"
+#include "semantic/Floats.h"
+#include "semantic/Module.h"
+
+#include <llvm/IR/Verifier.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Transforms/Utils/ModuleUtils.h>
+
+#include <algorithm>
+#include <format>
+
+namespace tempra
+{
+
+using Code = llvm::Value;
+
+Generator::Generator(
+    Program& program, Middle& middle, llvm::LLVMContext& context, llvm::TargetMachine& target, const TargetOptions& options)
+    : program(program), middle(middle), context(context), options(options),
+      module(std::make_unique<llvm::Module>(program.file->path(), context)), builder(context), layout(target.createDataLayout()),
+      debug(*module), pointerType(builder.getPtrTy()), sizeType(builder.getInt64Ty()),
+      sliceType(llvm::StructType::get(context, {pointerType, sizeType})),
+      pairType(llvm::StructType::get(context, {pointerType, pointerType}))
+{
+    const llvm::Triple& triple = target.getTargetTriple();
+    module->setDataLayout(layout);
+    module->setTargetTriple(triple);
+    if (!hasNoSystem(triple))
+    {
+        module->setPICLevel(llvm::PICLevel::BigPIC);
+        if (!triple.isAndroid() && options.kind == OutputKind::Executable)
+        {
+            // Other code may become part of a shared library.
+            module->setPIELevel(llvm::PIELevel::Large);
+        }
+    }
+}
+
+std::unique_ptr<llvm::Module> Generator::run()
+{
+    startDebugInfo();
+    const bool isProgram = program.main != nullptr &&
+        (options.kind == OutputKind::Executable || options.kind == OutputKind::Object || options.kind == OutputKind::Assembly ||
+            options.kind == OutputKind::Intermediate);
+    for (const Function& function : program.functions)
+    {
+        const bool isReal = !function.isTemplate && !function.isAbstract && (function.body != nullptr);
+        if (isReal && (function.isExported || (isProgram && &function == program.main)))
+        {
+            codeOf(function);
+        }
+    }
+    for (const Global& global : program.globals)
+    {
+        if (global.isExported || (!global.section.empty() && !global.isExtern))
+        {
+            globalOf(global);
+        }
+    }
+    if (isProgram)
+    {
+        defineStart();
+    }
+    // Each body can need more functions.
+    while (!pendingFunctions.empty() || !pendingGlues.empty())
+    {
+        if (!pendingFunctions.empty())
+        {
+            const Function& function = *pendingFunctions.back();
+            pendingFunctions.pop_back();
+            if (function.isNaked)
+            {
+                defineNaked(function);
+            }
+            else
+            {
+                define(*middle.graphs.at(&function), *functions.at(&function));
+            }
+            continue;
+        }
+        const auto [made, function] = pendingGlues.back();
+        pendingGlues.pop_back();
+        define(*made, *function);
+    }
+    if (!placed.empty())
+    {
+        // The linker script may be the only one that knows them.
+        llvm::appendToUsed(*module, placed);
+    }
+    debug.finalize();
+    return std::move(module);
+}
+
+// ----------------------------------------------------------------------- types
+
+bool Generator::isInMemory(const Type* type)
+{
+    switch (type->kind)
+    {
+    case TypeKind::Struct:
+    case TypeKind::Array:
+    case TypeKind::Result: return true;
+    case TypeKind::Enum: return type->enumeration->hasPayload;
+    case TypeKind::Optional: return !type->isNullable();
+    default: return false;
+    }
+}
+
+const Type* Generator::plain(const Type* type)
+{
+    if (type->isNullable())
+    {
+        type = type->element;
+    }
+    return type->is(TypeKind::Enum) && !type->enumeration->hasPayload ? type->enumeration->tag : type;
+}
+
+llvm::Type* Generator::lower(const Type* type)
+{
+    type = plain(type);
+    switch (type->kind)
+    {
+    case TypeKind::Bool: return builder.getInt1Ty();
+    case TypeKind::Integer:
+    case TypeKind::Character: return builder.getIntNTy(type->bits);
+    case TypeKind::Float: return llvm::Type::getFloatingPointTy(context, semanticsOf(type));
+    case TypeKind::Vector: return llvm::FixedVectorType::get(lower(type->element), static_cast<unsigned>(type->length));
+    case TypeKind::Slice: return sliceType;
+    case TypeKind::InterfacePointer: return pairType;
+    case TypeKind::Function: return type->isRaw() ? static_cast<llvm::Type*>(pointerType) : pairType;
+    case TypeKind::Void:
+    case TypeKind::Never: return builder.getVoidTy();
+    default: return pointerType;
+    }
+}
+
+llvm::Type* Generator::stored(const Type* type)
+{
+    type = plain(type);
+    if (type->is(TypeKind::Vector))
+    {
+        return llvm::FixedVectorType::get(stored(type->element), static_cast<unsigned>(type->length));
+    }
+    const bool hasBytes = type->is(TypeKind::Bool) || type->is(TypeKind::Integer) || type->is(TypeKind::Character) ||
+        (type->is(TypeKind::Float) && !hasFormat(type));
+    return hasBytes ? builder.getIntNTy(static_cast<unsigned>(sizeOf(type) * 8)) : lower(type);
+}
+
+llvm::Type* Generator::withLanes(llvm::Type* type, const Code* value)
+{
+    const auto* vector = llvm::dyn_cast<llvm::FixedVectorType>(value->getType());
+    return vector != nullptr ? llvm::FixedVectorType::get(type, vector->getNumElements()) : type;
+}
+
+// ------------------------------------------------------------------- functions
+
+llvm::Type* Generator::carrier(const Type* type)
+{
+    if (!isInMemory(type))
+    {
+        return lower(type);
+    }
+    const uint64_t bytes = sizeOf(type);
+    if (bytes == 0 || bytes > 16)
+    {
+        return nullptr;
+    }
+    if (bytes <= 8)
+    {
+        return builder.getIntNTy(static_cast<unsigned>(bytes * 8));
+    }
+    return llvm::StructType::get(context, {sizeType, builder.getIntNTy(static_cast<unsigned>((bytes - 8) * 8))});
+}
+
+Generator::Signature Generator::signatureOf(const Function& function)
+{
+    Signature result{function.result, {}, function.isVariadic};
+    if (!function.captures.empty())
+    {
+        result.parameters.push_back(nullptr);
+    }
+    if (function.self != nullptr)
+    {
+        const Local& self = *function.self;
+        const bool isObject = self.type->is(TypeKind::Struct) && self.type->structure->isClass;
+        const bool isTaken = self.mode == PassMode::Take && !isObject && function.kind != FunctionKind::Constructor;
+        const bool isPair = self.type->is(TypeKind::Interface);
+        result.parameters.push_back(isTaken ? self.type : isPair ? program.types.interfacePointer(self.type, false) : nullptr);
+    }
+    const bool isInC = function.isExtern || function.isExported;
+    for (const Local* parameter : function.parameters)
+    {
+        const bool isByAddress =
+            Properties::isByAddress(parameter->type, parameter->mode) && (!isInC || parameter->mode == PassMode::Change);
+        result.parameters.push_back(isByAddress ? nullptr : parameter->type);
+    }
+    return result;
+}
+
+Generator::Signature Generator::signatureOf(const Type* function)
+{
+    Signature result{function->element, {}, false};
+    if (!function->isRaw())
+    {
+        result.parameters.push_back(nullptr);
+    }
+    for (size_t i = 0; i < function->parameters.size(); ++i)
+    {
+        const Type* type = function->parameters[i];
+        const bool isByAddress =
+            Properties::isByAddress(type, function->modes[i]) && (!function->isRaw() || function->modes[i] == PassMode::Change);
+        result.parameters.push_back(isByAddress ? nullptr : type);
+    }
+    return result;
+}
+
+llvm::FunctionType* Generator::lower(const Signature& signature)
+{
+    std::vector<llvm::Type*> parameters;
+    const bool isLarge = isIndirect(signature.result);
+    if (isLarge)
+    {
+        parameters.push_back(pointerType);
+    }
+    for (const Type* parameter : signature.parameters)
+    {
+        llvm::Type* carried = parameter != nullptr ? carrier(parameter) : nullptr;
+        parameters.push_back(carried != nullptr ? carried : pointerType);
+    }
+    return llvm::FunctionType::get(isLarge ? builder.getVoidTy() : carrier(signature.result), parameters, signature.isVariadic);
+}
+
+/// Whether C leaves it to the caller to widen a small number to an int. On the
+/// other systems nothing is known about the bits above it.
+std::optional<llvm::Attribute::AttrKind> Generator::extension(const Type* type) const
+{
+    if (type == nullptr)
+    {
+        return std::nullopt;
+    }
+    type = plain(type);
+    const llvm::Triple& triple = module->getTargetTriple();
+    if ((triple.isAArch64() && !triple.isOSDarwin()) || (triple.isOSWindows() && !type->is(TypeKind::Bool)))
+    {
+        return std::nullopt;
+    }
+    if (type->is(TypeKind::Bool) || ((type->is(TypeKind::Integer) || type->is(TypeKind::Character)) && type->bits < 32))
+    {
+        return type->isSigned ? llvm::Attribute::SExt : llvm::Attribute::ZExt;
+    }
+    return std::nullopt;
+}
+
+llvm::AttributeList Generator::attributesInC(const Signature& signature)
+{
+    llvm::AttributeList list;
+    if (const auto widening = extension(signature.result))
+    {
+        list = list.addRetAttribute(context, *widening);
+    }
+    for (unsigned i = 0; i < signature.parameters.size(); ++i)
+    {
+        if (const auto widening = extension(signature.parameters[i]))
+        {
+            list = list.addParamAttribute(context, i, *widening);
+        }
+    }
+    return list;
+}
+
+llvm::Function* Generator::codeOf(const Function& function)
+{
+    if (const auto known = functions.find(&function); known != functions.end())
+    {
+        return known->second;
+    }
+    llvm::Function* made = declare(function);
+    functions[&function] = made;
+    if (function.body != nullptr)
+    {
+        pendingFunctions.push_back(&function);
+    }
+    return made;
+}
+
+llvm::Function* Generator::declare(const Function& function)
+{
+    const Signature signature = signatureOf(function);
+    const bool isInC = function.isExtern || function.isExported;
+    if (isInC)
+    {
+        const auto isHard = [](const Type* type) { return type != nullptr && isInMemory(type); };
+        if (isHard(signature.result) || std::ranges::any_of(signature.parameters, isHard))
+        {
+            problem = std::format("'{}' passes a struct by value to or from C, which is not supported yet", function.name);
+        }
+    }
+    llvm::Function* known = isInC ? module->getFunction(function.linkName) : nullptr;
+    if (known != nullptr && function.isExtern)
+    {
+        return known;
+    }
+    llvm::Function* made =
+        llvm::Function::Create(lower(signature), isInC ? llvm::GlobalValue::ExternalLinkage : llvm::GlobalValue::InternalLinkage,
+            known != nullptr ? "" : function.linkName, *module);
+    if (known != nullptr)
+    {
+        // Another module knows it as a function of C.
+        known->replaceAllUsesWith(made);
+        made->takeName(known);
+        known->eraseFromParent();
+    }
+    if (isInC)
+    {
+        made->setAttributes(attributesInC(signature));
+    }
+    if (function.result->is(TypeKind::Never))
+    {
+        made->setDoesNotReturn();
+    }
+    if (function.isExported)
+    {
+        giveOut(*made, function.access);
+    }
+    if (function.body == nullptr)
+    {
+        return made;
+    }
+    prepare(*made);
+    if (!isInC)
+    {
+        addPromises(*made, function);
+    }
+    if (!function.section.empty())
+    {
+        made->setSection(function.section);
+        placed.push_back(made);
+    }
+    if (function.isNaked)
+    {
+        made->removeFnAttr("frame-pointer");
+        made->removeFnAttr("probe-stack");
+        made->addFnAttr(llvm::Attribute::Naked);
+        made->addFnAttr(llvm::Attribute::NoInline);
+    }
+    return made;
+}
+
+/// Decides who can see something that C can use.
+void Generator::giveOut(llvm::GlobalValue& made, Access access) const
+{
+    if (options.kind == OutputKind::StaticLibrary || options.kind == OutputKind::SharedLibrary)
+    {
+        if (access != Access::Public)
+        {
+            made.setVisibility(llvm::GlobalValue::HiddenVisibility);
+        }
+        else if (options.kind == OutputKind::SharedLibrary && module->getTargetTriple().isOSWindows())
+        {
+            made.setDLLStorageClass(llvm::GlobalValue::DLLExportStorageClass);
+        }
+    }
+}
+
+namespace
+{
+
+/// Whether a value can change while others only look at it, or whether this is
+/// not known.
+bool mayChangeQuietly(const Type* type)
+{
+    switch (type->kind)
+    {
+    case TypeKind::Array:
+    case TypeKind::Optional: return mayChangeQuietly(type->element);
+    case TypeKind::Result: return mayChangeQuietly(type->element) || mayChangeQuietly(type->failure);
+    case TypeKind::Interface:
+    case TypeKind::Parameter: return true;
+    case TypeKind::Struct:
+    {
+        const StructInfo& info = *type->structure;
+        return Layouts::hasHeader(info) || info.isForeign ||
+            std::ranges::any_of(
+                info.interfaces, [](const TypeInfo* each) { return each->name == "ThreadSafe" && each->module->isLibrary; }) ||
+            std::ranges::any_of(info.fields, [](const Field& field) { return mayChangeQuietly(field.type); });
+    }
+    case TypeKind::Enum:
+        return std::ranges::any_of(
+            type->enumeration->variants, [](const Variant& variant) { return std::ranges::any_of(variant.payload, mayChangeQuietly); });
+    default: return false;
+    }
+}
+
+} // namespace
+
+/// Tells LLVM what the rules of the language promise about addresses.
+void Generator::addPromises(llvm::Function& made, const Function& function)
+{
+    unsigned index = 0;
+    const auto promise = [&](const Type* type, bool isShared)
+    {
+        made.addParamAttr(index, llvm::Attribute::NonNull);
+        made.addParamAttr(index, llvm::Attribute::getWithAlignment(context, alignmentOf(type)));
+        if (const uint64_t bytes = sizeOf(type); bytes != 0)
+        {
+            made.addParamAttr(index, llvm::Attribute::getWithDereferenceableBytes(context, bytes));
+        }
+        // Nobody else changes it meanwhile.
+        if (!mayChangeQuietly(type))
+        {
+            made.addParamAttr(index, llvm::Attribute::NoAlias);
+            if (isShared)
+            {
+                made.addParamAttr(index, llvm::Attribute::ReadOnly);
+            }
+        }
+    };
+    if (isIndirect(function.result))
+    {
+        promise(function.result, false);
+        ++index;
+    }
+    index += function.captures.empty() ? 0 : 1;
+    if (function.self != nullptr)
+    {
+        const Local& self = *function.self;
+        // The memory of an object that is taken over may be released.
+        if (!self.type->is(TypeKind::Interface) && self.mode != PassMode::Take)
+        {
+            promise(self.type, self.mode == PassMode::Read && function.kind != FunctionKind::Constructor);
+        }
+        ++index;
+    }
+    for (const Local* parameter : function.parameters)
+    {
+        if (Properties::isByAddress(parameter->type, parameter->mode))
+        {
+            promise(parameter->type, parameter->mode == PassMode::Read);
+        }
+        ++index;
+    }
+}
+
+llvm::Function* Generator::makeInternal(llvm::FunctionType* type, const std::string& name)
+{
+    llvm::Function* made = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage, name, *module);
+    prepare(*made);
+    return made;
+}
+
+llvm::Function* Generator::thunkOf(const Function& function)
+{
+    llvm::Function*& made = thunks[&function];
+    if (made != nullptr)
+    {
+        return made;
+    }
+    Signature signature = signatureOf(function);
+    llvm::Function* target = codeOf(function);
+    signature.parameters.insert(signature.parameters.begin(), nullptr);
+    made = makeInternal(lower(signature), function.linkName + ".value");
+    const Aside aside(*this, *made);
+    std::vector<Code*> arguments;
+    const unsigned unused = isIndirect(signature.result) ? 1 : 0;
+    for (llvm::Argument& argument : made->args())
+    {
+        if (argument.getArgNo() != unused)
+        {
+            arguments.push_back(&argument);
+        }
+    }
+    llvm::CallInst* result = builder.CreateCall(target, arguments);
+    result->setAttributes(attributesInC(signatureOf(function)));
+    if (result->getType()->isVoidTy())
+    {
+        builder.CreateRetVoid();
+    }
+    else
+    {
+        builder.CreateRet(result);
+    }
+    return made;
+}
+
+llvm::Function* Generator::glueOf(GlueKind kind, const Type* type)
+{
+    llvm::Function*& made = glues[{kind, type}];
+    if (made == nullptr)
+    {
+        const bool isDrop = kind == GlueKind::Drop;
+        const Graph* built = glueGraphs.emplace_back(buildGlue(program, middle.properties, kind, type)).get();
+        std::vector<llvm::Type*> parameters(isDrop ? 1 : 2, pointerType);
+        made = makeInternal(llvm::FunctionType::get(isDrop ? builder.getVoidTy() : builder.getInt1Ty(), parameters, false), built->name);
+        pendingGlues.emplace_back(built, made);
+    }
+    return made;
+}
+
+llvm::Function* Generator::coreFunction(std::string_view name)
+{
+    const auto found = std::ranges::find_if(program.functions, [&](const Function& each)
+        { return each.name == name && each.owner == nullptr && each.module->isLibrary && each.module->name == "core"; });
+    return codeOf(*found);
+}
+
+/// Attributes of every function whose code is made here.
+void Generator::prepare(llvm::Function& function)
+{
+    function.addFnAttr(llvm::Attribute::NoUnwind);
+    const llvm::Triple& triple = module->getTargetTriple();
+    if (hasNoSystem(triple))
+    {
+        // An interrupt uses the stack right below what the function uses.
+        function.addFnAttr(llvm::Attribute::NoRedZone);
+    }
+    else if (!triple.isOSWindows() && (triple.isX86() || triple.isAArch64()))
+    {
+        // Touches every page of a large frame, so running out of stack always
+        // stops the program instead of writing to other memory.
+        function.addFnAttr("probe-stack", "inline-asm");
+    }
+    if (options.optimization == Optimization::None)
+    {
+        function.addFnAttr("frame-pointer", "all");
+    }
+    if (options.optimization == Optimization::Small || options.optimization == Optimization::Smallest)
+    {
+        function.addFnAttr(llvm::Attribute::OptimizeForSize);
+    }
+    if (options.optimization == Optimization::Smallest)
+    {
+        function.addFnAttr(llvm::Attribute::MinSize);
+    }
+    if (options.optimization == Optimization::None || options.hasDebugInfo)
+    {
+        function.setUWTableKind(llvm::UWTableKind::Async);
+    }
+}
+
+void Generator::defineNaked(const Function& function)
+{
+    begin(*functions.at(&function));
+    file = function.file;
+    for (const Stmt* each : function.body->statements)
+    {
+        assembly(*each, {}, {});
+    }
+    builder.CreateUnreachable();
+    finishFunction();
+}
+
+/// The function that the start-up code of C calls.
+void Generator::defineStart()
+{
+    llvm::Function* start = module->getFunction("main");
+    if (start != nullptr)
+    {
+        problem = "a function has the name 'main' in C, which belongs to the start of the program";
+        return;
+    }
+    llvm::Function* main = codeOf(*program.main);
+    start = llvm::Function::Create(llvm::FunctionType::get(builder.getInt32Ty(), {builder.getInt32Ty(), pointerType}, false),
+        llvm::GlobalValue::ExternalLinkage, "main", *module);
+    prepare(*start);
+    begin(*start);
+    const Type* type = program.main->result;
+    const Signature signature = signatureOf(*program.main);
+    std::optional<Spot> to;
+    if (!isNothing(type))
+    {
+        to = slotFor(type);
+    }
+    callFunction(main, signature, {}, to ? &*to : nullptr);
+    if (type->is(TypeKind::Never))
+    {
+        builder.CreateUnreachable();
+        finishFunction();
+        return;
+    }
+    if (type->is(TypeKind::Result))
+    {
+        leaveIfFailed(type, to->address);
+        to = at(*to, layouts.resultOffset(type, 0), type->element);
+        type = type->element;
+    }
+    builder.CreateRet(
+        isNothing(type) ? static_cast<Code*>(builder.getInt32(0)) : builder.CreateIntCast(load(*to), builder.getInt32Ty(), type->isSigned));
+    finishFunction();
+}
+
+void Generator::leaveIfFailed(const Type* type, Code* result)
+{
+    const Type* failure = type->failure;
+    const Spot whole{result, type, alignmentOf(type)};
+    BasicBlock* failed = block("failed");
+    BasicBlock* ended = block("ended");
+    builder.CreateCondBr(load(at(whole, layouts.resultOffset(type, 2), program.types.boolean)), failed, ended);
+    builder.SetInsertPoint(failed);
+    Code* tag = load(at(whole, layouts.resultOffset(type, 1), failure->enumeration->tag));
+    for (const Variant& variant : failure->enumeration->variants)
+    {
+        BasicBlock* match = block("match");
+        BasicBlock* other = block("other");
+        builder.CreateCondBr(builder.CreateICmpEQ(tag, llvm::ConstantInt::get(context, *variant.value)), match, other);
+        builder.SetInsertPoint(match);
+        const Type* origin = variant.origin != nullptr ? variant.origin : failure;
+        print(std::format("error: {}.{}\n", origin->name, variant.name));
+        builder.CreateRet(builder.getInt32(1));
+        builder.SetInsertPoint(other);
+    }
+    builder.CreateRet(builder.getInt32(1));
+    builder.SetInsertPoint(ended);
+}
+
+/// Writes a text to the error output.
+void Generator::print(std::string_view message)
+{
+    llvm::FunctionCallee write = writeFunction();
+    builder.CreateCall(
+        write, {builder.getInt32(2), text(message), llvm::ConstantInt::get(write.getFunctionType()->getParamType(2), message.size())});
+}
+
+llvm::FunctionCallee Generator::writeFunction()
+{
+    const bool isWindows = module->getTargetTriple().isOSWindows();
+    llvm::Type* countType = isWindows ? builder.getInt32Ty() : builder.getInt64Ty();
+    return module->getOrInsertFunction(
+        isWindows ? "_write" : "write", llvm::FunctionType::get(countType, {builder.getInt32Ty(), pointerType, countType}, false));
+}
+
+// ---------------------------------------------------------------------- tables
+
+llvm::GlobalVariable* Generator::makeTable(const std::string& name, const Type* type, const std::vector<llvm::Constant*>& methods)
+{
+    std::vector<llvm::Constant*> slots{enderOf(endSlot, type), enderOf(dropSlot, type)};
+    slots.insert(slots.end(), methods.begin(), methods.end());
+    llvm::Constant* value = llvm::ConstantArray::get(llvm::ArrayType::get(pointerType, slots.size()), slots);
+    auto* made = new llvm::GlobalVariable(*module, value->getType(), true, llvm::GlobalValue::InternalLinkage, value, name);
+    made->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    return made;
+}
+
+llvm::GlobalVariable* Generator::tableOf(const MethodTable& table)
+{
+    if (const auto known = tables.find(&table); known != tables.end())
+    {
+        return known->second;
+    }
+    std::vector<llvm::Constant*> methods;
+    for (const Function* method : table.methods)
+    {
+        methods.push_back(
+            method != nullptr ? static_cast<llvm::Constant*>(unpackerOf(*method)) : llvm::ConstantPointerNull::get(pointerType));
+    }
+    return tables[&table] = makeTable(table.name, table.type, methods);
+}
+
+llvm::GlobalVariable* Generator::tableOf(const StructInfo& info)
+{
+    if (const auto known = classTables.find(&info); known != classTables.end())
+    {
+        return known->second;
+    }
+    std::vector<llvm::Constant*> methods;
+    for (const Function* method : info.slots)
+    {
+        methods.push_back(
+            method->body != nullptr ? static_cast<llvm::Constant*>(codeOf(*method)) : llvm::ConstantPointerNull::get(pointerType));
+    }
+    std::vector<llvm::Constant*> slots;
+    for (const unsigned slot : {endSlot, dropSlot})
+    {
+        slots.push_back(enderOf(slot + methodSlots, info.type)); // This one is exactly of this class.
+    }
+    slots.insert(slots.end(), methods.begin(), methods.end());
+    llvm::Constant* value = llvm::ConstantArray::get(llvm::ArrayType::get(pointerType, slots.size()), slots);
+    auto* made = new llvm::GlobalVariable(
+        *module, value->getType(), true, llvm::GlobalValue::InternalLinkage, value, "class " + toString(info.type));
+    made->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    return classTables[&info] = made;
+}
+
+Code* Generator::fromTable(Code* table, size_t slot)
+{
+    llvm::LoadInst* found = builder.CreateLoad(pointerType, builder.CreateConstInBoundsGEP1_64(pointerType, table, slot));
+    found->setMetadata(llvm::LLVMContext::MD_invariant_load, llvm::MDNode::get(context, {}));
+    return found;
+}
+
+llvm::Function* Generator::enderOf(unsigned slot, const Type* type)
+{
+    llvm::Function*& made = enders[{slot, type}];
+    if (made != nullptr)
+    {
+        return made;
+    }
+    const bool isExact = slot >= methodSlots;
+    const unsigned wanted = isExact ? slot - methodSlots : slot;
+    made = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false),
+        std::format("{} {}{}", wanted == endSlot ? "end" : "endInPlace", toString(type), isExact ? " exactly" : ""));
+    llvm::Function* function = made; // More of them may come up below.
+    const Aside aside(*this, *function);
+    Code* object = function->getArg(0);
+    if (!isExact && type->is(TypeKind::Struct) && Layouts::hasHeader(*type->structure))
+    {
+        builder.CreateCall(function->getFunctionType(), fromTable(builder.CreateLoad(pointerType, object), wanted), {object});
+        builder.CreateRetVoid();
+        return function;
+    }
+    if (middle.properties.needsDrop(type))
+    {
+        builder.CreateCall(glueOf(GlueKind::Drop, type), {object});
+    }
+    if (wanted == endSlot)
+    {
+        releaseMemory(object, type);
+    }
+    builder.CreateRetVoid();
+    return function;
+}
+
+llvm::Function* Generator::unpackerOf(const Function& method)
+{
+    const Type* type = method.owner->type;
+    const bool isObject = type->is(TypeKind::Struct) && type->structure->isClass;
+    const bool isTaken = method.self->mode == PassMode::Take && !isObject;
+    if (!isTaken && !method.isVirtual)
+    {
+        return codeOf(method);
+    }
+    llvm::Function*& made = unpackers[&method];
+    if (made != nullptr)
+    {
+        return made;
+    }
+    const Signature signature = signatureOf(method);
+    Signature outer = signature;
+    outer.parameters[0] = nullptr;
+    made = makeInternal(lower(outer), method.linkName + ".onHeap");
+    llvm::Function* function = made;
+    const Aside aside(*this, *function);
+    std::vector<Code*> arguments;
+    for (llvm::Argument& argument : function->args())
+    {
+        arguments.push_back(&argument);
+    }
+    Code*& self = arguments[isIndirect(signature.result) ? 1 : 0];
+    Code* object = self;
+    llvm::FunctionCallee target;
+    if (isTaken)
+    {
+        self = carry({object, type, alignmentOf(type)});
+        target = codeOf(method);
+    }
+    else
+    {
+        target = {lower(signature), fromTable(builder.CreateLoad(pointerType, object), methodSlots + method.slot)};
+    }
+    llvm::CallInst* result = builder.CreateCall(target, arguments);
+    if (isTaken)
+    {
+        releaseMemory(object, type);
+    }
+    if (result->getType()->isVoidTy())
+    {
+        builder.CreateRetVoid();
+    }
+    else
+    {
+        builder.CreateRet(result);
+    }
+    return function;
+}
+
+llvm::Function* Generator::closureEnder(const Type* captures)
+{
+    llvm::Function*& made = enders[{2 * methodSlots, captures}];
+    if (made != nullptr)
+    {
+        return made;
+    }
+    made = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false), "end " + toString(captures));
+    llvm::Function* function = made;
+    const Aside aside(*this, *function);
+    if (middle.properties.needsDrop(captures))
+    {
+        builder.CreateCall(glueOf(GlueKind::Drop, captures), {function->getArg(0)});
+    }
+    const uint64_t alignment = std::max<uint64_t>(alignmentOf(captures).value(), 8);
+    Code* start = builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), function->getArg(0), 0 - alignment);
+    builder.CreateCall(coreFunction("releaseMemory"), {start, size(alignment)});
+    builder.CreateRetVoid();
+    return function;
+}
+
+void Generator::releaseMemory(Code* address, const Type* type)
+{
+    builder.CreateCall(coreFunction("releaseMemory"), {address, size(alignmentOf(type).value())});
+}
+
+// --------------------------------------------------------------------- program
+
+std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::LLVMContext& context, llvm::TargetMachine& target,
+    const TargetOptions& options, std::string& problem)
+{
+    Generator generator(program, middle, context, target, options);
+    std::unique_ptr<llvm::Module> module = generator.run();
+    if (!generator.problem.empty())
+    {
+        problem = generator.problem;
+        return nullptr;
+    }
+    std::string mistakes;
+    llvm::raw_string_ostream stream(mistakes);
+    if (llvm::verifyModule(*module, &stream))
+    {
+        problem = "the compiler made code that is not valid\n" + mistakes;
+        return nullptr;
+    }
+    return module;
+}
+
+} // namespace tempra

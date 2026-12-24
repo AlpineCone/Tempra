@@ -167,6 +167,7 @@ lambda_param: [parameter_type] NAME
         | named "{" [field_init ("," field_init)* [","]] "}" -> struct_literal
 field_init: WORD "=" expr
 new: _NEW [CHECKED] ["(" expr ")"] named "(" [arguments] ")"
+   | _NEW [CHECKED] ["(" expr ")"] named "{" [field_init ("," field_init)* [","]] "}" -> new_literal
    | _NEW [CHECKED] ["(" expr ")"] "[" expr ";" expr "]"  -> new_filled
    | _NEW [CHECKED] ["(" expr ")"] "[" [expr ("," expr)* [","]] "]"  -> new_list
 

@@ -1,0 +1,27 @@
+#pragma once
+
+#include "driver/Options.h"
+#include "middle/Analyze.h"
+#include "semantic/Module.h"
+
+namespace tempra
+{
+
+/// A program that was read and checked.
+struct Analysis
+{
+    ModuleSet set;
+    Program program{64};
+    Middle middle;
+};
+
+/// Reads and checks a program, and prints what is wrong with it.
+bool analyze(const Options& options, Analysis& analysis);
+
+/// Builds what the options ask for.
+bool build(Options& options);
+
+/// Builds a program and runs it. Returns its exit code.
+int buildAndRun(Options& options);
+
+} // namespace tempra

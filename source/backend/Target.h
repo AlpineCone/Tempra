@@ -1,0 +1,65 @@
+#pragma once
+
+#include "semantic/Ir.h"
+
+#include <llvm/IR/Module.h>
+#include <llvm/Target/TargetMachine.h>
+
+#include <memory>
+#include <string>
+
+namespace tempra
+{
+
+enum class Optimization : uint8_t
+{
+    None, ///< -O0
+    Some, ///< -O1
+    More, ///< -O2
+    Most, ///< -O3
+    Small, ///< -Os
+    Smallest, ///< -Oz
+};
+
+/// What is made of a program.
+enum class OutputKind : uint8_t
+{
+    Executable,
+    StaticLibrary,
+    SharedLibrary,
+    Object,
+    Assembly,
+    Intermediate, ///< The code of LLVM as text.
+};
+
+struct TargetOptions
+{
+    std::string triple{}; ///< Empty for this machine.
+    Optimization optimization = Optimization::None;
+    OutputKind kind = OutputKind::Executable;
+    bool checksOverflow = true;
+    bool hasDebugInfo = false;
+};
+
+/// Whether programs for this target run without an operating system.
+inline bool hasNoSystem(const llvm::Triple& triple)
+{
+    return triple.getOS() == llvm::Triple::UnknownOS;
+}
+
+/// The names of the target, as the program can ask for them.
+TargetNames namesOf(const TargetOptions& options, const llvm::Triple& triple);
+
+/// Returns null and sets `problem` if the target is unknown.
+std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, std::string& problem);
+
+void optimize(llvm::Module& module, llvm::TargetMachine& target, const TargetOptions& options);
+
+/// The metadata that lists where each piece of inline assembly stands.
+constexpr const char* assemblyPlaces = "tempra.assembly";
+
+/// Writes an object file, or one with assembly or with code of LLVM. Returns
+/// false and sets `problem` if that fails.
+bool writeOutput(llvm::Module& module, llvm::TargetMachine& target, OutputKind kind, const std::string& path, std::string& problem);
+
+} // namespace tempra

@@ -46,10 +46,45 @@ find_package(LLVMClangStatic CONFIG)
 if(LLVMClangStatic_FOUND)
   include(cmake/EmbedLibrary.cmake)
   embed_library("${CMAKE_CURRENT_BINARY_DIR}/Library.cpp")
+  include(cmake/EmbedArchives.cmake)
+  embed_clang_headers("${LLVMClangStatic_RESOURCE_DIR}/include" "${CMAKE_CURRENT_BINARY_DIR}/ClangHeaders.cpp")
+  # The number is a little more than the size of what is in the archive.
+  foreach(archive IN ITEMS "Linux 8000000" "Windows 100000000" "Glibc 20000000" "Android 20000000" "Macos 1000000")
+    separate_arguments(archive)
+    list(GET archive 0 name)
+    list(GET archive 1 size)
+    string(TOLOWER "${name}" file)
+    embed_archive("${CMAKE_CURRENT_SOURCE_DIR}/runtime/${file}.tar.zst" packed${name} ${size} "${CMAKE_CURRENT_BINARY_DIR}/${name}.cpp")
+  endforeach()
+  # The headers of Clang do not compile as C++23 with MSVC.
+  add_library(tempraClang OBJECT
+    source/backend/Linker.cpp
+    source/c/Archives.cpp
+    source/c/Clang.cpp
+    source/c/Compile.cpp
+    source/c/ObjectFiles.cpp
+    source/c/SystemLibrary.cpp)
+  set_target_properties(tempraClang PROPERTIES CXX_STANDARD 20)
   add_library(tempraCompiler STATIC
+    $<TARGET_OBJECTS:tempraClang>
+    "${CMAKE_CURRENT_BINARY_DIR}/Android.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/ClangHeaders.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/Glibc.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/Library.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/Linux.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/Macos.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/Windows.cpp"
+    source/backend/Generator.cpp
+    source/backend/GeneratorAssembly.cpp
+    source/backend/GeneratorConstants.cpp
+    source/backend/GeneratorDebug.cpp
+    source/backend/GeneratorNumbers.cpp
+    source/backend/GeneratorSteps.cpp
+    source/backend/Target.cpp
     source/c/Calls.cpp
     source/comptime/Interpreter.cpp
+    source/driver/Build.cpp
+    source/driver/Options.cpp
     source/middle/Analyze.cpp
     source/middle/Builder.cpp
     source/middle/Glue.cpp
@@ -83,16 +118,18 @@ if(LLVMClangStatic_FOUND)
     source/semantic/Module.cpp
     source/semantic/Registers.cpp
     source/semantic/Types.cpp)
-  target_link_libraries(tempraCompiler PUBLIC tempraSyntax LLVMClangStatic::LLVMClangStatic)
-  # As LLVM itself is built.
-  if(MSVC)
-    target_compile_options(tempraCompiler PRIVATE /GR- /Zc:preprocessor /external:W0 /wd4244 /wd4702) # Those two are about LLVM.
-    target_compile_definitions(tempraCompiler PRIVATE _CRT_SECURE_NO_WARNINGS CLANG_BUILD_STATIC)
-  else()
-    target_compile_options(tempraCompiler PRIVATE -fno-rtti)
-    # GCC takes the number in a small APInt for the address of a large one.
-    target_compile_options(tempraCompiler PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-free-nonheap-object>)
-  endif()
+  foreach(library IN ITEMS tempraClang tempraCompiler)
+    target_link_libraries(${library} PUBLIC tempraSyntax LLVMClangStatic::LLVMClangStatic)
+    # As LLVM itself is built.
+    if(MSVC)
+      target_compile_options(${library} PRIVATE /GR- /Zc:preprocessor /external:W0 /wd4244 /wd4702) # Those two are about LLVM.
+      target_compile_definitions(${library} PRIVATE _CRT_SECURE_NO_WARNINGS CLANG_BUILD_STATIC)
+    else()
+      target_compile_options(${library} PRIVATE -fno-rtti)
+      # GCC takes the number in a small APInt for the address of a large one.
+      target_compile_options(${library} PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-free-nonheap-object>)
+    endif()
+  endforeach()
   add_executable(tempra source/driver/Main.cpp)
   target_link_libraries(tempra PRIVATE tempraCompiler)
 else()

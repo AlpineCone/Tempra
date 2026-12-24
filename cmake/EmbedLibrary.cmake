@@ -1,4 +1,5 @@
-# Writes the library of the language into a C++ file.
+# Writes the library of the language, and the other files that the compiler
+# brings along, into a C++ file.
 
 # MSVC takes at most 16380 characters in one literal, but joins several.
 function(quote_file path result)
@@ -16,6 +17,12 @@ function(quote_file path result)
 endfunction()
 
 function(embed_library output)
+  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/windows.c" windows)
+  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/bare.c" bare)
+  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/linux.c" linux)
+  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/glibc.c" glibc)
+  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/android.c" android)
+  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/macos.c" macos)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/library/core.tempra" core)
   file(GLOB_RECURSE modules RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/library" CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/library/std/*.tempra")
@@ -32,6 +39,12 @@ function(embed_library output)
 namespace tempra
 {
 
+const char* const windowsRuntime = @windows@;
+const char* const bareRuntime = @bare@;
+const char* const linuxRuntime = @linux@;
+const char* const glibcRuntime = @glibc@;
+const char* const androidRuntime = @android@;
+const char* const macosRuntime = @macos@;
 const char* const coreSource = @core@;
 const LibraryModule libraryModules[] = {
 @all@    {nullptr, nullptr}};

@@ -1,0 +1,274 @@
+#include "driver/Options.h"
+
+#include "backend/Linker.h"
+#include "c/Compile.h"
+#include "c/SystemLibrary.h"
+
+#include <llvm/ADT/StringSwitch.h>
+#include <llvm/Support/Path.h>
+#include <llvm/TargetParser/Host.h>
+
+#include <algorithm>
+#include <iostream>
+#include <optional>
+
+namespace tempra
+{
+
+bool fail(const std::string& message)
+{
+    std::cerr << "tempra: " << message << (message.ends_with('\n') ? "" : "\n");
+    return false;
+}
+
+bool hasEnding(const std::string& path, std::initializer_list<std::string_view> endings)
+{
+    return std::ranges::find(endings, std::string_view(llvm::sys::path::extension(path))) != endings.end();
+}
+
+std::string tripleOf(const Options& options)
+{
+    return options.target.triple.empty() ? llvm::sys::getDefaultTargetTriple() : llvm::Triple::normalize(options.target.triple);
+}
+
+COptions cOptions(const Options& options)
+{
+    return {.triple = tripleOf(options),
+        .sysroot = options.sysroot,
+        .includePaths = options.includePaths,
+        .defines = options.defines,
+        .isSelfContained = options.isSelfContained};
+}
+
+namespace
+{
+
+/// `x64-windows` and the like, or a triple as other compilers use it.
+std::string fullTriple(const std::string& name)
+{
+    const auto [processor, system] = llvm::StringRef(name).split('-');
+    const std::string architecture = llvm::StringSwitch<std::string>(processor).Case("x64", "x86_64").Case("arm64", "aarch64").Default(processor.str());
+    const std::string rest = llvm::StringSwitch<std::string>(system)
+                                 .Case("linux", "-unknown-linux-gnu")
+                                 .Case("android", "-unknown-linux-android29")
+                                 .Case("macos", "-apple-macosx12.0")
+                                 .Case("windows", "-pc-windows-msvc")
+                                 .Case("none", "-unknown-none-elf")
+                                 .Default("");
+    return rest.empty() ? name : architecture + rest;
+}
+
+std::optional<OutputKind> kindOf(const std::string& name)
+{
+    return llvm::StringSwitch<std::optional<OutputKind>>(name)
+        .Case("executable", OutputKind::Executable)
+        .Case("static-library", OutputKind::StaticLibrary)
+        .Case("shared-library", OutputKind::SharedLibrary)
+        .Case("object", OutputKind::Object)
+        .Case("assembly", OutputKind::Assembly)
+        .Case("llvm", OutputKind::Intermediate)
+        .Default(std::nullopt);
+}
+
+std::optional<Optimization> levelOf(const std::string& argument)
+{
+    return llvm::StringSwitch<std::optional<Optimization>>(argument)
+        .Case("-O0", Optimization::None)
+        .Case("-O1", Optimization::Some)
+        .Case("-O2", Optimization::More)
+        .Case("-O3", Optimization::Most)
+        .Case("-Os", Optimization::Small)
+        .Case("-Oz", Optimization::Smallest)
+        .Default(std::nullopt);
+}
+
+/// Decides where the C library comes from.
+void chooseLibrary(Options& options)
+{
+    llvm::Triple triple(tripleOf(options));
+    if (!hasOwnLibrary(triple) || !options.sysroot.empty())
+    {
+        return;
+    }
+    if (triple.isAndroid())
+    {
+        options.isSelfContained = true;
+        return;
+    }
+    // A program that uses libraries of the system needs its C library too.
+    const bool usesGlibc = options.isDynamic || options.target.kind == OutputKind::SharedLibrary;
+    const bool needsSystem = std::ranges::any_of(options.cSources, isCppSource) || !std::ranges::all_of(options.libraries, isPartOfGlibc) ||
+        std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".so"}); });
+    options.isSelfContained =
+        triple.isMusl() || triple.isWindowsGNUEnvironment() || (triple.isOSLinux() && !needsSystem) || !hasSystemLibrary(triple);
+    if (options.isSelfContained && !triple.isMacOSX())
+    {
+        triple.setEnvironment(triple.isOSLinux() && !usesGlibc ? llvm::Triple::Musl : llvm::Triple::GNU);
+        options.target.triple = triple.str();
+    }
+}
+
+} // namespace
+
+bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options& options)
+{
+    std::optional<bool> checksOverflow;
+    bool wantsDebugInfo = false;
+    for (size_t i = 0; i < arguments.size(); ++i)
+    {
+        const std::string& argument = arguments[i];
+        const auto rest = [&](size_t first)
+        { return std::vector<std::string>(arguments.begin() + static_cast<ptrdiff_t>(first), arguments.end()); };
+        if (argument == "--" && runs)
+        {
+            options.programArguments = rest(i + 1);
+            break;
+        }
+        if (!argument.starts_with("-") || argument == "-")
+        {
+            if (isCSource(argument))
+            {
+                options.cSources.push_back(argument);
+            }
+            else if (hasEnding(argument, {".o", ".a", ".so", ".dylib", ".obj", ".lib"}))
+            {
+                options.objects.push_back(argument);
+            }
+            else if (options.source.empty())
+            {
+                options.source = argument;
+                if (runs)
+                {
+                    options.programArguments = rest(i + 1);
+                    break;
+                }
+            }
+            else
+            {
+                return fail("a program starts with one Tempra file, which imports the others");
+            }
+            continue;
+        }
+        if (const auto level = levelOf(argument))
+        {
+            options.target.optimization = *level;
+            continue;
+        }
+        if (argument == "-g")
+        {
+            wantsDebugInfo = true;
+            continue;
+        }
+        if (argument == "--strip")
+        {
+            options.isStripped = true;
+            continue;
+        }
+        if (argument == "--dynamic")
+        {
+            options.isDynamic = true;
+            continue;
+        }
+        if (argument == "--no-console")
+        {
+            options.hasConsole = false;
+            continue;
+        }
+        if (argument.starts_with("-l") && argument.size() > 2)
+        {
+            options.libraries.push_back(argument.substr(2));
+            continue;
+        }
+        if ((argument.starts_with("-I") || argument.starts_with("-D")) && argument.size() > 2)
+        {
+            (argument[1] == 'I' ? options.includePaths : options.defines).push_back(argument.substr(2));
+            continue;
+        }
+        // The other options have a value, as `--name value` or `--name=value`.
+        const size_t equals = argument.find('=');
+        const std::string name = argument.substr(0, equals);
+        constexpr std::string_view known[] = {
+            "-o", "--emit", "--target", "--overflow", "--sysroot", "--linker-script", "--runner", "--framework"};
+        if (std::ranges::find(known, name) == std::end(known) || (runs && (name == "-o" || name == "--emit")) || (!runs && name == "--runner"))
+        {
+            return fail("unknown option '" + argument + "'");
+        }
+        if (equals == std::string::npos && i + 1 == arguments.size())
+        {
+            return fail("'" + name + "' needs a value");
+        }
+        const std::string value = equals != std::string::npos ? argument.substr(equals + 1) : arguments[++i];
+        if (name == "-o")
+        {
+            options.output = value;
+        }
+        else if (name == "--emit")
+        {
+            const auto kind = kindOf(value);
+            if (!kind)
+            {
+                return fail("'--emit' takes executable, static-library, shared-library, object, assembly or llvm, not '" + value + "'");
+            }
+            options.target.kind = *kind;
+        }
+        else if (name == "--target")
+        {
+            options.target.triple = fullTriple(value);
+        }
+        else if (name == "--overflow")
+        {
+            if (value != "stop" && value != "wrap")
+            {
+                return fail("'--overflow' takes stop or wrap, not '" + value + "'");
+            }
+            checksOverflow = value == "stop";
+        }
+        else if (name == "--sysroot")
+        {
+            options.sysroot = value;
+        }
+        else if (name == "--linker-script")
+        {
+            options.linkerScript = value;
+        }
+        else if (name == "--runner")
+        {
+            options.runner = value;
+        }
+        else
+        {
+            options.frameworks.push_back(value);
+        }
+    }
+    if (options.source.empty())
+    {
+        return fail("give the Tempra file where the program starts");
+    }
+    if (!hasEnding(options.source, {".tempra"}))
+    {
+        return fail("'" + options.source + "' is not a Tempra file; those end in '.tempra'");
+    }
+    const bool isOptimized = options.target.optimization != Optimization::None;
+    options.target.checksOverflow = checksOverflow.value_or(!isOptimized);
+    options.target.hasDebugInfo = wantsDebugInfo || (!isOptimized && !options.isStripped);
+    const OutputKind kind = options.target.kind;
+    if ((kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate) &&
+        !(options.cSources.empty() && options.objects.empty() && options.libraries.empty()))
+    {
+        return fail("C files and libraries cannot be part of one object file");
+    }
+    if (kind == OutputKind::StaticLibrary &&
+        (!options.libraries.empty() ||
+            std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".a", ".so", ".dylib", ".lib"}); })))
+    {
+        return fail("a static library cannot contain other libraries; name them where the program is linked");
+    }
+    if (!options.linkerScript.empty() && !llvm::Triple(tripleOf(options)).isOSBinFormatELF())
+    {
+        return fail("linker scripts are only for Linux and for programs without an operating system");
+    }
+    chooseLibrary(options);
+    return true;
+}
+
+} // namespace tempra

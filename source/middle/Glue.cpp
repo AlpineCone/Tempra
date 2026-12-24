@@ -4,6 +4,7 @@
 #include "semantic/Layout.h"
 
 #include <algorithm>
+#include <bit>
 
 namespace tempra
 {
