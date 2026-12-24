@@ -62,7 +62,7 @@ public struct Duration : Ordered, Formattable
         return Duration { nanoseconds = nanoseconds / divisor };
     }
 
-    public Order operator<=>(Duration other)
+    public Order operator <=>(Duration other)
     {
         return compare(nanoseconds, other.nanoseconds);
     }
@@ -236,7 +236,7 @@ public struct Time : Ordered
         return Time { nanoseconds = nanoseconds + duration.nanoseconds };
     }
 
-    public Order operator<=>(Time other)
+    public Order operator <=>(Time other)
     {
         return compare(nanoseconds, other.nanoseconds);
     }
@@ -350,7 +350,7 @@ public struct DateTime : Ordered, Formattable
         return cast<Weekday>(((days + 3) % 7 + 7) % 7);
     }
 
-    public Order operator<=>(DateTime other)
+    public Order operator <=>(DateTime other)
     {
         return compare(utcTime().nanoseconds, other.utcTime().nanoseconds);
     }

@@ -22,7 +22,7 @@ public interface Hashable : Equatable
 /// Values with an order. Numbers and characters have this.
 public interface Ordered
 {
-    Order operator<=>(Self other);
+    Order operator <=>(Self other);
 }
 
 public enum Order
@@ -432,7 +432,7 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
         return hashOf(view());
     }
 
-    public Order operator<=>(string other)
+    public Order operator <=>(string other)
     {
         return compareTexts(view(), other.view());
     }

@@ -40,6 +40,9 @@ struct Options
 /// Prints an error. Always returns false.
 bool fail(const std::string& message);
 
+/// Reads a whole file. Returns false if that is not possible.
+bool readFile(const std::string& path, std::string& text);
+
 /// Whether the name of a file has one of these endings.
 bool hasEnding(const std::string& path, std::initializer_list<std::string_view> endings);
 

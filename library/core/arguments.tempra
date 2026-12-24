@@ -112,4 +112,3 @@ void splitCommand([]char16 command, var List<string> arguments)
         arguments.add(argument);
     }
 }
-

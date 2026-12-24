@@ -52,7 +52,7 @@ import std.paths;
 
 // prints:
 // [one: 1][two: 2][three: 3] 22 true true
-// a true; größe.txt false; note.txt false; 
+// a true; größe.txt false; note.txt false;
 // none it does not exist
 // it already exists
 // it is a folder

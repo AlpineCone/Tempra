@@ -5,11 +5,14 @@
 #include "c/SystemLibrary.h"
 
 #include <llvm/ADT/StringSwitch.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
 #include <llvm/TargetParser/Host.h>
 
 #include <algorithm>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 
 namespace tempra
@@ -19,6 +22,17 @@ bool fail(const std::string& message)
 {
     std::cerr << "tempra: " << message << (message.ends_with('\n') ? "" : "\n");
     return false;
+}
+
+bool readFile(const std::string& path, std::string& text)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file || llvm::sys::fs::is_directory(path))
+    {
+        return false;
+    }
+    text.assign(std::istreambuf_iterator<char>(file), {});
+    return true;
 }
 
 bool hasEnding(const std::string& path, std::initializer_list<std::string_view> endings)

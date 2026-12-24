@@ -16,12 +16,12 @@ struct Point
         x += dx;
     }
 
-    public Point operator+(Point other)
+    public Point operator +(Point other)
     {
         return Point(x + other.x, y + other.y);
     }
 
-    public bool operator==(Point other)
+    public bool operator ==(Point other)
     {
         return x == other.x && y == other.y;
     }

@@ -91,13 +91,13 @@ struct Version : Ordered
     int32 major;
     int32 minor;
 
-    public Order operator<=>(Version other)
+    public Order operator <=>(Version other)
     {
         val first = compare(major, other.major);
         return if (first == .Equal) compare(minor, other.minor) else first;
     }
 
-    public bool operator==(Version other)
+    public bool operator ==(Version other)
     {
         return major == other.major && minor == other.minor;
     }

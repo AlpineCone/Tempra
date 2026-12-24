@@ -26,7 +26,7 @@ struct Meaningless : unsafe Ordered //! 'unsafe' has no meaning here
 {
     int32 count;
 
-    Order operator<=>(Meaningless other)
+    Order operator <=>(Meaningless other)
     {
         return compare(count, other.count);
     }

@@ -26,17 +26,6 @@ namespace tempra
 namespace
 {
 
-bool readFile(const std::string& path, std::string& text)
-{
-    std::ifstream file(path, std::ios::binary);
-    if (!file || llvm::sys::fs::is_directory(path))
-    {
-        return false;
-    }
-    text.assign(std::istreambuf_iterator<char>(file), {});
-    return true;
-}
-
 /// The name of an output, with what the system adds to it.
 std::string fileName(const Options& options, const std::string& name, const llvm::Triple& triple)
 {

@@ -1,4 +1,5 @@
 #include "driver/Build.h"
+#include "driver/Format.h"
 #include "driver/Project.h"
 
 #include <llvm/Support/Signals.h>
@@ -23,6 +24,8 @@ and libraries:
   check    Only look for errors
 
 Other commands:
+  format   Put files into the usual style; without any, those in this folder. With --check, only
+           name them. With -, read one and print the result
   new      Make the folder of a new project: tempra new [--library] <folder>
   vendor   Copy a library into the project: tempra vendor <git address> <version>
   graph    Show a function as the compiler sees it: tempra graph <file> <function>
@@ -65,6 +68,10 @@ int main(int count, char** values)
     if (command == "new")
     {
         return createProject(arguments);
+    }
+    if (command == "format")
+    {
+        return formatFiles(arguments);
     }
     if (command == "vendor")
     {

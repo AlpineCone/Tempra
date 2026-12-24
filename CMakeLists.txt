@@ -17,6 +17,7 @@ option(TEMPRA_SANITIZE "Build with the address and undefined-behavior sanitizers
 add_library(tempraSyntax STATIC
   source/syntax/Comments.cpp
   source/syntax/Dump.cpp
+  source/syntax/Format.cpp
   source/syntax/Lexer.cpp
   source/syntax/Parser.cpp
   source/syntax/Token.cpp
@@ -95,6 +96,7 @@ if(LLVMClangStatic_FOUND)
     source/comptime/MachineSteps.cpp
     source/comptime/Memory.cpp
     source/driver/Build.cpp
+    source/driver/Format.cpp
     source/driver/Options.cpp
     source/driver/Project.cpp
     source/middle/Analyze.cpp
@@ -162,4 +164,5 @@ if(LLVMClangStatic_FOUND)
   add_test(NAME check COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check.py" $<TARGET_FILE:tempra>)
   add_test(NAME run COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.py" $<TARGET_FILE:tempra>)
   add_test(NAME projects COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/projects.py" $<TARGET_FILE:tempra>)
+  add_test(NAME format COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/format.py" $<TARGET_FILE:tempra>)
 endif()

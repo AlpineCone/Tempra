@@ -25,7 +25,7 @@ def expectations(text: str) -> tuple[str, str | None]:
         elif line == "// prints:":
             isOutput = True
         elif isOutput:
-            output.append(line.removeprefix("//").removeprefix(" "))
+            output.append(line.removeprefix("//").removeprefix(" ").rstrip())
     return "".join(line + "\n" for line in output), stop
 
 
@@ -61,9 +61,10 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
         except subprocess.TimeoutExpired as slow:
             return [f"{name}: '{slow.cmd[0]}' takes too long"]
     problems = []
-    if done.stdout != output:
-        wanted = output.splitlines()
-        found = done.stdout.splitlines()
+    # Spaces at the end of a line do not count, because the formatter takes them away.
+    wanted = output.splitlines()
+    found = [line.rstrip() for line in done.stdout.splitlines()]
+    if found != wanted:
         first = next((i for i in range(min(len(wanted), len(found))) if wanted[i] != found[i]), min(len(wanted), len(found)))
         pair = [lines[first] if first < len(lines) else "nothing" for lines in (found, wanted)]
         problems.append(f"{name}: line {first + 1} of the output is\n    {pair[0]}\n  and not\n    {pair[1]}")

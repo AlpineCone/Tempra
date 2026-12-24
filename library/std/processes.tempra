@@ -500,7 +500,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
     ?raw *char16 startFolder = if (options.folder.length > 0) folder.pointer else null;
     var [3]isize result = [0; 3];
     if (unsafe CreateProcessW(null, wideCommand.varPointer(), null, null, if (usesHandles) 1 else 0, flags, null,
-            startFolder, &start, &var result) == 0)
+        startFolder, &start, &var result) == 0)
     {
         val startError = system.lastError();
         fail if (startError == .NotAFolder && !files.exists(options.folder)) .NotFound else startError;

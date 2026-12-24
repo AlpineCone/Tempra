@@ -60,6 +60,6 @@ void writeProgress(Format text, []string arguments)
 {
     if (arguments.length >= 2)
     {
-        files.appendText(arguments[1], "{text}\n") catch (_) { }
+        files.appendText(arguments[1], "{text}\n") catch (_) {}
     }
 }

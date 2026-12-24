@@ -137,17 +137,17 @@ Set<int32> setTwo()
 }
 
 // prints:
-// 3 7 1 2 10 
-// 1 2 3 7 10 
-// 7 3 2 
+// 3 7 1 2 10
+// 1 2 3 7 10
+// 7 3 2
 // 7 10 2 2
-// 1 3 
+// 1 3
 // 2 16 true 3 false false
-// 1 3 5 7 
+// 1 3 5 7
 // true 500 0 999
 // apple fig pear kiwi true 2
-// fig! pear! kiwi! apple! 
-// -n0 -n3 | -n4 ; -n2 -n1 
+// fig! pear! kiwi! apple!
+// -n0 -n3 | -n4 ; -n2 -n1
 // 37 true false 3
 // Ada=37 Bob=5 Cy=101 37 0
 // true 667

@@ -122,7 +122,7 @@ void main()
 }
 
 // prints:
-// zero few some many lots negative 
+// zero few some many lots negative
 // 1 2 0
 // number 5
 // word hi 2

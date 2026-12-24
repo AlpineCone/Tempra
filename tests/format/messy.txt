@@ -1,0 +1,42 @@
+import   c  "stdio.h"  as stdio ;
+@name( "open" )
+int32 openInC(raw *char8 path,int32 flags , ... );
+@align( 16 ) int32 table=[1,2 , 3] [0]  ;  // a table
+int32 other = 2;            // another
+public struct List2< T:Sendable+Copyable >:Sequence<T>{ ?own*T first ; [ 4 ] int32 numbers=[0;4];
+  public Bad ! this( own T value ) : this( ) { }
+  ! this ( ) { x=- 1 ; }
+  ~ this ( ) {}
+  public bool operator==( List2<T> other ) { return a==b&&c < d ; }
+  public T operator [ ] ( usize index ) { return *offset ( start ,index ) ; }
+  float32 area=>width*height;
+}
+
+
+enum Shape{ Circle( float32 radius ),Square  }
+
+
+void main( [ ]string arguments ) {
+if(a<b||c>d){ f<int32>( x ,var y );}else if( ! done ) { return ; } else
+{ x+=1; }
+   outer : while(true) { break outer; }
+  for( i,item in items ){ total+%=item<<2>>1; }
+  for(i in 0 .. 10) { }
+  val x=if( a )b else  c ;
+  val f=( a,b )=>a+b ;  val g = own( )=>{ go( ) ; } ;
+  val node=new ? Node( 1 ) ?? return ;
+  val name=switch(shape){ .Circle( r )=>r , .Square=>
+  0 , else=>fail .Bad( 1 ) , };
+  f( ) catch( e ){ print( "{ e }" ) ; }
+  val view=items[ 1 .. ] ; val b = & var x ; val c = cast<int32>( - y )*2 ;
+  unsafe{ *p=~q ; }
+  val point=Point{ x=1,y=2 } ;
+  call(first,
+  second,
+      third + // why
+      fourth);
+  /* a comment
+     with two lines */ go();
+}
+void sort( raw int32( raw*void,raw*void ) compare ,own void( ) work2 ){ }
+test"adds"{ expect( 1+1==2 ); }
