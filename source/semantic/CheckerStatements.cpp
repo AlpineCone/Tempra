@@ -1059,6 +1059,10 @@ Stmt* Checker::checkFor(const ForStmt& node)
                 sequence = errorExpr(sequence->range);
             }
         }
+        else if (Stmt* loop = checkWalk(node, sequence))
+        {
+            return loop;
+        }
     }
     Stmt* stmt = makeStmt(node.isRange ? StmtKind::ForRange : StmtKind::ForEach, rangeOf(&node));
     const size_t scope = body.locals.size();
@@ -1157,11 +1161,41 @@ Expr* Checker::localValue(Local* local, SourceRange range)
     return value;
 }
 
+Stmt* Checker::checkWalk(const ForStmt& node, Expr* sequence)
+{
+    const bool isChanging = node.item.kind == BindingKind::Change;
+    const char* const name = isChanging ? "varWalk" : "walk";
+    const Type* type = sequence->type->is(TypeKind::Pointer) ? sequence->type->element : sequence->type;
+    if (!type->is(TypeKind::Struct) || !type->structure->isCpp || isOpaque(type) || methodsOf(type, name).empty())
+    {
+        return nullptr;
+    }
+    const size_t scope = body.locals.size();
+    // An object that was made only for the loop has to live as long as the loop.
+    Stmt* kept = isPlace(sequence) ? nullptr : declareHidden(sequence, true, node.item.name);
+    Expr* list = objectOf(kept != nullptr ? localValue(kept->local, sequence->range) : sequence);
+    Stmt* stmt = makeStmt(StmtKind::Block, rangeOf(&node));
+    std::vector<Stmt*> all;
+    if (kept != nullptr)
+    {
+        all.push_back(kept);
+    }
+    if (!isChanging || requireMutable(list, "change"))
+    {
+        all.push_back(checkIteration(node, callOperator(name, list, {}, sequence->range)));
+    }
+    stmt->statements = program.arena.copy(all);
+    body.locals.resize(scope);
+    return stmt;
+}
+
 Stmt* Checker::checkIteration(const ForStmt& node, Expr* sequence)
 {
     const SourceRange range = rangeOf(&node);
-    const bool isPointer = sequence->type->is(TypeKind::Pointer) || sequence->type->is(TypeKind::InterfacePointer);
-    if (node.item.kind != BindingKind::Value)
+    const Type* const walker = sequence->type->is(TypeKind::Pointer) ? sequence->type->element : sequence->type;
+    const bool isOfCpp = walker->is(TypeKind::Struct) && walker->structure->isCpp;
+    const bool isPointer = !isOfCpp && (sequence->type->is(TypeKind::Pointer) || sequence->type->is(TypeKind::InterfacePointer));
+    if (node.item.kind != BindingKind::Value && !(isOfCpp && node.item.kind == BindingKind::Change))
     {
         error(rangeOf(node.item.name), "what an iterator gives has no address");
     }
@@ -1211,6 +1245,18 @@ Stmt* Checker::checkIteration(const ForStmt& node, Expr* sequence)
         inside.push_back(test);
         itemType = next->type->element;
         item = convert(localValue(kept->local, range), Conversion::Unwrap, itemType);
+        // C++ gives the address of an element, and a class is only used through one.
+        if (isOfCpp && itemType->is(TypeKind::Pointer) &&
+            !(itemType->element->is(TypeKind::Struct) && itemType->element->structure->isClass))
+        {
+            itemType = itemType->element;
+            item = make(ExprKind::Dereference, itemType, range, item);
+            if (node.item.kind == BindingKind::Change)
+            {
+                errorWithHint(rangeOf(node.item.name), "the numbers and plain values of this C++ class can only be read in a loop",
+                    "leave out 'var'");
+            }
+        }
     }
     if (counter != nullptr)
     {

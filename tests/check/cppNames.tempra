@@ -42,4 +42,6 @@ void main()
     x.Vec2 vec = x.Vec2 { x = 1.0, y = 2.0 }; //! only the constructors of C++ make a 'Vec2'
     val w = q == q;
     val p = new x.shapes.Shape(); //! 'Shape' is abstract, so there are no objects of it
+    for (var number in q) {} //! a loop goes over a range, an array, a slice or an iterator
+    for (var each in numbers) {}
 }

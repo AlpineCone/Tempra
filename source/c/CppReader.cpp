@@ -46,6 +46,25 @@ template <typename List, typename Item> List tempraList(const tempraView& view)
 }
 )";
 
+/// Goes over the elements of a class that has `begin` and `end`.
+constexpr std::string_view walk = R"(
+template <typename List>
+    requires requires(List& list) { list.begin() == list.end(); &*list.begin(); }
+struct tempraWalk
+{
+    explicit tempraWalk(List& list) : at(list.begin()), end(list.end()) {}
+    auto* next()
+    {
+        if (isMoving) { ++at; }
+        isMoving = at != end;
+        return isMoving ? &*at : nullptr;
+    }
+    decltype(static_cast<List*>(nullptr)->begin()) at;
+    decltype(static_cast<List*>(nullptr)->end()) end;
+    bool isMoving = false;
+};
+)";
+
 std::string join(const std::vector<std::string>& parts)
 {
     std::string result;
@@ -132,7 +151,8 @@ std::string CppReader::argumentsOf(llvm::ArrayRef<clang::TemplateArgument> argum
         {
             std::string problem;
             const Type* type = map(argument.getAsType(), problem);
-            parts.emplace_back(type != nullptr && !type->name.empty() ? std::string(type->name) : spell(argument.getAsType()));
+            const std::string start = argument.getAsType().isConstQualified() ? "const " : "";
+            parts.push_back(type != nullptr && !type->name.empty() ? start + std::string(type->name) : spell(argument.getAsType()));
             continue;
         }
         if (argument.getKind() == clang::TemplateArgument::Type)
@@ -185,6 +205,11 @@ void CppReader::index()
     parser = std::make_unique<clang::Parser>(compiler->getPreprocessor(), sema(), false);
     parser->EnterScope(clang::Scope::DeclScope);
     sema().getCurScope()->setEntity(ast().getTranslationUnitDecl());
+}
+
+std::string_view CppReader::addition() const
+{
+    return walk;
 }
 
 Module* CppReader::scopeModule(clang::DeclContext& context, const std::string& name)
@@ -592,9 +617,7 @@ StructInfo& CppReader::structBehind(const clang::RecordDecl& declaration)
     const auto* definition = llvm::cast<clang::CXXRecordDecl>(record);
     info.isForeign = info.isCpp = true;
     info.isUnion = declaration.isUnion();
-    info.module = declaration.getDefinition() != nullptr && root != nullptr
-        ? scopeModule(*declaration.getDefinition(), declaration.getName().str())
-        : current;
+    info.module = current;
     info.isPlaced = true;
     info.defaults = info.bases = info.conformance = State::Done;
     info.slotsDone = true;
@@ -632,6 +655,7 @@ void CppReader::complete(StructInfo& info)
 void CppReader::fillClass(StructInfo& info, const clang::CXXRecordDecl& record)
 {
     classes[&info] = &record;
+    info.module = root != nullptr ? scopeModule(const_cast<clang::CXXRecordDecl&>(record), record.getName().str()) : info.module;
     sema().ForceDeclarationOfImplicitMembers(const_cast<clang::CXXRecordDecl*>(&record));
     const QualType type = ast().getCanonicalTagType(&record);
     const clang::ASTRecordLayout& layout = ast().getASTRecordLayout(&record);
@@ -1278,7 +1302,23 @@ void CppReader::addMethods(StructInfo& info, std::string_view name)
     const clang::Sema::ContextRAII context(sema(), ast().getTranslationUnitDecl());
     const clang::CXXRecordDecl& record = *classes.at(&info);
     std::vector<Function*> functions;
-    if (std::isalpha(static_cast<unsigned char>(name[0])) != 0 || name[0] == '_')
+    if (const auto next = walks.find(&info); next != walks.end())
+    {
+        if (name == "next")
+        {
+            std::string problem;
+            const QualType item = next->second->getReturnType()->getPointeeType();
+            const Type* type = map(item.getUnqualifiedType(), problem);
+            const Type* result = type != nullptr ? types.optional(types.pointer(type, !item.isConstQualified())) : nullptr;
+            if (result != nullptr)
+            {
+                functions.push_back(&simpleMethod(
+                    info, name, PassMode::Change, {Giving::Value, result, spell(next->second->getReturnType())}, "self->next()", false));
+                functions[0]->sources = {{-1, true}};
+            }
+        }
+    }
+    else if (std::isalpha(static_cast<unsigned char>(name[0])) != 0 || name[0] == '_')
     {
         if (!addNamed(info, record, name, functions))
         {
@@ -1403,6 +1443,11 @@ void CppReader::addExtra(StructInfo& info, const clang::CXXRecordDecl& record, s
         }
         return;
     }
+    if (name == "walk" || name == "varWalk")
+    {
+        addWalk(info, record, name == "varWalk", functions);
+        return;
+    }
     if (name == "clone")
     {
         if (info.isClass && !info.isUnfinished && isCopied(record))
@@ -1439,6 +1484,43 @@ void CppReader::addExtra(StructInfo& info, const clang::CXXRecordDecl& record, s
                          .owner = &info,
                          .write = [call](const std::vector<std::string>& arguments) { return call + "(" + join(arguments) + ")"; }},
             functions, problem);
+    }
+}
+
+void CppReader::addWalk(StructInfo& info, const clang::CXXRecordDecl& record, bool isChanging, std::vector<Function*>& functions)
+{
+    const QualType type = ast().getCanonicalTagType(&record);
+    const QualType list = isChanging ? type : type.withConst();
+    const auto found = ast().getTranslationUnitDecl()->lookup(&ast().Idents.get("tempraWalk"));
+    clang::TemplateArgumentListInfo arguments(end(), end());
+    arguments.addArgument(clang::TemplateArgumentLoc(clang::TemplateArgument(list), ast().getTrivialTypeSourceInfo(list, end())));
+    clang::QualType made;
+    {
+        const clang::Sema::SFINAETrap trap(sema());
+        made = sema().CheckTemplateIdType(clang::ElaboratedTypeKeyword::None,
+            clang::TemplateName(llvm::cast<clang::ClassTemplateDecl>(found.front())), end(), arguments, nullptr, false);
+        if (made.isNull() || trap.hasErrorOccurred() || !sema().isCompleteType(end(), made))
+        {
+            return;
+        }
+    }
+    const clang::CXXRecordDecl& walked = *made->getAsCXXRecordDecl();
+    std::string problem;
+    for (const clang::NamedDecl* each : walked.lookup(&ast().Idents.get("next")))
+    {
+        const clang::FunctionDecl* next = prepared(*each, problem);
+        const std::optional<Result> result = next != nullptr ? give(made, nullptr, problem) : std::nullopt;
+        if (!result)
+        {
+            return;
+        }
+        StructInfo& walker = structOf(walked);
+        walker.isRef = true; // It points into the list.
+        walks[&walker] = const_cast<clang::FunctionDecl*>(next);
+        Function& function = simpleMethod(info, isChanging ? "varWalk" : "walk", isChanging ? PassMode::Change : PassMode::Read,
+            {result->how, result->type, result->spelled}, spell(made) + "(*self)", false);
+        function.sources = {{-1, true}};
+        functions.push_back(&function);
     }
 }
 
@@ -1888,7 +1970,8 @@ std::unique_ptr<llvm::Module> CppReader::makeBridges(llvm::LLVMContext& context,
     {
         return nullptr;
     }
-    return compileText(context, isOptimized, imports + (canThrow ? writeCatch() : "") + std::string(prelude) + text, problem);
+    return compileText(
+        context, isOptimized, imports + (canThrow ? writeCatch() : "") + std::string(prelude) + std::string(walk) + text, problem);
 }
 
 } // namespace tempra

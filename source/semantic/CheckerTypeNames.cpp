@@ -225,6 +225,10 @@ void Checker::resolveAlias(std::string_view name, Symbol& symbol)
     {
         symbol.type = target;
     }
+    if (target->is(TypeKind::Struct) && target->structure->isCpp && !isOpaque(target))
+    {
+        symbol.scope = target->structure->module; // The names in a class of C++ belong to the alias too.
+    }
 }
 
 Module* Checker::follow(Symbol& symbol)
@@ -391,12 +395,18 @@ Checker::ModulePath Checker::asModule(const Node* node)
     {
         const auto found = symbols().find(name->name.text);
         const bool isHidden = findLocal(name->name.text) != nullptr || isMember(name->name.text);
-        if (isHidden || found == symbols().end() || found->second.import == nullptr)
+        if (isHidden || found == symbols().end())
         {
             return {};
         }
-        noteSymbol(name->name, found->second, module);
-        return {true, follow(found->second)};
+        Symbol& symbol = found->second;
+        resolveAlias(name->name.text, symbol);
+        if (symbol.import == nullptr && symbol.scope == nullptr)
+        {
+            return {};
+        }
+        noteSymbol(name->name, symbol, module);
+        return {true, symbol.scope != nullptr ? const_cast<Module*>(symbol.scope) : follow(symbol)};
     }
     const auto* member = as<MemberExpr>(node);
     if (member == nullptr)
@@ -499,6 +509,7 @@ const Type* Checker::resolvePath(const NamedType& named)
         else if (const auto found = symbols().find(name.text); found != symbols().end())
         {
             symbol = &found->second;
+            resolveAlias(name.text, *symbol);
             noteSymbol(name, *symbol, module);
         }
         else

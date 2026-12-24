@@ -129,6 +129,7 @@ private:
     };
 
     std::map<const Module*, Scope> scopes;
+    std::map<const StructInfo*, clang::FunctionDecl*> walks; ///< The function that gives the next element.
     std::map<std::pair<const Module*, const clang::DeclContext*>, Module*> scopeModules;
     std::deque<Module> modules;
     std::map<const StructInfo*, const clang::CXXRecordDecl*> classes;
@@ -150,6 +151,7 @@ private:
     std::string argumentsOf(llvm::ArrayRef<clang::TemplateArgument> arguments, bool isForCpp);
 
     void index() override;
+    std::string_view addition() const override;
 
     Module* scopeModule(clang::DeclContext& context, const std::string& name);
     std::optional<CSymbol> lookUp(clang::DeclContext& context, const Module& header, std::string_view name);
@@ -177,6 +179,7 @@ private:
 
     bool addNamed(StructInfo& info, const clang::CXXRecordDecl& record, std::string_view name, std::vector<Function*>& functions);
     void addExtra(StructInfo& info, const clang::CXXRecordDecl& record, std::string_view name, std::vector<Function*>& functions);
+    void addWalk(StructInfo& info, const clang::CXXRecordDecl& record, bool isChanging, std::vector<Function*>& functions);
     void addOperators(StructInfo& info, const clang::CXXRecordDecl& record, std::string_view key, std::vector<Function*>& functions);
     void addBetweenEqualTypes(
         StructInfo& info, const clang::CXXRecordDecl& record, std::string_view key, std::vector<Function*>& functions);

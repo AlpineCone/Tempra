@@ -787,6 +787,8 @@ private:
     /// 'for (item in iterator) { ... }' is
     /// '{ var it = iterator; while (true) { val next = it.next(); if (next == null) { break; } ... } }'.
     Stmt* checkIteration(const ForStmt& node, Expr* sequence);
+    /// A loop over a class of C++ that has `begin` and `end`. Null for everything else.
+    Stmt* checkWalk(const ForStmt& node, Expr* sequence);
     const Type* checkSequence(const ForStmt& node, Stmt& stmt, Expr* sequence);
     Stmt* checkJump(const JumpExpr& node);
     Stmt* checkReturn(const JumpExpr& node);

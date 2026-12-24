@@ -97,6 +97,9 @@ protected:
     /// The line of the import that brought a place in a header.
     std::optional<size_t> importOf(const clang::SourceManager& manager, clang::SourceLocation place) const;
 
+    /// More code to read after the headers.
+    virtual std::string_view addition() const { return ""; }
+
     /// Prepares what is needed once everything was read.
     virtual void index();
 

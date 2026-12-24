@@ -2,7 +2,7 @@
 
 Tempra is a programming language with the look of C++ and C#, and the memory safety of Rust without lifetime names. Its compiler is one program that needs nothing else: it brings along LLVM, Clang for C and C++ code, and the linker.
 
-> Tempra is at its beginning, and things still change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64. Headers of C can be imported directly. The import of C++ headers, the language server and the IDE are still to come.
+> Tempra is at its beginning, and things still change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64. Headers of C and C++ can be imported directly, and a language server is built in. The IDE is still to come.
 
 ```tempra
 import std.console;
@@ -99,9 +99,29 @@ void main()
 }
 ```
 
+Neither does one of C++, with its classes, overloads, operators, namespaces and templates:
+
+```tempra
+import cpp "map" as maps;
+import cpp "string" as strings;
+import std.console;
+
+void main()
+{
+    var ages = new maps.std.map<strings.std.string, int32>();
+    unsafe { ages["Ada"] = 36; }
+    for (entry in ages)
+    {
+        console.printLine("{entry.first} is {entry.second}");
+    }
+}
+```
+
+Objects of C++ are owned, borrowed and destroyed like all others, so a pointer into a `std::vector` that grows is an error here. Only calls where C++ could keep or give an address that nobody can check need `unsafe`, once at the call or once at the import. An exception ends the program, or becomes an error after `throws` at the end of the import. Not there yet are classes that derive from one of C++, and templates of functions without their arguments. A program that uses C++ needs the C++ library of the system it is built for.
+
 ## Editors
 
-`tempra language-server` speaks the Language Server Protocol, so every editor that knows it can complete code, explain names and keywords, find and rename everything in all files of a project, fix common mistakes, and show errors while you write. Names from C headers work like all others, with the comments of the header.
+`tempra language-server` speaks the Language Server Protocol, so every editor that knows it can complete code, explain names and keywords, find and rename everything in all files of a project, fix common mistakes, and show errors while you write. Names from C and C++ headers work like all others, with the comments of the header.
 
 ## Building the compiler
 

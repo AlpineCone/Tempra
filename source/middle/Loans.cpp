@@ -678,8 +678,12 @@ private:
 
     void conflict(const Place& place, Access kind, const Loan& loan, uint32_t holder, SourceRange range) const
     {
-        const std::string name = quotedName(graph, kind == Access::End ? Place{place.variable, nullptr, {}} : place);
-        const std::string& by = graph.variables[holder].name;
+        // The checker makes such variables for loops, and nobody else can write a name like that.
+        const auto isOfLoop = [&](uint32_t variable) { return graph.variables[variable].name.starts_with("iterator #"); };
+        const std::string name = isOfLoop(place.variable)
+            ? "the iterator of this loop"
+            : quotedName(graph, kind == Access::End ? Place{place.variable, nullptr, {}} : place);
+        const std::string by = isOfLoop(holder) ? "" : graph.variables[holder].name;
         const std::string holderName = by.empty() ? "" : std::format("'{}'", by);
         const std::optional<SourceRange> use = findUse(holder);
         const std::string useText =

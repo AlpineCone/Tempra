@@ -1025,7 +1025,7 @@ void HeaderReader::read(ModuleSet& set)
     {
         consumer = std::make_unique<Diagnostics>(*this);
         const std::string name = isCpp() ? "imports.cpp" : "imports.c";
-        const auto system = createFileSystem(options, {{name, text + "#pragma " + probePragma + "\n"}});
+        const auto system = createFileSystem(options, {{name, text + std::string(addition()) + "#pragma " + probePragma + "\n"}});
         std::vector<std::string> command = commandFor(name);
         command.insert(command.end() - 1, {"-fsyntax-only", "-ferror-limit=0", "-fno-spell-checking"});
         if (options.keepsComments)

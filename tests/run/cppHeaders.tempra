@@ -2,7 +2,9 @@
 // with: cpp/shapes.cpp
 import std.console as c;
 import cpp "cpp/shapes.hpp" as x;
+import cpp "list" as l;
 import cpp "map" as m;
+import cpp "set" as t;
 import cpp "string" as s;
 import cpp "vector" as v;
 
@@ -96,11 +98,57 @@ void library()
     c.printLine("{text} {text.size()} {text == text} {text.substr(1, 2)}");
 }
 
+own *t.std.set<int32> primes()
+{
+    var result = new t.std.set<int32>();
+    unsafe
+    {
+        _ = result.insert(5);
+        _ = result.insert(2);
+        _ = result.insert(3);
+    }
+    return result;
+}
+
+void loops()
+{
+    var ages = new m.std.map<s.std.string, int32>();
+    unsafe { ages["Bob"] = 30; ages["Ada"] = 36; }
+    for (entry in ages)
+    {
+        c.printLine("{entry.first} is {entry.second}");
+    }
+    for (var entry in ages)
+    {
+        entry.second += 1;
+    }
+    for (i, entry in ages)
+    {
+        c.printLine("{i}: {entry.first} is {entry.second}");
+    }
+    for (prime in primes())
+    {
+        if (prime == 3) { continue; }
+        c.printLine("{prime}");
+    }
+    Numbers.value_type number = 7;
+    c.printLine("{number} {new s.std.string("abc").find('x') == s.std.string.npos}");
+    var names = new l.std.list<s.std.string>();
+    names.push_back("x");
+    names.push_back("yy");
+    for (name in names)
+    {
+        c.printLine(name);
+    }
+    for (name in new l.std.list<int32>()) { c.printLine("none"); }
+}
+
 void main()
 {
     values();
     objects();
     library();
+    loops();
 }
 
 // prints:
@@ -134,3 +182,12 @@ void main()
 // 1 36 0
 // 3 7 24 9
 // abcdef 6 true bc
+// Ada is 36
+// Bob is 30
+// 0: Ada is 37
+// 1: Bob is 31
+// 2
+// 5
+// 7 true
+// x
+// yy
