@@ -1,0 +1,572 @@
+// --------------------------------------------------------------------- lists
+
+/// Values in a row, which can grow. It works wherever a slice does.
+///
+///     var List<int32> numbers = [3, 1];
+///     numbers.add(2);
+///     numbers.sort();
+///     for (number in numbers) { ... }
+public struct List<T> : VarSequence<T>
+{
+    raw *var T start;
+    usize usedLength;
+    usize capacity; // 0 if there is no memory yet.
+
+    public this()
+    {
+        start = unsafe bitCast<raw *var T>(allocateMemory(0, alignOf<T>()));
+        usedLength = 0;
+        capacity = 0;
+    }
+
+    /// Takes over items that are already in memory of their own.
+    public this(own []T items)
+    {
+        usedLength = items.length;
+        capacity = items.length;
+        start = unsafe bitCast<raw *var T>(items.pointer);
+        unsafe forgetItems(items);
+    }
+
+    ~this()
+    {
+        clear();
+        unsafe releaseMemory(start, alignOf<T>());
+    }
+
+    public usize length => usedLength;
+
+    public bool isEmpty => usedLength == 0;
+
+    public []T view()
+    {
+        return unsafe sliceFrom(start, usedLength);
+    }
+
+    public []var T varView() var
+    {
+        return unsafe sliceFrom(start, usedLength);
+    }
+
+    /// The first item, or null.
+    public ?*T first()
+    {
+        return at(0);
+    }
+
+    /// The last item, or null.
+    public ?*T last()
+    {
+        return if (usedLength == 0) null else at(usedLength - 1);
+    }
+
+    /// The item at a position, or null if there are not that many.
+    public ?*T at(usize index)
+    {
+        return if (index < usedLength) &view()[index] else null;
+    }
+
+    /// Makes space for this many items, so that adding them moves nothing.
+    public void reserve(usize length) var
+    {
+        if (!tryReserve(length))
+        {
+            panic("there is no more memory");
+        }
+    }
+
+    /// The same, but returns false if there is not enough memory.
+    public bool tryReserve(usize length) var
+    {
+        if (length <= capacity)
+        {
+            return true;
+        }
+        val size = max(length, max(usedLength * 2, 4));
+        if (size > largestSize / (sizeOf<T>() + 1))
+        {
+            return false;
+        }
+        unsafe
+        {
+            val memory = bitCast<raw *var T>(tryAllocateMemory(size * sizeOf<T>(), alignOf<T>()) ?? return false);
+            copyMemory(memory, start, usedLength * sizeOf<T>());
+            releaseMemory(start, alignOf<T>());
+            start = memory;
+            capacity = size;
+        }
+        return true;
+    }
+
+    /// Puts an item at the end.
+    public void add(own T item) var
+    {
+        if (usedLength == capacity)
+        {
+            reserve(usedLength + 1);
+        }
+        unsafe moveInto(offset(start, usedLength), item);
+        usedLength += 1;
+    }
+
+    /// The same, but returns false if there is not enough memory.
+    public bool tryAdd(own T item) var
+    {
+        if (!tryReserve(usedLength + 1))
+        {
+            return false;
+        }
+        add(item);
+        return true;
+    }
+
+    /// Puts an item in front of the one at a position.
+    public void insert(usize index, own T item) var
+    {
+        if (index > usedLength)
+        {
+            panic("the index is outside of the list");
+        }
+        reserve(usedLength + 1);
+        unsafe
+        {
+            val place = offset(start, index);
+            copyMemory(offset(place, 1), place, (usedLength - index) * sizeOf<T>());
+            moveInto(place, item);
+        }
+        usedLength += 1;
+    }
+
+    /// Takes an item out, and moves those behind it.
+    @optionalResult
+    public T removeAt(usize index) var
+    {
+        if (index >= usedLength)
+        {
+            panic("the index is outside of the list");
+        }
+        unsafe
+        {
+            val place = offset(start, index);
+            val item = moveOut(place);
+            usedLength -= 1;
+            copyMemory(place, offset(place, 1), (usedLength - index) * sizeOf<T>());
+            return item;
+        }
+    }
+
+    /// Takes an item out, and puts the last one in its place. That is fast, but
+    /// changes the order.
+    @optionalResult
+    public T swapRemoveAt(usize index) var
+    {
+        if (index >= usedLength)
+        {
+            panic("the index is outside of the list");
+        }
+        usedLength -= 1;
+        unsafe
+        {
+            val place = offset(start, index);
+            val item = moveOut(place);
+            if (index != usedLength)
+            {
+                moveInto(place, moveOut(offset(start, usedLength)));
+            }
+            return item;
+        }
+    }
+
+    /// Takes the last item out. Null if the list is empty.
+    public ?T removeLast() var
+    {
+        if (usedLength == 0)
+        {
+            return null;
+        }
+        usedLength -= 1;
+        return unsafe moveOut(offset(start, usedLength));
+    }
+
+    /// Removes the items for which the function gives true. Returns how many.
+    @optionalResult
+    public usize removeWhere(bool(T) test) var
+    {
+        val oldLength = usedLength;
+        var usize kept = 0;
+        // Were 'test' to stop the program, no item would be there twice.
+        usedLength = 0;
+        for (i in 0..oldLength)
+        {
+            unsafe
+            {
+                val place = offset(start, i);
+                if (test(*place))
+                {
+                    destroy(place);
+                }
+                else
+                {
+                    if (kept != i)
+                    {
+                        moveInto(offset(start, kept), moveOut(place));
+                    }
+                    kept += 1;
+                }
+            }
+        }
+        usedLength = kept;
+        return oldLength - kept;
+    }
+
+    /// Removes the items from this position on.
+    public void shorten(usize length) var
+    {
+        while (usedLength > length)
+        {
+            usedLength -= 1;
+            unsafe destroy(offset(start, usedLength));
+        }
+    }
+
+    public void clear() var
+    {
+        shorten(0);
+    }
+}
+
+usize largestSize = ~cast<usize>(0) / 2;
+
+/// The memory of the items belongs to somebody else from now on.
+unsafe void forgetItems<T>(own []T items)
+{
+    unsafe
+    {
+        var place = uninitialized<[2]usize>();
+        raw *var [2]usize start = &var place;
+        moveInto(bitCast<raw *var own []T>(start), items);
+    }
+}
+
+/// What '[1, 2, 3]' calls where a list is wanted.
+List<T> listOf<T>(own []T items)
+{
+    return List<T>(items);
+}
+
+/// Adds copies of all the items.
+public void addAll<T : Copyable>(this var List<T> list, []T items)
+{
+    list.reserve(list.length + items.length);
+    for (item in items)
+    {
+        list.add(item);
+    }
+}
+
+/// A list with copies of the items.
+public List<T> toList<T : Copyable>(this []T items)
+{
+    var result = List<T>();
+    result.addAll(items);
+    return result;
+}
+
+// ---------------------------------------------------------------------- maps
+
+/// Values that are found by a key. The keys keep the order in which they were added,
+/// until one is removed: then the last one takes its place.
+///
+///     var ages = Map<string, int32>();
+///     ages.set("Ada", 36);
+///     *ages.getOrAdd("Ada", 0) += 1;
+///     val age = ages.get("Ada") ?? return;
+public struct Map<K : Hashable, V>
+{
+    List<K> keyList;
+    List<V> valueList;
+    List<uint64> hashes;
+    List<uint32> slots; // The position of a key and 1, or 0. As many as a power of 2.
+    [0]own void() notEquatable = [];
+
+    public this()
+    {
+        keyList = List<K>();
+        valueList = List<V>();
+        hashes = List<uint64>();
+        slots = List<uint32>();
+    }
+
+    public usize length => keyList.length;
+
+    public bool isEmpty => keyList.length == 0;
+
+    /// All keys. The value of 'keys()[i]' is 'values()[i]'.
+    public []K keys()
+    {
+        return keyList[..];
+    }
+
+    public []V values()
+    {
+        return valueList[..];
+    }
+
+    public []var V varValues() var
+    {
+        return &var valueList[..];
+    }
+
+    /// The value for a key, or null.
+    public ?*V get(K key)
+    {
+        val position = find(key, hashOf(key)) ?? return null;
+        return &valueList[position];
+    }
+
+    /// The same for a value that can be changed.
+    public ?*var V getVar(K key) var
+    {
+        val position = find(key, hashOf(key)) ?? return null;
+        return &var valueList[position];
+    }
+
+    public bool contains(K key)
+    {
+        return find(key, hashOf(key)) != null;
+    }
+
+    /// Puts a value in, in place of the old one if there is one.
+    public void set(own K key, own V value) var
+    {
+        val hash = hashOf(key);
+        val position = find(key, hash);
+        if (position != null)
+        {
+            valueList[position] = value;
+            return;
+        }
+        addNew(key, value, hash);
+    }
+
+    /// Puts a value in, if there is none for the key yet. Returns false if there is.
+    @optionalResult
+    public bool add(own K key, own V value) var
+    {
+        val hash = hashOf(key);
+        if (find(key, hash) != null)
+        {
+            return false;
+        }
+        addNew(key, value, hash);
+        return true;
+    }
+
+    /// The value for a key, which is added if there is none.
+    public *var V getOrAdd(own K key, own V value) var
+    {
+        val hash = hashOf(key);
+        val found = find(key, hash);
+        val position = found ?? keyList.length;
+        if (found == null)
+        {
+            addNew(key, value, hash);
+        }
+        return &var valueList[position];
+    }
+
+    /// Takes the value for a key out. Null if there is none.
+    @optionalResult
+    public ?V remove(K key) var
+    {
+        val position = find(key, hashOf(key)) ?? return null;
+        val lastPosition = keyList.length - 1;
+        val hole = slotOf(position);
+        slots[slotOf(lastPosition)] = cast<uint32>(position + 1);
+        slots[hole] = 0;
+        closeGap(hole);
+        hashes.swapRemoveAt(position);
+        keyList.swapRemoveAt(position);
+        return valueList.swapRemoveAt(position);
+    }
+
+    public void clear() var
+    {
+        keyList.clear();
+        valueList.clear();
+        hashes.clear();
+        slots.clear();
+    }
+
+    ?usize find(K key, uint64 hash)
+    {
+        if (slots.length == 0)
+        {
+            return null;
+        }
+        val mask = slots.length - 1;
+        var slot = truncate<usize>(hash) & mask;
+        while (slots[slot] != 0)
+        {
+            val position = cast<usize>(slots[slot]) - 1;
+            if (hashes[position] == hash && keyList[position] == key)
+            {
+                return position;
+            }
+            slot = (slot + 1) & mask;
+        }
+        return null;
+    }
+
+    /// The slot of the key at a position.
+    usize slotOf(usize position)
+    {
+        val mask = slots.length - 1;
+        var slot = truncate<usize>(hashes[position]) & mask;
+        while (cast<usize>(slots[slot]) != position + 1)
+        {
+            slot = (slot + 1) & mask;
+        }
+        return slot;
+    }
+
+    /// Moves the keys behind a slot that is empty now, so that a search still finds them.
+    void closeGap(usize emptySlot) var
+    {
+        val mask = slots.length - 1;
+        var hole = emptySlot;
+        var slot = (hole + 1) & mask;
+        while (slots[slot] != 0)
+        {
+            val wanted = truncate<usize>(hashes[cast<usize>(slots[slot]) - 1]) & mask;
+            // Whether the hole is on the way from the wanted slot to this one.
+            if (((slot -% wanted) & mask) >= ((slot -% hole) & mask))
+            {
+                slots[hole] = slots[slot];
+                slots[slot] = 0;
+                hole = slot;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    void addNew(own K key, own V value, uint64 hash) var
+    {
+        if ((keyList.length + 1) * 4 > slots.length * 3)
+        {
+            addSlots();
+        }
+        keyList.add(key);
+        valueList.add(value);
+        hashes.add(hash);
+        fillSlot(hashes.length - 1);
+    }
+
+    void addSlots() var
+    {
+        val slotCount = if (slots.length == 0) 8 else slots.length * 2;
+        if (slotCount > 0xFFFF_FFFF)
+        {
+            panic("a map can have no more keys than this");
+        }
+        own []uint32 empty = new [0; slotCount];
+        slots = List<uint32>(empty);
+        for (position in 0..hashes.length)
+        {
+            fillSlot(position);
+        }
+    }
+
+    /// Makes the key at a position known to the search.
+    void fillSlot(usize position) var
+    {
+        val mask = slots.length - 1;
+        var slot = truncate<usize>(hashes[position]) & mask;
+        while (slots[slot] != 0)
+        {
+            slot = (slot + 1) & mask;
+        }
+        slots[slot] = cast<uint32>(position + 1);
+    }
+}
+
+// ---------------------------------------------------------------------- sets
+
+struct Nothing
+{
+}
+
+/// Values without duplicates. They keep the order in which they were added, until one
+/// is removed: then the last one takes its place.
+public struct Set<T : Hashable> : Sequence<T>
+{
+    Map<T, Nothing> map;
+
+    public this()
+    {
+        map = Map<T, Nothing>();
+    }
+
+    public usize length => map.length;
+
+    public bool isEmpty => map.isEmpty;
+
+    public []T view()
+    {
+        return map.keys();
+    }
+
+    public bool contains(T value)
+    {
+        return map.contains(value);
+    }
+
+    /// Returns false if the value was already there.
+    @optionalResult
+    public bool add(own T value) var
+    {
+        return map.add(value, Nothing {});
+    }
+
+    /// Returns false if the value was not there.
+    @optionalResult
+    public bool remove(T value) var
+    {
+        return map.remove(value) != null;
+    }
+
+    public void clear() var
+    {
+        map.clear();
+    }
+
+    /// Two sets are equal if they have the same values, in any order.
+    public bool operator ==(Set<T> other)
+    {
+        if (length != other.length)
+        {
+            return false;
+        }
+        for (value in view())
+        {
+            if (!other.contains(value))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+/// What '[1, 2, 3]' calls where a set is wanted.
+Set<T> setOf<T : Hashable>(own []T items)
+{
+    var list = List<T>(items);
+    var result = Set<T>();
+    list.reverse();
+    while (true)
+    {
+        result.add(list.removeLast() ?? break);
+    }
+    return result;
+}

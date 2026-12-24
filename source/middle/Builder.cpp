@@ -160,6 +160,34 @@ bool Builder::isCalm(const Expr& expr)
     return isGood(expr.a) && isGood(expr.b) && isGood(expr.c) && std::ranges::all_of(expr.items, isGood);
 }
 
+namespace
+{
+
+bool isFixed(const Expr& expr);
+
+} // namespace
+
+bool Builder::leadsTo(const Expr& expr, bool isSteady)
+{
+    const auto isKnown = [&](const Expr* part) { return part == nullptr || isFixed(*part) || (isSteady && isCalm(*part)); };
+    switch (expr.kind)
+    {
+    case ExprKind::Local:
+    case ExprKind::Global: return true;
+    case ExprKind::Dereference:
+    case ExprKind::Field:
+    case ExprKind::Address:
+    case ExprKind::Convert: return leadsTo(*expr.a, isSteady);
+    case ExprKind::Element:
+    case ExprKind::SliceElement:
+    case ExprKind::ArraySlice:
+    case ExprKind::SliceOf: return leadsTo(*expr.a, isSteady) && isKnown(expr.b) && isKnown(expr.c);
+    case ExprKind::Call:
+        return expr.a->kind == ExprKind::Function && expr.a->function->name == "varView" && expr.b != nullptr && leadsTo(*expr.b, isSteady);
+    default: return false;
+    }
+}
+
 void Builder::noteChange(const Place& place)
 {
     if (place.variable != environment || environment == none || place.steps.size() < 2)
@@ -197,15 +225,25 @@ Place Builder::placeOf(const Local& local)
     return graph->ownsCaptures ? place : follow(std::move(place), type);
 }
 
-Place Builder::element(Place base, const Expr& index, const Type* type)
+Place Builder::element(const Expr& expr)
 {
+    const Expr& index = *expr.b;
+    const Type* type = expr.type;
+    const auto base = [&]
+    {
+        Place found = place(*expr.a);
+        return expr.kind == ExprKind::SliceElement ? follow(std::move(found), expr.a->type) : found;
+    };
     if (index.kind == ExprKind::Integer && index.integer->getActiveBits() <= 32 && !index.integer->isNegative())
     {
-        return with(std::move(base), {StepKind::Element, static_cast<uint32_t>(index.integer->getZExtValue()), 0, type});
+        return with(base(), {StepKind::Element, static_cast<uint32_t>(index.integer->getZExtValue()), 0, type});
     }
+    // The index may look at a list, as in `list[list.length - 1] = 0`.
+    const bool isIndexFirst = leadsTo(*expr.a, isCalm(index));
+    const std::optional<Place> found = isIndexFirst ? std::nullopt : std::optional(base());
     const Place kept = fresh(index.type);
     into(kept, index);
-    return with(std::move(base), {StepKind::Index, kept.variable, 0, type});
+    return with(found ? *found : base(), {StepKind::Index, kept.variable, 0, type});
 }
 
 Place Builder::place(const Expr& expr)
@@ -230,10 +268,9 @@ Place Builder::place(const Expr& expr)
         return result;
     }
     case ExprKind::Dereference: return follow(place(*expr.a), expr.a->type);
-    case ExprKind::Field:
-        return with(place(*expr.a), {StepKind::Field, static_cast<uint32_t>(expr.index), 0, expr.type});
-    case ExprKind::Element: return element(place(*expr.a), *expr.b, expr.type);
-    case ExprKind::SliceElement: return element(follow(place(*expr.a), expr.a->type), *expr.b, expr.type);
+    case ExprKind::Field: return with(place(*expr.a), {StepKind::Field, static_cast<uint32_t>(expr.index), 0, expr.type});
+    case ExprKind::Element:
+    case ExprKind::SliceElement: return element(expr);
     case ExprKind::Convert:
         if (expr.conversion == Conversion::Unwrap)
         {
@@ -407,8 +444,9 @@ std::vector<Operand> Builder::operands(const std::vector<const Expr*>& exprs)
         Operand made = operand(*exprs[i]);
         // What comes later must not change it, or use it again.
         const auto later = std::ranges::subrange(exprs.begin() + static_cast<ptrdiff_t>(i) + 1, exprs.end());
-        const bool isAtRisk = made.kind == Operand::Kind::Copy ? !std::ranges::all_of(later, [](const Expr* each) { return isCalm(*each); })
-                                                               : !std::ranges::all_of(later, [](const Expr* each) { return isFixed(*each); });
+        const bool isAtRisk = made.kind == Operand::Kind::Copy
+            ? !std::ranges::all_of(later, [](const Expr* each) { return isCalm(*each); })
+            : !std::ranges::all_of(later, [](const Expr* each) { return isFixed(*each); });
         result.push_back(isAtRisk ? keep(std::move(made)) : std::move(made));
     }
     return result;
@@ -597,6 +635,16 @@ void Builder::compute(const Place& target, const Expr& expr)
         assign(follow(pointer, expr.a->type), value(ValueKind::Use, expr.b->type, {std::move(parts[1])}));
         break;
     }
+    case ExprKind::Hash:
+    {
+        Call call;
+        call.kind = CallKind::Glue;
+        call.glue = GlueKind::Hash;
+        call.type = expr.a->type;
+        call.arguments.push_back(addressOf(place(*expr.a), false));
+        add(ActionKind::Call, target).call.push_back(std::move(call));
+        break;
+    }
     case ExprKind::Destroy:
         if (properties.needsDrop(expr.a->type->element))
         {
@@ -664,7 +712,8 @@ void Builder::convert(const Place& target, const Expr& expr)
         const auto [present, absent] = branch(ask(ValueKind::IsPresent, program.types.boolean, inside));
         const uint32_t after = newBlock();
         enter(present);
-        Value found = value(ValueKind::Convert, expr.type, {addressOf(with(inside, {StepKind::Some, 0, 0, pointer->element}), pointer->isMutable, pointer)});
+        Value found = value(ValueKind::Convert, expr.type,
+            {addressOf(with(inside, {StepKind::Some, 0, 0, pointer->element}), pointer->isMutable, pointer)});
         found.conversion = Conversion::Wrap;
         assign(target, std::move(found));
         jump(after);
@@ -755,11 +804,14 @@ std::vector<Operand> Builder::arguments(const Function* target, const Type* type
     {
         result.push_back(std::move(*self));
     }
+
     struct Changed
     {
         size_t index;
         Place place;
+        const Expr* lent; ///< A reference that is made then, or null.
     };
+
     std::vector<Changed> changed;
     for (size_t i = 0; i < items.size(); ++i)
     {
@@ -770,7 +822,13 @@ std::vector<Operand> Builder::arguments(const Function* target, const Type* type
         if (mode == PassMode::Change)
         {
             // Lent only when the call starts, so other arguments may look at it.
-            changed.push_back({result.size(), place(item)});
+            changed.push_back({result.size(), place(item), nullptr});
+            result.emplace_back();
+        }
+        else if (item.type->isReference() && item.type->isMutable && item.type->ownership == Ownership::Borrowed && i + 1 < items.size() &&
+            leadsTo(item, std::ranges::all_of(items.subspan(i + 1), [](const Expr* each) { return isCalm(*each); })))
+        {
+            changed.push_back({result.size(), {}, &item});
             result.emplace_back();
         }
         else if (!isInC && Properties::isByAddress(isExtra ? item.type : type->parameters[i], mode))
@@ -781,15 +839,19 @@ std::vector<Operand> Builder::arguments(const Function* target, const Type* type
         {
             Operand made = operand(item);
             const auto later = items.subspan(i + 1);
-            const bool isAtRisk = made.kind == Operand::Kind::Copy ? !std::ranges::all_of(later, [](const Expr* each) { return isCalm(*each); })
-                                                                   : !std::ranges::all_of(later, [](const Expr* each) { return isFixed(*each); });
-            result.push_back(isAtRisk ? keep(std::move(made)) : std::move(made));
+            const bool isAtRisk = made.kind == Operand::Kind::Copy
+                ? !std::ranges::all_of(later, [](const Expr* each) { return isCalm(*each); })
+                : !std::ranges::all_of(later, [](const Expr* each) { return isFixed(*each); });
+            // What comes out of a list must be there before the list is lent.
+            const bool isBehind =
+                made.kind == Operand::Kind::Copy && std::ranges::contains(made.place.steps, StepKind::Follow, &Step::kind);
+            result.push_back(isAtRisk || isBehind ? keep(std::move(made)) : std::move(made));
         }
         here = outer;
     }
     for (Changed& each : changed)
     {
-        result[each.index] = addressOf(each.place, true);
+        result[each.index] = each.lent != nullptr ? operand(*each.lent) : addressOf(each.place, true);
     }
     return result;
 }
@@ -831,7 +893,8 @@ void Builder::callFunction(const Place& target, const Expr& expr)
             object = with(std::move(object), {StepKind::Base, 0, 0, wanted}); // A method of a base class.
         }
         const PassMode mode = called->self->mode;
-        const bool isBehind = typeOf(object)->is(TypeKind::Interface) || (typeOf(object)->is(TypeKind::Struct) && typeOf(object)->structure->isClass);
+        const bool isBehind =
+            typeOf(object)->is(TypeKind::Interface) || (typeOf(object)->is(TypeKind::Struct) && typeOf(object)->structure->isClass);
         if (mode == PassMode::Change)
         {
             changedSelf = std::move(object);
@@ -1252,7 +1315,8 @@ void Builder::switchOver(const Place& target, const Expr& expr)
                 }
                 if (branch.value != nullptr)
                 {
-                    into(branch.value->type->is(TypeKind::Void) || branch.value->type->is(TypeKind::Never) ? Place() : target, *branch.value);
+                    into(branch.value->type->is(TypeKind::Void) || branch.value->type->is(TypeKind::Never) ? Place() : target,
+                        *branch.value);
                 }
                 else
                 {
@@ -1312,8 +1376,8 @@ void Builder::handle(const Place& target, const Expr& expr)
         {
             const uint32_t error = declareLocal(*expr.local);
             begin(error);
-            assign(variablePlace(error),
-                value(ValueKind::Use, type->failure, {read(with(result, {StepKind::Failure, 0, 0, type->failure}))}));
+            assign(
+                variablePlace(error), value(ValueKind::Use, type->failure, {read(with(result, {StepKind::Failure, 0, 0, type->failure}))}));
             endLater(error);
             if (expr.b != nullptr)
             {
@@ -1608,7 +1672,9 @@ void Builder::elementLoop(const Stmt& stmt)
             const Place index = fresh(usize);
             assign(index, value(ValueKind::Use, usize, {read(counter)}));
             const Place part = with(follow(slice, sliceType), {StepKind::Index, index.variable, 0, element});
-            Operand content = stmt.isAlias ? addressOf(part, isMutable) : stmt.byPointer ? addressOf(part, isMutable, stmt.local->type) : read(part);
+            Operand content = stmt.isAlias ? addressOf(part, isMutable)
+                : stmt.byPointer           ? addressOf(part, isMutable, stmt.local->type)
+                                           : read(part);
             const Type* type = content.type;
             const uint32_t item = declareLocal(*stmt.local);
             graph->variables[item].type = type;
@@ -1814,7 +1880,8 @@ std::unique_ptr<Graph> Builder::build(const Function& built)
     }
     for (const Local* parameter : built.parameters)
     {
-        const bool isByAddress = Properties::isByAddress(parameter->type, parameter->mode) && (!isInC || parameter->mode == PassMode::Change);
+        const bool isByAddress =
+            Properties::isByAddress(parameter->type, parameter->mode) && (!isInC || parameter->mode == PassMode::Change);
         addParameter(*parameter, isByAddress,
             isByAddress ? program.types.pointer(parameter->type, parameter->mode == PassMode::Change) : parameter->type);
     }
@@ -1831,7 +1898,8 @@ std::unique_ptr<Graph> Builder::build(const Function& built)
         for (size_t i = 0; i < fields.size(); ++i)
         {
             fields[i].name = built.captures[i]->name;
-            fields[i].type = built.ownsCaptures ? built.captures[i]->type : program.types.pointer(built.captures[i]->type, isCaptureChanged[i]);
+            fields[i].type =
+                built.ownsCaptures ? built.captures[i]->type : program.types.pointer(built.captures[i]->type, isCaptureChanged[i]);
         }
         graph->captures->structure->fields = program.arena.copy(fields);
     }

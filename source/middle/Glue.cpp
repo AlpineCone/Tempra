@@ -2,6 +2,7 @@
 
 #include "middle/Writer.h"
 #include "semantic/Layout.h"
+#include "semantic/Module.h"
 
 #include <algorithm>
 #include <bit>
@@ -11,6 +12,42 @@ namespace tempra
 
 namespace
 {
+
+/// Whether the values of a type are the same exactly if their bytes are.
+bool hasBytes(const Type* type)
+{
+    return type->is(TypeKind::Bool) ||
+        ((type->is(TypeKind::Integer) || type->is(TypeKind::Character)) && std::has_single_bit(type->bits) && type->bits >= 8);
+}
+
+const Function* methodOf(const Type* type, std::string_view name, size_t parameterCount)
+{
+    const TypeInfo* info = type == nullptr ? nullptr
+        : type->is(TypeKind::Struct)       ? static_cast<const TypeInfo*>(type->structure)
+        : type->is(TypeKind::Enum)         ? type->enumeration
+                                           : nullptr;
+    if (info == nullptr || !info->methods.contains(name))
+    {
+        return nullptr;
+    }
+    const auto& all = info->methods.at(name);
+    const auto method = std::ranges::find_if(all,
+        [&](const Function* each)
+        {
+            return each->parameters.size() == parameterCount && !each->isStatic && each->declaration->generics.empty() &&
+                std::ranges::all_of(each->parameters, [&](const Local* one) { return one->type == type && one->mode == PassMode::Read; });
+        });
+    return method != all.end() ? *method : nullptr;
+}
+
+/// The method that gives the items of a type that can be used like a slice,
+/// and has no `==` of its own.
+const Function* viewOf(const Type* type)
+{
+    const bool isSequence = std::ranges::any_of(
+        type->structure->interfaces, [](const TypeInfo* one) { return one->name.starts_with("Sequence<") && one->module->name == "core"; });
+    return isSequence && equalityOf(type) == nullptr ? methodOf(type, "view", 0) : nullptr;
+}
 
 class GlueWriter : Writer
 {
@@ -36,8 +73,18 @@ public:
         return result;
     }
 
+    std::unique_ptr<Graph> hash()
+    {
+        auto result = start("hash ", uint64, 1, false);
+        assign(variablePlace(0), value(ValueKind::Use, uint64, {number(0, uint64)}));
+        hashParts(followed(1));
+        finish(ExitKind::Return);
+        return result;
+    }
+
 private:
     const Type* type;
+    const Type* uint64 = program.types.find("uint64");
     uint32_t different = none; ///< Where it goes when two values are not equal.
 
     std::unique_ptr<Graph> start(std::string_view name, const Type* result, size_t count, bool isMutable)
@@ -152,8 +199,7 @@ private:
         case TypeKind::Struct: dropObject(whole); break;
         case TypeKind::Enum:
             forVariants(copy(ask(ValueKind::Tag, type->enumeration->tag, whole), type->enumeration->tag),
-                [&](uint32_t variant, uint32_t index, const Type* data)
-                { dropPart(with(whole, {StepKind::Data, index, variant, data})); });
+                [&](uint32_t variant, uint32_t index, const Type* data) { dropPart(with(whole, {StepKind::Data, index, variant, data})); });
             break;
         default: break;
         }
@@ -260,9 +306,7 @@ private:
             const Place length = ask(ValueKind::Length, usize, left);
             require(calculate(BinaryOperator::Equal, boolean, copy(length, usize), copy(ask(ValueKind::Length, usize, right), usize)));
             const Type* element = type->element;
-            const bool isBytes = (element->is(TypeKind::Integer) || element->is(TypeKind::Character)) && std::has_single_bit(element->bits) &&
-                element->bits >= 8;
-            if (isBytes || element->is(TypeKind::Bool))
+            if (hasBytes(element))
             {
                 const Place same = fresh(boolean);
                 assign(same, value(ValueKind::SameElements, boolean, {copy(left, type), copy(right, type)}));
@@ -300,6 +344,11 @@ private:
         }
         case TypeKind::Struct:
         {
+            if (const Function* view = viewOf(type))
+            {
+                samePart(viewed(*view, left), viewed(*view, right));
+                break;
+            }
             const List<Field> fields = type->structure->fields;
             for (uint32_t i = 0; i < fields.size(); ++i)
             {
@@ -324,6 +373,157 @@ private:
         default: break;
         }
     }
+
+    /// The items of an object that can be used like a slice.
+    Place viewed(const Function& view, const Place& whole)
+    {
+        const Place result = fresh(view.result);
+        Call call;
+        call.function = &view;
+        call.arguments.push_back(address(whole, false));
+        add(ActionKind::Call, result).call.push_back(std::move(call));
+        return result;
+    }
+
+    // ---- a number for a value
+
+    /// Puts another number into the result.
+    void mix(Operand number)
+    {
+        const Place result = variablePlace(0);
+        Call call;
+        call.function = &program.coreFunction("mixHash");
+        call.arguments = {copy(result, uint64), std::move(number)};
+        add(ActionKind::Call, result).call.push_back(std::move(call));
+    }
+
+    Place converted(const Place& from, const Type* fromType, Conversion conversion, const Type* toType)
+    {
+        Value made = value(ValueKind::Convert, toType, {copy(from, fromType)});
+        made.conversion = conversion;
+        const Place result = fresh(toType);
+        assign(result, std::move(made));
+        return result;
+    }
+
+    void mixInteger(const Place& place, const Type* integer)
+    {
+        if (integer->bits <= 64)
+        {
+            const Type* wide = program.types.find("int128");
+            mix(copy(converted(converted(place, integer, Conversion::Widen, wide), wide, Conversion::Truncate, uint64), uint64));
+            return;
+        }
+        for (uint32_t start = 0; start < integer->bits; start += 64)
+        {
+            const Place moved = calculate(BinaryOperator::ShiftRight, integer, copy(place, integer), number(start, integer));
+            mix(copy(converted(moved, integer, Conversion::Truncate, uint64), uint64));
+        }
+    }
+
+    void hashPart(const Place& place)
+    {
+        const Type* part = typeOf(place);
+        switch (part->kind)
+        {
+        case TypeKind::Integer: mixInteger(place, part); return;
+        case TypeKind::Bool:
+        case TypeKind::Character: mix(copy(converted(place, part, Conversion::Cast, uint64), uint64)); return;
+        case TypeKind::Pointer:
+        {
+            const Type* usize = program.types.usize;
+            mixInteger(converted(place, part, Conversion::Reinterpret, usize), usize);
+            return;
+        }
+        default: break;
+        }
+        const Place result = fresh(uint64);
+        Call call;
+        call.function = methodOf(type == part ? nullptr : part, "hash", 0);
+        call.kind = call.function != nullptr ? CallKind::Direct : CallKind::Glue;
+        call.glue = GlueKind::Hash;
+        call.type = part;
+        call.arguments.push_back(address(place, false));
+        add(ActionKind::Call, result).call.push_back(std::move(call));
+        mix(copy(result, uint64));
+    }
+
+    void hashParts(const Place& whole)
+    {
+        const Type* usize = program.types.usize;
+        switch (type->kind)
+        {
+        case TypeKind::Slice:
+        {
+            const Place length = ask(ValueKind::Length, usize, whole);
+            if (hasBytes(type->element))
+            {
+                const Type* pointer = program.types.pointer(type->element, false, Ownership::Raw);
+                Call call;
+                call.function = &program.coreFunction("hashBytes");
+                const Type* anything = call.function->parameters[0]->type;
+                const Place start = ask(ValueKind::Data, pointer, whole);
+                const Place size =
+                    calculate(BinaryOperator::WrapMultiply, usize, copy(length, usize), number(type->element->bits / 8, usize));
+                call.arguments = {copy(converted(start, pointer, Conversion::Relax, anything), anything), copy(size, usize)};
+                add(ActionKind::Call, variablePlace(0)).call.push_back(std::move(call));
+                break;
+            }
+            mixInteger(length, usize);
+            loop(copy(length, usize),
+                [&](uint32_t index) { hashPart(with(follow(whole, type), {StepKind::Index, index, 0, type->element})); });
+            break;
+        }
+        case TypeKind::Array:
+            loop(number(type->length, usize), [&](uint32_t index) { hashPart(with(whole, {StepKind::Index, index, 0, type->element})); });
+            break;
+        case TypeKind::Optional:
+        {
+            const Place isPresent = ask(ValueKind::IsPresent, program.types.boolean, whole);
+            hashPart(isPresent);
+            const auto [present, absent] = branch(isPresent);
+            enter(present);
+            hashPart(with(whole, {StepKind::Some, 0, 0, type->element}));
+            jump(absent);
+            enter(absent);
+            break;
+        }
+        case TypeKind::Struct:
+        {
+            const Function* own = methodOf(type, "hash", 0);
+            const Function* view = own != nullptr ? nullptr : viewOf(type);
+            if (own != nullptr)
+            {
+                Call call;
+                call.function = own;
+                call.arguments.push_back(address(whole, false));
+                add(ActionKind::Call, variablePlace(0)).call.push_back(std::move(call));
+                break;
+            }
+            if (view != nullptr)
+            {
+                hashPart(viewed(*view, whole));
+                break;
+            }
+            const List<Field> fields = type->structure->fields;
+            for (uint32_t i = 0; i < fields.size(); ++i)
+            {
+                hashPart(with(whole, {StepKind::Field, i, 0, fields[i].type}));
+            }
+            break;
+        }
+        case TypeKind::Enum:
+        {
+            const Type* tag = type->enumeration->tag;
+            const Place found = ask(ValueKind::Tag, tag, whole);
+            hashPart(found);
+            forVariants(copy(found, tag),
+                [&](uint32_t variant, uint32_t index, const Type* data) { hashPart(with(whole, {StepKind::Data, index, variant, data})); });
+            break;
+        }
+        default: hashPart(whole); break;
+        }
+    }
 };
 
 } // namespace
@@ -346,34 +546,13 @@ bool isEndedByTable(const Type* type)
 
 const Function* equalityOf(const Type* type)
 {
-    const TypeInfo* info = nullptr;
-    if (type->is(TypeKind::Struct))
-    {
-        info = type->structure;
-    }
-    else if (type->is(TypeKind::Enum))
-    {
-        info = type->enumeration;
-    }
-    if (info == nullptr)
-    {
-        return nullptr;
-    }
-    const auto found = info->methods.find("==");
-    if (found == info->methods.end())
-    {
-        return nullptr;
-    }
-    const auto method = std::ranges::find_if(found->second,
-        [&](const Function* each)
-        { return each->parameters.size() == 1 && each->parameters[0]->type == type && each->parameters[0]->mode == PassMode::Read; });
-    return method != found->second.end() ? *method : nullptr;
+    return methodOf(type, "==", 1);
 }
 
 std::unique_ptr<Graph> buildGlue(Program& program, Properties& properties, GlueKind kind, const Type* type)
 {
     GlueWriter writer(program, properties, type);
-    return kind == GlueKind::Drop ? writer.drop() : writer.equal();
+    return kind == GlueKind::Drop ? writer.drop() : kind == GlueKind::Equal ? writer.equal() : writer.hash();
 }
 
 } // namespace tempra

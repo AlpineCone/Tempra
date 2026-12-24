@@ -687,6 +687,23 @@ Expr* Checker::followPointer(Expr* value)
     return value;
 }
 
+const Type* Checker::itemOf(const Type* type)
+{
+    TypeInfo* const info = infoOf(type);
+    if (info == nullptr)
+    {
+        return nullptr;
+    }
+    resolveBases(*info);
+    const auto found = std::ranges::find_if(info->interfaces, [&](const TypeInfo* one) { return isCore(*one, "Sequence"); });
+    return found != info->interfaces.end() ? (*found)->arguments[0].type : nullptr;
+}
+
+Expr* Checker::viewOf(Expr* value)
+{
+    return itemOf(value->type) != nullptr ? callOperator("view", value, {}, value->range) : nullptr;
+}
+
 Expr* Checker::known(Expr* place)
 {
     if (body.present.empty() || !place->type->is(TypeKind::Optional))
@@ -964,11 +981,15 @@ Expr* Checker::checkIndex(const IndexExpr& node)
     const SourceRange range = rangeOf(&node);
     Expr* base = followPointer(settle(checkValue(node.base, nullptr)));
     Expr* index = methodsOf(base->type, "[").empty() ? checkIndexValue(node.index) : checkValue(node.index, nullptr);
-    const Type* type = base->type;
-    if (type->isError() || index->kind == ExprKind::Error)
+    if (base->type->isError() || index->kind == ExprKind::Error)
     {
         return errorExpr(range);
     }
+    if (Expr* view = methodsOf(base->type, "[").empty() ? viewOf(base) : nullptr)
+    {
+        base = view;
+    }
+    const Type* type = base->type;
     if (!methodsOf(type, "[").empty())
     {
         Expr* place = callOperator("[", base, {index}, range);
@@ -1016,6 +1037,14 @@ Expr* Checker::checkSlice(const SliceExpr& node, bool isMutable)
     Expr* base = followPointer(settle(checkValue(node.base, nullptr)));
     Expr* low = node.low != nullptr ? checkIndexValue(node.low) : nullptr;
     Expr* high = node.high != nullptr ? checkIndexValue(node.high) : nullptr;
+    if (Expr* view = viewOf(base))
+    {
+        base = view;
+        if (isMutable)
+        {
+            makeChangeable(base);
+        }
+    }
     const Type* type = base->type;
     if (type->isError() || (low != nullptr && low->kind == ExprKind::Error) || (high != nullptr && high->kind == ExprKind::Error))
     {

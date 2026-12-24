@@ -11,6 +11,14 @@ public interface Equatable
 {
 }
 
+/// Values that can be keys in a map. All types have this that have 'Equatable' and
+/// whose parts have it, apart from numbers with a fraction. A type with its own '=='
+/// has to declare it, with a method that gives equal values the same number.
+public interface Hashable : Equatable
+{
+    uint64 hash();
+}
+
 /// Values with an order. Numbers and characters have this.
 public interface Ordered
 {
@@ -72,6 +80,20 @@ public interface Iterable<Item>
 {
     /// Returns null when there are no more.
     ?Item next() var;
+}
+
+/// Values that have their items next to each other in memory, such as 'List'. They can be
+/// used wherever a slice can: 'list[2]', 'list[1..]', 'for (x in list)', and as an
+/// argument for a '[]Item'.
+public interface Sequence<Item>
+{
+    []Item view();
+}
+
+/// The same for items that can be changed, as in 'list[2] = x' and 'for (var x in list)'.
+public interface VarSequence<Item> : Sequence<Item>
+{
+    []var Item varView() var;
 }
 
 /// Values that several threads may use and change at once. Only types that take
@@ -239,11 +261,38 @@ unsafe void releaseMemory(raw *var void memory, usize alignment)
     unsafe free(bitCast<raw *var void>(*kept));
 }
 
+// ------------------------------------------------------------------- hash codes
+
+/// Puts two numbers into one. Every bit of the result depends on every bit of both.
+public uint64 mixHash(uint64 first, uint64 second)
+{
+    val product = cast<uint128>(first ^ 0x9E37_79B9_7F4A_7C15) * (second ^ 0xD1B5_4A32_D192_ED03);
+    return truncate<uint64>(product) ^ truncate<uint64>(product >> 64);
+}
+
+/// What 'hashOf' gives for a slice of numbers or characters.
+uint64 hashBytes(raw *void start, usize size)
+{
+    var hash = mixHash(size, 0);
+    var position = unsafe bitCast<raw *char8>(start);
+    var left = size;
+    while (left > 0)
+    {
+        val count = if (left < 8) left else 8;
+        var uint64 word = 0;
+        unsafe copyMemory(&var word, position, count);
+        hash = mixHash(hash, word);
+        position = unsafe offset(position, count);
+        left -= count;
+    }
+    return hash;
+}
+
 // ----------------------------------------------------------------------- text
 
 /// Text that has its own memory and can grow. A literal needs none until the
 /// text changes.
-public struct string : TextWriter, Formattable
+public struct string : TextWriter, Formattable, Hashable, Ordered, Sequence<char8>
 {
     raw *var char8 data;
     usize usedLength;
@@ -324,10 +373,21 @@ public struct string : TextWriter, Formattable
         return view() == other.view();
     }
 
+    public uint64 hash()
+    {
+        return hashOf(view());
+    }
+
     public Order operator<=>(string other)
     {
         return compareTexts(view(), other.view());
     }
+}
+
+/// A string for a function that only reads it. The text stays where it is.
+string lendText(str text)
+{
+    return string { data = unsafe bitCast<raw *var char8>(text.pointer), usedLength = text.length, capacity = 0 };
 }
 
 /// The text with its values written into it.

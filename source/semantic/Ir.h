@@ -261,6 +261,7 @@ enum class ExprKind : uint8_t
     VolatileWrite, ///< *a = b, always and exactly once
     MoveOut, ///< The value at the raw pointer a, which is empty after that
     MoveInto, ///< Puts b into the empty memory at the raw pointer a
+    Hash, ///< A number for the value in the place a, which is the same for equal values
     Destroy, ///< Runs the destructor of the value at the raw pointer a
     Panic, ///< Stops the program with the text a
     Uninitialized, ///< Memory as it happens to be
@@ -465,6 +466,7 @@ struct Function
     State signature = State::New;
     State check = State::New; ///< Of the body.
     std::vector<Local*> parameters;
+    bool isExtension = false; ///< Its first parameter has `this`, so it can be called like a method.
     bool isTest = false;
     std::vector<Local*> captures; ///< Of a short function: the variables around it that it uses.
     bool ownsCaptures = false;
@@ -534,6 +536,9 @@ struct Program
     std::vector<Function*> tests;
     Function* startTest = nullptr; ///< In `std.testing`. Null if there are no tests.
     Function* endTest = nullptr;
+
+    /// A function of the core that the compiler itself calls.
+    const Function& coreFunction(std::string_view name) const;
 };
 
 } // namespace tempra

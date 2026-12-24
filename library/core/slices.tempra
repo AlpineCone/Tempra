@@ -1,0 +1,238 @@
+// ------------------------------------------------------------------- numbers
+
+/// The smaller one of two values.
+public T min<T : Ordered + Copyable>(T first, T second)
+{
+    return if (second < first) second else first;
+}
+
+/// The larger one of two values.
+public T max<T : Ordered + Copyable>(T first, T second)
+{
+    return if (first < second) second else first;
+}
+
+/// The value, or the limit that it is beyond.
+public T clamp<T : Ordered + Copyable>(this T value, T lowest, T highest)
+{
+    return if (value < lowest) lowest else if (highest < value) highest else value;
+}
+
+/// The value without its sign.
+public N abs<N : Number>(this N value)
+{
+    return if (value < 0) 0 - value else value;
+}
+
+// -------------------------------------------------------------------- slices
+
+public void swap<T>(this []var T items, usize first, usize second)
+{
+    if (first >= items.length || second >= items.length)
+    {
+        panic("the index is outside of the slice");
+    }
+    unsafe
+    {
+        raw *var T one = &var items[first];
+        raw *var T other = &var items[second];
+        val kept = moveOut(one);
+        copyMemory(one, other, sizeOf<T>());
+        moveInto(other, kept);
+    }
+}
+
+/// Puts the items in the opposite order.
+public void reverse<T>(this []var T items)
+{
+    for (i in 0..items.length / 2)
+    {
+        items.swap(i, items.length - 1 - i);
+    }
+}
+
+/// Gives every place the same value.
+public void fill<T : Copyable>(this []var T items, T value)
+{
+    for (var item in items)
+    {
+        item = value;
+    }
+}
+
+/// Whether one of the items is equal to this.
+public bool contains<T : Equatable>(this []T items, T wanted)
+{
+    return items.find(wanted) != null;
+}
+
+/// Where the item is for the first time, or null.
+public ?usize find<T : Equatable>(this []T items, T wanted)
+{
+    for (i, item in items)
+    {
+        if (item == wanted)
+        {
+            return i;
+        }
+    }
+    return null;
+}
+
+/// Where the first item is for which the function gives true, or null.
+public ?usize findWhere<T>(this []T items, bool(T) test)
+{
+    for (i, item in items)
+    {
+        if (test(item))
+        {
+            return i;
+        }
+    }
+    return null;
+}
+
+/// Whether the function gives true for one of the items.
+public bool any<T>(this []T items, bool(T) test)
+{
+    return items.findWhere(test) != null;
+}
+
+/// Whether the function gives true for every item.
+public bool all<T>(this []T items, bool(T) test)
+{
+    for (item in items)
+    {
+        if (!test(item))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Sorts from the smallest to the largest. Equal items keep their order.
+public void sort<T : Ordered>(this []var T items)
+{
+    items.sortBy((a, b) => a < b);
+}
+
+/// Sorts so that no item comes before an earlier one. Items of which neither comes
+/// first keep their order.
+///
+///     people.sortBy((a, b) => a.age < b.age);
+public void sortBy<T>(this []var T items, bool(T, T) comesBefore)
+{
+    // While this runs, some items are in two places. The buffer is only memory, so
+    // none of them ends twice.
+    unsafe
+    {
+        val memory = allocateMemory(items.length / 2 * sizeOf<T>(), alignOf<T>());
+        defer releaseMemory(memory, alignOf<T>());
+        sortWithBuffer(items, bitCast<raw *var T>(memory), comesBefore);
+    }
+}
+
+/// Up to here, moving items one by one is faster than anything else.
+usize sortedByInsertion = 12;
+
+unsafe void sortWithBuffer<T>([]var T items, raw *var T buffer, bool(T, T) comesBefore)
+{
+    if (items.length <= sortedByInsertion)
+    {
+        for (i in 1..items.length)
+        {
+            var position = i;
+            while (position > 0 && comesBefore(items[position], items[position - 1]))
+            {
+                items.swap(position, position - 1);
+                position -= 1;
+            }
+        }
+        return;
+    }
+    val middle = items.length / 2;
+    unsafe sortWithBuffer(&var items[..middle], buffer, comesBefore);
+    unsafe sortWithBuffer(&var items[middle..], buffer, comesBefore);
+    if (!comesBefore(items[middle], items[middle - 1]))
+    {
+        return;
+    }
+    // The first half goes out of the way, and then both are put together.
+    unsafe
+    {
+        raw *var T start = items.pointer;
+        copyMemory(buffer, start, middle * sizeOf<T>());
+        var usize fromBuffer = 0;
+        var fromItems = middle;
+        var usize target = 0;
+        while (fromBuffer < middle)
+        {
+            val isLater = fromItems < items.length && comesBefore(*offset(start, fromItems), *offset(buffer, fromBuffer));
+            raw *T source = if (isLater) offset(start, fromItems) else offset(buffer, fromBuffer);
+            copyMemory(offset(start, target), source, sizeOf<T>());
+            if (isLater)
+            {
+                fromItems += 1;
+            }
+            else
+            {
+                fromBuffer += 1;
+            }
+            target += 1;
+        }
+    }
+}
+
+/// Where the wanted item is, or would have to be put, in items that are sorted. That
+/// is in front of all that are not smaller.
+public usize findSorted<T : Ordered>(this []T items, T wanted)
+{
+    var usize start = 0;
+    var end = items.length;
+    while (start < end)
+    {
+        val middle = start + (end - start) / 2;
+        if (items[middle] < wanted)
+        {
+            start = middle + 1;
+        }
+        else
+        {
+            end = middle;
+        }
+    }
+    return start;
+}
+
+/// The smallest item, or null if there are none.
+public ?T smallest<T : Ordered + Copyable>(this []T items)
+{
+    var ?T result = null;
+    for (item in items)
+    {
+        result = min(result ?? item, item);
+    }
+    return result;
+}
+
+/// The largest item, or null if there are none.
+public ?T largest<T : Ordered + Copyable>(this []T items)
+{
+    var ?T result = null;
+    for (item in items)
+    {
+        result = max(result ?? item, item);
+    }
+    return result;
+}
+
+public T sum<T : Number>(this []T items)
+{
+    var T result = 0;
+    for (item in items)
+    {
+        result += item;
+    }
+    return result;
+}

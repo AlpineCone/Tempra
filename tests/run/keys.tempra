@@ -1,0 +1,98 @@
+// Numbers for keys, and equality of types with items.
+import std.console;
+
+struct Few<T : Copyable> : VarSequence<T>
+{
+    [8]T items;
+    usize count;
+    ?raw *var T extra = null;
+    public this(T a, T b)
+    {
+        items = [a; 8];
+        items[1] = b;
+        count = 2;
+    }
+
+    ~this()
+    {
+    }
+
+    public []T view()
+    {
+        return items[..count];
+    }
+
+    public []var T varView() var
+    {
+        return &var items[..count];
+    }
+}
+
+enum Shape
+{
+    Dot,
+    Circle(int32 radius),
+    Box(int32 width, string name),
+}
+
+struct Key
+{
+    string name;
+    int8 number;
+    ?uint44 more;
+    Shape shape;
+    [2]bool flags;
+}
+
+struct Even : Hashable
+{
+    int32 x;
+
+    public bool operator ==(Even other)
+    {
+        return x % 2 == other.x % 2;
+    }
+
+    public uint64 hash()
+    {
+        return hashOf(x % 2);
+    }
+}
+
+Key make(int8 n)
+{
+    return Key { name = "k", number = n, more = 5, shape = .Box(3, "b"), flags = [true, false] };
+}
+
+bool isKey<K : Hashable>(K a, K b)
+{
+    return hashOf(a) == hashOf(b);
+}
+
+void main()
+{
+    val a = make(1);
+    val b = make(1);
+    val c = make(-2);
+    console.printLine("{a == b} {a == c} {hashOf(a) == hashOf(b)} {hashOf(a) == hashOf(c)}");
+    val f = Few<int32>(1, 2);
+    val g = Few<int32>(1, 2);
+    val h = Few<int32>(2, 1);
+    console.printLine("{f == g} {f == h} {hashOf(f) == hashOf(g)} {hashOf(f) == hashOf(h)} {isKey(f, g)}");
+    console.printLine("{hashOf("abc") == hashOf(string("abc"))} {isKey(1, 1)} {isKey('a', 'b')} {isKey(a, c)}");
+    console.printLine("{isKey(Even { x = 1 }, Even { x = 3 })} {hashOf(cast<int128>(1) << 70) == hashOf(cast<int128>(1) << 71)}");
+    comptime val x = hashOf("hello world");
+    console.printLine("{x == hashOf(string("hello world"))} {f[..] == [1, 2]} {f == [1, 2]} {[2,1][..] == f} {same("abc", string("abc"))}");
+}
+
+bool same(str a, string b)
+{
+    return a == b && b == a && !(b < a) && b == "abc" && "abc" == b && a >= b;
+}
+
+// prints:
+// true false true false
+// true false true false true
+// true true false false
+// true false
+// true true true false true

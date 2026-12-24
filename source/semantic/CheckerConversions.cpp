@@ -367,15 +367,8 @@ Expr* Checker::coerceText(Expr* value, const Type* type)
         result->range = value->range;
         return result;
     }
-    if (type != types.text || value->type != owner)
-    {
-        return nullptr;
-    }
-    Expr* call = make(ExprKind::Call, types.text, value->range);
-    Function& view = *infoOf(owner)->methods.at("view")[0];
-    call->a = functionValue(view, value->range, true);
-    call->b = value;
-    return call;
+    const bool isView = type->is(TypeKind::Slice) && !type->isMutable && !type->isOwned();
+    return isView && itemOf(value->type) == type->element ? viewOf(value) : nullptr;
 }
 
 Expr* Checker::coerce(Expr* value, const Type* type)

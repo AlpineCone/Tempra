@@ -52,14 +52,14 @@ void Checker::checkModifiers(const Modifiers& modifiers, std::initializer_list<s
     {
         if (std::ranges::contains(known, attribute.name.text))
         {
-            constexpr std::array simple{"@naked", "@trapHandler"};
+            constexpr std::array simple{"@naked", "@optionalResult", "@trapHandler"};
             if (std::ranges::contains(simple, attribute.name.text) && !attribute.arguments.empty())
             {
                 error(rangeOf(attribute.name), "'{}' takes no arguments", attribute.name.text);
             }
             continue;
         }
-        constexpr std::array elsewhere{"@stepLimit", "@align", "@section", "@name", "@naked", "@trapHandler"};
+        constexpr std::array elsewhere{"@stepLimit", "@align", "@section", "@name", "@naked", "@optionalResult", "@trapHandler"};
         if (std::ranges::contains(elsewhere, attribute.name.text))
         {
             error(rangeOf(attribute.name), "'{}' has no meaning here", attribute.name.text);
@@ -94,6 +94,10 @@ void Checker::declareItem(const Node* item, bool isExtern)
         if (declaration.name)
         {
             declare(declaration.name, {.functions = {function}, .access = declaration.modifiers.access});
+            if (function->isExtension)
+            {
+                extensions[function->name].push_back(function);
+            }
         }
         break;
     }
@@ -808,6 +812,7 @@ void Checker::resolveSignature(Function& function)
     enterLambdaContext(function);
     function.isUnsafe = declaration.isUnsafe;
     function.isNaked = hasAttribute(declaration.modifiers, "@naked");
+    function.isResultOptional = hasAttribute(declaration.modifiers, "@optionalResult");
     applyPlaces(declaration.modifiers, function);
     for (const Attribute& attribute : declaration.modifiers.attributes)
     {
@@ -975,6 +980,11 @@ void Checker::declareParameter(Function& function, const Parameter& parameter)
     local->isParameter = true;
     local->mode = modeOf(parameter.mode, parameter.type);
     local->isMutable = local->mode == PassMode::Change;
+    if (parameter.thisToken != 0 && (!function.isExtension || !function.parameters.empty()))
+    {
+        errorWithHint(module->tree.source.tokens[parameter.thisToken].range, "'this' is only for the first parameter of a function outside of types",
+            "it lets the function be called on a value, as if it were a method");
+    }
     for (const Name& attribute : parameter.attributes)
     {
         error(rangeOf(attribute), "'{}' has no meaning for a parameter", attribute.text);
@@ -1088,6 +1098,11 @@ void Checker::findSources(Function& function)
     if (function.self != nullptr)
     {
         function.sources.push_back({-1, isPlace(function.self)});
+        return;
+    }
+    if (function.isExtension && !function.parameters.empty())
+    {
+        function.sources.push_back({0, isPlace(function.parameters[0])});
         return;
     }
     const auto isSource = [&](const Local* parameter)

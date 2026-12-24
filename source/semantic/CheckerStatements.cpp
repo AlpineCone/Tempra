@@ -1049,6 +1049,16 @@ Stmt* Checker::checkFor(const ForStmt& node)
         {
             return checkIteration(node, sequence);
         }
+        const bool isBehind = sequence->type->is(TypeKind::Pointer) && itemOf(sequence->type->element) != nullptr;
+        if (Expr* view = viewOf(isBehind ? followPointer(sequence) : sequence))
+        {
+            sequence = view;
+            const bool changes = node.item.kind == BindingKind::Change || node.item.kind == BindingKind::MutablePointer;
+            if (changes && !requireChangeableView(sequence))
+            {
+                sequence = errorExpr(sequence->range);
+            }
+        }
     }
     Stmt* stmt = makeStmt(node.isRange ? StmtKind::ForRange : StmtKind::ForEach, rangeOf(&node));
     const size_t scope = body.locals.size();
@@ -1109,11 +1119,7 @@ const Type* Checker::checkRange(const ForStmt& node, Stmt& stmt)
 
 bool Checker::givesItems(const Type* type)
 {
-    const auto isIterable = [&](const TypeInfo* one)
-    {
-        const auto* interface = as<InterfaceDecl>(one->origin);
-        return one->module == &set.core && interface != nullptr && interface->name.text == "Iterable";
-    };
+    const auto isIterable = [&](const TypeInfo* one) { return isCore(*one, "Iterable"); };
     if (type->is(TypeKind::InterfacePointer))
     {
         resolveBases(*type->element->info);

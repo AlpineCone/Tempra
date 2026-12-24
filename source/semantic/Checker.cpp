@@ -97,8 +97,8 @@ void Checker::run()
                     (function.owner != nullptr && !function.owner->arguments.empty() && !function.owner->isIdentity));
             // A method of a type with real arguments is looked at when it is
             // used. The type itself was checked for all arguments.
-            const bool isUnused =
-                function.owner != nullptr && !function.owner->arguments.empty() && !function.owner->isAbstract && !function.isUsed;
+            const bool isUnused = function.owner != nullptr && !function.owner->arguments.empty() && !function.owner->isAbstract &&
+                !function.isUsed && function.kind != FunctionKind::Destructor;
             if (!isOther && !isUnused)
             {
                 checkBody(function);
@@ -285,6 +285,12 @@ void check(ModuleSet& set, Headers& headers, Program& program, Index* index)
             Checker(set, headers, program, index).run();
         });
     thread.join();
+}
+
+const Function& Program::coreFunction(std::string_view name) const
+{
+    return *std::ranges::find_if(functions, [&](const Function& each)
+        { return each.name == name && each.owner == nullptr && each.module->isLibrary && each.module->name == "core"; });
 }
 
 } // namespace tempra

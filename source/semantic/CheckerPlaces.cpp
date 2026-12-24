@@ -135,7 +135,10 @@ std::string Checker::whyImmutable(const Expr* place)
         }
         if (!type->isMutable)
         {
-            return type->is(TypeKind::Slice) ? "this slice is read-only" : "this pointer is read-only";
+            const Expr* owner = ownerBehind(place->a);
+            return owner != nullptr         ? whyImmutable(owner)
+                : type->is(TypeKind::Slice) ? "this slice is read-only"
+                                            : "this pointer is read-only";
         }
         return isExclusive(place->a) ? "" : "this pointer is behind another one that is read-only";
     }
@@ -151,34 +154,64 @@ std::string Checker::whyImmutable(const Expr* place)
     }
 }
 
+Function* Checker::changerFor(const Expr* call)
+{
+    if (call->kind != ExprKind::Call || call->b == nullptr || call->a->kind != ExprKind::Function)
+    {
+        return nullptr;
+    }
+    const Function& reading = *call->a->function;
+    const bool isView = reading.name == "view" && itemOf(call->b->type) != nullptr;
+    if ((reading.kind != FunctionKind::Operator && !isView) || reading.self->mode != PassMode::Read)
+    {
+        return nullptr;
+    }
+    for (Function* other : methodsOf(call->b->type, isView ? "varView" : reading.name))
+    {
+        resolveSignature(*other);
+        const bool isSame = other->type != nullptr && std::ranges::equal(other->type->parameters, reading.type->parameters);
+        if (isSame && other->self->mode == PassMode::Change)
+        {
+            return other;
+        }
+    }
+    return nullptr;
+}
+
+const Expr* Checker::ownerBehind(const Expr* call)
+{
+    const bool isStuck = changerFor(call) != nullptr && isPlace(call->b) && !whyImmutable(call->b).empty();
+    return isStuck ? call->b : nullptr;
+}
+
 void Checker::makeChangeable(Expr* place)
 {
     // `list[i]` calls the operator that only reads, until something is changed
     // through it.
     for (Expr* part = place; part != nullptr; part = part->a)
     {
-        if (part->kind != ExprKind::Call || part->b == nullptr || part->a->kind != ExprKind::Function)
+        Function* const changer = changerFor(part);
+        if (changer != nullptr)
         {
-            continue;
+            makeChangeable(part->b);
         }
-        Function& reading = *part->a->function;
-        if (reading.kind != FunctionKind::Operator || reading.self->mode != PassMode::Read)
+        if (changer != nullptr && ownerBehind(part) == nullptr)
+        {
+            const bool isOperator = changer->kind == FunctionKind::Operator;
+            part->a = functionValue(*changer, part->a->range, true);
+            part->type = isOperator ? changer->type->element : changer->result;
+        }
+        if (part->kind == ExprKind::Call)
         {
             return;
         }
-        for (Function* other : methodsOf(part->b->type, reading.name))
-        {
-            resolveSignature(*other);
-            const bool isSame = other->type != nullptr && std::ranges::equal(other->type->parameters, reading.type->parameters);
-            if (isSame && other->self->mode == PassMode::Change)
-            {
-                makeChangeable(part->b);
-                part->a = functionValue(*other, part->a->range, true);
-                part->type = other->type->element;
-            }
-        }
-        return;
     }
+}
+
+bool Checker::requireChangeableView(Expr* view)
+{
+    makeChangeable(view);
+    return ownerBehind(view) == nullptr || requireMutable(view->b, "change");
 }
 
 bool Checker::requireMutable(Expr* place, std::string_view action)
@@ -194,6 +227,15 @@ bool Checker::requireMutable(Expr* place, std::string_view action)
         ((root->kind == ExprKind::Dereference || root->kind == ExprKind::SliceElement) && root->a->type->isOwned()))
     {
         root = root->a;
+    }
+    while (root->kind == ExprKind::Dereference || root->kind == ExprKind::SliceElement)
+    {
+        const Expr* owner = ownerBehind(root->a);
+        if (owner == nullptr)
+        {
+            break;
+        }
+        root = owner;
     }
     if (reason.empty())
     {

@@ -84,10 +84,14 @@ private:
     // ---- places and values
     static bool isPlace(const Expr& expr);
     static bool isCalm(const Expr& expr);
+    /// Whether an expression only finds the way to something that is lent, and
+    /// may do that after the later arguments of a call. `isSteady` says that
+    /// they change nothing.
+    static bool leadsTo(const Expr& expr, bool isSteady);
     /// The place that an expression names, or a new one with its value.
     Place place(const Expr& expr);
     Place placeOf(const Local& local);
-    Place element(Place base, const Expr& index, const Type* type);
+    Place element(const Expr& expr);
     /// Notes that a place is changed, or lent to someone who may change it.
     void noteChange(const Place& place);
     /// Computes a value and puts it into a place that has none yet.

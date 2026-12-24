@@ -203,6 +203,7 @@ struct CallExpr : NodeOf<NodeKind::CallExpr>
 {
     Node* callee = nullptr;
     List<Node*> arguments;
+    bool hasReceiver = false; ///< Whether the checker put the value in front of the name into the arguments.
 };
 
 /// `var x` as an argument, which lets the function change x.
@@ -371,6 +372,7 @@ struct Parameter
 {
     List<Name> attributes;
     bool isVariadic = false; ///< `...`, which has nothing else.
+    uint32_t thisToken = 0; ///< `this` in front of what a function can be called on, as if it were a method. 0 without.
     PassMode mode = PassMode::Read;
     Node* type = nullptr; ///< Null for `...`, and in a short function that leaves it out.
     Name name;

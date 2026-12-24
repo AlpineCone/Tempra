@@ -260,6 +260,13 @@ Expr* Checker::binaryOperation(BinaryOperator op, Expr* left, Expr* right, Sourc
     {
         return errorExpr(range);
     }
+    if (isComparison(op) && left->type != right->type && left->kind != ExprKind::Null && right->kind != ExprKind::Null)
+    {
+        // A list can be compared with a slice, and a string with a str.
+        const auto view = [&](Expr*& side) { side = !side->isUntyped && itemOf(side->type) != nullptr ? viewOf(side) : side; };
+        view(left);
+        view(right);
+    }
     if (Expr* call = callOverloaded(op, left, right, range))
     {
         return call;
@@ -592,8 +599,19 @@ bool Checker::isComparable(const Type* type, std::set<const Type*>& visited)
     case TypeKind::Vector:
     case TypeKind::Optional: return isComparable(type->element, visited);
     case TypeKind::Struct:
+        if (equalityOf(type) != nullptr)
+        {
+            return true;
+        }
+        if (const Type* item = itemOf(type))
+        {
+            markMethodsUsed(type, "view");
+            return isComparable(item, visited);
+        }
         resolveStruct(*type->structure);
-        if (!type->structure->hidden.empty() || std::ranges::any_of(type->structure->fields, &Field::isShared))
+        // What a destructor takes care of is more than the values of the fields.
+        if (!type->structure->hidden.empty() || type->structure->destructor != nullptr ||
+            std::ranges::any_of(type->structure->fields, &Field::isShared))
         {
             return false;
         }
@@ -602,9 +620,84 @@ bool Checker::isComparable(const Type* type, std::set<const Type*>& visited)
             std::ranges::all_of(type->structure->fields, [&](const Field& field) { return isComparable(field.type, visited); });
     case TypeKind::Enum:
         resolveEnum(*type->enumeration);
-        return !visited.insert(type).second ||
+        return equalityOf(type) != nullptr || !visited.insert(type).second ||
             std::ranges::all_of(type->enumeration->variants, [&](const Variant& variant)
                 { return std::ranges::all_of(variant.payload, [&](const Type* data) { return isComparable(data, visited); }); });
+    default: return false;
+    }
+}
+
+void Checker::markMethodsUsed(const Type* type, std::string_view name)
+{
+    for (Function* method : methodsOf(type, name))
+    {
+        markUsed(*method, {});
+    }
+}
+
+Function* Checker::equalityOf(const Type* type)
+{
+    if (!type->is(TypeKind::Struct) && !type->is(TypeKind::Enum))
+    {
+        return nullptr;
+    }
+    for (Function* method : methodsOf(type, "=="))
+    {
+        resolveSignature(*method);
+        if (method->type != nullptr && method->parameters.size() == 1 && method->parameters[0]->type == type &&
+            method->parameters[0]->mode == PassMode::Read)
+        {
+            markUsed(*method, {});
+            return method;
+        }
+    }
+    return nullptr;
+}
+
+bool Checker::isHashable(const Type* type)
+{
+    std::set<const Type*> visited;
+    return isHashable(type, visited);
+}
+
+bool Checker::isHashable(const Type* type, std::set<const Type*>& visited)
+{
+    switch (type->kind)
+    {
+    case TypeKind::Bool:
+    case TypeKind::Integer:
+    case TypeKind::Character:
+    case TypeKind::Pointer: return true;
+    case TypeKind::Parameter: return hasInterface(*type->info, "Hashable");
+    case TypeKind::Slice:
+    case TypeKind::Array:
+    case TypeKind::Optional: return isHashable(type->element, visited);
+    case TypeKind::Struct:
+        if (hasInterface(*type->structure, "Hashable"))
+        {
+            markMethodsUsed(type, "hash");
+            return true;
+        }
+        if (equalityOf(type) != nullptr || !isComparable(type))
+        {
+            return false;
+        }
+        if (const Type* item = itemOf(type))
+        {
+            return isHashable(item, visited);
+        }
+        return !visited.insert(type).second ||
+            std::ranges::all_of(type->structure->fields, [&](const Field& field) { return isHashable(field.type, visited); });
+    case TypeKind::Enum:
+        if (hasInterface(*type->enumeration, "Hashable"))
+        {
+            return true;
+        }
+        resolveEnum(*type->enumeration);
+        return equalityOf(type) == nullptr &&
+            (!visited.insert(type).second ||
+                std::ranges::all_of(type->enumeration->variants, [&](const Variant& variant)
+                    { return std::ranges::all_of(variant.payload, [&](const Type* data) { return isHashable(data, visited); }); }));
     default: return false;
     }
 }

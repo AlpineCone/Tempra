@@ -2378,6 +2378,11 @@ private:
             attributes.push_back(takeName());
         }
         parameter.attributes = arena.copy(attributes);
+        if (at(TokenKind::This))
+        {
+            parameter.thisToken = position;
+            advance();
+        }
         parameter.mode = parseMode();
         parameter.type = parseType();
         parameter.name = parseName("a parameter name");

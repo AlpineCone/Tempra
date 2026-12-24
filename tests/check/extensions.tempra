@@ -1,0 +1,93 @@
+// Mistakes with functions that are called like methods, and with types that work like slices.
+
+struct Few<T : Copyable> : VarSequence<T>
+{
+    public [8]T items;
+    public usize count;
+    public []T view()
+    {
+        return items[..count];
+    }
+    public []var T varView() var
+    {
+        return &var items[..count];
+    }
+}
+
+void twice(this var int32 number)
+{
+    number *= 2;
+}
+
+void fill<T : Copyable>(this []var T items, T value)
+{
+    for (var item in items)
+    {
+        item = value;
+    }
+}
+
+void grow(this var Few<int32> few)
+{
+    few.count += 1;
+}
+
+void main()
+{
+    val few = Few<int32> { items = [0; 8], count = 3 };
+    few[0] = 5; //! cannot assign to this: 'few' is immutable
+    for (var item in few) //! cannot change this: 'few' is immutable
+    {
+        item += 1;
+    }
+    few.fill(3); //! 'few' is immutable
+    few.grow(); //! 'few' is immutable
+    val x = 3;
+    x.twice(); //! 'x' is immutable
+    var string s = "a";
+    s[0] = 'c'; //! this slice is read-only
+    var more = Few<int32> { items = [0; 8], count = 3 };
+    grow(var more);
+    grow(more); //! this call can change the argument
+}
+
+struct Odd
+{
+    int32 x;
+
+    public bool operator ==(Odd other)
+    {
+        return x % 2 == other.x % 2;
+    }
+}
+
+struct Owner
+{
+    int32 x;
+
+    ~this()
+    {
+    }
+}
+
+uint64 number<K : Hashable>(K key)
+{
+    return hashOf(key);
+}
+
+uint64 generic<K : Equatable>(K key)
+{
+    return hashOf(key); //! there is no 'hashOf' for 'K'
+}
+
+void hashes()
+{
+    _ = hashOf(1.5); //! there is no 'hashOf' for 'float64'
+    _ = hashOf(Odd { x = 1 }); //! there is no 'hashOf' for 'Odd'
+    _ = number(Odd { x = 1 }); //! 'K' must be a type with 'Hashable'
+    _ = Owner { x = 1 } == Owner { x = 2 }; //! '==' does not work on 'Owner'
+}
+
+void misplaced(int32 a, this int32 b) //! is only for the first parameter of a function
+{
+}

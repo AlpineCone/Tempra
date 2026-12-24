@@ -1,0 +1,38 @@
+// What a list lends stays valid.
+void change(this var List<int32> list)
+{
+    list.add(3);
+}
+
+usize wrong()
+{
+    var List<int32> list = [1, 2];
+    for (item in list)
+    {
+        list.change(); //! 'list'
+    }
+    val part = list[1..];
+    list.clear(); //! 'list'
+    return part.length;
+}
+
+usize alsoWrong()
+{
+    var ages = Map<string, int32>();
+    val age = ages.getOrAdd("Ada", 36);
+    ages.clear(); //! 'ages'
+    *age += 1;
+    str name = "Bob";
+    val other = ages.get(name);
+    return if (other != null) cast<usize>(*other) else 0;
+}
+
+void fine()
+{
+    var List<int32> list = [1, 2];
+    list.add(list[0]);
+    list[list.length - 1] = list[0] + 1;
+    list[0] += list[1];
+    list.swap(0, list.length - 1);
+    list.insert(list.length, list.sum());
+}

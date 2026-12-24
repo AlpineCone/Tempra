@@ -163,3 +163,9 @@ val d = new? [0; 1000];
 === body texts in the values of texts
 f("a {g("b", '"')} {{ c {h(k["x {y("z")}"])}");
 f("{{"); g("}}", "{a:>8}", "{ {1} }");
+=== file functions that are called like methods
+public ?usize find(this str text, own char8 letter) { return null; }
+void change<T : Copyable>(this []var T items, bool(T) test) { test(items[0]); }
+void keep(this var List<int32> list);
+=== file a test, and the word as a name
+test "adds numbers" { bool test = true; f(test, test.x); }

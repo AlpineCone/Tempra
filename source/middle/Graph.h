@@ -140,6 +140,7 @@ enum class GlueKind : uint8_t
 {
     Drop, ///< Ends a value: void(*var T)
     Equal, ///< bool(*T, *T)
+    Hash, ///< uint64(*T)
 };
 
 struct Call

@@ -590,10 +590,12 @@ llvm::Function* Generator::glueOf(GlueKind kind, const Type* type)
     llvm::Function*& made = glues[{kind, type}];
     if (made == nullptr)
     {
-        const bool isDrop = kind == GlueKind::Drop;
         const Graph* built = glueGraphs.emplace_back(buildGlue(program, middle.properties, kind, type)).get();
-        std::vector<llvm::Type*> parameters(isDrop ? 1 : 2, pointerType);
-        made = makeInternal(llvm::FunctionType::get(isDrop ? builder.getVoidTy() : builder.getInt1Ty(), parameters, false), built->name);
+        const std::vector<llvm::Type*> parameters(kind == GlueKind::Equal ? 2 : 1, pointerType);
+        llvm::Type* result = kind == GlueKind::Drop ? builder.getVoidTy()
+            : kind == GlueKind::Equal               ? builder.getInt1Ty()
+                                                    : builder.getInt64Ty();
+        made = makeInternal(llvm::FunctionType::get(result, parameters, false), built->name);
         pendingGlues.emplace_back(built, made);
     }
     return made;
@@ -601,9 +603,7 @@ llvm::Function* Generator::glueOf(GlueKind kind, const Type* type)
 
 llvm::Function* Generator::coreFunction(std::string_view name)
 {
-    const auto found = std::ranges::find_if(program.functions, [&](const Function& each)
-        { return each.name == name && each.owner == nullptr && each.module->isLibrary && each.module->name == "core"; });
-    return codeOf(*found);
+    return codeOf(program.coreFunction(name));
 }
 
 /// Attributes of every function whose code is made here.

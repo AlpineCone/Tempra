@@ -22,7 +22,8 @@ comptime_block: _COMPTIME block
 
 function: [_EXTERN STRING] [UNSAFE] type NAME [generic_params] "(" [params] ")" [from_clause] (block | ";")
 params: param ("," param)* ["," | "," VARARGS]
-param: ATTR* parameter_type NAME ["=" expr]
+// With `this`, a function can be called on its first argument, as if it were a method.
+param: ATTR* [THIS] parameter_type NAME ["=" expr]
 // `own` in front of `*`, `[]` or a function type is part of that type. Such a parameter
 // is always taken over, so `own own *T` does not exist.
 ?parameter_type: type | VAR type -> changed | OWN value_type -> taken
@@ -197,7 +198,8 @@ _INTERFACE: /\binterface\b/
 _RETURN: /\breturn\b/
 _STRUCT: /\bstruct\b/
 _SWITCH: /\bswitch\b/
-_TEST: /\btest\b/
+// Only in front of its name. Everywhere else, test is a name like any other.
+_TEST: /\btest\b(?=\s*")/
 _TRY: /\btry\b/
 _TYPE: /\btype\b/
 _UNION: /\bunion\b/
@@ -241,7 +243,7 @@ PRODUCT: "/" | "%" | "*%"
 ASSIGN_OP: /(\+%|-%|\*%|<<|>>|[-+*\/%&|^])=/
 ATTR: /@[a-z]\w*(?![\w(])/
 ATTR_OPEN: /@[a-z]\w*\(/
-NAME: /\b(?!(as|asm|base|break|catch|class|comptime|continue|defer|discard|else|enum|errdefer|extern|fail|false|for|if|import|in|interface|new|null|operator|own|private|protected|public|internal|raw|return|struct|switch|test|this|true|try|type|union|unsafe|val|var|while|abstract|override|virtual|static|ref|async|await|yield)\b)[A-Za-z_]\w*\b/
+NAME: /\b(?!(as|asm|base|break|catch|class|comptime|continue|defer|discard|else|enum|errdefer|extern|fail|false|for|if|import|in|interface|new|null|operator|own|private|protected|public|internal|raw|return|struct|switch|this|true|try|type|union|unsafe|val|var|while|abstract|override|virtual|static|ref|async|await|yield)\b)(?!test\s*")[A-Za-z_]\w*\b/
 // Any word, keywords included. C libraries have fields with names such as type.
 WORD: /\b[A-Za-z_]\w*\b/
 INT: /\b(0x[0-9A-Fa-f_]+|0b[01_]+|0o[0-7_]+|0|[1-9][0-9_]*)(?![\w])(?!\.[0-9])/

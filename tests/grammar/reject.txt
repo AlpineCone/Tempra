@@ -36,3 +36,5 @@ own int32 x = 5;
 own *var Node f() {}
 === body name reserved for later
 int32 await = 5;
+=== file a parameter for a value in front of a function
+void f(var this int32 x) {}

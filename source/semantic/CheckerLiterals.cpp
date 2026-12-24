@@ -128,9 +128,41 @@ void Checker::appendUtf8(std::string& out, uint32_t code)
     }
 }
 
+Expr* Checker::checkCollection(const ArrayLiteral& node, const Type* wanted)
+{
+    const StructDecl* declaration =
+        wanted != nullptr && wanted->is(TypeKind::Struct) && wanted->info == nullptr ? as<StructDecl>(wanted->structure->origin) : nullptr;
+    if (declaration == nullptr || wanted->structure->module != &set.core || wanted->structure->arguments.size() != 1)
+    {
+        return nullptr;
+    }
+    const std::string_view name = declaration->name.text;
+    const std::string_view maker = name == "List" ? "listOf" : name == "Set" ? "setOf" : "";
+    if (maker.empty())
+    {
+        return nullptr;
+    }
+    const SourceRange range = rangeOf(&node);
+    const Type* item = wanted->structure->arguments[0].type;
+    Expr* array = checkArray(node, types.array(item, 0));
+    if (array->kind == ExprKind::Error)
+    {
+        return array;
+    }
+    Function* function = instantiate(*coreFunction(maker), {{.name = "T", .type = item}});
+    Expr* call = make(ExprKind::Call, wanted, range, functionValue(*function, range, true));
+    Expr* items = make(ExprKind::New, types.slice(item, true, Ownership::Owned), range, array);
+    call->items = program.arena.copy(std::vector{items});
+    return call;
+}
+
 Expr* Checker::checkArray(const ArrayLiteral& node, const Type* wanted)
 {
     const SourceRange range = rangeOf(&node);
+    if (Expr* collection = checkCollection(node, wanted))
+    {
+        return collection;
+    }
     const Type* element = wanted != nullptr && (wanted->isRow() || wanted->is(TypeKind::Slice)) ? wanted->element : nullptr;
     if (wanted != nullptr && wanted->isError() && node.elements.empty())
     {

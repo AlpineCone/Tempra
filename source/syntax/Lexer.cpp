@@ -222,7 +222,14 @@ private:
         {
             ++position;
         }
-        return keywordKind(text.substr(begin, position - begin));
+        const TokenKind kind = keywordKind(text.substr(begin, position - begin));
+        if (kind == TokenKind::Test)
+        {
+            // Only in front of its name. Everywhere else, this is a name like any other.
+            const size_t next = text.find_first_not_of(" \t\r\n", position);
+            return next != std::string_view::npos && text[next] == '"' ? kind : TokenKind::Name;
+        }
+        return kind;
     }
 
     TokenKind attribute()

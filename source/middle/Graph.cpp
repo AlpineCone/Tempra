@@ -63,7 +63,10 @@ private:
         std::format_to(std::back_inserter(text), format, std::forward<Parts>(parts)...);
     }
 
-    std::string nameOf(uint32_t variable) const { return variable == 0 ? "result" : std::format("{}#{}", graph.variables[variable].name, variable); }
+    std::string nameOf(uint32_t variable) const
+    {
+        return variable == 0 ? "result" : std::format("{}#{}", graph.variables[variable].name, variable);
+    }
 
     std::string declaration(uint32_t variable) const
     {
@@ -140,7 +143,8 @@ private:
         case ValueKind::AddressOf: return std::format("&{}{}", value.isMutable ? "var " : "", toText(value.place));
         case ValueKind::Reborrow: return about(value.isMutable ? "lend var" : "lend");
         case ValueKind::Unary: return std::format("{}{}", spelling(value.unary), operands);
-        case ValueKind::Binary: return std::format("{} {} {}", toText(value.operands[0]), spelling(value.binary), toText(value.operands[1]));
+        case ValueKind::Binary:
+            return std::format("{} {} {}", toText(value.operands[0]), spelling(value.binary), toText(value.operands[1]));
         case ValueKind::Convert: return std::format("convert({}) to {}", operands, toString(value.type));
         case ValueKind::Fail: return with("error");
         case ValueKind::Struct: return with(toString(value.type));
@@ -164,6 +168,8 @@ private:
         return "";
     }
 
+    static std::string_view nameOf(GlueKind kind) { return kind == GlueKind::Drop ? "drop" : kind == GlueKind::Equal ? "equal" : "hash"; }
+
     std::string toText(const Call& call) const
     {
         const std::string arguments = toText(call.arguments);
@@ -173,7 +179,7 @@ private:
         case CallKind::Pointer: return std::format("({})({})", toText(call.callee), arguments);
         case CallKind::Interface: return std::format("interface {}({})", call.function->name, arguments);
         case CallKind::Virtual: return std::format("virtual {}({})", call.function->name, arguments);
-        case CallKind::Glue: return std::format("{} {}({})", call.glue == GlueKind::Drop ? "drop" : "equal", toString(call.type), arguments);
+        case CallKind::Glue: return std::format("{} {}({})", nameOf(call.glue), toString(call.type), arguments);
         }
         return "";
     }
@@ -187,8 +193,7 @@ private:
         case ActionKind::Call: return std::format("{} = {}", place, toText(action.call[0]));
         case ActionKind::Begin: return "begin " + place;
         case ActionKind::End: return "end " + place;
-        case ActionKind::Drop:
-            return std::format("drop {}{}", place, action.isCertain ? "" : " if it is there");
+        case ActionKind::Drop: return std::format("drop {}{}", place, action.isCertain ? "" : " if it is there");
         case ActionKind::Forget: return "forget " + place;
         case ActionKind::Initialize: return "initialize " + place;
         case ActionKind::Require: return "require " + place;

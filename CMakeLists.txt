@@ -38,6 +38,8 @@ endif()
 # The parser limits how deep code may nest, and that limit assumes this stack.
 if(WIN32)
   add_link_options(/STACK:8388608)
+  # So that a crash tells the names of the functions.
+  add_link_options(/DEBUG /OPT:REF /OPT:NOICF)
 endif()
 
 # Without LLVM, only the parser is built. Set CMAKE_PREFIX_PATH to an unpacked

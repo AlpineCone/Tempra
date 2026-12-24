@@ -1,0 +1,111 @@
+// Functions that are called like methods, and types that work like slices.
+import std.console;
+
+struct Few<T : Copyable> : VarSequence<T>
+{
+    public [8]T items;
+    public usize count;
+
+    public []T view()
+    {
+        return items[..count];
+    }
+    public []var T varView() var
+    {
+        return &var items[..count];
+    }
+}
+
+?usize find(this str text, char8 letter)
+{
+    for (i, c in text)
+    {
+        if (c == letter)
+        {
+            return i;
+        }
+    }
+    return null;
+}
+
+usize find(this str text, str wanted)
+{
+    return 77;
+}
+
+T total<T : Number>(this []T items)
+{
+    var T sum = 0;
+    for (item in items)
+    {
+        sum += item;
+    }
+    return sum;
+}
+
+void fill<T : Copyable>(this []var T items, T value)
+{
+    for (var item in items)
+    {
+        item = value;
+    }
+}
+
+void twice(this var int32 number)
+{
+    number *= 2;
+}
+
+str first(this str text, usize count)
+{
+    return text[..count];
+}
+
+void show([]int32 items)
+{
+    for (item in items)
+    {
+        console.print("{item} ");
+    }
+    console.printLine("");
+}
+
+void main()
+{
+    string name = "hello";
+    console.printLine("{name.find('l') ?? 99} {"abc".find('z') ?? 99} {name.find("x")} {name.first(3)}");
+    var few = Few<int32> { items = [0; 8], count = 3 };
+    few[0] = 5;
+    few[1] = 6;
+    few[2] += 7;
+    show(few);
+    show(few[1..]);
+    for (var item in few)
+    {
+        item += 1;
+    }
+    for (i, item in few)
+    {
+        console.print("{i}={item} ");
+    }
+    console.printLine("{few.total()} {few[..2].total()} {few.count}");
+    few.fill(9);
+    show(few);
+    var x = 4;
+    x.twice();
+    console.printLine("{x} {name[1]} {name[1..3]}");
+    for (c in name)
+    {
+        console.print("{c}.");
+    }
+    console.printLine("");
+}
+
+// prints:
+// 2 99 77 hel
+// 5 6 7 
+// 6 7 
+// 0=6 1=7 2=8 21 13 3
+// 9 9 9 
+// 8 e el
+// h.e.l.l.o.

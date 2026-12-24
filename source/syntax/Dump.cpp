@@ -218,6 +218,10 @@ private:
             {
                 word(attribute.text);
             }
+            if (value.thisToken != 0)
+            {
+                word("this");
+            }
             mode(value.mode);
             optional(value.type);
             word(value.name.text);

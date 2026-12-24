@@ -116,7 +116,8 @@ void Checker::setBase(StructInfo& info, StructInfo& base, const Node* node)
 
 bool Checker::isCore(const TypeInfo& interface, std::string_view name) const
 {
-    return interface.module == &set.core && interface.name == name;
+    const auto* declaration = as<InterfaceDecl>(interface.origin);
+    return interface.module == &set.core && declaration != nullptr && declaration->name.text == name;
 }
 
 bool Checker::hasInterface(TypeInfo& info, std::string_view name)
@@ -153,6 +154,10 @@ bool Checker::implements(const Type* type, const TypeInfo& interface)
     if (isCore(interface, "Equatable"))
     {
         return isComparable(type);
+    }
+    if (isCore(interface, "Hashable") && isHashable(type))
+    {
+        return true;
     }
     if ((isCore(interface, "Number") && type->isNumber()) || (isCore(interface, "Integer") && type->is(TypeKind::Integer)) ||
         (isCore(interface, "Real") && type->is(TypeKind::Float)))
@@ -597,7 +602,7 @@ const MethodTable* Checker::tableOf(const Type* type, const Type* interface)
 
 Function* Checker::declareFunction(const FunctionDecl& declaration, TypeInfo* owner, bool isExtern)
 {
-    checkModifiers(declaration.modifiers, {"@stepLimit", "@section", "@name", "@naked", "@trapHandler"});
+    checkModifiers(declaration.modifiers, {"@stepLimit", "@section", "@name", "@naked", "@optionalResult", "@trapHandler"});
     Function& function = program.functions.emplace_back();
     function.name = declaration.name.text;
     function.declaration = &declaration;
@@ -610,6 +615,7 @@ Function* Checker::declareFunction(const FunctionDecl& declaration, TypeInfo* ow
     function.isVirtual = declaration.modifiers.method >= MethodKind::Virtual;
     function.isPure = declaration.modifiers.method == MethodKind::Abstract;
     function.isTemplate = !declaration.generics.empty();
+    function.isExtension = owner == nullptr && !declaration.parameters.empty() && declaration.parameters[0].thisToken != 0;
     function.isAbstract = owner != nullptr && owner->isAbstract;
     isExtern |= declaration.externToken != 0;
     function.isExtern = isExtern && declaration.body == nullptr;

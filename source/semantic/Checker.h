@@ -101,6 +101,7 @@ private:
     using Symbols = std::map<std::string_view, Symbol>;
     std::map<const Module*, Symbols> symbolsOf;
     Module* module = nullptr; ///< Where the code being checked is.
+    std::map<std::string_view, std::vector<Function*>> extensions; ///< The functions of all modules that can be called like methods.
     /// The modules with `unsafe import`, and the headers that they vouch for. Null stands
     /// for all modules, after a public import.
     std::set<std::pair<const Module*, const Module*>> vouchers;
@@ -819,11 +820,17 @@ private:
     /// all others when it runs.
     bool checkBits(const Field& field, const Expr* value);
     /// Why a place cannot be changed, or an empty string if it can.
-    static std::string whyImmutable(const Expr* place);
+    std::string whyImmutable(const Expr* place);
     /// Whether nobody else can use what a pointer in this place points to.
     static bool isExclusive(const Expr* place);
     /// Uses the operators that give a pointer for changes.
     void makeChangeable(Expr* place);
+    /// The method with 'var' that belongs to the one that only reads and is called here, if any.
+    Function* changerFor(const Expr* call);
+    /// What cannot be changed through such a call, because it is immutable itself.
+    const Expr* ownerBehind(const Expr* call);
+    /// Makes the result of `view()` one through which items can change.
+    bool requireChangeableView(Expr* view);
     bool requireMutable(Expr* place, std::string_view action);
     /// Checks an expression whose address or declared type matters.
     Expr* checkPlace(const Node* node);
@@ -1123,6 +1130,7 @@ private:
         std::string name;
         SourceRange range; ///< Of the name.
         bool isVirtual = true; ///< False after `base.`.
+        Expr* receiver = nullptr; ///< The first argument of a function that is called like a method.
     };
 
     /// Calls the function that fits best.
@@ -1132,9 +1140,18 @@ private:
     Function* pickOverload(const Candidates& candidates, const CallExpr& node, const Type* wanted, Arguments& given);
     /// How well an argument goes with a parameter: 0 if it has that type. Below
     /// 0 if it does not fit.
-    int distanceTo(const Node* node, const Expr* value, const Local& parameter);
+    int distanceTo(const Node* node, const Expr* value, const Local& parameter, bool isReceiver);
     /// Checks the arguments that can be understood without the function.
-    Arguments checkEarly(const CallExpr& node);
+    Arguments checkEarly(const CallExpr& node, Expr* receiver);
+    /// The functions with `this` that can be called on a value here. They come from this
+    /// module, from those that it imports, and from the core library.
+    Candidates findExtensions(Expr* base, const MemberExpr& member);
+    /// The elements of a value that has them next to each other, such as a `List`. Null if it
+    /// has none. What only reads becomes `varView` when something is changed.
+    Expr* viewOf(Expr* value);
+    /// The type of those elements, or null.
+    const Type* itemOf(const Type* type);
+    bool hasField(const Type* type, std::string_view name);
     /// Finds the methods with a name in a type and its base classes.
     std::vector<Function*> methodsOf(const Type* type, std::string_view name);
     /// Makes sure that a method may be called on a value.
@@ -1147,6 +1164,8 @@ private:
     bool checkArguments(
         const CallExpr& node, const Type* type, const Function* function, std::vector<Expr*>& arguments, const Arguments& given);
     /// Turns what was written for a parameter into what is passed.
+    /// A string for a parameter that is only read, without a copy of the text. Null if this is something else.
+    Expr* lendText(Expr* value, const Type* type);
     Expr* passArgument(const Node* node, Expr* value, const Type* type, PassMode mode);
     /// Converts as C does for the arguments behind `...`.
     Expr* variadicArgument(Expr* value);
@@ -1158,6 +1177,7 @@ private:
     Expr* checkPointerCall(const CallExpr& node, std::string_view name);
     /// `moveOut(pointer)`, `moveInto(pointer, value)` and `destroy(pointer)`
     Expr* checkMemoryCall(const CallExpr& node, std::string_view name);
+    Expr* checkHashCall(const CallExpr& node);
     Expr* checkVolatile(const CallExpr& node, std::string_view name);
     static Expr* place(Expr* expr, SourceRange range);
 
@@ -1187,6 +1207,13 @@ private:
     /// Whether '==' works on a type.
     bool isComparable(const Type* type);
     bool isComparable(const Type* type, std::set<const Type*>& visited);
+    /// Whether equal values of the type give the same number, so that they can be keys.
+    bool isHashable(const Type* type);
+    bool isHashable(const Type* type, std::set<const Type*>& visited);
+    /// The `==` that a struct or enum declares for two of its values, or null.
+    Function* equalityOf(const Type* type);
+    /// For methods that only the functions for `==`, `hashOf` and the like call.
+    void markMethodsUsed(const Type* type, std::string_view name);
 
     /// Checks two branches of which only one runs, and joins what they prove.
     template <typename First, typename Second>
@@ -1208,6 +1235,8 @@ private:
     Expr* checkIfExpr(const IfExpr& node, const Type* wanted);
 
     // ---- compound values
+    /// `List<int32> numbers = [1, 2, 3];` Null if another type is wanted.
+    Expr* checkCollection(const ArrayLiteral& node, const Type* wanted);
     Expr* checkArray(const ArrayLiteral& node, const Type* wanted);
     Expr* checkFill(const ArrayFill& node, const Type* wanted);
     /// Whether zero bytes are a value of a type from C.
