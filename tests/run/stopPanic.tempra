@@ -1,0 +1,22 @@
+import std.console;
+
+struct Guard
+{
+    ~this()
+    {
+        console.printLine("this must not be written");
+    }
+}
+
+never crash(str what)
+{
+    panic("no more {what}");
+}
+
+void main()
+{
+    val guard = Guard {};
+    crash("luck");
+}
+
+// stops: 13: no more luck

@@ -24,8 +24,24 @@ const Checker::TextPieces& Checker::piecesOf(const LiteralExpr& node)
     const std::string_view source = module->file->text();
     const bool isRaw = node.literal == TokenKind::RawString;
     uint32_t at = whole.begin + (isRaw ? 3 : 1);
-    const uint32_t end = whole.end - (isRaw ? 3 : 1);
+    uint32_t end = whole.end - (isRaw ? 3 : 1);
     std::string text;
+    // A text over several lines starts after the first line break, and ends in
+    // front of the last one. What is before the closing quotes is no part of the
+    // other lines either.
+    std::string_view indentation;
+    if (isRaw)
+    {
+        const size_t first = source.find_first_not_of(" \t\r", at);
+        const size_t last = source.rfind('\n', end - 1);
+        if (source[first] == '\n' && last >= first && source.find_first_not_of(" \t", last + 1) == end)
+        {
+            indentation = source.substr(last, end - last); // With the line break in front.
+            at = static_cast<uint32_t>(first);
+            end = static_cast<uint32_t>(last);
+        }
+    }
+    const uint32_t start = at;
     const auto finishText = [&]
     {
         if (!text.empty())
@@ -42,6 +58,30 @@ const Checker::TextPieces& Checker::piecesOf(const LiteralExpr& node)
     while (at < end && !pieces.isBroken)
     {
         const char c = source[at];
+        if (c == '\r' && source[at + 1] == '\n')
+        {
+            ++at; // The same text on every system.
+            continue;
+        }
+        if (c == '\n' && !indentation.empty())
+        {
+            text += at == start ? "" : "\n";
+            const size_t next = source.find_first_not_of(" \t", at + 1);
+            if (source.substr(at).starts_with(indentation))
+            {
+                at += static_cast<uint32_t>(indentation.size());
+            }
+            else if (source[next] == '\n' || source[next] == '\r')
+            {
+                at = static_cast<uint32_t>(next); // An empty line
+            }
+            else
+            {
+                fail({at + 1, static_cast<uint32_t>(next)}, "this line starts further left than the closing quotes",
+                    "move the closing '\"\"\"' to the left");
+            }
+            continue;
+        }
         if (c == '\\' && !isRaw)
         {
             // The braces of '\u{...}' are not for a value.

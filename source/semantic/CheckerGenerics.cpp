@@ -635,14 +635,16 @@ void Checker::learnFromArguments(
             continue;
         }
         std::vector<const Type*> wantedTypes;
+        std::vector<PassMode> modes;
         {
             const Visit visit(*this, generic.module, generic.owner, &arguments);
             for (const ParameterType& parameter : pattern->parameters)
             {
                 wantedTypes.push_back(isSettled(parameter.type, arguments) ? resolveType(parameter.type) : nullptr);
+                modes.push_back(modeOf(parameter.mode, parameter.type));
             }
         }
-        given[i] = checkLambda(*lambda, wantedTypes, nullptr);
+        given[i] = checkLambda(*lambda, wantedTypes, nullptr, program.arena.copy(modes));
         if (given[i]->type->is(TypeKind::Function))
         {
             learn(pattern, given[i]->type);

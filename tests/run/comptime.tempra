@@ -1,0 +1,120 @@
+// Code that runs while compiling.
+import std.console;
+
+ref struct Prime
+{
+    int32 number;
+    str name;
+}
+
+bool isPrime(int32 n)
+{
+    var i = 2;
+    while (i * i <= n)
+    {
+        if (n % i == 0)
+        {
+            return false;
+        }
+        i += 1;
+    }
+    return n > 1;
+}
+
+int32 countPrimes(int32 limit)
+{
+    var count = 0;
+    for (i in 0..limit)
+    {
+        if (isPrime(i))
+        {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+[countPrimes(limit)]int32 primes<int32 limit>()
+{
+    var [countPrimes(limit)]int32 result = [0; countPrimes(limit)];
+    var next = 0;
+    for (i in 0..limit)
+    {
+        if (isPrime(i))
+        {
+            result[next] = i;
+            next += 1;
+        }
+    }
+    return result;
+}
+
+[256]uint32 makeTable()
+{
+    var [256]uint32 table = [0; 256];
+    for (i in 0..256)
+    {
+        var crc = cast<uint32>(i);
+        for (_ in 0..8)
+        {
+            crc = if (crc & 1 != 0) 0xEDB8_8320 ^ crc >> 1 else crc >> 1;
+        }
+        table[i] = crc;
+    }
+    return table;
+}
+
+val crcTable = makeTable();
+
+uint32 crc32(str text)
+{
+    var uint32 crc = 0xFFFF_FFFF;
+    for (c in text)
+    {
+        crc = crcTable[(crc ^ cast<uint32>(c)) & 0xFF] ^ crc >> 8;
+    }
+    return ~crc;
+}
+
+val named = [Prime { number = 2, name = "two" }, Prime { number = 3, name = "three" }];
+
+own []string words = new [string("one"), string("two")];
+
+string fieldsOf<T>()
+{
+    var string result = "";
+    comptime for (field in typeInfo<T>().fields)
+    {
+        result.append("{field.typeName} {field.name}; ");
+    }
+    return result;
+}
+
+void main()
+{
+    val small = primes<30>();
+    for (prime in small)
+    {
+        console.print("{prime} ");
+    }
+    console.printLine("{small.length}");
+    comptime val known = crc32("123456789");
+    console.printLine("{known:x} {crc32("123456789") == known}");
+    comptime for (each in named)
+    {
+        console.print("{each.name}={each.number} ");
+    }
+    console.printLine("{words.length} {words[1]}");
+    console.printLine("{fieldsOf<Prime>()}");
+    comptime if (target.system == .Windows || target.system == .Linux || target.system == .MacOs)
+    {
+        console.printLine("a known system");
+    }
+}
+
+// prints:
+// 2 3 5 7 11 13 17 19 23 29 10
+// cbf43926 true
+// two=2 three=3 2 two
+// int32 number; str name; 
+// a known system

@@ -1,0 +1,141 @@
+// Classes with virtual methods, interfaces, and objects in objects.
+import std.console;
+
+interface Named
+{
+    str title();
+
+    void introduce()
+    {
+        console.printLine("I am {title()}");
+    }
+}
+
+open class Animal : Named
+{
+    protected string name;
+    int32 legs = 4;
+
+    public this(own string name)
+    {
+        this.name = name;
+    }
+
+    ~this()
+    {
+        console.printLine("bye {name}");
+    }
+
+    public str title()
+    {
+        return name;
+    }
+
+    public virtual str sound()
+    {
+        return "...";
+    }
+
+    public virtual void grow() var
+    {
+        legs += 1;
+    }
+
+    public void speak()
+    {
+        console.printLine("{name} says {sound()} on {legs} legs");
+    }
+}
+
+open class Dog : Animal
+{
+    int32 tricks = 0;
+
+    public this(own string name) : base(name)
+    {
+        legs = 4;
+    }
+
+    ~this()
+    {
+        console.printLine("dog leaves");
+    }
+
+    public override str sound()
+    {
+        return "woof";
+    }
+
+    public override void grow() var
+    {
+        base.grow();
+        tricks += 10;
+        console.printLine("tricks {tricks}");
+    }
+}
+
+class Puppy : Dog
+{
+    own *Animal friend;
+
+    public this() : base("puppy")
+    {
+        friend = new Animal("friend");
+    }
+
+    public override str sound()
+    {
+        return "wiff";
+    }
+}
+
+struct Stone : Named
+{
+    int32 weight;
+
+    public str title()
+    {
+        return if (weight > 10) "rock" else "pebble";
+    }
+}
+
+void present(*Named named)
+{
+    named.introduce();
+}
+
+void main()
+{
+    own []own *Animal animals = new [new Dog("rex"), new Animal("blob"), new Puppy()];
+    for (var animal in animals)
+    {
+        animal.grow();
+        animal.speak();
+    }
+    present(animals[0]);
+    val stone = Stone { weight = 20 };
+    present(&stone);
+    own *Named boxed = new Stone { weight = 3 };
+    present(boxed);
+    own *Named object = new Dog("boxed");
+    present(object);
+}
+
+// prints:
+// tricks 10
+// rex says woof on 5 legs
+// blob says ... on 5 legs
+// tricks 10
+// puppy says wiff on 5 legs
+// I am rex
+// I am rock
+// I am pebble
+// I am boxed
+// dog leaves
+// bye boxed
+// dog leaves
+// bye rex
+// bye blob
+// bye friend
+// dog leaves
+// bye puppy

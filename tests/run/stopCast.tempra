@@ -1,0 +1,16 @@
+import std.console;
+
+uint8 narrow(int32 value)
+{
+    return cast<uint8>(value);
+}
+
+void main()
+{
+    console.printLine("{narrow(255)}");
+    console.printLine("{narrow(-1)}");
+}
+
+// stops: 5: the value does not fit in uint8
+// prints:
+// 255

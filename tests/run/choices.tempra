@@ -1,0 +1,136 @@
+// `switch` over numbers, texts and enums, loops with names, and optionals.
+import std.console;
+
+enum Token
+{
+    Number(int64 value),
+    Word(string text),
+    Plus,
+    End,
+}
+
+enum Color : uint8
+{
+    Red = 3,
+    Green,
+    Blue = 9,
+}
+
+str classify(int32 x)
+{
+    return switch (x)
+    {
+        0 => "zero",
+        1, 2, 3 => "few",
+        4..=9 => "some",
+        10..=99 => "many",
+        else => if (x < 0) "negative" else "lots",
+    };
+}
+
+int32 command(str name)
+{
+    return switch (name)
+    {
+        "start" => 1,
+        "stop", "halt" => 2,
+        else => 0,
+    };
+}
+
+void show(Token token)
+{
+    switch (token)
+    {
+        .Number(value) => console.printLine("number {value}"),
+        .Word(text) => console.printLine("word {text}"),
+        .Plus => console.printLine("plus"),
+        else => console.printLine("other"),
+    }
+}
+
+?int32 half(int32 x)
+{
+    if (x % 2 != 0)
+    {
+        return null;
+    }
+    return x / 2;
+}
+
+void main()
+{
+    for (x in [0, 2, 7, 10, 100, -5])
+    {
+        console.print("{classify(x)} ");
+    }
+    console.printLine("");
+    val start = "start";
+    val halt = "halt";
+    val nothing = "";
+    console.printLine("{command(start)} {command(halt)} {command(nothing)}");
+    show(Token.Number(5));
+    show(Token.Word("hi {1 + 1}"));
+    show(Token.Plus);
+    show(Token.End);
+    val color = Color.Green;
+    console.printLine("{color} {cast<uint8>(color)} {cast<Color>(9)}");
+    val small = 6;
+    val a = half(small) ?? -1;
+    val b = half(7) ?? -1;
+    console.printLine("{a} {b}");
+    val maybe = half(12);
+    if (maybe != null && maybe > 5)
+    {
+        console.printLine("got {maybe}");
+    }
+    outer: for (i in 0..10)
+    {
+        for (j in 0..10)
+        {
+            if (j == 5)
+            {
+                continue outer;
+            }
+            if (i * j == 12)
+            {
+                console.printLine("{i} * {j}");
+                break outer;
+            }
+        }
+    }
+    var token = Token.Number(1);
+    switch (token)
+    {
+        .Number(var value) =>
+        {
+            value += 41;
+        }
+        else =>
+        {
+        }
+    }
+    show(token);
+    var n = 27;
+    var length = 0;
+    while (n != 1)
+    {
+        n = if (n % 2 == 0) n / 2 else n * 3 + 1;
+        length += 1;
+    }
+    console.printLine("{length}");
+}
+
+// prints:
+// zero few some many lots negative 
+// 1 2 0
+// number 5
+// word hi 2
+// plus
+// other
+// Green 4 Blue
+// 3 -1
+// got 6
+// 3 * 4
+// number 42
+// 111

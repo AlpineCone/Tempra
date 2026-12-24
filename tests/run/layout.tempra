@@ -1,0 +1,62 @@
+// How values are in memory: unions, packed structs, vectors, and views of bytes.
+import std.console;
+
+packed struct Header
+{
+    uint8 kind;
+    uint32 size;
+}
+
+extern struct InC
+{
+    uint8 first;
+    uint64 second;
+    uint8 third;
+}
+
+struct Reordered
+{
+    uint8 first;
+    uint64 second;
+    uint8 third;
+}
+
+union Bits
+{
+    uint32 whole;
+    [4]uint8 bytes;
+    float32 real;
+}
+
+enum Small : uint8
+{
+    One,
+    Two,
+}
+
+uint32 bitsOf(float32 value)
+{
+    val bits = Bits { real = value };
+    return unsafe bits.whole;
+}
+
+void main()
+{
+    console.printLine("{sizeOf<Header>()} {sizeOf<InC>()} {sizeOf<Reordered>()} {sizeOf<Small>()} {sizeOf<?*int32>()} {sizeOf<?int32>()}");
+    comptime val one = bitsOf(1);
+    console.printLine("{one:x} {bitsOf(1) == one}");
+    val header = Header { kind = 1, size = 0x01020304 };
+    console.printLine("{header.size:x}");
+    var [3]int32 numbers = [1, 2, 3];
+    []var int32 view = &var numbers[1..];
+    view[0] = 20;
+    val copy = numbers;
+    numbers[0] = 9;
+    console.printLine("{numbers[0]} {numbers[1]} {copy[0]} {copy == [1, 20, 3]}");
+}
+
+// prints:
+// 5 24 16 1 8 8
+// 3f800000 true
+// 1020304
+// 9 20 1 true

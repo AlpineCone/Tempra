@@ -1,0 +1,26 @@
+import std.console;
+
+int32 add(int32 a, int32 b)
+{
+    return a + b;
+}
+
+int32 divide(int32 a, int32 b)
+{
+    return a / b;
+}
+
+void main()
+{
+    console.printLine("{add(1, 2)}");
+    var zero = 3;
+    while (zero > 0)
+    {
+        zero -= 1;
+    }
+    console.printLine("{divide(7, zero)}");
+}
+
+// stops: 10: division by zero
+// prints:
+// 3

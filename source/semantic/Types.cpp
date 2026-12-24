@@ -141,7 +141,7 @@ const Type* TypeTable::withOwnership(const Type* type, Ownership ownership)
 }
 
 const Type* TypeTable::function(
-    const Type* result, const std::vector<const Type*>& parameters, const std::vector<PassMode>& modes, Ownership ownership)
+    const Type* result, const std::vector<const Type*>& parameters, const std::vector<PassMode>& wantedModes, Ownership ownership)
 {
     if (result->isError())
     {
@@ -153,6 +153,13 @@ const Type* TypeTable::function(
         {
             return parameter;
         }
+    }
+    // Numbers are copied in any case.
+    std::vector<PassMode> modes(wantedModes);
+    for (size_t i = 0; i < modes.size(); ++i)
+    {
+        const bool isPlain = parameters[i]->isNumber() || parameters[i]->is(TypeKind::Character) || parameters[i]->is(TypeKind::Bool);
+        modes[i] = isPlain && modes[i] == PassMode::Take ? PassMode::Read : modes[i];
     }
     const Type*& type = functions[{result, parameters, modes, ownership}];
     if (type == nullptr)

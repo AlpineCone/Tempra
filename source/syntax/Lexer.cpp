@@ -81,7 +81,7 @@ public:
             if (peek() == '\\')
             {
                 ++position;
-                error(start, "an expression in a text cannot have quotes or escapes", "put it in a variable first");
+                error(start, "an expression in a text cannot have escapes", "put it in a variable first");
                 return end;
             }
             const TokenKind kind = next();
@@ -412,12 +412,58 @@ private:
         }
     }
 
+    /// Finds the end of a value in braces, which starts at `at`. Returns 0 if there
+    /// is none, or if this is no value.
+    uint32_t endOfValue(uint32_t at) const
+    {
+        const auto isEnd = [&] { return at >= text.size() || text[at] == '\n'; };
+        if (isEnd() || text[at] == '{')
+        {
+            return 0;
+        }
+        int depth = 0;
+        while (!isEnd())
+        {
+            const char c = text[at++];
+            if (c == '}' && depth-- == 0)
+            {
+                return at;
+            }
+            depth += c == '{' ? 1 : 0;
+            if (c != '"' && c != '\'')
+            {
+                continue;
+            }
+            // Skips a text or a character, which can have values itself.
+            while (!isEnd() && text[at] != c)
+            {
+                const uint32_t next = c == '"' && text[at] == '{' ? endOfValue(at + 1) : 0;
+                at = next != 0 ? next : at + (text[at] == '\\' ? 2 : 1);
+            }
+            ++at;
+        }
+        return 0;
+    }
+
     TokenKind string()
     {
         const uint32_t begin = position++;
         while (!atEnd() && peek() != '"' && peek() != '\n')
         {
-            literalCharacter();
+            // The quotes in a value do not end the text around it.
+            const uint32_t next = peek() == '{' ? endOfValue(position + 1) : 0;
+            if (next != 0)
+            {
+                position = next;
+            }
+            else if (startsWith("{{"))
+            {
+                position += 2;
+            }
+            else
+            {
+                literalCharacter();
+            }
         }
         if (peek() == '"')
         {

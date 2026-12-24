@@ -1,0 +1,62 @@
+// Numbers with a fraction, also those that no processor knows.
+import std.console;
+
+float64 root(float64 x)
+{
+    var guess = x;
+    for (_ in 0..50)
+    {
+        guess = (guess + x / guess) / 2;
+    }
+    return guess;
+}
+
+float33 third33()
+{
+    return cast<float33>(1) / 3;
+}
+
+float24 sum24(int32 count)
+{
+    var float24 result = 0;
+    for (i in 1..=count)
+    {
+        result += cast<float24>(1) / cast<float24>(i);
+    }
+    return result;
+}
+
+void main()
+{
+    comptime val known = root(2);
+    console.printLine("{known} {root(2) == known}");
+    console.printLine("{1.0 / 3.0} {cast<float32>(1) / 3}");
+    comptime val third = third33();
+    console.printLine("{cast<float64>(third)} {third33() == third}");
+    comptime val sum = sum24(1000);
+    console.printLine("{cast<float64>(sum)} {sum24(1000) == sum}");
+    val large = 1e300;
+    val zero = 0.0;
+    float16 half = 0.5;
+    bfloat16 brain = 1.75;
+    console.printLine("{half} {cast<float32>(brain) * 2} {half + 1}");
+    val three = 3.0;
+    float128 precise = 1;
+    val difference = precise / 3 - 1.0 / three;
+    console.printLine("{difference > 0} {difference < 0.0000000000000001}");
+    console.printLine("{cast<int32>(-2.9)} {cast<uint8>(255.5)} {5.5 % 2.0} {-0.0} {large * large}");
+    val nan = zero / zero;
+    console.printLine("{nan == nan} {nan != nan} {nan < 1.0} {nan > 1.0}");
+    console.printLine("{1.5:.3} {123456.789:e} {0.000001} {1e21} {100.0} {3.14159:.2}");
+}
+
+// prints:
+// 1.414213562373095 true
+// 0.3333333333333333 0.33333334
+// 0.3333333283662796 true
+// 7.485565185546875 true
+// 0.5 3.5 1.5
+// true true
+// -2 255 1.5 -0.0 inf
+// false true false false
+// 1.500 1.23456789e+05 1e-06 1e+21 100.0 3.14

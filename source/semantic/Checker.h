@@ -431,7 +431,10 @@ private:
     bool isCore(const TypeInfo& interface, std::string_view name) const;
     bool hasInterface(TypeInfo& info, std::string_view name);
 
-    static bool isOrdered(const Type* type) { return type->isNumber() || type->is(TypeKind::Character); }
+    bool isOrdered(const Type* type) const
+    {
+        return type->isNumber() || type->is(TypeKind::Character) || (type->is(TypeKind::Slice) && type->element == types.char8);
+    }
 
     // A parameter of generic code counts as a number if it says so.
     bool isNumeric(const Type* type);

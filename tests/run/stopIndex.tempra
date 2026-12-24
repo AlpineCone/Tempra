@@ -1,0 +1,17 @@
+import std.console;
+
+int32 pick([]int32 items, int32 index)
+{
+    return items[index];
+}
+
+void main()
+{
+    val items = [1, 2, 3];
+    console.printLine("{pick(items, 2)}");
+    console.printLine("{pick(items[..2], 2)}");
+}
+
+// stops: 5: the index is out of range
+// prints:
+// 3

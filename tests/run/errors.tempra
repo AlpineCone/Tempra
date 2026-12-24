@@ -1,0 +1,112 @@
+// Errors as values: `fail`, `try`, `catch`, sets of errors, and data in them.
+import std.console;
+
+enum ParseError
+{
+    Empty,
+    BadDigit(usize position, char8 letter),
+}
+
+enum RangeError
+{
+    TooLarge(int64 limit),
+}
+
+ParseError!int64 parse(str text)
+{
+    if (text.length == 0)
+    {
+        fail .Empty;
+    }
+    var int64 result = 0;
+    for (i, c in text)
+    {
+        if (c < '0' || c > '9')
+        {
+            fail .BadDigit(i, c);
+        }
+        result = result * 10 + cast<int64>(c) - 48;
+    }
+    return result;
+}
+
+!int64 parseSmall(str text)
+{
+    val number = try parse(text);
+    if (number > 100)
+    {
+        fail RangeError.TooLarge(100);
+    }
+    return number;
+}
+
+void show(str text)
+{
+    val number = parseSmall(text) catch (e)
+    {
+        switch (e)
+        {
+            .Empty => console.printLine("'{text}': empty"),
+            .BadDigit(position, letter) => console.printLine("'{text}': {letter} at {position}"),
+            .TooLarge(limit) => console.printLine("'{text}': over {limit}"),
+        }
+        return;
+    };
+    console.printLine("'{text}': {number}");
+}
+
+struct Account
+{
+    string owner;
+    int64 amount;
+
+    public ParseError!this(own string owner, str amount)
+    {
+        this.owner = owner;
+        this.amount = try parse(amount);
+    }
+
+    ~this()
+    {
+        console.printLine("closes {owner}");
+    }
+}
+
+!int64 total(str first, str second)
+{
+    val a = try Account(string("ada"), first);
+    val b = try new Account(string("bob"), second);
+    return a.amount + b.amount;
+}
+
+comptime
+{
+    val good = parse("42") catch (_) 0;
+    if (good != 42)
+    {
+        panic("parse is wrong");
+    }
+}
+
+!void main()
+{
+    show("12");
+    show("");
+    show("1x");
+    show("12345");
+    val both = total("1", "2") catch (_) -1;
+    val first = total("1", "z") catch (_) -1;
+    val none = total("", "2") catch (_) -1;
+    console.printLine("{both} {first} {none}");
+    _ = try parseSmall("7");
+}
+
+// prints:
+// '12': 12
+// '': empty
+// '1x': x at 1
+// '12345': over 100
+// closes bob
+// closes ada
+// closes ada
+// 3 -1 -1

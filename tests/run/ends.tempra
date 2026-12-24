@@ -1,0 +1,154 @@
+// Every value ends exactly once, and in the opposite order.
+import std.console;
+
+struct Noisy
+{
+    string name;
+
+    public this(own string name)
+    {
+        this.name = name;
+        console.printLine("+{this.name}");
+    }
+
+    ~this()
+    {
+        console.printLine("-{name}");
+    }
+}
+
+struct Pair
+{
+    Noisy first;
+    Noisy second;
+}
+
+Noisy make(str name)
+{
+    val made = Noisy(string(name));
+    return made;
+}
+
+void take(own Noisy noisy)
+{
+    console.printLine("took {noisy.name}");
+}
+
+void maybeTake(bool isTaken)
+{
+    val noisy = make("maybe");
+    if (isTaken)
+    {
+        take(noisy);
+    }
+    console.printLine("after maybe");
+}
+
+enum Problem
+{
+    Bad,
+}
+
+Problem!int32 cleanup(bool isBad)
+{
+    defer console.printLine("defer 1");
+    errdefer console.printLine("errdefer");
+    val kept = make("kept");
+    defer
+    {
+        console.printLine("defer 2");
+    }
+    if (isBad)
+    {
+        fail .Bad;
+    }
+    return 7;
+}
+
+void main()
+{
+    val a = make("a");
+    {
+        val inner = make("inner");
+        val pair = Pair { first = make("p1"), second = make("p2") };
+        val moved = pair.first;
+        console.printLine("moved {moved.name}");
+    }
+    maybeTake(true);
+    maybeTake(false);
+    console.printLine("{cleanup(false) catch (_) -1}");
+    console.printLine("{cleanup(true) catch (_) -1}");
+    var changing = make("old");
+    changing = make("new");
+    console.printLine("changed");
+    var ?Noisy optional = make("some");
+    optional = null;
+    console.printLine("null");
+    val items = [make("x"), make("y")];
+    own []Noisy heap = new [make("h1"), make("h2")];
+    val pointer = new Noisy(string("p"));
+    for (i in 0..3)
+    {
+        val each = make("loop");
+        if (i == 1)
+        {
+            break;
+        }
+    }
+    _ = make("discarded");
+    console.printLine("end");
+}
+
+// prints:
+// +a
+// +inner
+// +p1
+// +p2
+// moved p1
+// -p1
+// -p2
+// -inner
+// +maybe
+// took maybe
+// -maybe
+// after maybe
+// +maybe
+// after maybe
+// -maybe
+// +kept
+// defer 2
+// -kept
+// defer 1
+// 7
+// +kept
+// defer 2
+// -kept
+// errdefer
+// defer 1
+// -1
+// +old
+// +new
+// -old
+// changed
+// +some
+// -some
+// null
+// +x
+// +y
+// +h1
+// +h2
+// +p
+// +loop
+// -loop
+// +loop
+// -loop
+// +discarded
+// -discarded
+// end
+// -p
+// -h1
+// -h2
+// -x
+// -y
+// -new
+// -a

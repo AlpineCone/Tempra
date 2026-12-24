@@ -359,14 +359,28 @@ void Checker::addRequirements(InterfaceInfo& interface, TypeInfo& owner, std::ve
 void Checker::addDefaults(TypeInfo& info)
 {
     resolveBases(info);
+    std::vector<const TypeInfo*> baseClasses;
+    if (info.type->is(TypeKind::Struct))
+    {
+        for (StructInfo* base = info.type->structure->base; base != nullptr; base = base->base)
+        {
+            resolveBases(*base);
+            baseClasses.push_back(base);
+        }
+    }
     for (TypeInfo* interface : info.interfaces)
     {
+        if (std::ranges::any_of(baseClasses, [&](const TypeInfo* base) { return std::ranges::contains(base->interfaces, interface); }))
+        {
+            continue; // Inherited, with the defaults.
+        }
         const Visit visit(*this, interface->module, &info);
         for (const Node* member : static_cast<InterfaceInfo&>(*interface).declaration->members)
         {
             const auto* declaration = as<FunctionDecl>(member);
             if (declaration == nullptr || !declaration->name || declaration->body == nullptr ||
-                info.methods.contains(declaration->name.text))
+                info.methods.contains(declaration->name.text) ||
+                std::ranges::any_of(baseClasses, [&](const TypeInfo* base) { return base->methods.contains(declaration->name.text); }))
             {
                 continue;
             }

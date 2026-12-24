@@ -1,0 +1,171 @@
+// Generic types and functions, operators and loops over own types.
+import std.console;
+
+struct List<T>
+{
+    own []?T items;
+    usize count = 0;
+
+    public this()
+    {
+        items = new [null; 2];
+    }
+
+    public void add(own T item) var
+    {
+        if (count == items.length)
+        {
+            var own []?T larger = new [null; count * 2];
+            for (i in 0..count)
+            {
+                larger[i] = exchange(var items[i], null);
+            }
+            items = larger;
+        }
+        items[count] = item;
+        count += 1;
+    }
+
+    public usize length => count;
+
+    public ?*T at(usize index)
+    {
+        if (index >= count)
+        {
+            return null;
+        }
+        return &items[index];
+    }
+}
+
+ref struct Countdown : Iterable<int32>
+{
+    int32 left;
+
+    public ?int32 next() var
+    {
+        if (left == 0)
+        {
+            return null;
+        }
+        left -= 1;
+        return left + 1;
+    }
+}
+
+struct Matrix<usize rows, usize columns>
+{
+    [rows * columns]float64 cells = [0; rows * columns];
+
+    public float64 get(usize row, usize column)
+    {
+        return cells[row * columns + column];
+    }
+
+    public void set(usize row, usize column, float64 value) var
+    {
+        cells[row * columns + column] = value;
+    }
+
+    public Matrix<rows, other> times<usize other>(Matrix<columns, other> right)
+    {
+        var result = Matrix<rows, other> {};
+        for (i in 0..rows)
+        {
+            for (j in 0..other)
+            {
+                var float64 sum = 0;
+                for (k in 0..columns)
+                {
+                    sum += get(i, k) * right.get(k, j);
+                }
+                result.set(i, j, sum);
+            }
+        }
+        return result;
+    }
+}
+
+struct Version : Ordered
+{
+    int32 major;
+    int32 minor;
+
+    public Order operator<=>(Version other)
+    {
+        val first = compare(major, other.major);
+        return if (first == .Equal) compare(minor, other.minor) else first;
+    }
+
+    public bool operator==(Version other)
+    {
+        return major == other.major && minor == other.minor;
+    }
+}
+
+T largest<T : Ordered + Copyable>([]T items)
+{
+    var best = items[0];
+    for (item in items[1..])
+    {
+        if (item > best)
+        {
+            best = item;
+        }
+    }
+    return best;
+}
+
+str describe<T>()
+{
+    comptime if (typeInfo<T>().kind == .Integer)
+    {
+        return "a whole number";
+    }
+    else
+    {
+        return "something else";
+    }
+}
+
+void main()
+{
+    var names = List<string>();
+    for (i in 0..5)
+    {
+        names.add("name {i}");
+    }
+    for (i in 0..names.length)
+    {
+        val name = names.at(i) ?? break;
+        console.print("{*name}; ");
+    }
+    console.printLine("{names.length} {names.at(9) == null}");
+    for (i in Countdown { left = 3 })
+    {
+        console.print("{i} ");
+    }
+    console.printLine("go");
+    var a = Matrix<2, 3> {};
+    var b = Matrix<3, 1> {};
+    usize three = 3;
+    for (i in 0..three)
+    {
+        a.set(0, i, cast<float64>(i));
+        a.set(1, i, 1);
+        b.set(i, 0, 2);
+    }
+    val c = a.times(b);
+    console.printLine("{c.get(0, 0)} {c.get(1, 0)}");
+    val word = largest(["b", "abc"][..]);
+    val best = largest([Version { major = 1, minor = 2 }, Version { major = 1, minor = 10 }, Version { major = 0, minor = 99 }][..]);
+    console.printLine("{best.major}.{best.minor} {largest([3, 9, 4][..])} {word}");
+    console.printLine("{describe<int32>()} {describe<str>()}");
+}
+
+// prints:
+// name 0; name 1; name 2; name 3; name 4; 5 true
+// 3 2 1 go
+// 6.0 6.0
+// 1.10 9 b
+// a whole number something else

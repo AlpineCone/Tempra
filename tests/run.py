@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Builds and runs programs, without optimization and with it. The comment at the
+end of each program says what it prints, after `// prints:`. A program that has to
+stop says so with `// stops: line: text`."""
+
+import concurrent.futures
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).parent / "run"
+LEVELS = ["-O0", "-O2"]
+
+
+def expectations(text: str) -> tuple[str, str | None]:
+    output = []
+    stop = None
+    isOutput = False
+    for line in text.splitlines():
+        if line.startswith("// stops: "):
+            stop = line.removeprefix("// stops: ")
+            isOutput = False
+        elif line == "// prints:":
+            isOutput = True
+        elif isOutput:
+            output.append(line.removeprefix("//").removeprefix(" "))
+    return "".join(line + "\n" for line in output), stop
+
+
+def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
+    name = f"{path.name} {level}"
+    output, stop = expectations(path.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as folder:
+        program = pathlib.Path(folder) / "program.exe"
+        try:
+            built = subprocess.run([compiler, "build", level, "-o", program, path], capture_output=True, text=True, encoding="utf-8", timeout=300)
+            if built.returncode != 0:
+                return [f"{name}: does not build ({built.returncode})\n{built.stdout}{built.stderr}"]
+            done = subprocess.run([program], capture_output=True, encoding="utf-8", timeout=60)
+        except subprocess.TimeoutExpired as slow:
+            return [f"{name}: '{slow.cmd[0]}' takes too long"]
+    problems = []
+    if done.stdout != output:
+        wanted = output.splitlines()
+        found = done.stdout.splitlines()
+        first = next((i for i in range(min(len(wanted), len(found))) if wanted[i] != found[i]), min(len(wanted), len(found)))
+        pair = [lines[first] if first < len(lines) else "nothing" for lines in (found, wanted)]
+        problems.append(f"{name}: line {first + 1} of the output is\n    {pair[0]}\n  and not\n    {pair[1]}")
+    if stop is None:
+        if done.returncode != 0:
+            problems.append(f"{name}: ended with {done.returncode}\n{done.stderr}")
+    else:
+        line, text = stop.split(": ", 1)
+        if done.returncode == 0 or f":{line}:" not in done.stderr or text not in done.stderr:
+            problems.append(f"{name}: ended with {done.returncode}, and the message\n{done.stderr}  has no '{stop}'")
+    return problems
+
+
+def main() -> int:
+    compiler = sys.argv[1]
+    paths = [path for path in sorted(ROOT.glob("*.tempra")) if len(sys.argv) < 3 or path.stem in sys.argv[2:]]
+    # The first one also compiles the C library, which the others can use then.
+    jobs = [(path, level) for path in paths for level in LEVELS]
+    problems = run(compiler, *jobs[0]) if jobs else []
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        problems += [problem for result in pool.map(lambda job: run(compiler, *job), jobs[1:]) for problem in result]
+    print("\n".join(problems + [f"{len(paths)} programs, {len(problems)} problems"]))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

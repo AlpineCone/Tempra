@@ -187,7 +187,11 @@ Expr* Checker::checkAddress(const UnaryExpr& node, bool isMutable)
     {
         return errorExpr(range);
     }
-    if (!isPlace(value))
+    if (!isPlace(value) && !isMutable)
+    {
+        value = temporary(value); // The checks of memory see to it that nobody keeps it too long.
+    }
+    else if (!isPlace(value))
     {
         errorWithHint(range, "this is a temporary value and has no address", "store it in a variable first");
         return errorExpr(range);
@@ -375,7 +379,17 @@ Expr* Checker::callOverloaded(BinaryOperator op, Expr* left, Expr* right, Source
     const std::string_view question = op == Less ? "isLess" : op == LessEqual ? "isAtMost" : op == Greater ? "isGreater" : "isAtLeast";
     if (op == Less || op == LessEqual || op == Greater || op == GreaterEqual)
     {
-        Expr* order = hasOperator(left, "<=>") ? callOperator("<=>", left, {right}, range) : nullptr;
+        const auto isText = [&](const Expr* side) { return side->type->is(TypeKind::Slice) && side->type->element == types.char8; };
+        Expr* order = nullptr;
+        if (isText(left) && isText(right))
+        {
+            order = make(ExprKind::Call, coreType("Order"), range, functionValue(*coreFunction("compareTexts"), range, true));
+            order->items = program.arena.copy(std::vector{coerce(left, types.text), coerce(right, types.text)});
+        }
+        else if (hasOperator(left, "<=>"))
+        {
+            order = callOperator("<=>", left, {right}, range);
+        }
         if (order == nullptr || order->kind == ExprKind::Error)
         {
             return order;

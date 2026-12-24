@@ -1,0 +1,96 @@
+// Functions as values, with and without variables of their own.
+import std.console;
+
+int32 apply(int32(int32) function, int32 value)
+{
+    return function(value);
+}
+
+own int32(int32) adder(int32 amount)
+{
+    return own (x) => x + amount;
+}
+
+struct Button
+{
+    ?own void(str) onClick = null;
+
+    public void click(str how) var
+    {
+        if (onClick != null)
+        {
+            onClick(how);
+        }
+    }
+}
+
+struct Guard
+{
+    string name;
+
+    ~this()
+    {
+        console.printLine("ends {name}");
+    }
+}
+
+int32 double(int32 x)
+{
+    return x * 2;
+}
+
+void each(own []int32 items, void(int32) action)
+{
+    for (item in items)
+    {
+        action(item);
+    }
+}
+
+R reduce<T : Copyable, R>([]T items, own R start, R(own R, T) step)
+{
+    var result = start;
+    for (item in items)
+    {
+        result = step(result, item);
+    }
+    return result;
+}
+
+void main()
+{
+    var count = 0;
+    val offset = 100;
+    console.printLine("{apply(double, 4)} {apply((x) => x + offset, 4)}");
+    val add = adder(5);
+    console.printLine("{add(1)} {apply(add, 2)}");
+    each(new [1, 2, 3], (x) =>
+    {
+        count += x;
+    });
+    console.printLine("{count}");
+    val guard = Guard { name = "guard" };
+    var button = Button { onClick = own (how) => console.printLine("{guard.name} {how}") };
+    button.click("left");
+    button.click("right");
+    var plain = Button {};
+    plain.click("nothing");
+    console.printLine("{reduce([1, 2, 3, 4][..], 10, (sum, x) => sum + x)}");
+    val text = reduce([1, 2, 3][..], string("n"), (own string sum, int32 x) =>
+    {
+        var result = sum;
+        result.append("{x}");
+        return result;
+    });
+    console.printLine("{text}");
+}
+
+// prints:
+// 8 104
+// 6 7
+// 6
+// guard left
+// guard right
+// 20
+// n123
+// ends guard

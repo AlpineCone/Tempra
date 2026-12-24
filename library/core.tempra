@@ -362,6 +362,12 @@ public Order compareTexts(str left, str right)
 public interface TextWriter
 {
     void writeText(str text) var;
+
+    /// Writes a text with values in it, such as 'writer.write("({x}, {y})")'.
+    void write(Format text) var
+    {
+        text.writeTo(&var this);
+    }
 }
 
 /// Values that can stand in braces in a text. The built-in types can, too.

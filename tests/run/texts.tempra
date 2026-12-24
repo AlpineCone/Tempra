@@ -1,0 +1,61 @@
+// Text: literals, `string`, and values written into it.
+import std.console;
+
+struct Point : Formattable
+{
+    int32 x;
+    int32 y;
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        writer.write("({x}, {y})");
+    }
+}
+
+string join([]str parts, str between)
+{
+    var string result = "";
+    for (i, part in parts)
+    {
+        if (i > 0)
+        {
+            result.append(between);
+        }
+        result.append(part);
+    }
+    return result;
+}
+
+void main()
+{
+    val name = "Zoë";
+    console.printLine("{name} {name.length} {name[..2]}");
+    console.printLine("[{5:4}] [{"x":<4}] [{true}] [{255:x}] [{5:b}] [{-3:6}]");
+    val point = Point { x = 1, y = -2 };
+    string text = "at {point}!";
+    console.printLine("{text} {text.length}");
+    comptime string known = join(["a", "b", "c"][..], ", ");
+    console.printLine("{known} {join(["x"][..], "-")}|{join(["", ""][..], "-")}|");
+    val other = known.clone();
+    console.printLine("{other == known} {other == text} {"abc" == name} {"abc" < "abd"} {name > "Zoo"}");
+    console.printLine("tab\tquote\" brace{{ \u{41} \\");
+    val multi = """
+        first
+          second
+
+        {1 + 2}
+        """;
+    console.printLine("{multi}");
+}
+
+// prints:
+// Zoë 4 Zo
+// [   5] [x   ] [true] [ff] [101] [    -3]
+// at (1, -2)! 11
+// a, b, c x|-|
+// true false false true true
+// tab	quote" brace{ A \
+// first
+//   second
+//
+// 3

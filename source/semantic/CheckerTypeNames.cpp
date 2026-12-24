@@ -647,13 +647,24 @@ Expr* Checker::lengthOf(const Type* array, SourceRange range)
 
 std::optional<uint64_t> Checker::arrayLength(const Node* node)
 {
-    Expr* value = checkConstant(node, types.usize, "the length of an array");
+    // Any whole number will do, as for an index.
+    Expr* value = checkConstant(node, nullptr, "the length of an array");
+    if (!value->type->isError() && !isIntegral(value->type))
+    {
+        error(value->range, "the length of an array is a whole number, not {}", quoted(value->type));
+        return std::nullopt;
+    }
     if (value->kind == ExprKind::Unknown)
     {
         return unknownLength + value->index;
     }
     if (value->kind != ExprKind::Integer)
     {
+        return std::nullopt;
+    }
+    if (value->integer->isNegative())
+    {
+        error(value->range, "the length of an array cannot be negative");
         return std::nullopt;
     }
     if (value->integer->getActiveBits() > 47)

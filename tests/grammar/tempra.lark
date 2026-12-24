@@ -247,7 +247,9 @@ WORD: /\b[A-Za-z_]\w*\b/
 INT: /\b(0x[0-9A-Fa-f_]+|0b[01_]+|0o[0-7_]+|0|[1-9][0-9_]*)(?![\w])(?!\.[0-9])/
 FLOAT: /\b(0|[1-9][0-9_]*)(\.[0-9][0-9_]*([eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)/
 CHAR: /'([^'\\\n]|\\([nrt0'"\\]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}))'/
-STRING: /"(?!"")([^"\\\n]|\\([nrt0'"\\]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}))*"/
+// The quotes in a value in braces do not end the text around it. This regular
+// expression knows texts in texts in texts, and the compiler any depth.
+STRING: /"(?!"")(\{\{|\{(?!\{)([^{}"'\n]|'([^'\\\n]|\\.[^'\n]*)'|"(\{\{|\{(?!\{)([^{}"'\n]|'([^'\\\n]|\\.[^'\n]*)'|\{[^{}"'\n]*\})*\}|[^"\\\n]|\\([nrt0'"\\]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}))*"|\{[^{}"'\n]*\})*\}|[^"\\\n]|\\([nrt0'"\\]|x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]{1,6}\}))*"/
 RAW_STRING: /"""(.|\n)*?"""/
 COMMENT: /\/\/[^\n]*/ | /\/\*(.|\n)*?\*\//
 

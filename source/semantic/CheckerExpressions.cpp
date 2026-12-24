@@ -1023,7 +1023,11 @@ Expr* Checker::checkSlice(const SliceExpr& node, bool isMutable)
     }
     if (type->isRow())
     {
-        if (!isPlace(base))
+        if (!isPlace(base) && !isMutable)
+        {
+            base = temporary(base); // The checks of memory see to it that nobody keeps it too long.
+        }
+        else if (!isPlace(base))
         {
             errorWithHint(base->range,
                 type->is(TypeKind::Array) ? "this array is a temporary value and has no address"
