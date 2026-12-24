@@ -1244,10 +1244,18 @@ private:
         }
         if (at(TokenKind::LeftBracket))
         {
-            node->array = parseArray();
+            node->literal = parseArray();
             return finish(node, first);
         }
+        const uint32_t start = position;
         node->type = parseNamedType();
+        if (at(TokenKind::LeftBrace))
+        {
+            position = start;
+            node->type = nullptr;
+            node->literal = parseStructLiteral();
+            return finish(node, first);
+        }
         if (!at(TokenKind::LeftParen))
         {
             errorExpected("'('", "write 'new Node()', or 'new [0; 10]' for an array");
@@ -1431,6 +1439,10 @@ private:
         if (accept(TokenKind::Star))
         {
             binding.kind = accept(TokenKind::Var) ? BindingKind::MutablePointer : BindingKind::Pointer;
+        }
+        else if (accept(TokenKind::Var))
+        {
+            binding.kind = BindingKind::Change;
         }
         binding.name = parseName("a name");
         return binding;

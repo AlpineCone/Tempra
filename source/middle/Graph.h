@@ -186,7 +186,7 @@ struct Action
     /// Drop: does not depend on what is known about the place, because the
     /// program says so or the compiler has found it out.
     bool isCertain = false;
-    bool isFieldsOnly = false; ///< Drop: without the destructor of the type itself.
+    bool isLast = false; ///< Drop: the variable itself ends as well.
 };
 
 enum class ExitKind : uint8_t

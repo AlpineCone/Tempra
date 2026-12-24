@@ -216,9 +216,9 @@ struct NewExpr : NodeOf<NodeKind::NewExpr>
 {
     bool isChecked = false; ///< `new?`, which gives null without memory.
     Node* allocator = nullptr; ///< May be null.
-    Node* type = nullptr; ///< Null for an array.
+    Node* type = nullptr; ///< Null if there is a literal.
     List<Node*> arguments; ///< Those of the constructor.
-    Node* array = nullptr; ///< An ArrayLiteral or ArrayFill. Null for an object.
+    Node* literal = nullptr; ///< An ArrayLiteral, ArrayFill or StructLiteral. May be null.
 };
 
 enum class UnaryOperator : uint8_t
@@ -292,6 +292,7 @@ struct IfExpr : NodeOf<NodeKind::IfExpr>
 enum class BindingKind : uint8_t
 {
     Value,
+    Change, ///< `var item`: another name for the place itself.
     Pointer,
     MutablePointer,
 };

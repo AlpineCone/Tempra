@@ -188,7 +188,7 @@ private:
         case ActionKind::Begin: return "begin " + place;
         case ActionKind::End: return "end " + place;
         case ActionKind::Drop:
-            return std::format("drop {}{}{}", place, action.isCertain ? "" : " if it is there", action.isFieldsOnly ? ", only its fields" : "");
+            return std::format("drop {}{}", place, action.isCertain ? "" : " if it is there");
         case ActionKind::Forget: return "forget " + place;
         case ActionKind::Initialize: return "initialize " + place;
         case ActionKind::Require: return "require " + place;

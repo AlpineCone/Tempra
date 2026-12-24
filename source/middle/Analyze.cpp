@@ -1,5 +1,6 @@
 #include "middle/Analyze.h"
 
+#include "middle/Loans.h"
 #include "middle/Moves.h"
 
 namespace tempra
@@ -29,9 +30,15 @@ void analyze(Program& program, Middle& middle)
             middle.graphs[&function] = std::move(made);
         }
     }
+    std::set<const Function*> methods;
+    for (const MethodTable& table : program.tables)
+    {
+        methods.insert(table.methods.begin(), table.methods.end());
+    }
     for (auto& [function, graph] : middle.graphs)
     {
         checkMoves(program, middle.properties, *graph);
+        checkLoans(middle.properties, *graph, methods);
     }
 }
 

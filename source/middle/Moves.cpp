@@ -1,8 +1,8 @@
 #include "middle/Moves.h"
 
+#include "middle/Report.h"
 #include "middle/Writer.h"
 #include "semantic/Layout.h"
-#include "semantic/Module.h"
 
 #include <llvm/ADT/BitVector.h>
 
@@ -16,41 +16,6 @@
 
 namespace tempra
 {
-
-void report(const Graph& graph, SourceRange range, std::string message, std::string hint)
-{
-    Diagnostics& diagnostics = graph.function->module->diagnostics;
-    if (!diagnostics.hasErrorAt(range))
-    {
-        diagnostics.error(range, std::move(message), std::move(hint));
-    }
-}
-
-uint32_t lineOf(const Graph& graph, SourceRange range)
-{
-    return graph.function->file->lineColumn(range.begin).line;
-}
-
-std::vector<bool> reachable(const Graph& graph)
-{
-    std::vector<bool> result(graph.blocks.size());
-    std::vector<uint32_t> open{0};
-    result[0] = true;
-    while (!open.empty())
-    {
-        const uint32_t block = open.back();
-        open.pop_back();
-        for (const uint32_t next : graph.blocks[block].exit.targets)
-        {
-            if (!result[next])
-            {
-                result[next] = true;
-                open.push_back(next);
-            }
-        }
-    }
-    return result;
-}
 
 namespace
 {
@@ -434,57 +399,17 @@ private:
         return result;
     }
 
-    std::string nameOf(const Place& place) const
-    {
-        if (place.global != nullptr)
-        {
-            return std::string(place.global->name);
-        }
-        const Variable& variable = graph->variables[place.variable];
-        std::string result = variable.name;
-        size_t start = 0;
-        if (result.empty() && !place.steps.empty() && place.variable == environment())
-        {
-            result = graph->function->captures[place.steps.size() > 1 ? place.steps[1].index : 0]->name;
-            start = graph->ownsCaptures ? 2 : 3;
-        }
-        const bool isThis = variable.local != nullptr && variable.local->isThis;
-        if (isThis && std::ranges::contains(place.steps, StepKind::Field, &Step::kind))
-        {
-            result.clear();
-        }
-        const Type* type = variable.type;
-        for (size_t i = 0; i < place.steps.size(); ++i)
-        {
-            const Step& step = place.steps[i];
-            if (i >= start && step.kind == StepKind::Field)
-            {
-                result += (result.empty() ? "" : ".") + std::string(type->structure->fields[step.index].name);
-            }
-            type = step.type;
-        }
-        return result;
-    }
-
-    uint32_t environment() const { return graph->captures != nullptr ? graph->parameters[0] : none; }
-
-    std::string quotedName(const Place& place) const
-    {
-        const std::string name = nameOf(place);
-        return name.empty() ? "this value" : std::format("'{}'", name);
-    }
-
     void reportFixed(const Operand& operand, Fixed why, SourceRange range) const
     {
         const Place& place = operand.place;
         const Variable* variable = place.variable != none ? &graph->variables[place.variable] : nullptr;
-        const std::string name = quotedName(place);
+        const std::string name = quotedName(*graph, place);
         const std::string copyHint = "write '&' for a pointer to it, or make a copy";
         switch (why)
         {
         case Fixed::No: break;
         case Fixed::Lent:
-            if (place.variable == environment() && environment() != none)
+            if (isCapture(*graph, place))
             {
                 report(*graph, range, std::format("{} cannot be given away here, because this short function may run again", name), copyHint);
             }
@@ -580,7 +505,7 @@ private:
     void reportGone(uint32_t part, SourceRange range) const
     {
         const Part& missing = parts[part];
-        const std::string name = quotedName(missing.place);
+        const std::string name = quotedName(*graph, missing.place);
         if (const std::optional<SourceRange> moved = findMove(reportBlock, reportAction, part))
         {
             if (moved->begin == range.begin && moved->end == range.end)
@@ -734,7 +659,7 @@ private:
             {
                 if (const uint32_t gone = firstGone(known, found.part); gone != none)
                 {
-                    report(*graph, action.range, std::format("the constructor does not always set {}", quotedName(parts[gone].place)),
+                    report(*graph, action.range, std::format("the constructor does not always set {}", quotedName(*graph, parts[gone].place)),
                         "every field needs a value, here or in its declaration");
                 }
             }
@@ -820,13 +745,15 @@ private:
 
     // ---- what ends
 
-    std::vector<Action> written;
+    bool isLast = false; ///< Whether the variable ends together with the value.
 
     void certainDrop(const Place& place)
     {
         if (properties.needsDrop(typeOf(place)))
         {
-            add(ActionKind::Drop, place).isCertain = true;
+            Action& made = add(ActionKind::Drop, place);
+            made.isCertain = true;
+            made.isLast = isLast;
         }
     }
 
@@ -892,7 +819,7 @@ private:
         if (whole.type->is(TypeKind::Pointer))
         {
             drop(known, whole.children.begin()->second);
-            ifThere(known, part, [&] { add(ActionKind::ReleaseMemory, parts[part].place); });
+            ifThere(known, part, [&] { add(ActionKind::ReleaseMemory, parts[part].place).isLast = isLast; });
             return;
         }
         if (destructor != none && destructor > part && parts[destructor].parent == part && known.maybeThere[destructor])
@@ -988,6 +915,7 @@ private:
                 if (action.kind == ActionKind::Drop && !action.isCertain)
                 {
                     const Found found = find(action.place);
+                    isLast = action.isLast;
                     if (found.part != none && found.isExact)
                     {
                         drop(known, found.part);

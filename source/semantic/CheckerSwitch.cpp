@@ -233,7 +233,8 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
     for (size_t i = 0; i < pattern.bindings.size(); ++i)
     {
         const Binding& binding = pattern.bindings[i];
-        const bool byPointer = binding.kind != BindingKind::Value;
+        const bool isChange = binding.kind == BindingKind::Change;
+        const bool byPointer = binding.kind != BindingKind::Value && !isChange;
         const bool isMutable = binding.kind == BindingKind::MutablePointer;
         const Type* type = index >= 0 ? payload[i] : types.error;
         if (byPointer && index >= 0)
@@ -244,8 +245,12 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
             }
             type = types.pointer(type, isMutable);
         }
-        Local* local = declareLocal(binding.name, type, false);
-        local->isAlias = !byPointer && isPlace(subject) && !type->isError() && !isCopyable(type);
+        if (isChange && index >= 0 && !requireMutable(subject, "change"))
+        {
+            type = types.error;
+        }
+        Local* local = declareLocal(binding.name, type, isChange);
+        local->isAlias = isChange || (!byPointer && isPlace(subject) && !type->isError() && !isCopyable(type));
         if (index >= 0 && binding.name.text != "_")
         {
             bindings.push_back({local, static_cast<uint32_t>(index), static_cast<uint32_t>(i), byPointer});

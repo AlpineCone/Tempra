@@ -600,6 +600,15 @@ Expr* Checker::checkCoalesce(const BinaryExpr& node, const Type* wanted)
     const SourceRange range = rangeOf(&node);
     Expr* left = settle(checkPlace(node.left));
     const Type* type = left->type;
+    if (wanted != nullptr && wanted->isReference() && !wanted->isOwned() && type->isNullable() && type->element->isOwned())
+    {
+        // Lends what is there instead of taking it.
+        if (Expr* lent = tryCoerce(left, types.optional(wanted)))
+        {
+            left = lent;
+            type = left->type;
+        }
+    }
     if (left->kind == ExprKind::Null || (!type->isError() && !type->is(TypeKind::Optional)))
     {
         error(left->range, "'\?\?' needs an optional on its left, and this can never be null");

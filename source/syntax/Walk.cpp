@@ -94,7 +94,7 @@ struct Walker
 
     void below(const VarArgument& node) { all(node.value); }
 
-    void below(const NewExpr& node) { all(node.allocator, node.type, node.arguments, node.array); }
+    void below(const NewExpr& node) { all(node.allocator, node.type, node.arguments, node.literal); }
 
     void below(const UnaryExpr& node) { all(node.operand); }
 

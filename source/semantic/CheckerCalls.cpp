@@ -649,7 +649,7 @@ Expr* Checker::checkNew(const NewExpr& node, const Type* wanted)
     const SourceRange range = rangeOf(&node);
     Expr* value = nullptr;
     const Type* type = nullptr;
-    if (const auto* fill = as<ArrayFill>(node.array))
+    if (const auto* fill = as<ArrayFill>(node.literal))
     {
         // The length may be known only when the program runs.
         const Type* element = wanted != nullptr && wanted->is(TypeKind::Slice) ? wanted->element : nullptr;
@@ -670,10 +670,15 @@ Expr* Checker::checkNew(const NewExpr& node, const Type* wanted)
         expr->isChecked = node.isChecked;
         return expr;
     }
-    if (node.array != nullptr)
+    if (as<StructLiteral>(node.literal) != nullptr)
+    {
+        value = checkValue(node.literal, nullptr);
+        type = types.pointer(value->type, true, Ownership::Owned);
+    }
+    else if (node.literal != nullptr)
     {
         const bool isSlice = wanted != nullptr && wanted->is(TypeKind::Slice);
-        value = settle(checkValue(node.array, isSlice ? types.array(wanted->element, 0) : nullptr));
+        value = settle(checkValue(node.literal, isSlice ? types.array(wanted->element, 0) : nullptr));
         type = value->type->is(TypeKind::Array) ? types.slice(value->type->element, true, Ownership::Owned) : types.error;
     }
     else

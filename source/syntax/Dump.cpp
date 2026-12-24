@@ -158,7 +158,7 @@ private:
 
     void binding(const Binding& item)
     {
-        const char* prefix = item.kind == BindingKind::Value ? "" : item.kind == BindingKind::Pointer ? "*" : "*var ";
+        const char* prefix = item.kind == BindingKind::Value ? "" : item.kind == BindingKind::Change ? "var " : item.kind == BindingKind::Pointer ? "*" : "*var ";
         word(std::format("{}{}", prefix, item.name.text));
     }
 
@@ -329,7 +329,7 @@ private:
         }
         optional(n.type);
         nodes(n.arguments);
-        optional(n.array);
+        optional(n.literal);
         close();
     }
 

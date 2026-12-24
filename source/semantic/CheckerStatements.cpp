@@ -290,6 +290,11 @@ void Checker::checkBody(Function& function)
     const bool isKnown = unknownsFound == unknownCount;
     function.isUncertain = body.isUncertain || !isKnown;
     const SourceRange name = rangeOf(function.declaration->name);
+    if (function.success == nullptr)
+    {
+        // A short function without any 'return'.
+        function.result = function.success = types.voidType;
+    }
     const Type* success = function.success;
     if (function.isNaked)
     {
@@ -1066,7 +1071,7 @@ Stmt* Checker::checkFor(const ForStmt& node)
         }
         stmt->index = declareLocal(node.index, types.usize, false);
     }
-    stmt->local = declareLocal(node.item.name, itemType, false);
+    stmt->local = declareLocal(node.item.name, itemType, node.item.kind == BindingKind::Change);
     stmt->local->isAlias = stmt->isAlias;
     const Facts before = body.present;
     const bool reachable = body.isReachable;
@@ -1268,9 +1273,32 @@ const Type* Checker::checkSequence(const ForStmt& node, Stmt& stmt, Expr* sequen
     const Type* element = type->element;
     if (type->isRow())
     {
+        if (node.item.kind == BindingKind::Change && !isAddress)
+        {
+            if (!isPlace(sequence))
+            {
+                error(sequence->range, "this is a temporary value, so there is no use in changing it");
+                return types.error;
+            }
+            if (!requireMutable(sequence, "change"))
+            {
+                return types.error;
+            }
+            isMutable = true;
+        }
         sequence = make(ExprKind::ArraySlice, types.slice(element, isMutable), sequence->range, sequence);
     }
     stmt.value = sequence;
+    if (node.item.kind == BindingKind::Change)
+    {
+        stmt.isAlias = true;
+        if (!isMutable)
+        {
+            errorWithHint(sequence->range, "the elements cannot be changed through this",
+                std::format("it would need the type '{}'", toString(types.slice(element, true))));
+        }
+        return element;
+    }
     if (node.item.kind == BindingKind::Value)
     {
         // What cannot be copied is read where it is.

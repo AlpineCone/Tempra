@@ -102,7 +102,7 @@ bool Checker::isExclusive(const Expr* place)
         const Local& local = *place->local;
         const Type* type = local.type->isNullable() ? local.type->element : local.type;
         const bool isShared = local.isParameter && local.mode == PassMode::Read && !(type->isReference() && !type->isOwned());
-        return !local.isAlias && !isShared;
+        return (!local.isAlias || local.isMutable) && !isShared;
     }
     case ExprKind::Global: return place->global->isMutable;
     case ExprKind::Dereference:
@@ -204,7 +204,7 @@ bool Checker::requireMutable(Expr* place, std::string_view action)
     {
         const Local& local = *root->local;
         hint = local.isThis      ? "write 'var' after its parameters"
-            : local.isAlias      ? "loop over '&var ...' with '*var item'"
+            : local.isAlias      ? std::format("write 'var {}' where it gets its name", local.name)
             : !local.isParameter ? "declare it with 'var'"
             : local.mode == PassMode::Take
             ? "move it to a 'var' first"

@@ -73,7 +73,7 @@ void Builder::end(const Entry& entry, bool isError)
         const Place place = variablePlace(entry.variable);
         if (!graph->variables[entry.variable].isAddress && properties.needsDrop(graph->variables[entry.variable].type))
         {
-            add(ActionKind::Drop, place);
+            add(ActionKind::Drop, place).isLast = true;
         }
         add(ActionKind::End, place);
         break;
@@ -1089,7 +1089,7 @@ void Builder::bind(const SwitchBranch& branch, const Place& subject, bool isKept
         here = local.range;
         if (local.isAlias)
         {
-            const Operand address = addressOf(part, false);
+            const Operand address = addressOf(part, local.isMutable);
             const uint32_t made = declareLocal(local);
             graph->variables[made].type = address.type;
             graph->variables[made].isAddress = true;
@@ -1562,7 +1562,7 @@ void Builder::elementLoop(const Stmt& stmt)
 {
     push();
     const Type* usize = program.types.usize;
-    const bool isMutable = stmt.byPointer && stmt.local->type->isMutable;
+    const bool isMutable = stmt.isAlias ? stmt.local->isMutable : stmt.byPointer && stmt.local->type->isMutable;
     const Type* element = stmt.value->type->element;
     const Type* sliceType = program.types.slice(element, isMutable);
     // The sequence is borrowed while the loop runs.
@@ -1593,7 +1593,7 @@ void Builder::elementLoop(const Stmt& stmt)
             const Place index = fresh(usize);
             assign(index, value(ValueKind::Use, usize, {read(counter)}));
             const Place part = with(follow(slice, sliceType), {StepKind::Index, index.variable, 0, element});
-            Operand content = stmt.isAlias ? addressOf(part, false) : stmt.byPointer ? addressOf(part, isMutable, stmt.local->type) : read(part);
+            Operand content = stmt.isAlias ? addressOf(part, isMutable) : stmt.byPointer ? addressOf(part, isMutable, stmt.local->type) : read(part);
             const Type* type = content.type;
             const uint32_t item = declareLocal(*stmt.local);
             graph->variables[item].type = type;
@@ -1746,7 +1746,7 @@ std::unique_ptr<Graph> Builder::build(const Function& built)
         info.name = "variables";
         info.module = built.module;
         info.state = State::Done;
-        info.isRef = !built.ownsCaptures;
+        info.isRef = true;
         info.type = program.types.structure(info.name, &info);
         graph->captures = info.type;
         environment = declare({.type = program.types.pointer(info.type, true), .range = here, .isParameter = true, .isAddress = true});

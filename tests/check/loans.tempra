@@ -1,0 +1,303 @@
+// What points to a value, and for how long.
+
+struct Pair
+{
+    public int32 a;
+    public int32 b;
+}
+
+ref struct View
+{
+    public str text;
+
+    public this(str text)
+    {
+        this.text = text;
+    }
+
+    public str rest()
+    {
+        return text;
+    }
+}
+
+ref struct Collector
+{
+    ?*int32 last;
+
+    public this()
+    {
+        last = null;
+    }
+
+    public void keep(*int32 value) var
+    {
+        last = value;
+    }
+
+    public ?*int32 get()
+    {
+        return last;
+    }
+}
+
+void print(int32 value)
+{
+}
+
+void print(str text)
+{
+}
+
+void change(var int32 value)
+{
+    value += 1;
+}
+
+void both(var int32 left, var int32 right)
+{
+}
+
+*int32 pick(*int32 a, *int32 b, bool isFirst) from a, b
+{
+    return if (isFirst) a else b;
+}
+
+*int32 wrong(*int32 a, *int32 b) from a
+{
+    return b; //! the result may point into 'b', and the function does not say so
+}
+
+*int32 dangling()
+{
+    val number = 4;
+    return &number; //! the result would point to 'number', which ends with the function
+}
+
+str cut(string text)
+{
+    return text;
+}
+
+str cutLocal()
+{
+    val text = string("abc");
+    return text.view(); //! the result would point to 'text', which ends with the function
+}
+
+void inner()
+{
+    var *int32 pointer = &zero;
+    {
+        val number = 3;
+        pointer = &number; //! 'number' ends before the last use of a pointer to it
+    }
+    print(*pointer);
+}
+
+int32 zero = 0;
+
+void reuse()
+{
+    var number = 3;
+    val pointer = &number;
+    print(*pointer);
+    number = 4;
+    val second = &number;
+    number = 5; //! 'number' cannot be changed here, because it is borrowed in line 106
+    print(*second);
+}
+
+void twice()
+{
+    var number = 3;
+    both(var number, var number); //! 'number' cannot be borrowed again here
+    var pair = Pair { a = 1, b = 2 };
+    both(var pair.a, var pair.b);
+    change(var number);
+    change(var number);
+}
+
+void append(var string text)
+{
+    val view = text.view();
+    text.append(view); //! 'text' cannot be borrowed again here, because it is borrowed in line 123
+    text.append("abc");
+}
+
+void collect()
+{
+    var collector = Collector();
+    val early = 4;
+    collector.keep(&early);
+    {
+        val number = 3;
+        collector.keep(&number); //! 'number' ends before the last use of a pointer to it
+    }
+    print(*(collector.get() ?? return));
+}
+
+void collectWell()
+{
+    val number = 3;
+    var collector = Collector();
+    collector.keep(&number);
+    print(*(collector.get() ?? return));
+}
+
+void views()
+{
+    var text = string("abc");
+    val view = View(text);
+    val rest = view.rest();
+    text.append("d"); //! 'text' cannot be borrowed again here, because it is borrowed in line 151
+    print(rest);
+}
+
+void loops()
+{
+    var numbers = [1, 2, 3];
+    for (number in numbers)
+    {
+        numbers[0] = number; //! 'numbers' cannot be changed here
+    }
+    for (var number in numbers)
+    {
+        number += 1;
+    }
+    numbers[0] = 4;
+}
+
+void closures()
+{
+    var count = 0;
+    val add = () =>
+    {
+        count += 1;
+    };
+    add();
+    print(count); //! 'count' cannot be used here, because it is borrowed with 'var'
+    add();
+    print(count);
+}
+
+void keepLocal(var Collector collector)
+{
+    val number = 3;
+    collector.keep(&number); //! 'number' ends before 'collector', which would keep a pointer to it
+}
+
+void keepOther(var Collector collector, *int32 number)
+{
+    collector.keep(number);
+}
+
+void keepValue(var Collector collector, Pair pair)
+{
+    collector.keep(&pair.a); //! 'pair' may end before 'collector', which would keep a pointer to it
+}
+
+class Node
+{
+    public int32 value;
+    public ?own *Node next;
+
+    public this(int32 value)
+    {
+        this.value = value;
+        next = null;
+    }
+}
+
+int32 sum(*Node first)
+{
+    var total = 0;
+    var ?*Node node = first;
+    while (node != null)
+    {
+        total += node.value;
+        node = node.next;
+    }
+    return total;
+}
+
+void appendNode(*var Node first)
+{
+    var node = first;
+    while (true)
+    {
+        *var Node next = node.next ?? break;
+        node = next;
+    }
+    node.next = new Node(3);
+}
+
+interface Sink
+{
+    void put(str text) var;
+}
+
+ref struct Last : Sink
+{
+    str text;
+
+    public void put(str text) var
+    {
+        this.text = text; //! 'text' cannot be kept here, because this method belongs to an interface
+    }
+}
+
+void hide(str text)
+{
+    own *Sink sink = new Last { text = text }; //! this would hide that an own *Sink points to something that may end
+    val f = own () => print(text); //! this would hide that an own
+}
+
+void outside(void(str) f)
+{
+    f("abc");
+}
+
+void keepFromOutside()
+{
+    var str last = "";
+    outside((text) =>
+    {
+        last = text; //! 'text' may point to something that ends before the variables of this short function
+    });
+    print(last);
+}
+
+ref struct Loop
+{
+    int32 value;
+    *int32 pointer;
+
+    public this()
+    {
+        value = 3;
+        pointer = &value; //! an object cannot point into itself, because it may move
+    }
+}
+
+void whenever(bool isGood)
+{
+    var a = 1;
+    val pointer = &a;
+    if (isGood)
+    {
+        a = 2;
+        return;
+    }
+    print(*pointer);
+}
+
+void temporary()
+{
+    val view = string("abc").view();
+    print(view);
+}
+
+void main()
+{
+}
