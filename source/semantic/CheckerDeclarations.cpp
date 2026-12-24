@@ -988,6 +988,11 @@ void Checker::declareParameter(Function& function, const Parameter& parameter)
     }
     for (const Name& attribute : parameter.attributes)
     {
+        if (attribute.text == "@sendable" || attribute.text == "@shared")
+        {
+            (attribute.text == "@shared" ? local->isShared : local->isSent) = true;
+            continue;
+        }
         error(rangeOf(attribute), "'{}' has no meaning for a parameter", attribute.text);
     }
     Expr* defaultValue = nullptr;
@@ -1048,7 +1053,7 @@ bool Checker::writesReference(const Node* node)
     }
     if (const auto* function = as<FunctionType>(node))
     {
-        return !function->isOwned;
+        return function->ownership == Ownership::Borrowed;
     }
     const auto* named = as<NamedType>(node);
     if (named == nullptr || (named->path.size() == 1 && findArgument(named->path[0].text) != nullptr))
@@ -1193,7 +1198,9 @@ void Checker::checkExternSignature(Function& function)
         const bool never = type->is(TypeKind::Slice) || type->is(TypeKind::Optional);
         errorWithHint(rangeOf(node),
             never ? std::format("C has no type like {}", quoted(type)) : std::format("C cannot have a value of type {}", quoted(type)),
-            never && type->is(TypeKind::Slice) ? "pass its '.pointer' and '.length'" : "pass a pointer to it");
+            never && type->is(TypeKind::Slice) ? "pass its '.pointer' and '.length'"
+                : type->is(TypeKind::Function)         ? "write 'raw' before it, for a function that C can call"
+                                                       : "pass a pointer to it");
     };
     const FunctionDecl& declaration = *function.declaration;
     examine(function.result, declaration.result);

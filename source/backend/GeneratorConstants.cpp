@@ -293,8 +293,8 @@ llvm::GlobalVariable* Generator::globalOf(const Global& global)
         llvm::GlobalVariable* outside = module->getNamedGlobal(global.linkName);
         if (outside == nullptr)
         {
-            outside = new llvm::GlobalVariable(*module, llvm::ArrayType::get(builder.getInt8Ty(), sizeOf(global.type)), !global.isMutable,
-                llvm::GlobalValue::ExternalLinkage, nullptr, global.linkName);
+            outside = new llvm::GlobalVariable(*module, llvm::ArrayType::get(builder.getInt8Ty(), sizeOf(global.type)),
+                !global.isMutable && !mayChangeQuietly(global.type), llvm::GlobalValue::ExternalLinkage, nullptr, global.linkName);
             outside->setAlignment(alignmentOf(global.type));
             outside->setThreadLocal(global.isThreadLocal);
         }
@@ -303,8 +303,8 @@ llvm::GlobalVariable* Generator::globalOf(const Global& global)
     // The value can hold the addresses of other globals, which are made first.
     // The checker reports values that depend on themselves.
     llvm::Constant* value = bytesOf(*global.value);
-    auto* made = new llvm::GlobalVariable(
-        *module, value->getType(), !global.isMutable, llvm::GlobalValue::InternalLinkage, value, "tempra." + std::string(global.name));
+    auto* made = new llvm::GlobalVariable(*module, value->getType(), !global.isMutable && !mayChangeQuietly(global.type),
+        llvm::GlobalValue::InternalLinkage, value, "tempra." + std::string(global.name));
     made->setAlignment(std::max(alignmentOf(global.type), llvm::Align(std::max<uint64_t>(global.alignment, 1))));
     made->setThreadLocal(global.isThreadLocal);
     if (global.isExported)

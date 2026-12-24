@@ -36,7 +36,8 @@ generic_param: NAME [":" named ("+" named)*]                            -> type_
 
 struct_decl: [STRUCT_KIND] _STRUCT NAME [generic_params] [bases] struct_body
 class_decl: [CLASS_KIND] _CLASS NAME [generic_params] [bases] struct_body
-bases: ":" named ("," named)*
+bases: ":" base ("," base)*
+base: [_UNSAFE] named
 struct_body: "{" member* "}"
 ?member: field | computed | method | constructor | destructor | operator | declaration_inside
 declaration_inside: _attrs [ACCESS] (struct_decl | class_decl | enum_decl | alias)
@@ -66,9 +67,11 @@ attr_call: ATTR_OPEN expr ("," expr)* [","] ")"
 // belong to the result: *Node(int32) returns *Node. Parentheses change that.
 // `own` in front of `*` or `[]` always belongs to the pointer. A function that is owned
 // and returns a pointer therefore needs parentheses: own (*Node(int32)).
-?type: prefix_type | function_type | owned_function | "?" owned_function -> optional
+?type: prefix_type | function_type | owned_function | raw_function | "?" owned_function -> optional | "?" raw_function -> optional
 owned_function: OWN plain_result "(" [parameter_type ("," parameter_type)*] ")"
               | OWN "(" function_type ")"
+raw_function: POINTER plain_result "(" [parameter_type ("," parameter_type)*] ")"
+              | POINTER "(" function_type ")"
 ?plain_result: named
 function_type: prefix_type "(" [parameter_type ("," parameter_type)*] ")"
 ?prefix_type: [POINTER] "*" [VAR] prefix_type      -> pointer

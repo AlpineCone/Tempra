@@ -222,6 +222,7 @@ struct Graph
     std::vector<Variable> variables; ///< The first one is the result.
     std::vector<uint32_t> parameters; ///< With `this` first, or the variables that a short function uses.
     std::vector<GraphBlock> blocks; ///< It starts in the first one.
+    std::vector<bool> changedCaptures; ///< Which of the captures the short function changes.
     const Type* captures = nullptr; ///< A struct with the variables that a short function uses.
     bool ownsCaptures = false;
 };

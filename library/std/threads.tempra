@@ -1,0 +1,210 @@
+// Doing several things at the same time.
+//
+// The compiler refuses what would let two threads change the same thing at once. What
+// several threads have to change belongs into a 'Locked' or an 'atomics.Atomic', and a
+// 'Queue' brings values from one thread to another.
+
+import std.atomics;
+import std.system;
+
+extern "C"
+{
+    int32 pthread_create(raw *var usize thread, ?raw *void attributes, raw ?raw *var void(?raw *var void) start, ?raw *var void argument);
+    int32 pthread_join(usize thread, ?raw *var void result);
+    int32 pthread_detach(usize thread);
+    int64 sysconf(int32 name);
+
+    // Of Linux
+    int64 syscall(int64 number, ...);
+
+    // Of macOS
+    void os_unfair_lock_lock(raw *var uint32 lock);
+    void os_unfair_lock_unlock(raw *var uint32 lock);
+    int32 pthread_mutex_lock(raw *var void mutex);
+    int32 pthread_mutex_unlock(raw *var void mutex);
+    int32 pthread_mutex_destroy(raw *var void mutex);
+    int32 pthread_cond_wait(raw *var void condition, raw *var void mutex);
+    int32 pthread_cond_broadcast(raw *var void condition);
+    int32 pthread_cond_destroy(raw *var void condition);
+
+    // Of Windows
+    isize CreateThread(?raw *void security, usize stackSize, raw uint32(?raw *var void) start, ?raw *var void argument, uint32 flags,
+        ?raw *var uint32 number);
+    uint32 WaitForSingleObject(isize handle, uint32 milliseconds);
+    int32 CloseHandle(isize handle);
+    void AcquireSRWLockExclusive(raw *var void lock);
+    void ReleaseSRWLockExclusive(raw *var void lock);
+    int32 SleepConditionVariableSRW(raw *var void condition, raw *var void lock, uint32 milliseconds, uint32 flags);
+    void WakeAllConditionVariable(raw *var void condition);
+    uint32 GetActiveProcessorCount(uint16 group);
+}
+
+// ------------------------------------------------------------------ threads
+
+/// A thread that runs a function. When this value ends, it waits until the function has
+/// returned, so no thread is forgotten.
+public struct Thread
+{
+    usize handle;
+
+    /// Waits until the function has returned.
+    public void wait() own
+    {
+    }
+
+    /// Lets the thread go on alone. The program does not wait for it when 'main' ends.
+    public void detach() own
+    {
+        comptime if (target.system == .Windows)
+        {
+            _ = unsafe CloseHandle(cast<isize>(handle));
+        }
+        else
+        {
+            _ = unsafe pthread_detach(handle);
+        }
+        discard this;
+    }
+
+    ~this()
+    {
+        comptime if (target.system == .Windows)
+        {
+            _ = unsafe WaitForSingleObject(cast<isize>(handle), 0xFFFF_FFFF);
+            _ = unsafe CloseHandle(cast<isize>(handle));
+        }
+        else
+        {
+            _ = unsafe pthread_join(handle, null);
+        }
+    }
+}
+
+struct ThreadStart
+{
+    own void() work;
+}
+
+/// Calls the function on a new thread. It has to own everything that it uses, because the
+/// thread may outlive the function that starts it.
+///
+///     val thread = try threads.start(own () => save(document));
+///     ...
+///     thread.wait();
+public system.SystemError!Thread start(@sendable own void() work)
+{
+    raw *var ThreadStart argument = unsafe giveUp(new ThreadStart { work = work });
+    comptime if (target.system == .Windows)
+    {
+        val handle = unsafe CreateThread(null, 0, runOnWindows, argument, 0, null);
+        if (handle == 0)
+        {
+            val error = system.lastError();
+            _ = unsafe takeBack(argument);
+            fail error;
+        }
+        return Thread { handle = cast<usize>(handle) };
+    }
+    else
+    {
+        var usize handle = 0;
+        val code = unsafe pthread_create(&var handle, null, runElsewhere, argument);
+        if (code != 0)
+        {
+            _ = unsafe takeBack(argument);
+            fail system.errorFromNumber(code);
+        }
+        return Thread { handle = handle };
+    }
+}
+
+?raw *var void runElsewhere(?raw *var void argument)
+{
+    var start = unsafe takeBack(bitCast<raw *var ThreadStart>(argument ?? return null));
+    start.work();
+    return null;
+}
+
+uint32 runOnWindows(?raw *var void argument)
+{
+    _ = runElsewhere(argument);
+    return 0;
+}
+
+/// A value that another thread computes. See 'compute'.
+public struct Task<R : Sendable>
+{
+    own *?R place;
+    ?Thread thread;
+
+    /// Waits until the value is there, and returns it.
+    public R result() own
+    {
+        thread = null;
+        return exchange(var *place, null) ?? panic("the task has no result");
+    }
+
+    ~this()
+    {
+        thread = null; // Before the place of the result ends.
+    }
+}
+
+struct ResultPlace<R> : unsafe Sendable
+{
+    raw *var ?R pointer;
+}
+
+/// Calls the function on a new thread, and lets this one go on until it needs the result.
+///
+///     val task = try threads.compute(own () => sumOf(numbers));
+///     ...
+///     console.printLine("{task.result()}");
+public system.SystemError!Task<R> compute<R : Sendable>(@sendable own R() work)
+{
+    var own *?R place = new ?R(null);
+    val result = ResultPlace<R> { pointer = &var *place };
+    val thread = try start(own () =>
+    {
+        unsafe
+        {
+            *result.pointer = work();
+        }
+    });
+    return Task<R> { place = place, thread = thread };
+}
+
+/// How many threads can run at the same time on this computer.
+public usize processorCount()
+{
+    comptime if (target.system == .Windows)
+    {
+        return max(cast<usize>(unsafe GetActiveProcessorCount(0xFFFF)), 1);
+    }
+    else
+    {
+        return cast<usize>(max(sysconf(if (target.system == .Linux) 84 else 58), 1));
+    }
+}
+
+// ------------------------------------------------------------- many at once
+
+/// Calls both functions at the same time, and returns when both are done. They can use the
+/// variables around them, as long as none of them changes what the other one uses.
+///
+///     threads.together(() => left.sort(), () => right.sort());
+public void together(@sendable void() first, @sendable void() second)
+{
+    var functions = [first, second];
+    val shared = SharedWork { run = null, functions = &var functions[..], count = 2, next = atomics.Atomic<usize>(0) };
+    runShared(shared, 2);
+}
+
+/// Calls the function for every index from 0 up to the count, on as many threads as there
+/// are processors, and returns when all calls are done. The order is not known.
+///
+///     val total = atomics.Atomic<usize>(0);
+///     threads.forEachIndex(1000, (index) => { total.add(index); });
+public void forEachIndex(usize count, @shared void(usize) work)
+{
+}

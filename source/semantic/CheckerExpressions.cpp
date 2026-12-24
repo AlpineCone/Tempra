@@ -605,6 +605,11 @@ Expr* Checker::functionValue(Function& function, SourceRange range, bool isCalle
         error(range, "a function with '...' can only be called");
         return errorExpr(range);
     }
+    if (!isCalled && std::ranges::any_of(function.parameters, [](const Local* each) { return each->isSent || each->isShared; }))
+    {
+        error(range, "other threads use an argument of '{}', and its type does not show that, so it can only be called", function.name);
+        return errorExpr(range);
+    }
     if (!isCalled && function.isUnsafe && !body.inUnsafe && !isVouchedFor(&function))
     {
         errorWithHint(range, std::format("'{}' is unsafe, and its type does not show that", function.name), "write 'unsafe' before it");
@@ -664,7 +669,7 @@ Expr* Checker::globalValue(Global& global, SourceRange range)
 
 bool Checker::isSharedSafely(const Type* type)
 {
-    return infoOf(type) != nullptr && hasInterface(*infoOf(type), "ThreadSafe");
+    return infoOf(type) != nullptr && hasInterface(*infoOf(type), "ThreadSafe") && isSendable(type);
 }
 
 Expr* Checker::followPointer(Expr* value)

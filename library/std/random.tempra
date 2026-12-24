@@ -120,7 +120,8 @@ public struct Random
     var [4]uint64 seed = [1; 4];
     comptime if (target.system == .Windows)
     {
-        _ = unsafe BCryptGenRandom(null, bitCast<raw *var uint8>(bitCast<usize>(&var seed)), 32, 2);
+        raw *var [4]uint64 start = &var seed;
+        _ = unsafe BCryptGenRandom(null, bitCast<raw *var uint8>(start), 32, 2);
     }
     else if (target.system == .Linux)
     {

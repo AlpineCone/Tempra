@@ -437,9 +437,6 @@ void Generator::giveOut(llvm::GlobalValue& made, Access access) const
     }
 }
 
-namespace
-{
-
 /// Whether a value can change while others only look at it, or whether this is
 /// not known.
 bool mayChangeQuietly(const Type* type)
@@ -465,8 +462,6 @@ bool mayChangeQuietly(const Type* type)
     default: return false;
     }
 }
-
-} // namespace
 
 /// Tells LLVM what the rules of the language promise about addresses.
 void Generator::addPromises(llvm::Function& made, const Function& function)

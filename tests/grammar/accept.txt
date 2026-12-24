@@ -169,3 +169,7 @@ void change<T : Copyable>(this []var T items, bool(T) test) { test(items[0]); }
 void keep(this var List<int32> list);
 === file a test, and the word as a name
 test "adds numbers" { bool test = true; f(test, test.x); }
+=== file functions for C, and types that promise something
+extern "C" { void qsort(raw *var void items, usize size, raw int32(raw *void, raw *void) order); }
+void set(?raw void() callback, raw (*Node(int32)) find) {}
+struct Handle : unsafe Sendable, Ordered { raw *void place; }

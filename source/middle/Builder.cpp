@@ -1,10 +1,12 @@
 #include "middle/Builder.h"
 
 #include "middle/Glue.h"
+#include "middle/Report.h"
 
 #include <llvm/Support/ErrorHandling.h>
 
 #include <algorithm>
+#include <format>
 #include <ranges>
 
 namespace tempra
@@ -800,6 +802,33 @@ void Builder::compare(const Place& target, const Expr& expr)
     }
 }
 
+void Builder::checkShared(const Function* target, List<Expr*> items)
+{
+    if (target == nullptr)
+    {
+        return;
+    }
+    for (size_t i = 0; i < std::min(items.size(), target->parameters.size()); ++i)
+    {
+        if (!target->parameters[i]->isShared || items[i]->kind != ExprKind::Closure)
+        {
+            continue;
+        }
+        const Function& inner = *items[i]->function;
+        const std::unique_ptr<Graph>& made = graphs[&inner];
+        for (size_t j = 0; made != nullptr && j < inner.captures.size(); ++j)
+        {
+            const Type* field = made->captures->structure->fields[j].type;
+            if (inner.ownsCaptures ? made->changedCaptures[j] : field->isMutable)
+            {
+                report(*graph, items[i]->range,
+                    std::format("several threads run this function at once, and it changes '{}'", inner.captures[j]->name),
+                    "use 'Atomic' or 'Locked' for what all of them change");
+            }
+        }
+    }
+}
+
 std::vector<Operand> Builder::arguments(const Function* target, const Type* type, List<Expr*> items, Operand* self)
 {
     const bool isInC = target != nullptr ? target->isExtern || target->isExported : type->isRaw();
@@ -853,6 +882,7 @@ std::vector<Operand> Builder::arguments(const Function* target, const Type* type
         }
         here = outer;
     }
+    checkShared(target, items);
     for (Changed& each : changed)
     {
         result[each.index] = each.lent != nullptr ? operand(*each.lent) : addressOf(each.place, true);
@@ -1905,6 +1935,7 @@ std::unique_ptr<Graph> Builder::build(const Function& built)
             fields[i].type =
                 built.ownsCaptures ? built.captures[i]->type : program.types.pointer(built.captures[i]->type, isCaptureChanged[i]);
         }
+        graph->changedCaptures = isCaptureChanged;
         graph->captures->structure->fields = program.arena.copy(fields);
     }
     return result;

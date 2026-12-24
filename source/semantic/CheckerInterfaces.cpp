@@ -55,6 +55,7 @@ void Checker::resolveBases(TypeInfo& info)
             continue;
         }
         resolveBases(*type->info);
+        noteVouched(info, *type->info, *as<NamedType>(node));
         if (type->info->bases == State::Busy)
         {
             error(rangeOf(node), "the interface '{}' includes itself", type->name);
@@ -77,6 +78,24 @@ void Checker::resolveBases(TypeInfo& info)
         currentArguments = outer;
     }
     info.bases = State::Done;
+}
+
+void Checker::noteVouched(TypeInfo& info, TypeInfo& interface, const NamedType& node)
+{
+    const bool isForType = info.type->is(TypeKind::Struct) || info.type->is(TypeKind::Enum);
+    const bool isSafe = isCore(interface, "ThreadSafe") || hasInterface(interface, "ThreadSafe");
+    if (node.isVouched && (!isForType || (!isSafe && !isCore(interface, "Sendable") && !hasInterface(interface, "Sendable"))))
+    {
+        errorWithHint(rangeOf(&node), "'unsafe' has no meaning here", "it is for a type that says it is 'Sendable' or 'ThreadSafe'");
+        return;
+    }
+    info.isVouched |= node.isVouched;
+    if (isForType && !node.isVouched && isSafe)
+    {
+        errorWithHint(rangeOf(&node),
+            std::format("the compiler cannot know whether '{}' is safe when several threads change it", info.name),
+            std::format("write 'unsafe {}' if you made sure of that", interface.name));
+    }
 }
 
 void Checker::setBase(StructInfo& info, StructInfo& base, const Node* node)
@@ -154,6 +173,10 @@ bool Checker::implements(const Type* type, const TypeInfo& interface)
     if (isCore(interface, "Equatable"))
     {
         return isComparable(type);
+    }
+    if (isCore(interface, "Sendable"))
+    {
+        return isSendable(type);
     }
     if (isCore(interface, "Hashable") && isHashable(type))
     {
@@ -469,6 +492,7 @@ void Checker::checkConformance(TypeInfo& info)
             }
         }
     }
+    checkSendable(info, name);
     info.conformance = State::Done;
 }
 
@@ -481,6 +505,15 @@ bool Checker::keepsPromises(const Function& method, const Function& wanted)
     if (method.self != nullptr && method.self->mode != wanted.self->mode)
     {
         return false;
+    }
+    for (size_t i = 0; i < std::min(method.parameters.size(), wanted.parameters.size()); ++i)
+    {
+        const Local& own = *method.parameters[i];
+        const Local& other = *wanted.parameters[i];
+        if ((own.isSent && !other.isSent && !other.isShared) || (own.isShared && !other.isShared))
+        {
+            return false;
+        }
     }
     return std::ranges::all_of(method.sources,
         [&](const ResultSource& source) {

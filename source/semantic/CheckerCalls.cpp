@@ -946,6 +946,7 @@ bool Checker::checkArguments(
         {
             // A value in front of the name is changed without a mark, as with a method.
             value = passArgument(node.hasReceiver && i == 0 ? nullptr : argument, value, parameter, mode);
+            good &= function == nullptr || i >= function->parameters.size() || checkThreads(*function->parameters[i], value);
         }
         else if (function != nullptr && function->isVariadic)
         {

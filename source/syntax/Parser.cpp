@@ -426,6 +426,7 @@ private:
             switch (kind(index))
             {
             case TokenKind::Own:
+            case TokenKind::Raw:
                 ++index;
                 if (kind(index) == TokenKind::Name)
                 {
@@ -433,13 +434,6 @@ private:
                     return kind(index) == TokenKind::LeftParen ? scanFunctionParameters(index, level) : none;
                 }
                 if (kind(index) != TokenKind::Star && kind(index) != TokenKind::LeftParen && !isSlice(index))
-                {
-                    return none;
-                }
-                continue;
-            case TokenKind::Raw:
-                ++index;
-                if (kind(index) != TokenKind::Star && !isSlice(index))
                 {
                     return none;
                 }
@@ -476,7 +470,10 @@ private:
     bool isSlice(uint32_t index) const { return kind(index) == TokenKind::LeftBracket && kind(index + 1) == TokenKind::RightBracket; }
 
     /// Whether a type such as `own void(int32)` starts here, if a type does.
-    bool isOwnedFunction(uint32_t index) const { return kind(index) == TokenKind::Own && kind(index + 1) == TokenKind::Name; }
+    bool isOwnedFunction(uint32_t index) const
+    {
+        return (kind(index) == TokenKind::Own || kind(index) == TokenKind::Raw) && kind(index + 1) == TokenKind::Name;
+    }
 
     uint32_t scanType(uint32_t index, uint32_t level = 0) const
     {
@@ -627,15 +624,8 @@ private:
         const uint32_t first = position;
         switch (current())
         {
-        case TokenKind::Own: return parseOwnedType();
-        case TokenKind::Raw:
-            advance();
-            if (!at(TokenKind::Star) && !isSlice(position))
-            {
-                errorExpected("'*' or '[]'", "'raw' is for pointers and slices");
-                return errorNode();
-            }
-            return parsePointerOrSlice(Ownership::Raw, first);
+        case TokenKind::Own: return parseOwnedType(Ownership::Owned);
+        case TokenKind::Raw: return parseOwnedType(Ownership::Raw);
         case TokenKind::Star: return parsePointerOrSlice(Ownership::Borrowed, first);
         case TokenKind::LeftBracket:
         {
@@ -696,29 +686,32 @@ private:
         }
     }
 
-    Node* parseOwnedType()
+    /// After `own` or `raw`.
+    Node* parseOwnedType(Ownership ownership)
     {
         const uint32_t first = position;
         advance();
         if (at(TokenKind::Star) || isSlice(position))
         {
-            return parsePointerOrSlice(Ownership::Owned, first);
+            return parsePointerOrSlice(ownership, first);
         }
         const bool hasParens = accept(TokenKind::LeftParen);
         const uint32_t inner = position;
         if (!hasParens && !at(TokenKind::Name))
         {
-            errorExpected("'*', '[]' or the type of a function", "only those are marked with 'own'");
+            errorExpected("'*', '[]' or the type of a function", std::format("only those are marked with '{}'", ownership == Ownership::Owned ? "own" : "raw"));
             return errorNode();
         }
         Node* result = hasParens ? parsePrefixType() : parseNamedType();
         if (!at(TokenKind::LeftParen))
         {
-            error(tokens[first].range, "'own' is only for pointers, slices and functions", "other values always own what is in them");
+            ownership == Ownership::Owned
+                ? error(tokens[first].range, "'own' is only for pointers, slices and functions", "other values always own what is in them")
+                : error(tokens[first].range, "'raw' is only for pointers, slices and functions");
             return errorNode();
         }
         FunctionType* function = parseFunctionTypeAfter(result, inner);
-        function->isOwned = true;
+        function->ownership = ownership;
         if (hasParens)
         {
             expect(TokenKind::RightParen);
@@ -2536,7 +2529,10 @@ private:
         {
             do
             {
-                bases.push_back(parseNamedType());
+                const bool isVouched = accept(TokenKind::Unsafe);
+                Node* base = parseNamedType();
+                static_cast<NamedType*>(base)->isVouched = isVouched;
+                bases.push_back(base);
             } while (accept(TokenKind::Comma));
         }
         return arena.copy(bases);

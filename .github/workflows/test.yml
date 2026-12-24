@@ -68,6 +68,10 @@ jobs:
           name=llvm-clang-static-$LLVM_VERSION-${{ matrix.package }}
           curl -fsSL --retry 5 -o llvm.zip "https://github.com/AlpineJoyrider/LlvmClangLldPackage/releases/download/llvm-static-$LLVM_VERSION/$name.zip"
           7z x -y -ollvm llvm.zip > /dev/null || unzip -q llvm.zip -d llvm
+          # The packages for Linux and macOS have an archive inside.
+          for archive in llvm/*.tar.xz; do
+            if [ -e "$archive" ]; then tar -xf "$archive" -C llvm; rm "$archive"; fi
+          done
           echo "CMAKE_PREFIX_PATH=$PWD/llvm/$name" >> "$GITHUB_ENV"
           ls llvm/*
       - name: Developer environment
@@ -81,6 +85,6 @@ jobs:
           for folder in "/c/Program Files/LLVM/bin" "$VCINSTALLDIR/Tools/Llvm/ARM64/bin"; do
             if [ -e "$folder/clang-cl.exe" ]; then cygpath -w "$folder" >> "$GITHUB_PATH"; "$folder/clang-cl.exe" --version; break; fi
           done
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_REQUIRE_FIND_PACKAGE_LLVMClangStatic=ON ${{ matrix.options }}
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure

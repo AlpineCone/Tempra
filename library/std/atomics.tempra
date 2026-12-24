@@ -1,0 +1,171 @@
+// Single values that several threads can use and change at the same time.
+
+/// A value that threads read and change without a lock. It can be an integer, a 'bool', a
+/// character, a pointer, or an enum without data.
+///
+/// All threads see the changes to all such values in one order. The functions with
+/// 'Unordered' in their name are faster and promise that only for each value on its own,
+/// which is enough for counting. After 'loadAcquired' gave what another thread stored with
+/// 'storeReleased', everything that thread wrote before can be seen as well.
+///
+///     Atomic<int32> visitors = Atomic<int32>(0);
+///     visitors.add(1);
+public struct Atomic<T : Copyable + Equatable> : unsafe ThreadSafe
+{
+    T value;
+
+    public this(T value)
+    {
+        comptime if (!isSuitable(typeInfo<T>()))
+        {
+            compileError("only integers, 'bool', characters, pointers and enums without data can be atomic, with 8, 16, 32 or 64 bits");
+        }
+        this.value = value;
+    }
+
+    raw *var T place()
+    {
+        return unsafe bitCast<raw *var T>(bitCast<usize>(&value));
+    }
+
+    public T load()
+    {
+        return unsafe loadInOrder<T, 2>(place());
+    }
+
+    public T loadUnordered()
+    {
+        return unsafe loadInOrder<T, 0>(place());
+    }
+
+    public T loadAcquired()
+    {
+        return unsafe loadInOrder<T, 1>(place());
+    }
+
+    public void store(T newValue)
+    {
+        unsafe storeInOrder<T, 2>(place(), newValue);
+    }
+
+    public void storeUnordered(T newValue)
+    {
+        unsafe storeInOrder<T, 0>(place(), newValue);
+    }
+
+    public void storeReleased(T newValue)
+    {
+        unsafe storeInOrder<T, 1>(place(), newValue);
+    }
+
+    /// Stores a value, and returns the one that was there.
+    @optionalResult
+    public T exchange(T newValue)
+    {
+        return unsafe exchangeInOrder<T, 2>(place(), newValue);
+    }
+
+    /// Stores a value only if the expected one is there. Returns null if that worked, and
+    /// otherwise what was there instead.
+    public ?T exchangeIfEqual(T expected, T newValue)
+    {
+        val found = unsafe exchangeExpected<T>(place(), expected, newValue);
+        return if (found == expected) null else found;
+    }
+}
+
+/// Adds to an integer, and wraps around where the sum does not fit. Returns the value from
+/// before.
+@optionalResult
+public I add<I : Integer>(this Atomic<I> number, I summand)
+{
+    return unsafe addInOrder<I, 2>(number.place(), summand);
+}
+
+/// The same, but without an order. See 'Atomic'.
+@optionalResult
+public I addUnordered<I : Integer>(this Atomic<I> number, I summand)
+{
+    return unsafe addInOrder<I, 0>(number.place(), summand);
+}
+
+/// Subtracts from an integer in the same way.
+@optionalResult
+public I subtract<I : Integer>(this Atomic<I> number, I subtrahend)
+{
+    return unsafe addInOrder<I, 2>(number.place(), 0 -% subtrahend);
+}
+
+bool isSuitable(TypeInfo info)
+{
+    val isWhole = info.size == 1 || info.size == 2 || info.size == 4 || info.size == 8;
+    if (info.kind == .Enum)
+    {
+        for (variant in info.variants)
+        {
+            if (variant.dataCount != 0)
+            {
+                return false;
+            }
+        }
+        return isWhole;
+    }
+    if (info.kind == .Integer)
+    {
+        return isWhole && cast<usize>(info.bits) == info.size * 8;
+    }
+    return (info.kind == .Character || info.kind == .Bool || info.kind == .Pointer) && isWhole;
+}
+
+// The compiler makes instructions of the processor out of these. The bodies are for code
+// that runs while compiling, on one thread. An order is 0 for none, 1 for acquire and
+// release, and 2 for one that all threads agree on.
+
+unsafe T loadInOrder<T : Copyable + Equatable, int32 order>(raw *var T place)
+{
+    unsafe
+    {
+        return *place;
+    }
+}
+
+unsafe void storeInOrder<T : Copyable + Equatable, int32 order>(raw *var T place, T newValue)
+{
+    unsafe
+    {
+        *place = newValue;
+    }
+}
+
+unsafe T exchangeInOrder<T : Copyable + Equatable, int32 order>(raw *var T place, T newValue)
+{
+    unsafe
+    {
+        val old = *place;
+        *place = newValue;
+        return old;
+    }
+}
+
+unsafe T exchangeExpected<T : Copyable + Equatable>(raw *var T place, T expected, T newValue)
+{
+    unsafe
+    {
+        val old = *place;
+        if (old == expected)
+        {
+            *place = newValue;
+        }
+        return old;
+    }
+}
+
+unsafe I addInOrder<I : Integer, int32 order>(raw *var I place, I summand)
+{
+    unsafe
+    {
+        val old = *place;
+        *place = old +% summand;
+        return old;
+    }
+}

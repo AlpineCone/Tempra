@@ -96,9 +96,16 @@ public interface VarSequence<Item> : Sequence<Item>
     []var Item varView() var;
 }
 
-/// Values that several threads may use and change at once. Only types that take
-/// care of that themselves can say so.
-public interface ThreadSafe
+/// Values that other threads can use. The compiler knows this for most types: it is so if
+/// all fields are 'Sendable', and raw pointers are not. A type that takes care of its raw
+/// pointers itself can say 'unsafe Sendable'. The types in its '<...>' still count.
+public interface Sendable
+{
+}
+
+/// Values that several threads can use and change at once, such as 'Atomic' and 'Locked'.
+/// The compiler cannot check that, so a type has to say 'unsafe ThreadSafe'.
+public interface ThreadSafe : Sendable
 {
 }
 
@@ -111,6 +118,29 @@ public T exchange<T>(var T place, own T value)
         val old = moveOut(pointer);
         moveInto(pointer, value);
         return old;
+    }
+}
+
+/// Lets nobody own what the pointer leads to, for example to give it to C. 'takeBack'
+/// turns the result into a pointer that owns it again.
+public unsafe raw *var T giveUp<T>(own *T pointer)
+{
+    unsafe
+    {
+        var place = uninitialized<usize>();
+        raw *var usize start = &var place;
+        moveInto(bitCast<raw *var own *T>(start), pointer);
+        return bitCast<raw *var T>(place);
+    }
+}
+
+public unsafe own *T takeBack<T>(raw *var T pointer)
+{
+    unsafe
+    {
+        var place = bitCast<usize>(pointer);
+        raw *var usize start = &var place;
+        return moveOut(bitCast<raw *var own *T>(start));
     }
 }
 
@@ -293,7 +323,7 @@ uint64 hashBytes(raw *void start, usize size)
 
 /// Text that has its own memory and can grow. A literal needs none until the
 /// text changes.
-public struct string : TextWriter, Formattable, Hashable, Ordered, VarSequence<char8>
+public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Ordered, VarSequence<char8>
 {
     raw *var char8 data;
     usize usedLength;

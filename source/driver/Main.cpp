@@ -1,5 +1,7 @@
 #include "driver/Build.h"
 
+#include <llvm/Support/Signals.h>
+
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -50,6 +52,7 @@ int showGraph(const Options& options, std::string_view name)
 
 int main(int count, char** values)
 {
+    llvm::sys::PrintStackTraceOnErrorSignal(count > 0 ? values[0] : "");
     const std::string_view command = count > 1 ? values[1] : "";
     std::vector<std::string> arguments(values + std::min(count, 2), values + count);
     const bool isKnown = command == "build" || command == "run" || command == "check" || command == "graph";

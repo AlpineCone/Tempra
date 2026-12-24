@@ -301,7 +301,7 @@ public void appendWide(this var string text, []char16 units)
 }
 
 /// Memory for a structure of the system, which is read by the positions of its fields.
-public struct SystemBuffer
+public struct SystemBuffer : unsafe Sendable
 {
     public [80]uint64 words = [0; 80];
 

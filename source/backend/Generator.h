@@ -29,6 +29,10 @@ using llvm::APInt;
 using llvm::APSInt;
 using llvm::BasicBlock;
 
+/// Whether a value can change while others only look at it, or whether this is
+/// not known.
+bool mayChangeQuietly(const Type* type);
+
 /// Turns graphs into code of LLVM. All variables have memory, and the steps of
 /// a graph read and write it. LLVM puts them into registers when it optimizes.
 ///
@@ -145,6 +149,8 @@ private:
     llvm::Function* makeInternal(llvm::FunctionType* type, const std::string& name);
     void prepare(llvm::Function& function);
     void defineNaked(const Function& function);
+    /// Makes an instruction out of a function of `std.atomics`. Returns false for all others.
+    bool defineAtomic(const Function& function);
     void defineStart();
     /// Leaves `main` with 1 and prints the error if there is one.
     void leaveIfFailed(const Type* type, Code* result);

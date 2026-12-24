@@ -482,6 +482,8 @@ private:
     /// fits, the one that is closest. Null if there is none with the name.
     Function* findImplementation(const TypeInfo& info, const Function& wanted);
     Function* findForTable(const Type* type, const Function& slot);
+    /// Handles `unsafe` before an interface of a type.
+    void noteVouched(TypeInfo& info, TypeInfo& interface, const NamedType& node);
     void setBase(StructInfo& info, StructInfo& base, const Node* node);
     /// Why a method cannot be called when only the interface is known, or an
     /// empty text.
@@ -1209,6 +1211,18 @@ private:
     /// Whether '==' works on a type.
     bool isComparable(const Type* type);
     bool isComparable(const Type* type, std::set<const Type*>& visited);
+    /// Whether other threads can use values of the type, without a chance that one reads
+    /// what another one changes.
+    bool isSendable(const Type* type);
+    /// The rest of a sentence, or empty if they can.
+    std::string whyNotSendable(const Type* type);
+    std::string whyNotSendable(const Type* type, const std::string& subject, std::set<const Type*>& visited);
+    std::string whyNotSendable(const StructInfo& info, std::set<const Type*>& visited);
+    /// Compares what a type says about itself with its fields.
+    void checkSendable(const TypeInfo& info, const Name& name);
+    /// Looks at what an argument brings to another thread. Reports it if that is not safe.
+    bool checkThreads(const Local& parameter, const Expr* value);
+    bool checkSent(SourceRange range, std::string_view what, const Type* type);
     /// Whether equal values of the type give the same number, so that they can be keys.
     bool isHashable(const Type* type);
     bool isHashable(const Type* type, std::set<const Type*>& visited);

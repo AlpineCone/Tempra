@@ -158,7 +158,10 @@ private:
 
     void binding(const Binding& item)
     {
-        const char* prefix = item.kind == BindingKind::Value ? "" : item.kind == BindingKind::Change ? "var " : item.kind == BindingKind::Pointer ? "*" : "*var ";
+        const char* prefix = item.kind == BindingKind::Value ? ""
+            : item.kind == BindingKind::Change               ? "var "
+            : item.kind == BindingKind::Pointer              ? "*"
+                                                             : "*var ";
         word(std::format("{}{}", prefix, item.name.text));
     }
 
@@ -251,6 +254,7 @@ private:
 
     void visit(const NamedType& n)
     {
+        flag(n.isVouched, "unsafe");
         if (n.arguments.empty())
         {
             path(n.path);
@@ -280,7 +284,7 @@ private:
 
     void visit(const FunctionType& n)
     {
-        open(n.isOwned ? "own function" : "function");
+        open(n.ownership == Ownership::Owned ? "own function" : n.ownership == Ownership::Raw ? "raw function" : "function");
         node(n.result);
         for (const ParameterType& parameter : n.parameters)
         {

@@ -82,6 +82,7 @@ if(LLVMClangStatic_FOUND)
     "${CMAKE_CURRENT_BINARY_DIR}/Windows.cpp"
     source/backend/Generator.cpp
     source/backend/GeneratorAssembly.cpp
+    source/backend/GeneratorAtomics.cpp
     source/backend/GeneratorConstants.cpp
     source/backend/GeneratorDebug.cpp
     source/backend/GeneratorNumbers.cpp
@@ -121,6 +122,7 @@ if(LLVMClangStatic_FOUND)
     source/semantic/CheckerStatements.cpp
     source/semantic/CheckerSwitch.cpp
     source/semantic/CheckerText.cpp
+    source/semantic/CheckerThreads.cpp
     source/semantic/CheckerTypeNames.cpp
     source/semantic/Floats.cpp
     source/semantic/Index.cpp

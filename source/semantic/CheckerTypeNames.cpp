@@ -59,7 +59,7 @@ const Type* Checker::resolveType(const Node* node)
             parameters.push_back(resolveValueType(parameter.type, "a parameter is"));
             modes.push_back(modeOf(parameter.mode, parameter.type));
         }
-        return types.function(result, parameters, modes, function.isOwned ? Ownership::Owned : Ownership::Borrowed);
+        return types.function(result, parameters, modes, function.ownership);
     }
     case NodeKind::ResultType:
     {
@@ -88,7 +88,7 @@ PassMode Checker::modeOf(PassMode written, const Node* type)
     const auto* slice = as<SliceType>(type);
     const auto* function = as<FunctionType>(type);
     const bool isOwned = (pointer != nullptr && pointer->ownership == Ownership::Owned) ||
-        (slice != nullptr && slice->ownership == Ownership::Owned) || (function != nullptr && function->isOwned);
+        (slice != nullptr && slice->ownership == Ownership::Owned) || (function != nullptr && function->ownership == Ownership::Owned);
     return written == PassMode::Read && isOwned ? PassMode::Take : written;
 }
 

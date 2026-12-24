@@ -32,7 +32,7 @@ def combinations():
     """Every type in every place, and every two operators next to each other."""
     prefixes = ["", "*", "*var ", "own *", "raw *", "raw *var ", "[]", "[]var ", "own []", "[4]", "?", "!", "E!"]
     cores = ["T", "a.T", "T<U, 3>", "T(U)", "(T(U))", "T(var U, own U)"]
-    types = {p + q + c for p in prefixes for q in prefixes for c in cores if not p or c in ("T", "T(U)")} | {"own T(U)", "?own T(U)", "own (*T(U))", "?own (own *T(U))"}
+    types = {p + q + c for p in prefixes for q in prefixes for c in cores if not p or c in ("T", "T(U)")} | {"own T(U)", "raw T(U)", "?raw T(U)", "raw (*T(U))", "?own T(U)", "own (*T(U))", "?own (own *T(U))"}
     places = {"start": ["{} f() {{}}", "void f({} x) {{}}", "void f(var {} x) {{}}", "struct S {{ {} x; }}", "struct S {{ {} m() var {{}} }}"],
               "statements": ["{} x = y;", "{} x;", "var {} x = y;", "val x = g<{}>(1);", "val x = ({} a) => a;"]}
     for start, forms in places.items():

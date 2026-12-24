@@ -106,6 +106,7 @@ struct NamedType : NodeOf<NodeKind::NamedType>
 {
     List<Name> path;
     List<Node*> arguments;
+    bool isVouched = false; ///< `unsafe` before the interface of a type.
 };
 
 struct PointerType : NodeOf<NodeKind::PointerType>
@@ -149,7 +150,7 @@ struct FunctionType : NodeOf<NodeKind::FunctionType>
 {
     Node* result = nullptr;
     List<ParameterType> parameters;
-    bool isOwned = false;
+    Ownership ownership = Ownership::Borrowed;
 };
 
 // ---- expressions

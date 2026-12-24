@@ -120,6 +120,8 @@ private:
     /// whether it failed. Then `whenFailed` gets the error.
     template <typename Failed>
     void constructAt(const Place& object, const Expr& expr, const Failed& whenFailed);
+    /// Reports a short function that changes something and runs on several threads.
+    void checkShared(const Function* target, List<Expr*> items);
     std::vector<Operand> arguments(const Function* target, const Type* type, List<Expr*> items, Operand* self);
     void makeNew(const Place& target, const Expr& expr);
     void closure(const Place& target, const Expr& expr);

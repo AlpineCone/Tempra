@@ -39,6 +39,8 @@ struct Local
     PassMode mode = PassMode::Take; ///< Of a parameter. One that is only read or changed belongs to the caller.
     bool isThis = false;
     bool isLate = false; ///< Declared without a value.
+    bool isSent = false; ///< A parameter that another thread uses.
+    bool isShared = false; ///< A parameter that several threads call at once.
     bool isAlias = false; ///< Another name for a place, which it does not own.
     struct Global* constant = nullptr; ///< After `comptime val`, what holds the value.
 };
@@ -105,6 +107,7 @@ struct TypeInfo
     bool isAbstract = false; ///< Whether this exists only to check generic code.
     bool isIdentity = false; ///< Whether its parameters stand for themselves.
     std::vector<TypeInfo*> interfaces; ///< Declared ones, and those they include.
+    bool isVouched = false; ///< Declares `unsafe Sendable`, so its fields do not matter.
     State bases = State::New; ///< Whether `interfaces` is ready.
     State conformance = State::New; ///< Whether the methods were compared with them.
 };

@@ -48,6 +48,14 @@ void Generator::define(const Graph& made, llvm::Function& function)
         setLocation(made.function->body->range);
     }
     makeVariables();
+    if (made.function != nullptr && defineAtomic(*made.function))
+    {
+        Exit exit;
+        exit.kind = ExitKind::Return;
+        leave(exit);
+        finishFunction();
+        return;
+    }
     for (size_t i = 0; i < made.blocks.size(); ++i)
     {
         blocks.push_back(block("block"));

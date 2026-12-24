@@ -6,7 +6,7 @@
 ///     numbers.add(2);
 ///     numbers.sort();
 ///     for (number in numbers) { ... }
-public struct List<T> : VarSequence<T>
+public struct List<T> : unsafe Sendable, VarSequence<T>
 {
     raw *var T start;
     usize usedLength;
