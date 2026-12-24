@@ -1,5 +1,6 @@
 #include "c/ObjectFiles.h"
 
+#include "c/Cache.h"
 #include "c/Compile.h"
 
 #include <llvm/ADT/ScopeExit.h>
@@ -12,12 +13,9 @@
 #include <llvm/Support/Threading.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Support/thread.h>
-#include <llvm/Support/xxhash.h>
 
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
-#include <filesystem>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -31,47 +29,8 @@ namespace
 /// Changes whenever the files in the folder mean something else.
 constexpr llvm::StringRef Format = "1";
 
-/// How long results stay that nobody uses.
-constexpr std::chrono::hours KeptFor = std::chrono::days(30);
-
 /// From how many files on the user should know why this takes a while.
 constexpr size_t ManyFiles = 20;
-
-std::string hashOf(llvm::StringRef text)
-{
-    const llvm::XXH128_hash_t hash = llvm::xxh3_128bits(llvm::arrayRefFromStringRef(text));
-    return llvm::utohexstr(hash.high64, true, 16) + llvm::utohexstr(hash.low64, true, 16);
-}
-
-/// What makes this compiler different from others, without reading all of it.
-std::string compilerId()
-{
-    static int anchor = 0;
-    llvm::sys::fs::file_status status;
-    if (llvm::sys::fs::status(llvm::sys::fs::getMainExecutable("tempra", &anchor), status))
-    {
-        return {};
-    }
-    return std::to_string(status.getSize()) + " " + std::to_string(status.getLastModificationTime().time_since_epoch().count());
-}
-
-/// Where the results are. Gives an empty text if no such folder can be made.
-std::string findFolder()
-{
-    llvm::SmallString<128> folder;
-    if (llvm::sys::path::cache_directory(folder))
-    {
-        llvm::sys::path::append(folder, "tempra", "objects");
-        if (!llvm::sys::fs::create_directories(folder))
-        {
-            return std::string(folder);
-        }
-    }
-    folder.clear();
-    llvm::sys::path::system_temp_directory(false, folder);
-    llvm::sys::path::append(folder, "tempra", "objects");
-    return llvm::sys::fs::create_directories(folder) ? std::string() : std::string(folder);
-}
 
 /// Works out the hashes of files, each of them only once.
 class Hashes
@@ -117,21 +76,11 @@ public:
     Keeper(std::string folder, const COptions& options, const TargetOptions& target)
         : folder(std::move(folder)), options(options), target(target)
     {
-        common = Format.str() + "\n" + compilerId() + "\n";
+        common = Format.str() + "\n" + surroundings();
         for (const std::string& argument : commandForC(options, target))
         {
             common += argument + "\n";
         }
-        // Clang and what it knows about Visual Studio read these.
-        for (const char* name :
-            {"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "INCLUDE", "MACOSX_DEPLOYMENT_TARGET"})
-        {
-            const char* const value = std::getenv(name);
-            common += std::string(value != nullptr ? value : "") + "\n";
-        }
-        llvm::SmallString<128> current;
-        llvm::sys::fs::current_path(current);
-        common += current.str().str() + "\n"; // Debug information has it.
     }
 
     bool compile(const std::string& source, bool isQuiet, std::string& object, std::string& messages)
@@ -183,19 +132,9 @@ public:
     /// Removes what nobody used for a long time.
     void cleanUp() const
     {
-        if (compiled == 0)
+        if (compiled != 0)
         {
-            return;
-        }
-        const auto oldest = std::filesystem::file_time_type::clock::now() - KeptFor;
-        std::error_code failure;
-        for (std::filesystem::directory_iterator at(folder, failure), end; !failure && at != end; at.increment(failure))
-        {
-            std::error_code ignored;
-            if (const auto time = at->last_write_time(ignored); !ignored && time < oldest)
-            {
-                std::filesystem::remove(at->path(), ignored);
-            }
+            removeUnused(folder);
         }
     }
 
@@ -235,16 +174,6 @@ private:
         markAsUsed(record);
         markAsUsed(object);
         return true;
-    }
-
-    static void markAsUsed(const std::string& path)
-    {
-        std::error_code failure;
-        const auto now = std::filesystem::file_time_type::clock::now();
-        if (const auto time = std::filesystem::last_write_time(path, failure); !failure && now - time > std::chrono::days(1))
-        {
-            std::filesystem::last_write_time(path, now, failure);
-        }
     }
 
     /// Without a record, the file is compiled again the next time, so a problem here does not matter.
@@ -287,7 +216,7 @@ bool compileSources(const std::vector<std::string>& sources, const std::set<std:
     {
         return true;
     }
-    const std::string folder = findFolder();
+    const std::string folder = findCacheFolder("objects");
     if (folder.empty())
     {
         messages = "there is no folder for object files\n";

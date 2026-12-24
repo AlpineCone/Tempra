@@ -32,6 +32,9 @@ if(MSVC)
 else()
   target_compile_options(tempraSyntax PUBLIC -Wall -Wextra -Wpedantic -Werror)
 endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(tempraSyntax PUBLIC -Wshadow=local) # MSVC warns about this too.
+endif()
 if(TEMPRA_SANITIZE)
   # LLVM has no information about types, which `vptr` needs.
   target_compile_options(tempraSyntax PUBLIC -fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=all -g)
@@ -68,6 +71,7 @@ if(LLVMClangStatic_FOUND)
   add_library(tempraClang OBJECT
     source/backend/Linker.cpp
     source/c/Archives.cpp
+    source/c/Cache.cpp
     source/c/Clang.cpp
     source/c/Compile.cpp
     source/c/CppReader.cpp

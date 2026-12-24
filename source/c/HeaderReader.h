@@ -50,6 +50,7 @@ protected:
     struct Includes;
     struct Probe;
     struct Action;
+    struct SnapshotAction;
 
     const COptions options;
     Program& program;
@@ -87,6 +88,29 @@ protected:
 
     virtual bool isCpp() const { return false; }
 
+    /// Everything that the headers declare, in the format of Clang, which reads only the parts
+    /// that are needed. It is kept for the next time, and Clang notices if a header changed.
+    struct Snapshot
+    {
+        std::string path = {}; ///< Empty if there is none.
+        std::vector<std::pair<std::string, std::string>> files =
+            {}; ///< Which file includes which. The first one may be a line of `imports`.
+    };
+
+    /// The file that says which snapshot belongs to these headers. The snapshot itself may be in use
+    /// when a new one takes its place, so that one gets another name. `level` is `-O0` or `-O2`,
+    /// because headers can ask for it. Empty if there is no folder for it.
+    std::string recordOf(const std::string& level) const;
+
+    static Snapshot keptSnapshot(const std::string& record);
+    Snapshot makeSnapshot(const std::string& level, const std::string& record) const;
+
+    /// Lets Clang start with a snapshot instead of the headers.
+    static void startWith(const Snapshot& snapshot, clang::CompilerInvocation& invocation);
+
+    /// Runs Clang over the headers, or over a snapshot of them.
+    bool readAll(const Snapshot& snapshot);
+
     /// The arguments for Clang, with a file of the virtual folder at the end.
     std::vector<std::string> commandFor(const std::string& name) const;
 
@@ -104,7 +128,8 @@ protected:
     virtual void index();
 
     /// Compiles code that Clang adds to the program.
-    std::unique_ptr<llvm::Module> compileText(llvm::LLVMContext& context, bool isOptimized, const std::string& text, std::string& problem);
+    std::unique_ptr<llvm::Module> compileText(
+        llvm::LLVMContext& context, bool isOptimized, const std::string& text, const Snapshot& snapshot, std::string& problem);
 
     /// Whether a header is, or includes, the file with this place.
     bool isReachable(const Module& header, clang::SourceLocation place);
@@ -146,12 +171,12 @@ protected:
 
     std::optional<CSymbol> find(const Module& header, std::string_view name, int depth);
 
-    /// Finds something that is not a macro.
     /// What has a name in a header, with the most important one first.
     virtual std::vector<const clang::NamedDecl*> declarationsOf(const Module& header, std::string_view name);
     /// Everything that a header has a name for.
     virtual std::vector<const clang::NamedDecl*> declarationsIn(const Module& header);
 
+    /// Finds something that is not a macro.
     virtual std::optional<CSymbol> findDeclared(const Module& header, std::string_view name);
 
     /// The name that a macro stands for, if it is nothing but a name, maybe in parentheses.

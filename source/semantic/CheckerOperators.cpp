@@ -407,8 +407,8 @@ Expr* Checker::callOverloaded(BinaryOperator op, Expr* left, Expr* right, Source
         {
             return order;
         }
-        Function& method = *infoOf(coreType("Order"))->methods.at(question)[0];
-        return make(ExprKind::Call, types.boolean, range, functionValue(method, range, true), temporary(order));
+        Function& answer = *infoOf(coreType("Order"))->methods.at(question)[0];
+        return make(ExprKind::Call, types.boolean, range, functionValue(answer, range, true), temporary(order));
     }
     return hasOperator(left, spelling(op)) ? callOperator(spelling(op), left, {right}, range) : nullptr;
 }

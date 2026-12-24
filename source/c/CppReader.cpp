@@ -1970,8 +1970,22 @@ std::unique_ptr<llvm::Module> CppReader::makeBridges(llvm::LLVMContext& context,
     {
         return nullptr;
     }
-    return compileText(
-        context, isOptimized, imports + (canThrow ? writeCatch() : "") + std::string(Prelude) + std::string(Walk) + text, problem);
+    text = (canThrow ? writeCatch() : "") + std::string(Prelude) + text;
+    const std::string level = isOptimized ? "-O2" : "-O0";
+    const std::string record = recordOf(level);
+    for (const bool isKept : {true, false})
+    {
+        const Snapshot snapshot = isKept ? keptSnapshot(record) : makeSnapshot(level, record);
+        if (!snapshot.path.empty())
+        {
+            if (auto compiled = compileText(context, isOptimized, text, snapshot, problem))
+            {
+                return compiled;
+            }
+            problem.clear();
+        }
+    }
+    return compileText(context, isOptimized, imports + std::string(Walk) + text, {}, problem);
 }
 
 } // namespace tempra

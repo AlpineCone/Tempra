@@ -121,7 +121,7 @@ Objects of C++ are owned, borrowed and destroyed like all others, so a pointer i
 
 ## Editors
 
-`tempra language-server` speaks the Language Server Protocol, so every editor that knows it can complete code, explain names and keywords, find and rename everything in all files of a project, fix common mistakes, and show errors while you write. Names from C and C++ headers work like all others, with the comments of the header.
+`tempra language-server` speaks the Language Server Protocol, so every editor that knows it can complete code, explain names and keywords, find and rename everything in all files of a project, fix common mistakes, and show errors while you write. Names from C and C++ headers work like all others, with the comments of the header. What the compiler learned about C++ headers is kept for the next time, so they cost time only once, or again after they change.
 
 ## Building the compiler
 

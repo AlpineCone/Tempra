@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Builds, runs and tests projects with the compiler."""
 
+import os
 import pathlib
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).parent / "projects"
 
@@ -69,6 +71,22 @@ def main() -> int:
         expect(folder / "app", ["run"], "5\n")
         change(folder / "app" / "libraries" / "adding" / "source" / "adding.tempra", "first + second", "first - second")
         expect(folder / "app", ["run"], "are not those that 'project.tempra' names", 1)
+
+        # What is kept of C++ headers must follow them when they change.
+        headers = folder / "headers"
+        headers.mkdir()
+        (headers / "outer.hpp").write_text('#include "inner.hpp"\n', encoding="utf-8")
+        (headers / "main.tempra").write_text('import cpp "outer.hpp" as outer;\nimport std.console;\n\n'
+            'void main()\n{\n    console.print("{outer.amount()} {outer.Limit}");\n}\n', encoding="utf-8")
+        for value, age in [(1, 100), (2, 50), (3, 0), (4, 0)]:
+            inner = headers / "inner.hpp"
+            inner.write_text(f"#define Limit {value}\ninline int amount() {{ return {value}; }}\n", encoding="utf-8")
+            os.utime(inner, (time.time() - age, time.time() - age))
+            for _ in range(2):
+                written = expect(headers, ["run", "main.tempra"], f"{value} {value}")
+                assert "error" not in written, written
+        change(headers / "inner.hpp", "amount", "count")
+        expect(headers, ["check", "main.tempra"], "amount", 1)
 
     print("\n".join(problems + [f"projects: {len(problems)} problems"]))
     return 1 if problems else 0

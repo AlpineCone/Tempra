@@ -1,5 +1,6 @@
 #include "c/HeaderReader.h"
 
+#include "c/Cache.h"
 #include "c/Calls.h"
 #include "text/CommentText.h"
 
@@ -15,13 +16,19 @@
 #include <clang/Frontend/CompilerInstance.h>
 #include <clang/Frontend/FrontendActions.h>
 #include <clang/Frontend/TextDiagnosticPrinter.h>
+#include <clang/Lex/HeaderSearchOptions.h>
 #include <clang/Lex/PPCallbacks.h>
 #include <clang/Lex/Pragma.h>
 #include <clang/Lex/Preprocessor.h>
+#include <clang/Lex/PreprocessorOptions.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <format>
 #include <set>
 #include <unordered_map>
@@ -37,6 +44,12 @@ using clang::QualType;
 /// What the names of the types start with that tell what a macro is.
 constexpr std::string_view ProbePrefix = "tempraProbe_";
 constexpr const char* ProbePragma = "tempra_probe_macros";
+
+/// The file with an `#include` for each header, which snapshots are made from.
+constexpr const char* ImportsName = "imports.cpp";
+
+/// Changes whenever the records next to the snapshots mean something else.
+constexpr const char* SnapshotFormat = "1\n";
 
 /// Arithmetic on literals happens in this width.
 constexpr unsigned LiteralBits = 256;
@@ -64,7 +77,7 @@ std::optional<size_t> HeaderReader::importOf(const clang::SourceManager& manager
 
 void HeaderReader::index()
 {
-    for (clang::Decl* decl : ast().getTranslationUnitDecl()->decls())
+    for (clang::Decl* decl : ast().getTranslationUnitDecl()->noload_decls())
     {
         if (auto* tag = llvm::dyn_cast<clang::TagDecl>(decl))
         {
@@ -985,6 +998,197 @@ void HeaderReader::addNamesInText(std::string_view text)
     }
 }
 
+/// Makes a snapshot, and writes down which file includes which.
+struct HeaderReader::SnapshotAction : clang::GeneratePCHAction
+{
+    struct Files : clang::PPCallbacks
+    {
+        Snapshot& snapshot;
+        const clang::SourceManager& manager;
+
+        Files(Snapshot& snapshot, const clang::SourceManager& manager) : snapshot(snapshot), manager(manager) {}
+
+        void InclusionDirective(clang::SourceLocation place, const clang::Token&, llvm::StringRef, bool, clang::CharSourceRange,
+            clang::OptionalFileEntryRef file, llvm::StringRef, llvm::StringRef, const clang::Module*, bool,
+            clang::SrcMgr::CharacteristicKind) override
+        {
+            place = manager.getExpansionLoc(place);
+            const clang::FileID from = manager.getFileID(place);
+            const auto entry = manager.getFileEntryRefForID(from);
+            if (file && entry)
+            {
+                snapshot.files.emplace_back(
+                    from == manager.getMainFileID() ? std::to_string(manager.getSpellingLineNumber(place) - 1) : entry->getName().str(),
+                    file->getName().str());
+            }
+        }
+    };
+
+    Snapshot& snapshot;
+
+    explicit SnapshotAction(Snapshot& snapshot) : snapshot(snapshot) {}
+
+    std::unique_ptr<clang::ASTConsumer> CreateASTConsumer(clang::CompilerInstance& compiler, llvm::StringRef file) override
+    {
+        compiler.getPreprocessor().addPPCallbacks(std::make_unique<Files>(snapshot, compiler.getSourceManager()));
+        return clang::GeneratePCHAction::CreateASTConsumer(compiler, file);
+    }
+};
+
+std::string HeaderReader::recordOf(const std::string& level) const
+{
+    const std::string folder = findCacheFolder("headers");
+    if (folder.empty())
+    {
+        return {};
+    }
+    std::string key = SnapshotFormat + surroundings();
+    for (const std::string& argument : commandFor(ImportsName))
+    {
+        key += argument + "\n";
+    }
+    return folder + "/" + hashOf(key + level + "\n" + imports) + ".txt";
+}
+
+HeaderReader::Snapshot HeaderReader::keptSnapshot(const std::string& record)
+{
+    const auto file = llvm::MemoryBuffer::getFile(record, false, false);
+    if (!file)
+    {
+        return {};
+    }
+    auto [name, rest] = (*file)->getBuffer().split('\n');
+    Snapshot result{.path = llvm::sys::path::parent_path(record).str() + "/" + name.str()};
+    while (!rest.empty())
+    {
+        const auto [line, others] = rest.split('\n');
+        const auto [from, to] = line.split('\t');
+        result.files.emplace_back(from.str(), to.str());
+        rest = others;
+    }
+    markAsUsed(record);
+    markAsUsed(result.path);
+    return llvm::sys::fs::exists(result.path) ? result : Snapshot{};
+}
+
+HeaderReader::Snapshot HeaderReader::makeSnapshot(const std::string& level, const std::string& record) const
+{
+    if (record.empty())
+    {
+        return {};
+    }
+    // Whoever reads the headers without a snapshot gets to see the problems.
+    clang::IgnoringDiagConsumer ignored;
+    const auto system = createFileSystem(options, {{ImportsName, imports + std::string(addition())}});
+    std::vector<std::string> command = commandFor(ImportsName);
+    command.insert(command.end() - 1, level);
+    std::shared_ptr<clang::CompilerInvocation> invocation = createInvocation(command, system, ignored);
+    const std::string folder = llvm::sys::path::parent_path(record).str();
+    llvm::SmallString<128> path;
+    if (invocation == nullptr || llvm::sys::fs::createUniqueFile(folder + "/%%%%%%%%%%%%%%%%.pch", path))
+    {
+        return {};
+    }
+    Snapshot result{.path = std::string(path)};
+    invocation->getFrontendOpts().OutputFile = result.path;
+    invocation->getFrontendOpts().ProgramAction = clang::frontend::GeneratePCH;
+    clang::CompilerInstance maker(std::move(invocation));
+    maker.setVirtualFileSystem(system);
+    maker.setVerboseOutputStream(std::make_unique<llvm::raw_null_ostream>()); // It would get the number of errors.
+    maker.createDiagnostics(&ignored, false);
+    SnapshotAction making(result);
+    const std::string old = keptSnapshot(record).path;
+    // Clang compares times in whole seconds, so it would miss a change that comes right after this.
+    const auto start = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    std::string text = llvm::sys::path::filename(path).str() + "\n";
+    bool isMade = maker.ExecuteAction(making) && !maker.getDiagnostics().hasErrorOccurred();
+    for (const auto& [from, to] : result.files)
+    {
+        llvm::sys::fs::file_status status;
+        isMade &= llvm::StringRef(to).starts_with(VirtualFolder) ||
+            (!llvm::sys::fs::status(to, status) && status.getLastModificationTime() < start && to.find('\n') == std::string::npos);
+        text += from + "\t" + to + "\n";
+    }
+    const auto write = [&](llvm::raw_ostream& stream)
+    {
+        stream << text;
+        return llvm::Error::success();
+    };
+    if (!isMade || llvm::errorToBool(llvm::writeToOutput(record, write)))
+    {
+        llvm::sys::fs::remove(path);
+        return {};
+    }
+    if (!old.empty())
+    {
+        llvm::sys::fs::remove(old);
+    }
+    removeUnused(folder);
+    return result;
+}
+
+void HeaderReader::startWith(const Snapshot& snapshot, clang::CompilerInvocation& invocation)
+{
+    if (!snapshot.path.empty())
+    {
+        invocation.getPreprocessorOpts().ImplicitPCHInclude = snapshot.path;
+        // An update of the system changes its headers too.
+        invocation.getHeaderSearchOpts().ModulesValidateSystemHeaders = true;
+    }
+}
+
+bool HeaderReader::readAll(const Snapshot& snapshot)
+{
+    action.reset();
+    compiler.reset();
+    consumer = std::make_unique<Diagnostics>(*this);
+    files.clear();
+    includes.clear();
+    const bool isWhole = snapshot.path.empty();
+    const std::string text = imports + std::string(addition());
+    const std::string probe = std::string("#pragma ") + ProbePragma + "\n";
+    const std::string name = isCpp() ? "names.cpp" : "names.c";
+    // Clang also looks for the file that the snapshot was made from.
+    const auto system = createFileSystem(options, {{name, isWhole ? text + probe : probe}, {ImportsName, text}});
+    std::vector<std::string> command = commandFor(name);
+    command.insert(command.end() - 1, {"-fsyntax-only", "-ferror-limit=0", "-fno-spell-checking"});
+    std::shared_ptr<clang::CompilerInvocation> invocation = createInvocation(command, system, *consumer);
+    if (invocation == nullptr)
+    {
+        return false;
+    }
+    startWith(snapshot, *invocation);
+    invocation->getFrontendOpts().SkipFunctionBodies = true;
+    compiler = std::make_unique<clang::CompilerInstance>(std::move(invocation));
+    compiler->setVirtualFileSystem(system);
+    compiler->createDiagnostics(consumer.get(), false);
+    if (!compiler->createTarget())
+    {
+        return false;
+    }
+    // The action is never ended, because that would throw the result away.
+    action = std::make_unique<Action>(*this);
+    if (!action->BeginSourceFile(*compiler, compiler->getFrontendOpts().Inputs[0]))
+    {
+        return false;
+    }
+    llvm::consumeError(action->Execute());
+    for (const auto& [from, to] : snapshot.files)
+    {
+        const auto file = compiler->getFileManager().getOptionalFileRef(to);
+        size_t line = 0;
+        if (file && !llvm::StringRef(from).getAsInteger(10, line) && line < roots.size())
+        {
+            files[roots[line]] = &file->getFileEntry();
+        }
+        else if (const auto around = compiler->getFileManager().getOptionalFileRef(from); file && around)
+        {
+            includes[&around->getFileEntry()].insert(&file->getFileEntry());
+        }
+    }
+    return true;
+}
+
 void HeaderReader::read(ModuleSet& set)
 {
     if (std::ranges::none_of(set.headers, [&](const Module& header) { return header.isCpp == isCpp(); }))
@@ -1021,39 +1225,6 @@ void HeaderReader::read(ModuleSet& set)
         }
     }
 
-    const auto readAll = [&](const std::string& text)
-    {
-        consumer = std::make_unique<Diagnostics>(*this);
-        const std::string name = isCpp() ? "imports.cpp" : "imports.c";
-        const auto system = createFileSystem(options, {{name, text + std::string(addition()) + "#pragma " + ProbePragma + "\n"}});
-        std::vector<std::string> command = commandFor(name);
-        command.insert(command.end() - 1, {"-fsyntax-only", "-ferror-limit=0", "-fno-spell-checking"});
-        if (options.keepsComments)
-        {
-            command.insert(command.end() - 1, {"-fparse-all-comments", "-fretain-comments-from-system-headers"});
-        }
-        std::shared_ptr<clang::CompilerInvocation> invocation = createInvocation(command, system, *consumer);
-        if (invocation == nullptr)
-        {
-            return false;
-        }
-        invocation->getFrontendOpts().SkipFunctionBodies = true;
-        compiler = std::make_unique<clang::CompilerInstance>(std::move(invocation));
-        compiler->setVirtualFileSystem(system);
-        compiler->createDiagnostics(consumer.get(), false);
-        if (!compiler->createTarget())
-        {
-            return false;
-        }
-        // The action is never ended, because that would throw the result away.
-        action = std::make_unique<Action>(*this);
-        if (!action->BeginSourceFile(*compiler, compiler->getFrontendOpts().Inputs[0]))
-        {
-            return false;
-        }
-        llvm::consumeError(action->Execute());
-        return true;
-    };
     const auto report = [&](const Module* header, const std::string& message, const std::string& hint)
     {
         for (Module& module : set.modules)
@@ -1074,7 +1245,15 @@ void HeaderReader::read(ModuleSet& set)
     };
 
     const std::string_view language = isCpp() ? "C++" : "C";
-    const bool isDone = readAll(imports);
+    // Headers of C are read so fast that a snapshot is not worth it.
+    const std::string record = isCpp() ? recordOf("-O0") : "";
+    const auto start = [&](const Snapshot& snapshot)
+    {
+        const bool isRight = !snapshot.path.empty() && readAll(snapshot) && problems.empty();
+        problems.clear();
+        return isRight;
+    };
+    const bool isDone = start(keptSnapshot(record)) || start(makeSnapshot("-O0", record)) || readAll({});
     for (const auto& [header, problem] : problems)
     {
         if (header == nullptr)
@@ -1400,17 +1579,17 @@ std::unique_ptr<llvm::Module> HeaderReader::makeBridges(llvm::LLVMContext& conte
         return nullptr;
     }
     const bool isAlone = bridges.size() == more.size() && !usesHeaders;
-    return compileText(context, isOptimized, isAlone ? bridges : imports + bridges, problem);
+    return compileText(context, isOptimized, isAlone ? bridges : imports + bridges, {}, problem);
 }
 
 std::unique_ptr<llvm::Module> HeaderReader::compileText(
-    llvm::LLVMContext& context, bool isOptimized, const std::string& text, std::string& problem)
+    llvm::LLVMContext& context, bool isOptimized, const std::string& text, const Snapshot& snapshot, std::string& problem)
 {
     llvm::raw_string_ostream stream(problem);
     clang::DiagnosticOptions diagnosticOptions;
     clang::TextDiagnosticPrinter printer(stream, diagnosticOptions);
     const std::string name = isCpp() ? "bridges.cpp" : "bridges.c";
-    const auto system = createFileSystem(options, {{name, text}});
+    const auto system = createFileSystem(options, {{name, text}, {ImportsName, imports + std::string(addition())}});
     std::vector<std::string> command = commandFor(name);
     command.insert(command.end() - 1, {isOptimized ? "-O2" : "-O0", "-Xclang", "-disable-llvm-passes"});
     std::shared_ptr<clang::CompilerInvocation> invocation = createInvocation(command, system, printer);
@@ -1418,8 +1597,10 @@ std::unique_ptr<llvm::Module> HeaderReader::compileText(
     {
         return nullptr;
     }
+    startWith(snapshot, *invocation);
     clang::CompilerInstance bridgeCompiler(std::move(invocation));
     bridgeCompiler.setVirtualFileSystem(system);
+    bridgeCompiler.setVerboseOutputStream(std::make_unique<llvm::raw_null_ostream>()); // It would get the number of errors.
     bridgeCompiler.createDiagnostics(&printer, false);
     clang::EmitLLVMOnlyAction emit(&context);
     if (!bridgeCompiler.ExecuteAction(emit))
@@ -1434,6 +1615,10 @@ std::vector<std::string> HeaderReader::commandFor(const std::string& name) const
 {
     std::vector<std::string> command = clangCommand(options);
     command.emplace_back("-w");
+    if (options.keepsComments)
+    {
+        command.insert(command.end(), {"-fparse-all-comments", "-fretain-comments-from-system-headers"});
+    }
     if (isCpp())
     {
         // Some types that a public function uses have a name that is private.
