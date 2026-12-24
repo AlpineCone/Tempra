@@ -27,12 +27,12 @@ Expr* Checker::checkLiteral(const LiteralExpr& node)
             digits.erase(0, base == 10 ? 0 : 2);
         }
         APInt value;
-        if (digits.empty() || llvm::StringRef(digits).getAsInteger(base, value) || value.getActiveBits() > literalBits / 2)
+        if (digits.empty() || llvm::StringRef(digits).getAsInteger(base, value) || value.getActiveBits() > LiteralBits / 2)
         {
-            error(range, "this number is too long, because a literal has at most {} bits", literalBits / 2);
+            error(range, "this number is too long, because a literal has at most {} bits", LiteralBits / 2);
             return errorExpr(range);
         }
-        Expr* expr = integerExpr(APSInt(value.zextOrTrunc(literalBits), false), types.int32, range);
+        Expr* expr = integerExpr(APSInt(value.zextOrTrunc(LiteralBits), false), types.int32, range);
         expr->isUntyped = true;
         return expr;
     }
@@ -59,7 +59,7 @@ Expr* Checker::checkLiteral(const LiteralExpr& node)
                 code = code << 6 | (static_cast<unsigned char>(bytes[static_cast<size_t>(i)]) & 0x3Fu);
             }
         }
-        Expr* expr = integerExpr(APSInt(APInt(literalBits, code), false), types.char32, range);
+        Expr* expr = integerExpr(APSInt(APInt(LiteralBits, code), false), types.char32, range);
         expr->text = text;
         expr->isUntyped = true;
         return expr;

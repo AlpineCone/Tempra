@@ -157,6 +157,8 @@ Expr* Checker::checkLambda(const LambdaExpr& node, const std::vector<const Type*
     function.isIdentity = outer != nullptr && outer->isIdentity;
     if (!declareLambda(function, node, parameters, modes))
     {
+        function.signature = function.check = State::Done; // Its parameters may have no types to look for.
+        function.isBroken = true;
         return errorExpr(range);
     }
     if (result != nullptr)

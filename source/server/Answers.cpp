@@ -1014,7 +1014,7 @@ enum class Color : uint8_t
     Decorator
 };
 
-constexpr std::string_view colorTexts[] = {"namespace", "type", "typeParameter", "function", "method", "variable", "parameter", "property",
+constexpr std::string_view ColorTexts[] = {"namespace", "type", "typeParameter", "function", "method", "variable", "parameter", "property",
     "enumMember", "keyword", "string", "number", "comment", "decorator"};
 
 Color colorOf(NameKind kind)
@@ -1040,7 +1040,7 @@ Color colorOf(NameKind kind)
 json::Array Answers::colorNames()
 {
     json::Array result;
-    for (const std::string_view name : colorTexts)
+    for (const std::string_view name : ColorTexts)
     {
         result.push_back(std::string(name));
     }

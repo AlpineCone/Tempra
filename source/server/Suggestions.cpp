@@ -38,7 +38,7 @@ int suggestionKind(const Definition& item)
     }
 }
 
-constexpr std::string_view typeNames[] = {
+constexpr std::string_view TypeNames[] = {
     "bfloat16",
     "bool",
     "char8",
@@ -68,7 +68,7 @@ constexpr std::string_view typeNames[] = {
 
 /// What the compiler brings along, and what follows the name. `Type` becomes the
 /// type that is wanted where it is written, if that is known.
-constexpr std::pair<std::string_view, std::string_view> builtins[] = {
+constexpr std::pair<std::string_view, std::string_view> Builtins[] = {
     {"cast", "<${1:Type}>(${2:value})$0"},
     {"truncate", "<${1:Type}>(${2:value})$0"},
     {"bitCast", "<${1:Type}>(${2:value})$0"},
@@ -91,7 +91,7 @@ constexpr std::pair<std::string_view, std::string_view> builtins[] = {
     {"panic", "(\"${1:message}\")$0"},
 };
 
-constexpr std::pair<std::string_view, std::string_view> attributes[] = {
+constexpr std::pair<std::string_view, std::string_view> Attributes[] = {
     {"align", "@align(16): what the address of a struct or a variable is a multiple of"},
     {"escapes", "@escapes: a borrowed parameter that is kept after the call"},
     {"naked", "@naked: a function with only assembly"},
@@ -238,7 +238,7 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     const std::string_view start = line.substr(std::min(line.find_first_not_of(' '), line.size()));
     if (start.ends_with('@'))
     {
-        for (const auto& [name, about] : attributes)
+        for (const auto& [name, about] : Attributes)
         {
             items.push_back(json::Object{{"label", std::string(name)}, {"kind", 14}, {"detail", std::string(about)}});
         }
@@ -485,7 +485,7 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     addKeywords();
     if (found.place == Suggestions::Place::Value && !here.isPattern)
     {
-        for (const auto& [name, code] : builtins)
+        for (const auto& [name, code] : Builtins)
         {
             suggested.items.push_back({.kind = NameKind::Builtin, .name = std::string(name)});
             json::Object made{{"label", std::string(name)}, {"kind", 3}, {"sortText", std::format("6{}", name)},
@@ -507,7 +507,7 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     }
     if (found.place == Suggestions::Place::Type || here.wantsTypes || start.ends_with('<'))
     {
-        for (const std::string_view name : typeNames)
+        for (const std::string_view name : TypeNames)
         {
             suggested.items.push_back({.kind = NameKind::Type, .name = std::string(name), .type = view->analysis.program.types.find(name)});
             json::Object made{{"label", std::string(name)}, {"kind", 22}, {"sortText", std::format("5{}", name)},

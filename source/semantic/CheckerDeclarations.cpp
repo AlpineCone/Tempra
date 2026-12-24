@@ -437,7 +437,7 @@ void Checker::declareVariant(
     }
     info.hasPayload |= !declaration.payload.empty();
     variant.payload = program.arena.copy(payload);
-    APSInt value = values.empty() ? APSInt(APInt(literalBits, 0), false) : values.back();
+    APSInt value = values.empty() ? APSInt(APInt(LiteralBits, 0), false) : values.back();
     if (!values.empty())
     {
         ++value;
@@ -473,7 +473,7 @@ void Checker::finishEnum(EnumInfo& info, std::vector<Variant>& variants, std::ve
         values.clear();
         for (size_t i = 0; i < variants.size(); ++i)
         {
-            values.emplace_back(APInt(literalBits, i), false);
+            values.emplace_back(APInt(LiteralBits, i), false);
         }
     }
     info.tag = named;

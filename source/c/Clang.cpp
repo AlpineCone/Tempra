@@ -24,16 +24,16 @@ namespace tempra
 {
 
 #ifdef _WIN32
-const char* const virtualFolder = "C:/__tempra__";
+const char* const VirtualFolder = "C:/__tempra__";
 #else
-const char* const virtualFolder = "/__tempra__";
+const char* const VirtualFolder = "/__tempra__";
 #endif
 
 namespace
 {
 
 /// Programs run with version 2.31 of glibc and all newer ones. See tools/packGlibc.
-constexpr const char* glibcVersion = "31";
+constexpr const char* GlibcVersion = "31";
 
 /// Files that never change, for many threads. All of their paths are absolute.
 class SharedFiles : public llvm::vfs::ProxyFileSystem
@@ -47,7 +47,7 @@ public:
 /// The files that the compiler brings along, as far as these options need them.
 llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options)
 {
-    const std::string folder = virtualFolder;
+    const std::string folder = VirtualFolder;
     const llvm::Triple triple(options.triple);
     auto memory = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
     const auto addAll = [&](const std::string& start, const ArchiveFiles& all, std::initializer_list<const char*> wanted)
@@ -64,7 +64,7 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options
     if (options.isLibraryItself)
     {
         addAll("/linux/", linuxFiles(), {triple.isOSLinux() ? "" : "builtins/"});
-        memory->addFile(folder + "/linux/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(linuxRuntime));
+        memory->addFile(folder + "/linux/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(LinuxRuntime));
     }
     else if (options.isSelfContained && triple.isMusl())
     {
@@ -73,12 +73,12 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options
     if (options.isSelfContained && triple.isAndroid())
     {
         addAll("/android/", androidFiles(), {"include/", "processors/"});
-        memory->addFile(folder + "/android/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(androidRuntime));
+        memory->addFile(folder + "/android/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(AndroidRuntime));
     }
     if (options.isSelfContained && usesGlibc(triple))
     {
         addAll("/glibc/", glibcFiles(), {"include/", "processors/"});
-        memory->addFile(folder + "/glibc/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(glibcRuntime));
+        memory->addFile(folder + "/glibc/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(GlibcRuntime));
     }
     if (options.isSelfContained && triple.isOSWindows())
     {
@@ -110,7 +110,7 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> createFileSystem(
         auto memory = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
         for (const auto& [name, text] : files)
         {
-            memory->addFile(std::string(virtualFolder) + "/" + name, 0, llvm::MemoryBuffer::getMemBufferCopy(text, name));
+            memory->addFile(std::string(VirtualFolder) + "/" + name, 0, llvm::MemoryBuffer::getMemBufferCopy(text, name));
         }
         result->pushOverlay(std::move(memory));
     }
@@ -121,7 +121,7 @@ std::vector<std::string> clangCommand(const COptions& options)
 {
     static int anchor = 0;
     std::vector<std::string> command = {
-        llvm::sys::fs::getMainExecutable("tempra", &anchor), "--target=" + options.triple, std::string("-resource-dir=") + virtualFolder};
+        llvm::sys::fs::getMainExecutable("tempra", &anchor), "--target=" + options.triple, std::string("-resource-dir=") + VirtualFolder};
     const llvm::Triple triple(options.triple);
     if (!options.sysroot.empty())
     {
@@ -167,27 +167,27 @@ std::vector<std::string> clangCommand(const COptions& options)
     }
     if (options.isSelfContained && triple.isAndroid())
     {
-        const std::string folder = std::string(virtualFolder) + "/android/";
+        const std::string folder = std::string(VirtualFolder) + "/android/";
         command.insert(command.end(),
             {"-nostdlibinc", "-isystem", folder + "processors/" + (triple.isAArch64() ? "aarch64" : "x86_64"), "-isystem",
                 folder + "include"});
     }
     else if (options.isSelfContained && usesGlibc(triple))
     {
-        const std::string folder = std::string(virtualFolder) + "/glibc/";
+        const std::string folder = std::string(VirtualFolder) + "/glibc/";
         command.insert(command.end(),
             {"-nostdlibinc", "-isystem", folder + "processors/" + (triple.isAArch64() ? "aarch64" : "x86_64"), "-isystem",
-                folder + "include", std::string("-D__GLIBC_MINOR__=") + glibcVersion});
+                folder + "include", std::string("-D__GLIBC_MINOR__=") + GlibcVersion});
     }
     else if (options.isSelfContained && triple.isOSLinux())
     {
-        const std::string folder = std::string(virtualFolder) + "/linux/musl/";
+        const std::string folder = std::string(VirtualFolder) + "/linux/musl/";
         command.insert(command.end(),
             {"-nostdlibinc", "-isystem", folder + "bits/" + (triple.isAArch64() ? "aarch64" : "x86_64"), "-isystem", folder + "include"});
     }
     if (options.isSelfContained && triple.isOSWindows())
     {
-        command.insert(command.end(), {"-nostdlibinc", "-isystem", std::string(virtualFolder) + "/windows/include"});
+        command.insert(command.end(), {"-nostdlibinc", "-isystem", std::string(VirtualFolder) + "/windows/include"});
     }
     for (const std::string& define : options.defines)
     {

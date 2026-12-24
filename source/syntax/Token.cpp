@@ -10,12 +10,12 @@ namespace tempra
 namespace
 {
 
-constexpr auto keywords = std::to_array<std::pair<std::string_view, TokenKind>>({
+constexpr auto Keywords = std::to_array<std::pair<std::string_view, TokenKind>>({
 #define X(name, text) {text, TokenKind::name},
     TEMPRA_KEYWORDS(X)
 #undef X
 });
-static_assert(std::ranges::is_sorted(keywords, {}, &std::pair<std::string_view, TokenKind>::first));
+static_assert(std::ranges::is_sorted(Keywords, {}, &std::pair<std::string_view, TokenKind>::first));
 
 } // namespace
 
@@ -43,8 +43,8 @@ std::string_view describe(TokenKind kind)
 
 TokenKind keywordKind(std::string_view text)
 {
-    const auto found = std::ranges::lower_bound(keywords, text, {}, &std::pair<std::string_view, TokenKind>::first);
-    return found != keywords.end() && found->first == text ? found->second : TokenKind::Name;
+    const auto found = std::ranges::lower_bound(Keywords, text, {}, &std::pair<std::string_view, TokenKind>::first);
+    return found != Keywords.end() && found->first == text ? found->second : TokenKind::Name;
 }
 
 bool isKeyword(TokenKind kind)

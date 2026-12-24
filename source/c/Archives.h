@@ -19,12 +19,12 @@ struct PackedArchive
     size_t size; ///< Of the archive, or a little more.
 };
 
-extern const PackedArchive packedClangHeaders;
-extern const PackedArchive packedLinux; ///< See tools/packLinux.
-extern const PackedArchive packedWindows; ///< See tools/packWindows.
-extern const PackedArchive packedGlibc; ///< See tools/packGlibc.
-extern const PackedArchive packedAndroid; ///< See tools/packAndroid.
-extern const PackedArchive packedMacos; ///< See tools/packMacos.
+extern const PackedArchive PackedClangHeaders;
+extern const PackedArchive PackedLinux; ///< See tools/packLinux.
+extern const PackedArchive PackedWindows; ///< See tools/packWindows.
+extern const PackedArchive PackedGlibc; ///< See tools/packGlibc.
+extern const PackedArchive PackedAndroid; ///< See tools/packAndroid.
+extern const PackedArchive PackedMacos; ///< See tools/packMacos.
 
 /// The names and contents of the files in an archive.
 using ArchiveFiles = std::vector<std::pair<std::string, llvm::StringRef>>;

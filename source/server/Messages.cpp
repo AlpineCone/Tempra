@@ -13,7 +13,7 @@ namespace json = llvm::json;
 namespace
 {
 
-constexpr size_t largestMessage = size_t{256} << 20;
+constexpr size_t LargestMessage = size_t{256} << 20;
 
 } // namespace
 
@@ -37,7 +37,7 @@ bool readMessage(std::string& content)
             return static_cast<bool>(std::cin.read(content.data(), static_cast<std::streamsize>(length)));
         }
         const auto [name, value] = llvm::StringRef(line).split(':');
-        if (name.equals_insensitive("Content-Length") && (value.trim().getAsInteger(10, length) || length > largestMessage))
+        if (name.equals_insensitive("Content-Length") && (value.trim().getAsInteger(10, length) || length > LargestMessage))
         {
             return false;
         }

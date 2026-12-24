@@ -22,9 +22,9 @@ namespace
 {
 
 /// Work that a program may do before it is taken for one that never ends.
-constexpr uint64_t usualStepLimit = 100'000'000;
-constexpr uint64_t largestHeap = uint64_t{1} << 30;
-constexpr size_t mostFrames = 1'000'000;
+constexpr uint64_t UsualStepLimit = 100'000'000;
+constexpr uint64_t LargestHeap = uint64_t{1} << 30;
+constexpr size_t MostFrames = 1'000'000;
 
 /// Whether values of a type depend on a parameter of generic code.
 bool dependsOnParameter(const Type* type)
@@ -35,7 +35,7 @@ bool dependsOnParameter(const Type* type)
     case TypeKind::Struct: return type->structure->isAbstract;
     case TypeKind::Enum: return type->enumeration->isAbstract;
     case TypeKind::Array:
-    case TypeKind::Vector: return type->length >= unknownLength || dependsOnParameter(type->element);
+    case TypeKind::Vector: return type->length >= UnknownLength || dependsOnParameter(type->element);
     case TypeKind::Optional: return dependsOnParameter(type->element);
     case TypeKind::Result: return dependsOnParameter(type->element) || dependsOnParameter(type->failure);
     default: return false;
@@ -133,7 +133,7 @@ Layout Machine::layoutOf(const Type* type)
     {
         fail(std::format("'{}' is not finished yet", toString(type)));
     }
-    require(layout.size < largestHeap, "it needs too much memory");
+    require(layout.size < LargestHeap, "it needs too much memory");
     return setup.known[type] = layout;
 }
 
@@ -151,7 +151,7 @@ const StructInfo& Machine::classOf(Address object)
 
 // ----------------------------------------------------------------------- calls
 
-Machine::Machine(ComptimeSetup& setup) : setup(setup), program(setup.program), stepLimit(usualStepLimit)
+Machine::Machine(ComptimeSetup& setup) : setup(setup), program(setup.program), stepLimit(UsualStepLimit)
 {
     properties.resolve = setup.layouts.resolve;
 }
@@ -233,7 +233,7 @@ void Machine::enter(const Code& code, const std::vector<Argument>& arguments, co
     frame.base = Layouts::padded(memory.stackTop(), 64);
     frame.result = result;
     frame.released = released;
-    if (frames.size() > mostFrames || !memory.reserve(frame.base + code.size))
+    if (frames.size() > MostFrames || !memory.reserve(frame.base + code.size))
     {
         fail("the calls are nested too deeply");
     }
@@ -295,7 +295,7 @@ void Machine::call(const Function& function, std::vector<Argument> arguments, co
 
 Address Machine::allocate(uint64_t size, uint64_t alignment)
 {
-    if (size > largestHeap || memory.heapSize + size > largestHeap)
+    if (size > LargestHeap || memory.heapSize + size > LargestHeap)
     {
         fail("it needs too much memory");
     }

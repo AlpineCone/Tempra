@@ -18,7 +18,7 @@ void Checker::loadCore()
     set.core.isLibrary = true;
     const TargetNames& target = program.target;
     std::string text;
-    for (const char* const* part = coreSources; *part != nullptr; ++part)
+    for (const char* const* part = CoreSources; *part != nullptr; ++part)
     {
         text += *part;
     }
@@ -58,7 +58,7 @@ bool Checker::isAbstract(const Type* type)
     case TypeKind::Enum: return type->enumeration->isAbstract;
     case TypeKind::Interface: return type->info->isAbstract;
     case TypeKind::Array:
-    case TypeKind::Vector: return type->length >= unknownLength || isAbstract(type->element);
+    case TypeKind::Vector: return type->length >= UnknownLength || isAbstract(type->element);
     default:
         return isAbstract(type->element) || (type->failure != nullptr && isAbstract(type->failure)) ||
             std::ranges::any_of(type->parameters, isAbstract);

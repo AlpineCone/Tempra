@@ -21,15 +21,15 @@ namespace
 
 using namespace tempra;
 
-int checks = 0;
-int failures = 0;
+int Checks = 0;
+int Failures = 0;
 
 void expect(bool condition, const std::string& message)
 {
-    ++checks;
+    ++Checks;
     if (!condition)
     {
-        ++failures;
+        ++Failures;
         std::cerr << "FAILED: " << message << "\n\n";
     }
 }
@@ -276,7 +276,7 @@ void testExtremes()
             for (const ParseMode mode : {ParseMode::File, ParseMode::Statements})
             {
                 parseText(prefix + repeat(piece, many), mode);
-                ++checks;
+                ++Checks;
             }
         }
     }
@@ -317,7 +317,7 @@ void testDamaged()
                 }
             }
             parseText(text, sample.mode);
-            ++checks;
+            ++Checks;
         }
     }
 }
@@ -345,6 +345,6 @@ int main(int argc, char** argv)
     testMessages();
     testExtremes();
     testDamaged();
-    std::cout << checks << " checks, " << failures << " failures\n";
-    return failures == 0 ? 0 : 1;
+    std::cout << Checks << " checks, " << Failures << " failures\n";
+    return Failures == 0 ? 0 : 1;
 }

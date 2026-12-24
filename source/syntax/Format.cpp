@@ -12,7 +12,7 @@ namespace tempra
 namespace
 {
 
-constexpr size_t step = 4;
+constexpr size_t Step = 4;
 
 /// What a token does with the spaces around it, where its kind does not tell.
 enum class Role : uint8_t
@@ -656,7 +656,7 @@ private:
         {
             return base;
         }
-        const size_t inside = open.empty() ? 0 : base + step;
+        const size_t inside = open.empty() ? 0 : base + Step;
         if (piece.isComment || startsItem[piece.token] || isElse[piece.token] || isBehindAttribute[piece.token])
         {
             return inside;
@@ -667,7 +667,7 @@ private:
             return brace.owner == BraceOwner::Statement ? indents[brace.statement] : indent;
         }
         const bool isGroup = !open.empty() && kindOf(open.back().token) != TokenKind::LeftBrace && !hasCommas(open.back().token);
-        return isGroup ? inside : inside + step;
+        return isGroup ? inside : inside + Step;
     }
 
     /// Whether there is a list in these brackets.

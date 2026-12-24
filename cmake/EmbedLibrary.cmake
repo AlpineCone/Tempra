@@ -45,15 +45,15 @@ function(embed_library output)
 namespace tempra
 {
 
-const char* const windowsRuntime = @windows@;
-const char* const bareRuntime = @bare@;
-const char* const linuxRuntime = @linux@;
-const char* const glibcRuntime = @glibc@;
-const char* const androidRuntime = @android@;
-const char* const macosRuntime = @macos@;
-const char* const coreSources[] = {
+const char* const WindowsRuntime = @windows@;
+const char* const BareRuntime = @bare@;
+const char* const LinuxRuntime = @linux@;
+const char* const GlibcRuntime = @glibc@;
+const char* const AndroidRuntime = @android@;
+const char* const MacosRuntime = @macos@;
+const char* const CoreSources[] = {
 @core@    nullptr};
-const LibraryModule libraryModules[] = {
+const LibraryModule LibraryModules[] = {
 @all@    {nullptr, nullptr}};
 
 } // namespace tempra

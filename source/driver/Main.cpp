@@ -15,7 +15,7 @@ using namespace tempra;
 namespace
 {
 
-constexpr std::string_view usage = R"(Usage: tempra <command> [options] [file]
+constexpr std::string_view Usage = R"(Usage: tempra <command> [options] [file]
 
 Commands for the project in this folder, or for one Tempra file with C and C++ files, objects
 and libraries:
@@ -87,7 +87,7 @@ int main(int count, char** values)
     const bool isKnown = command == "build" || command == "run" || command == "test" || command == "check" || command == "graph";
     if (!isKnown || (command == "graph" && arguments.size() < 2))
     {
-        std::fputs(usage.data(), command == "help" || command == "--help" ? stdout : stderr);
+        std::fputs(Usage.data(), command == "help" || command == "--help" ? stdout : stderr);
         return command == "help" || command == "--help" ? 0 : 2;
     }
     std::string shown;

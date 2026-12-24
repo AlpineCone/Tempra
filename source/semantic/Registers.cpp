@@ -39,7 +39,7 @@ std::optional<unsigned> numberAfter(std::string_view name, std::string_view star
 }
 
 // In the order of their numbers, for 64, 32, 16 and 8 bits.
-constexpr std::array<std::array<std::string_view, 8>, 4> oldNames{{
+constexpr std::array<std::array<std::string_view, 8>, 4> OldNames{{
     {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"},
     {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"},
     {"ax", "cx", "dx", "bx", "sp", "bp", "si", "di"},
@@ -50,10 +50,10 @@ std::optional<Known> findX86(std::string_view name)
 {
     for (unsigned size = 0; size < 4; ++size)
     {
-        const auto found = std::ranges::find(oldNames[size], name);
-        if (found != oldNames[size].end())
+        const auto found = std::ranges::find(OldNames[size], name);
+        if (found != OldNames[size].end())
         {
-            return Known{Known::Kind::General, static_cast<unsigned>(found - oldNames[size].begin()), 64u >> size};
+            return Known{Known::Kind::General, static_cast<unsigned>(found - OldNames[size].begin()), 64u >> size};
         }
         // r8, r8d, r8w and r8b.
         constexpr std::string_view endings = " dwb";
@@ -115,7 +115,7 @@ std::string nameOf(const Known& known, uint64_t bits, bool isArm)
         return std::format("{}{}", bits > 32 ? "x" : "w", known.number);
     }
     const unsigned size = bits > 32 ? 0 : bits > 16 ? 1 : bits > 8 ? 2 : 3;
-    return known.number < 8 ? std::string(oldNames[size][known.number])
+    return known.number < 8 ? std::string(OldNames[size][known.number])
                             : std::format("r{}{}", known.number, std::array{"", "d", "w", "b"}[size]);
 }
 

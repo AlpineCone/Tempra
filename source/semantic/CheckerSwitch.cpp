@@ -331,7 +331,7 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
     if (type != types.text)
     {
         const unsigned bits = type->is(TypeKind::Bool) ? 1u : type->bits;
-        const unsigned width = std::max(literalBits, bits + 1);
+        const unsigned width = std::max(LiteralBits, bits + 1);
         const bool isUnicode = type->is(TypeKind::Character) && bits == 32;
         const APInt largest = isUnicode ? APInt(width, 0x10FFFF)
             : type->isSigned            ? APInt::getSignedMaxValue(bits).sext(width)

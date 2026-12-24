@@ -10,7 +10,7 @@ namespace tempra
 namespace
 {
 
-constexpr uint32_t none = UINT32_MAX;
+constexpr uint32_t None = UINT32_MAX;
 
 class Parser
 {
@@ -201,7 +201,7 @@ private:
 
     void matchBrackets()
     {
-        closing.assign(tokens.size() - firstIndex, none);
+        closing.assign(tokens.size() - firstIndex, None);
         std::vector<uint32_t> open;
         for (uint32_t i = firstIndex; i < tokens.size(); ++i)
         {
@@ -257,7 +257,7 @@ private:
                     break;
                 }
                 const bool wasBrace = at(TokenKind::LeftBrace);
-                position = closingOf(position) != none ? closingOf(position) + 1 : position + 1;
+                position = closingOf(position) != None ? closingOf(position) + 1 : position + 1;
                 if (wasBrace && !at(TokenKind::Semicolon) && !at(TokenKind::Else))
                 {
                     break;
@@ -373,7 +373,7 @@ private:
     {
         if (kind(index) != TokenKind::Name)
         {
-            return none;
+            return None;
         }
         ++index;
         while (kind(index) == TokenKind::Dot && kind(index + 1) == TokenKind::Name)
@@ -386,10 +386,10 @@ private:
     uint32_t scanNamed(uint32_t index, uint32_t level = 0) const
     {
         index = scanPath(index);
-        if (index != none && kind(index) == TokenKind::Less)
+        if (index != None && kind(index) == TokenKind::Less)
         {
             const uint32_t end = scanGenericArguments(index, level + 1);
-            return end != none ? end : index;
+            return end != None ? end : index;
         }
         return index;
     }
@@ -407,19 +407,19 @@ private:
             case TokenKind::False: ++index; break;
             default: index = scanType(index, level + 1);
             }
-            if (index == none)
+            if (index == None)
             {
-                return none;
+                return None;
             }
         } while (kind(index) == TokenKind::Comma);
-        return kind(index) == TokenKind::Greater ? index + 1 : none;
+        return kind(index) == TokenKind::Greater ? index + 1 : None;
     }
 
     uint32_t scanPrefixType(uint32_t index, uint32_t level = 0) const
     {
         if (level > maxDepth)
         {
-            return none;
+            return None;
         }
         while (true)
         {
@@ -431,11 +431,11 @@ private:
                 if (kind(index) == TokenKind::Name)
                 {
                     index = scanNamed(index, level);
-                    return kind(index) == TokenKind::LeftParen ? scanFunctionParameters(index, level) : none;
+                    return kind(index) == TokenKind::LeftParen ? scanFunctionParameters(index, level) : None;
                 }
                 if (kind(index) != TokenKind::Star && kind(index) != TokenKind::LeftParen && !isSlice(index))
                 {
-                    return none;
+                    return None;
                 }
                 continue;
             case TokenKind::Star: index += kind(index + 1) == TokenKind::Var ? 2 : 1; continue;
@@ -443,16 +443,16 @@ private:
             case TokenKind::QuestionQuestion:
             case TokenKind::Bang: ++index; continue;
             case TokenKind::LeftBracket:
-                if (closingOf(index) == none)
+                if (closingOf(index) == None)
                 {
-                    return none;
+                    return None;
                 }
                 index = isSlice(index) && kind(index + 2) == TokenKind::Var ? index + 3 : closingOf(index) + 1;
                 continue;
             case TokenKind::LeftParen:
             {
                 const uint32_t end = scanType(index + 1, level + 1);
-                return end != none && kind(end) == TokenKind::RightParen ? end + 1 : none;
+                return end != None && kind(end) == TokenKind::RightParen ? end + 1 : None;
             }
             case TokenKind::Name:
                 index = scanNamed(index, level);
@@ -462,7 +462,7 @@ private:
                     continue;
                 }
                 return index;
-            default: return none;
+            default: return None;
             }
         }
     }
@@ -479,10 +479,10 @@ private:
     {
         const bool isWhole = isOwnedFunction(index);
         index = scanPrefixType(index, level);
-        if (index != none && kind(index) == TokenKind::LeftParen && !isWhole)
+        if (index != None && kind(index) == TokenKind::LeftParen && !isWhole)
         {
             const uint32_t end = scanFunctionParameters(index, level);
-            return end != none ? end : index;
+            return end != None ? end : index;
         }
         return index;
     }
@@ -496,8 +496,8 @@ private:
         do
         {
             index = scanParameterType(index + 1, level + 1);
-        } while (index != none && kind(index) == TokenKind::Comma);
-        return index != none && kind(index) == TokenKind::RightParen ? index + 1 : none;
+        } while (index != None && kind(index) == TokenKind::Comma);
+        return index != None && kind(index) == TokenKind::RightParen ? index + 1 : None;
     }
 
     /// With `var` or `own` in front. This looks at every token once, because a second
@@ -506,8 +506,8 @@ private:
     {
         if (isOwnedFunction(index))
         {
-            const uint32_t end = level > maxDepth ? none : scanNamed(index + 1, level);
-            return end != none && kind(end) == TokenKind::LeftParen ? scanFunctionParameters(end, level) : end;
+            const uint32_t end = level > maxDepth ? None : scanNamed(index + 1, level);
+            return end != None && kind(end) == TokenKind::LeftParen ? scanFunctionParameters(end, level) : end;
         }
         const bool isMode = kind(index) == TokenKind::Var || (kind(index) == TokenKind::Own && !startsOwnedType(index));
         return scanType(isMode ? index + 1 : index, level);
@@ -528,14 +528,14 @@ private:
     bool atDeclaration() const
     {
         const uint32_t end = scanType(position);
-        return end != none && kind(end) == TokenKind::Name;
+        return end != None && kind(end) == TokenKind::Name;
     }
 
     /// Whether `(a, b) =>` starts at this index, with or without `own`.
     bool isLambda(uint32_t index) const
     {
         index += kind(index) == TokenKind::Own ? 1 : 0;
-        return kind(index) == TokenKind::LeftParen && closingOf(index) != none && kind(closingOf(index) + 1) == TokenKind::Arrow;
+        return kind(index) == TokenKind::LeftParen && closingOf(index) != None && kind(closingOf(index) + 1) == TokenKind::Arrow;
     }
 
     /// Whether the '<' here opens generic arguments and not a comparison.
@@ -546,7 +546,7 @@ private:
             return false;
         }
         const uint32_t end = scanGenericArguments(position);
-        if (end == none)
+        if (end == None)
         {
             return false;
         }
@@ -1869,7 +1869,7 @@ private:
         accept(TokenKind::For);
         auto* node = make<ForStmt>();
         node->label = label;
-        if (const uint32_t end = endOfThreePartLoop(); end != none)
+        if (const uint32_t end = endOfThreePartLoop(); end != None)
         {
             errorHere("a 'for' loop has no three-part form", "write 'for (i in 0..10)', or use 'while'");
             position = end;
@@ -1898,9 +1898,9 @@ private:
     /// If the parentheses here hold a loop as C writes it, the index after them.
     uint32_t endOfThreePartLoop() const
     {
-        if (!at(TokenKind::LeftParen) || closingOf(position) == none)
+        if (!at(TokenKind::LeftParen) || closingOf(position) == None)
         {
-            return none;
+            return None;
         }
         for (uint32_t i = position + 1; i < closingOf(position); ++i)
         {
@@ -1908,12 +1908,12 @@ private:
             {
                 return closingOf(position) + 1;
             }
-            if (closingOf(i) != none)
+            if (closingOf(i) != None)
             {
                 i = closingOf(i);
             }
         }
-        return none;
+        return None;
     }
 
     void parseSequence(ForStmt& loop)
@@ -2199,7 +2199,7 @@ private:
         default: break;
         }
         const uint32_t end = scanType(position);
-        if (end == none || kind(end) != TokenKind::Name)
+        if (end == None || kind(end) != TokenKind::Name)
         {
             errorExpected("a declaration");
             return errorNode();
@@ -2607,11 +2607,11 @@ private:
     bool atFunction() const
     {
         const uint32_t end = scanType(position);
-        if (at(TokenKind::Unsafe) || (end != none && kind(end) == TokenKind::Operator))
+        if (at(TokenKind::Unsafe) || (end != None && kind(end) == TokenKind::Operator))
         {
             return true;
         }
-        const TokenKind after = end != none && kind(end) == TokenKind::Name ? kind(end + 1) : TokenKind::EndOfFile;
+        const TokenKind after = end != None && kind(end) == TokenKind::Name ? kind(end + 1) : TokenKind::EndOfFile;
         return after == TokenKind::LeftParen || after == TokenKind::Less || after == TokenKind::Arrow;
     }
 

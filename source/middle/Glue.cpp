@@ -86,7 +86,7 @@ public:
 private:
     const Type* type;
     const Type* uint64 = program.types.find("uint64");
-    uint32_t different = none; ///< Where it goes when two values are not equal.
+    uint32_t different = None; ///< Where it goes when two values are not equal.
 
     std::unique_ptr<Graph> start(std::string_view name, const Type* result, size_t count, bool isMutable)
     {

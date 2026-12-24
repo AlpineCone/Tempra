@@ -1206,7 +1206,7 @@ Stmt* Checker::checkIteration(const ForStmt& node, Expr* sequence)
     Stmt* counter = nullptr;
     if (node.index)
     {
-        counter = declareHidden(typedInteger(APSInt(literalBits, false), types.usize, range), true, node.index);
+        counter = declareHidden(typedInteger(APSInt(LiteralBits, false), types.usize, range), true, node.index);
         outside.push_back(counter);
     }
 
@@ -1266,7 +1266,7 @@ Stmt* Checker::checkIteration(const ForStmt& node, Expr* sequence)
         inside.push_back(index);
         Stmt* step = makeStmt(StmtKind::Assign, range);
         step->target = localValue(counter->local, range);
-        step->value = typedInteger(APSInt(APInt(literalBits, 1), false), types.usize, range);
+        step->value = typedInteger(APSInt(APInt(LiteralBits, 1), false), types.usize, range);
         step->isCompound = true;
         step->binary = BinaryOperator::Add;
         inside.push_back(step);

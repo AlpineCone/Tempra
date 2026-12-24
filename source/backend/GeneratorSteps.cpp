@@ -433,7 +433,7 @@ void Generator::act(const Action& action)
     {
     case ActionKind::Assign:
     {
-        const bool hasPlace = action.place.variable != none || action.place.global != nullptr;
+        const bool hasPlace = action.place.variable != None || action.place.global != nullptr;
         if (hasPlace && !isNothing(typeOf(*graph, action.place)))
         {
             assign(spotOf(action.place), action.value);
@@ -548,7 +548,7 @@ void Generator::drop(const Action& action)
 
 void Generator::call(const Call& call, const Action& action)
 {
-    const bool hasPlace = action.place.variable != none || action.place.global != nullptr;
+    const bool hasPlace = action.place.variable != None || action.place.global != nullptr;
     Signature signature;
     llvm::FunctionCallee target;
     std::vector<Code*> arguments;

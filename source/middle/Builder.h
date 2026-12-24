@@ -39,7 +39,7 @@ private:
             Unfinished,
         };
         Kind kind = Kind::Variable;
-        uint32_t variable = none;
+        uint32_t variable = None;
         const Stmt* body = nullptr;
     };
 
@@ -56,7 +56,7 @@ private:
     std::map<const Local*, uint32_t> variables;
     std::map<const Local*, uint32_t> captured; ///< Numbers of what a short function uses.
     std::vector<bool> isCaptureChanged;
-    uint32_t environment = none;
+    uint32_t environment = None;
     /// Places that were computed before, and must not be computed twice.
     std::map<const Expr*, Place> knownPlaces;
     bool isBaseMade = false; ///< Whether `this` of a constructor has the parts of its base class.
@@ -67,7 +67,9 @@ private:
     void begin(uint32_t variable);
     void endLater(uint32_t variable);
     uint32_t declareLocal(const Local& local);
+
     void push() { scopes.emplace_back(); }
+
     void pop();
     /// Writes what happens when the scopes from `depth` on are left.
     void leave(size_t depth, bool isError);

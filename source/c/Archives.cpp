@@ -51,42 +51,42 @@ ArchiveFiles unpack(const PackedArchive& packed, llvm::SmallVectorImpl<uint8_t>&
 const ArchiveFiles& clangHeaders()
 {
     static llvm::SmallVector<uint8_t, 0> archive;
-    static const ArchiveFiles files = unpack(packedClangHeaders, archive);
+    static const ArchiveFiles files = unpack(PackedClangHeaders, archive);
     return files;
 }
 
 const ArchiveFiles& linuxFiles()
 {
     static llvm::SmallVector<uint8_t, 0> archive;
-    static const ArchiveFiles files = unpack(packedLinux, archive);
+    static const ArchiveFiles files = unpack(PackedLinux, archive);
     return files;
 }
 
 const ArchiveFiles& windowsFiles()
 {
     static llvm::SmallVector<uint8_t, 0> archive;
-    static const ArchiveFiles files = unpack(packedWindows, archive);
+    static const ArchiveFiles files = unpack(PackedWindows, archive);
     return files;
 }
 
 const ArchiveFiles& glibcFiles()
 {
     static llvm::SmallVector<uint8_t, 0> archive;
-    static const ArchiveFiles files = unpack(packedGlibc, archive);
+    static const ArchiveFiles files = unpack(PackedGlibc, archive);
     return files;
 }
 
 const ArchiveFiles& androidFiles()
 {
     static llvm::SmallVector<uint8_t, 0> archive;
-    static const ArchiveFiles files = unpack(packedAndroid, archive);
+    static const ArchiveFiles files = unpack(PackedAndroid, archive);
     return files;
 }
 
 const ArchiveFiles& macosFiles()
 {
     static llvm::SmallVector<uint8_t, 0> archive;
-    static const ArchiveFiles files = unpack(packedMacos, archive);
+    static const ArchiveFiles files = unpack(PackedMacos, archive);
     return files;
 }
 

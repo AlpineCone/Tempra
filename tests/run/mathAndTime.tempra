@@ -6,10 +6,10 @@ import std.time;
 
 void main()
 {
-    console.printLine("{math.sqrt(2.0)} {(2.0).pow(10.0)} {(9.0).sqrt()} {math.sin(math.pi / 2)} {cast<float32>(2).sqrt()} {(2.5).round()} {(-2.5).floor()}");
-    console.printLine("{math.divideDown(-7, 2)} {math.remainderDown(-7, 2)} {(3).power(4)} {math.greatestCommonDivisor(12, -18)} {(12).countOnes()} {(1).leadingZeros()} {(8).trailingZeros()} {math.notANumber.isNotANumber()} {math.infinity.isFinite()}");
+    console.printLine("{math.sqrt(2.0)} {(2.0).pow(10.0)} {(9.0).sqrt()} {math.sin(math.Pi / 2)} {cast<float32>(2).sqrt()} {(2.5).round()} {(-2.5).floor()}");
+    console.printLine("{math.divideDown(-7, 2)} {math.remainderDown(-7, 2)} {(3).power(4)} {math.greatestCommonDivisor(12, -18)} {(12).countOnes()} {(1).leadingZeros()} {(8).trailingZeros()} {math.NotANumber.isNotANumber()} {math.Infinity.isFinite()}");
     comptime val root = math.sqrt(2.0);
-    console.printLine("{root} {math.degrees(math.pi)} {math.hypot(3.0, 4.0)} {math.atan2(1.0, 0.0)}");
+    console.printLine("{root} {math.degrees(math.Pi)} {math.hypot(3.0, 4.0)} {math.atan2(1.0, 0.0)}");
     var random = random.Random(42);
     console.printLine("{random.next()} {random.between(1, 6)} {random.between(-5, 5)} {random.fraction() < 1.0}");
     var List<int32> cards = [1, 2, 3, 4, 5, 6];

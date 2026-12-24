@@ -10,22 +10,22 @@ struct LibraryModule
 };
 
 /// The modules of `library/std`. The last one has no name.
-extern const LibraryModule libraryModules[];
+extern const LibraryModule LibraryModules[];
 
 /// The files of `library/core`, which are one module. The last one is null. Compilers have a limit for the length of one literal.
-extern const char* const coreSources[];
+extern const char* const CoreSources[];
 
 /// The text of `runtime/windows.c`.
-extern const char* const windowsRuntime;
+extern const char* const WindowsRuntime;
 /// More of that for programs without an operating system.
-extern const char* const bareRuntime;
+extern const char* const BareRuntime;
 /// The text of `runtime/macos.c`.
-extern const char* const macosRuntime;
+extern const char* const MacosRuntime;
 /// The text of `runtime/linux.c`.
-extern const char* const linuxRuntime;
+extern const char* const LinuxRuntime;
 /// The text of `runtime/glibc.c`.
-extern const char* const glibcRuntime;
+extern const char* const GlibcRuntime;
 /// The text of `runtime/android.c`.
-extern const char* const androidRuntime;
+extern const char* const AndroidRuntime;
 
 } // namespace tempra

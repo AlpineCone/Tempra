@@ -141,7 +141,7 @@ void Generator::assembly(const Stmt& stmt, const std::vector<Operand>& operands,
     setLocation(stmt.range);
     llvm::CallInst* call = builder.CreateCall(instructions, arguments);
     // Errors in the code come up when the object file is written.
-    llvm::NamedMDNode* known = module->getOrInsertNamedMetadata(assemblyPlaces);
+    llvm::NamedMDNode* known = module->getOrInsertNamedMetadata(AssemblyPlaces);
     call->setMetadata("srcloc", llvm::MDNode::get(context, llvm::ConstantAsMetadata::get(builder.getInt64(known->getNumOperands() + 1))));
     const LineColumn where = file->lineColumn(stmt.range.begin);
     known->addOperand(

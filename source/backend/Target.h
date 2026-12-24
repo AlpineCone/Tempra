@@ -57,7 +57,7 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
 void optimize(llvm::Module& module, llvm::TargetMachine& target, const TargetOptions& options);
 
 /// The metadata that lists where each piece of inline assembly stands.
-constexpr const char* assemblyPlaces = "tempra.assembly";
+constexpr const char* AssemblyPlaces = "tempra.assembly";
 
 /// Writes an object file, or one with assembly or with code of LLVM. Returns
 /// false and sets `problem` if that fails.

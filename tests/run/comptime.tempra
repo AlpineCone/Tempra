@@ -64,21 +64,21 @@ int32 countPrimes(int32 limit)
     return table;
 }
 
-val crcTable = makeTable();
+val CrcTable = makeTable();
 
 uint32 crc32(str text)
 {
     var uint32 crc = 0xFFFF_FFFF;
     for (c in text)
     {
-        crc = crcTable[(crc ^ cast<uint32>(c)) & 0xFF] ^ crc >> 8;
+        crc = CrcTable[(crc ^ cast<uint32>(c)) & 0xFF] ^ crc >> 8;
     }
     return ~crc;
 }
 
-val named = [Prime { number = 2, name = "two" }, Prime { number = 3, name = "three" }];
+val Named = [Prime { number = 2, name = "two" }, Prime { number = 3, name = "three" }];
 
-own []string words = new [string("one"), string("two")];
+own []string Words = new [string("one"), string("two")];
 
 string fieldsOf<T>()
 {
@@ -100,11 +100,11 @@ void main()
     console.printLine("{small.length}");
     comptime val known = crc32("123456789");
     console.printLine("{known:x} {crc32("123456789") == known}");
-    comptime for (each in named)
+    comptime for (each in Named)
     {
         console.print("{each.name}={each.number} ");
     }
-    console.printLine("{words.length} {words[1]}");
+    console.printLine("{Words.length} {Words[1]}");
     console.printLine("{fieldsOf<Prime>()}");
     comptime if (target.system == .Windows || target.system == .Linux || target.system == .MacOs)
     {

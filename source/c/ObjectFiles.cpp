@@ -29,13 +29,13 @@ namespace
 {
 
 /// Changes whenever the files in the folder mean something else.
-constexpr llvm::StringRef format = "1";
+constexpr llvm::StringRef Format = "1";
 
 /// How long results stay that nobody uses.
-constexpr std::chrono::hours keptFor = std::chrono::days(30);
+constexpr std::chrono::hours KeptFor = std::chrono::days(30);
 
 /// From how many files on the user should know why this takes a while.
-constexpr size_t manyFiles = 20;
+constexpr size_t ManyFiles = 20;
 
 std::string hashOf(llvm::StringRef text)
 {
@@ -117,7 +117,7 @@ public:
     Keeper(std::string folder, const COptions& options, const TargetOptions& target)
         : folder(std::move(folder)), options(options), target(target)
     {
-        common = format.str() + "\n" + compilerId() + "\n";
+        common = Format.str() + "\n" + compilerId() + "\n";
         for (const std::string& argument : commandForC(options, target))
         {
             common += argument + "\n";
@@ -142,7 +142,7 @@ public:
             return true;
         }
         messages.clear();
-        if (++compiled == manyFiles)
+        if (++compiled == ManyFiles)
         { // Counted by all threads together.
             llvm::errs() << "compiling C files, which are kept for the next time\n";
         }
@@ -187,7 +187,7 @@ public:
         {
             return;
         }
-        const auto oldest = std::filesystem::file_time_type::clock::now() - keptFor;
+        const auto oldest = std::filesystem::file_time_type::clock::now() - KeptFor;
         std::error_code failure;
         for (std::filesystem::directory_iterator at(folder, failure), end; !failure && at != end; at.increment(failure))
         {
@@ -254,7 +254,7 @@ private:
         std::string text = name + "\n";
         for (const std::string& path : readFiles)
         {
-            if (llvm::StringRef(path).starts_with(virtualFolder))
+            if (llvm::StringRef(path).starts_with(VirtualFolder))
             {
                 continue; // These belong to the compiler.
             }

@@ -173,12 +173,12 @@ const std::string& Workspace::folderOfLibrary()
         return libraryFolder;
     }
     std::string core;
-    for (const char* const* part = coreSources; *part != nullptr; ++part)
+    for (const char* const* part = CoreSources; *part != nullptr; ++part)
     {
         core += *part;
     }
     std::string all = core;
-    for (const LibraryModule* each = libraryModules; each->name != nullptr; ++each)
+    for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
     {
         all += each->text;
     }
@@ -201,7 +201,7 @@ const std::string& Workspace::folderOfLibrary()
         }
     };
     write("core", core.c_str());
-    for (const LibraryModule* each = libraryModules; each->name != nullptr; ++each)
+    for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
     {
         write(each->name, each->text);
     }
@@ -426,7 +426,7 @@ std::shared_ptr<const View> Workspace::tryTexts(const View& view, const std::map
 std::vector<std::string> Workspace::importableModules(const std::string& path)
 {
     std::vector<std::string> result;
-    for (const LibraryModule* each = libraryModules; each->name != nullptr; ++each)
+    for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
     {
         if (std::string_view(each->name).starts_with("std."))
         {

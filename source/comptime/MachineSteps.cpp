@@ -13,11 +13,11 @@ namespace tempra
 namespace
 {
 
-constexpr std::string_view outOfRange = "the index is out of range";
+constexpr std::string_view OutOfRange = "the index is out of range";
 
 bool hasPlace(const Action& action)
 {
-    return action.place.variable != none || action.place.global != nullptr;
+    return action.place.variable != None || action.place.global != nullptr;
 }
 
 } // namespace
@@ -132,8 +132,7 @@ Machine::Spot Machine::spotOf(uint32_t variable)
 
 Machine::Spot Machine::spotOf(const Place& place)
 {
-    Spot result =
-        place.global != nullptr ? Spot{.address = addressOf(*place.global), .type = place.global->type} : spotOf(place.variable);
+    Spot result = place.global != nullptr ? Spot{.address = addressOf(*place.global), .type = place.global->type} : spotOf(place.variable);
     for (const Step& each : place.steps)
     {
         result = next(result, each);
@@ -182,7 +181,7 @@ Machine::Spot Machine::next(const Spot& base, const Step& step)
         const Spot index = spotOf(step.index);
         const Type* type = plain(index.type);
         const APSInt number = loadNumber(at(index.address, sizeOf(type), false), type);
-        return elementOf(base, position(number, base.isRun ? base.length : base.type->length, outOfRange), step.type);
+        return elementOf(base, position(number, base.isRun ? base.length : base.type->length, OutOfRange), step.type);
     }
     case StepKind::Data: return part(setup.layouts.dataOffset(base.type, step.variant, step.index));
     case StepKind::Success: return part(setup.layouts.resultOffset(base.type, 0));
@@ -195,7 +194,7 @@ Machine::Spot Machine::next(const Spot& base, const Step& step)
 
 Machine::Spot Machine::elementOf(const Spot& base, uint64_t index, const Type* type)
 {
-    require(index < (base.isRun ? base.length : base.type->length), outOfRange);
+    require(index < (base.isRun ? base.length : base.type->length), OutOfRange);
     return {.address = base.address + index * sizeOf(type), .type = type};
 }
 
@@ -520,9 +519,7 @@ void Machine::assign(const Spot& to, const Value& value)
     case ValueKind::IsPresent:
     {
         const Spot place = spotOf(value.place);
-        putBool(to,
-            place.type->isNullable() ? wordAt(place.address) != 0
-                                     : readBool(place.address + setup.layouts.flagOffset(place.type)));
+        putBool(to, place.type->isNullable() ? wordAt(place.address) != 0 : readBool(place.address + setup.layouts.flagOffset(place.type)));
         break;
     }
     case ValueKind::IsFailure:
@@ -537,9 +534,7 @@ void Machine::assign(const Spot& to, const Value& value)
         putWord(to.address, wordAt(spotOf(operand(0)).address) + count * sizeOf(value.type->element));
         break;
     }
-    case ValueKind::MakeSlice:
-        putPair(to, wordAt(spotOf(operand(0)).address), numberIn(operand(1)).extOrTrunc(64).getZExtValue());
-        break;
+    case ValueKind::MakeSlice: putPair(to, wordAt(spotOf(operand(0)).address), numberIn(operand(1)).extOrTrunc(64).getZExtValue()); break;
     case ValueKind::SameElements:
     {
         const Spot left = spotOf(operand(0));

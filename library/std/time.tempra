@@ -20,8 +20,8 @@ extern struct SecondsAndNanoseconds
     int64 nanoseconds = 0;
 }
 
-int64 nanosecondsPerSecond = 1_000_000_000;
-int64 nanosecondsPerDay = 86_400 * nanosecondsPerSecond;
+int64 NanosecondsPerSecond = 1_000_000_000;
+int64 NanosecondsPerDay = 86_400 * NanosecondsPerSecond;
 
 // ---------------------------------------------------------------- durations
 
@@ -72,7 +72,7 @@ public struct Duration : Ordered, Formattable
         val size = nanoseconds.abs();
         val value = cast<float64>(nanoseconds);
         val places = FormatOptions { precision = if (options.precision >= 0) options.precision else -1 };
-        if (size >= nanosecondsPerSecond)
+        if (size >= NanosecondsPerSecond)
         {
             writer.write("{shortened(value / 1e9, places)} s");
         }
@@ -121,7 +121,7 @@ public Duration milliseconds(int64 count)
 
 public Duration seconds(int64 count)
 {
-    return Duration { nanoseconds = count * nanosecondsPerSecond };
+    return Duration { nanoseconds = count * NanosecondsPerSecond };
 }
 
 public Duration minutes(int64 count)
@@ -157,7 +157,7 @@ public void sleep(Duration duration)
         }
         else
         {
-            val parts = SecondsAndNanoseconds { seconds = rest / nanosecondsPerSecond, nanoseconds = rest % nanosecondsPerSecond };
+            val parts = SecondsAndNanoseconds { seconds = rest / NanosecondsPerSecond, nanoseconds = rest % NanosecondsPerSecond };
             _ = unsafe nanosleep(&parts, null);
         }
     }
@@ -203,7 +203,7 @@ int64 steadyTime()
         var int64 ticksPerSecond = 1;
         _ = unsafe QueryPerformanceCounter(&var ticks);
         _ = unsafe QueryPerformanceFrequency(&var ticksPerSecond);
-        return ticks / ticksPerSecond * nanosecondsPerSecond + ticks % ticksPerSecond * nanosecondsPerSecond / ticksPerSecond;
+        return ticks / ticksPerSecond * NanosecondsPerSecond + ticks % ticksPerSecond * NanosecondsPerSecond / ticksPerSecond;
     }
     else
     {
@@ -215,7 +215,7 @@ int64 readClock(int32 clock)
 {
     var now = SecondsAndNanoseconds {};
     _ = unsafe clock_gettime(clock, &var now);
-    return now.seconds * nanosecondsPerSecond + now.nanoseconds;
+    return now.seconds * NanosecondsPerSecond + now.nanoseconds;
 }
 
 // -------------------------------------------------------------------- times
@@ -290,11 +290,11 @@ public struct DateTime : Ordered, Formattable
 
     static DateTime fromNanoseconds(int64 time)
     {
-        var daysSince1970 = time / nanosecondsPerDay;
-        var rest = time % nanosecondsPerDay;
+        var daysSince1970 = time / NanosecondsPerDay;
+        var rest = time % NanosecondsPerDay;
         if (rest < 0)
         {
-            rest += nanosecondsPerDay;
+            rest += NanosecondsPerDay;
             daysSince1970 -= 1;
         }
         // Years start in March here, so that a leap day is the last one. An era has 400
@@ -306,7 +306,7 @@ public struct DateTime : Ordered, Formattable
         val dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
         val shiftedMonth = (5 * dayOfYear + 2) / 153;
         val monthNumber = if (shiftedMonth < 10) shiftedMonth + 3 else shiftedMonth - 9;
-        val secondOfDay = cast<int32>(rest / nanosecondsPerSecond);
+        val secondOfDay = cast<int32>(rest / NanosecondsPerSecond);
         return DateTime
         {
             year = cast<int32>(era * 400 + yearOfEra + (if (monthNumber <= 2) 1 else 0)),
@@ -315,7 +315,7 @@ public struct DateTime : Ordered, Formattable
             hour = secondOfDay / 3600,
             minute = secondOfDay / 60 % 60,
             second = secondOfDay % 60,
-            nanosecond = cast<int32>(rest % nanosecondsPerSecond),
+            nanosecond = cast<int32>(rest % NanosecondsPerSecond),
         };
     }
 
@@ -330,7 +330,7 @@ public struct DateTime : Ordered, Formattable
         val dayOfYear = (153 * shiftedMonth + 2) / 5 + day - 1;
         val days = shiftedYear * 365 + shiftedYear / 4 - shiftedYear / 100 + shiftedYear / 400 + dayOfYear - 719_468;
         val seconds = days * 86_400 + cast<int64>(hour) * 3600 + cast<int64>(minute) * 60 + second;
-        return Time { nanoseconds = seconds * nanosecondsPerSecond + nanosecond };
+        return Time { nanoseconds = seconds * NanosecondsPerSecond + nanosecond };
     }
 
     /// The moment, if this is a date where the user of this computer is.
@@ -345,7 +345,7 @@ public struct DateTime : Ordered, Formattable
     public Weekday weekday()
     {
         val midnight = DateTime { year = year, month = month, day = day };
-        val days = midnight.utcTime().nanoseconds / nanosecondsPerDay;
+        val days = midnight.utcTime().nanoseconds / NanosecondsPerDay;
         // The first day of 1970 was a Thursday.
         return cast<Weekday>(((days + 3) % 7 + 7) % 7);
     }
@@ -427,8 +427,8 @@ extern struct DateFields
 /// summer time. It is 0 if the system does not know.
 public Duration differenceToUtc(Time time)
 {
-    val rest = (time.nanoseconds % nanosecondsPerSecond + nanosecondsPerSecond) % nanosecondsPerSecond;
-    val seconds = (time.nanoseconds - rest) / nanosecondsPerSecond;
+    val rest = (time.nanoseconds % NanosecondsPerSecond + NanosecondsPerSecond) % NanosecondsPerSecond;
+    val seconds = (time.nanoseconds - rest) / NanosecondsPerSecond;
     var fields = DateFields {};
     comptime if (target.system == .Windows)
     {
@@ -453,5 +453,5 @@ public Duration differenceToUtc(Time time)
         minute = fields.minute,
         second = fields.second,
     };
-    return nanoseconds(here.utcTime().nanoseconds - seconds * nanosecondsPerSecond);
+    return nanoseconds(here.utcTime().nanoseconds - seconds * NanosecondsPerSecond);
 }

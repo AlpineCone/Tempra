@@ -27,10 +27,10 @@ namespace
 using clang::QualType;
 
 /// Functions with more optional parameters than this have only some of the shorter forms.
-constexpr size_t mostForms = 8;
+constexpr size_t MostForms = 8;
 
 /// What the bridges need. Nothing here may clash with a header.
-constexpr std::string_view prelude = R"(
+constexpr std::string_view Prelude = R"(
 struct tempraPlace {};
 inline void* operator new(__SIZE_TYPE__, void* place, tempraPlace) noexcept { return place; }
 struct tempraView { const void* start; __SIZE_TYPE__ length; };
@@ -47,7 +47,7 @@ template <typename List, typename Item> List tempraList(const tempraView& view)
 )";
 
 /// Goes over the elements of a class that has `begin` and `end`.
-constexpr std::string_view walk = R"(
+constexpr std::string_view Walk = R"(
 template <typename List>
     requires requires(List& list) { list.begin() == list.end(); &*list.begin(); }
 struct tempraWalk
@@ -209,7 +209,7 @@ void CppReader::index()
 
 std::string_view CppReader::addition() const
 {
-    return walk;
+    return Walk;
 }
 
 Module* CppReader::scopeModule(clang::DeclContext& context, const std::string& name)
@@ -998,7 +998,7 @@ Function& CppReader::newFunction(std::string_view name, StructInfo* owner, const
     function.isResultOptional = true;
     std::string readable;
     std::ranges::copy_if(name, std::back_inserter(readable), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; });
-    function.linkName = std::format("{}cpp{}_{}", bridgePrefix, bridges.size(), readable);
+    function.linkName = std::format("{}cpp{}_{}", BridgePrefix, bridges.size(), readable);
     origins[&function] = origin;
     return function;
 }
@@ -1250,7 +1250,7 @@ void CppReader::addFunctions(const Callee& callee, std::vector<Function*>& funct
     const size_t least = std::max<size_t>(callee.function->getMinRequiredArguments(), callee.skipped);
     for (size_t count = least; count <= most; ++count)
     {
-        if (count < most && count >= least + mostForms)
+        if (count < most && count >= least + MostForms)
         {
             continue;
         }
@@ -1494,31 +1494,31 @@ void CppReader::addWalk(StructInfo& info, const clang::CXXRecordDecl& record, bo
     const auto found = ast().getTranslationUnitDecl()->lookup(&ast().Idents.get("tempraWalk"));
     clang::TemplateArgumentListInfo arguments(end(), end());
     arguments.addArgument(clang::TemplateArgumentLoc(clang::TemplateArgument(list), ast().getTrivialTypeSourceInfo(list, end())));
-    clang::QualType made;
+    clang::QualType walker;
     {
         const clang::Sema::SFINAETrap trap(sema());
-        made = sema().CheckTemplateIdType(clang::ElaboratedTypeKeyword::None,
+        walker = sema().CheckTemplateIdType(clang::ElaboratedTypeKeyword::None,
             clang::TemplateName(llvm::cast<clang::ClassTemplateDecl>(found.front())), end(), arguments, nullptr, false);
-        if (made.isNull() || trap.hasErrorOccurred() || !sema().isCompleteType(end(), made))
+        if (walker.isNull() || trap.hasErrorOccurred() || !sema().isCompleteType(end(), walker))
         {
             return;
         }
     }
-    const clang::CXXRecordDecl& walked = *made->getAsCXXRecordDecl();
+    const clang::CXXRecordDecl& walked = *walker->getAsCXXRecordDecl();
     std::string problem;
     for (const clang::NamedDecl* each : walked.lookup(&ast().Idents.get("next")))
     {
         const clang::FunctionDecl* next = prepared(*each, problem);
-        const std::optional<Result> result = next != nullptr ? give(made, nullptr, problem) : std::nullopt;
+        const std::optional<Result> result = next != nullptr ? give(walker, nullptr, problem) : std::nullopt;
         if (!result)
         {
             return;
         }
-        StructInfo& walker = structOf(walked);
-        walker.isRef = true; // It points into the list.
-        walks[&walker] = const_cast<clang::FunctionDecl*>(next);
+        StructInfo& kept = structOf(walked);
+        kept.isRef = true; // It points into the list.
+        walks[&kept] = const_cast<clang::FunctionDecl*>(next);
         Function& function = simpleMethod(info, isChanging ? "varWalk" : "walk", isChanging ? PassMode::Change : PassMode::Read,
-            {result->how, result->type, result->spelled}, spell(made) + "(*self)", false);
+            {result->how, result->type, result->spelled}, spell(walker) + "(*self)", false);
         function.sources = {{-1, true}};
         functions.push_back(&function);
     }
@@ -1971,7 +1971,7 @@ std::unique_ptr<llvm::Module> CppReader::makeBridges(llvm::LLVMContext& context,
         return nullptr;
     }
     return compileText(
-        context, isOptimized, imports + (canThrow ? writeCatch() : "") + std::string(prelude) + std::string(walk) + text, problem);
+        context, isOptimized, imports + (canThrow ? writeCatch() : "") + std::string(Prelude) + std::string(Walk) + text, problem);
 }
 
 } // namespace tempra

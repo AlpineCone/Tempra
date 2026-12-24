@@ -77,9 +77,12 @@ public:
 
     // ---- the stack
     Address stackTop() const { return stackStart + used; }
+
     void setStackTop(Address top) { used = top - stackStart; }
+
     /// Returns false if the stack is full.
     bool reserve(Address end);
+
     static bool isOnStack(Address address) { return address >= stackStart && address < handleStart; }
 
     /// Whether these 8 bytes look like an address from here. All of them start

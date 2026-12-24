@@ -10,7 +10,7 @@ namespace tempra
 namespace
 {
 
-constexpr Keyword everyKeyword[] = {
+constexpr Keyword EveryKeyword[] = {
     // Declarations.
     {"import", "import $0;", "use another module"},
     {"import c", "import c \"${1:header.h}\" as ${2:name};", "use a C header"},
@@ -77,7 +77,7 @@ constexpr Keyword everyKeyword[] = {
 };
 
 /// What an editor tells about a keyword when the mouse rests on it.
-constexpr std::pair<std::string_view, std::string_view> explanations[] = {
+constexpr std::pair<std::string_view, std::string_view> Explanations[] = {
     {"abstract",
         "A class that has no objects of its own, or a method that every class made from this one must have.\n\n"
         "```tempra\nabstract class Shape\n{\n    public abstract float64 area();\n}\n```"},
@@ -267,8 +267,8 @@ private:
     {
         for (const std::string_view name : names)
         {
-            const auto found = std::ranges::find(everyKeyword, name, &Keyword::name);
-            if (found != std::end(everyKeyword))
+            const auto found = std::ranges::find(EveryKeyword, name, &Keyword::name);
+            if (found != std::end(EveryKeyword))
             {
                 result.keywords.push_back(*found);
             }
@@ -278,7 +278,7 @@ private:
     /// The rest of a keyword with several words, after the first of them.
     void addKeyword(std::string_view rest, std::string_view whole)
     {
-        const auto found = std::ranges::find(everyKeyword, whole, &Keyword::name);
+        const auto found = std::ranges::find(EveryKeyword, whole, &Keyword::name);
         result.keywords.push_back({rest, found->code.substr(whole.size() - rest.size()), found->about});
     }
 
@@ -843,8 +843,8 @@ private:
 
 std::string_view explainKeyword(std::string_view name)
 {
-    const auto found = std::ranges::find(explanations, name, &std::pair<std::string_view, std::string_view>::first);
-    return found != std::end(explanations) ? found->second : std::string_view();
+    const auto found = std::ranges::find(Explanations, name, &std::pair<std::string_view, std::string_view>::first);
+    return found != std::end(Explanations) ? found->second : std::string_view();
 }
 
 KeywordsHere keywordsAt(std::string_view text, const TokenList& tokens, uint32_t place)

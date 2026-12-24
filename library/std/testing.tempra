@@ -5,8 +5,8 @@ import std.console;
 import std.files;
 import std.processes;
 
-atomics.Atomic<usize> startedTest = atomics.Atomic<usize>(0);
-atomics.Atomic<usize> failedChecks = atomics.Atomic<usize>(0); // Of the test that runs.
+atomics.Atomic<usize> StartedTest = atomics.Atomic<usize>(0);
+atomics.Atomic<usize> FailedChecks = atomics.Atomic<usize>(0); // Of the test that runs.
 
 /// 'expect' calls this. The two sides are those of a comparison, or empty.
 public void checkExpectation(bool isGood, str place, str code, bool isComparison, Format left, Format right)
@@ -15,7 +15,7 @@ public void checkExpectation(bool isGood, str place, str code, bool isComparison
     {
         return;
     }
-    failedChecks.add(1);
+    FailedChecks.add(1);
     console.printErrorLine("{place}: expected {code}");
     if (isComparison)
     {
@@ -39,16 +39,16 @@ public bool startTest(usize index, str name)
         }
     }
     writeProgress("{index}", given);
-    startedTest.store(index);
-    failedChecks.store(0);
+    StartedTest.store(index);
+    FailedChecks.store(0);
     return true;
 }
 
 public void endTest(str name, bool hasFailed)
 {
-    val isGood = failedChecks.load() == 0 && !hasFailed;
+    val isGood = FailedChecks.load() == 0 && !hasFailed;
     val state = if (isGood) 1 else 0;
-    writeProgress("{startedTest.load()} {state}", processes.arguments());
+    writeProgress("{StartedTest.load()} {state}", processes.arguments());
     if (!isGood)
     {
         console.printErrorLine("failed: {name}\n");

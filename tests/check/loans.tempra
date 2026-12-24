@@ -87,7 +87,7 @@ str cutLocal()
 
 void inner()
 {
-    var *int32 pointer = &zero;
+    var *int32 pointer = &Zero;
     {
         val number = 3;
         pointer = &number; //! 'number' ends before the last use of a pointer to it
@@ -95,7 +95,7 @@ void inner()
     print(*pointer);
 }
 
-int32 zero = 0;
+int32 Zero = 0;
 
 void reuse()
 {

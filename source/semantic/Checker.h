@@ -27,9 +27,9 @@ using llvm::APSInt;
 
 // Arithmetic on literals happens in this width, so it does not overflow for
 // any value that a type can hold.
-constexpr unsigned literalBits = 512;
+constexpr unsigned LiteralBits = 512;
 
-constexpr uint64_t largestArray = uint64_t{1} << 47;
+constexpr uint64_t LargestArray = uint64_t{1} << 47;
 
 /// A local, or something that is reached from one through fields and pointers.
 struct PlacePath
@@ -806,7 +806,7 @@ private:
     /// Gives a literal its type if nothing else decides it.
     Expr* settle(Expr* value);
 
-    static APSInt widened(const APSInt& value) { return APSInt(value.extend(std::max(literalBits, value.getBitWidth() + 1)), false); }
+    static APSInt widened(const APSInt& value) { return APSInt(value.extend(std::max(LiteralBits, value.getBitWidth() + 1)), false); }
 
     /// `value` must have the width of a literal.
     static bool fits(const APSInt& value, const Type* type);
@@ -942,7 +942,7 @@ private:
 
     Expr* checkSwitch(const SwitchExpr& node, const Type* wanted, bool isStatement);
 
-    static APSInt literal(uint64_t value) { return APSInt(APInt(literalBits, value), false); }
+    static APSInt literal(uint64_t value) { return APSInt(APInt(LiteralBits, value), false); }
 
     SwitchBranch checkArm(const SwitchArm& arm, SwitchState& state, Expr* subject, const Type* wanted, bool isStatement);
     SourceRange patternRange(const Pattern& pattern, const SwitchArm& arm) const;

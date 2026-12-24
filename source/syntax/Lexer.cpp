@@ -10,7 +10,7 @@ namespace tempra
 namespace
 {
 
-constexpr auto symbols = std::to_array<std::pair<std::string_view, TokenKind>>({
+constexpr auto Symbols = std::to_array<std::pair<std::string_view, TokenKind>>({
 #define X(name, text) {text, TokenKind::name},
     TEMPRA_SYMBOLS(X)
 #undef X
@@ -188,7 +188,7 @@ private:
         {
             return attribute();
         }
-        for (const auto& [spelling, kind] : symbols)
+        for (const auto& [spelling, kind] : Symbols)
         {
             if (startsWith(spelling))
             {

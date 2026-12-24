@@ -32,7 +32,7 @@ struct COptions
 
 /// A folder that exists only inside this process. It has Clang's own headers
 /// and, for programs that need nothing from the system, those of the C library.
-extern const char* const virtualFolder;
+extern const char* const VirtualFolder;
 
 /// The real files, together with `files` in the virtual folder.
 llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> createFileSystem(

@@ -194,7 +194,7 @@ bool Builder::leadsTo(const Expr& expr, bool isSteady)
 
 void Builder::noteChange(const Place& place)
 {
-    if (place.variable != environment || environment == none || place.steps.size() < 2)
+    if (place.variable != environment || environment == None || place.steps.size() < 2)
     {
         return;
     }
@@ -1504,7 +1504,7 @@ void Builder::statement(const Stmt& stmt)
     }
     case StmtKind::Defer:
         scopes.back().push_back(
-            {.kind = stmt.onErrorOnly ? Entry::Kind::ErrorDefer : Entry::Kind::Defer, .variable = none, .body = stmt.body});
+            {.kind = stmt.onErrorOnly ? Entry::Kind::ErrorDefer : Entry::Kind::Defer, .variable = None, .body = stmt.body});
         break;
     case StmtKind::Asm: assembly(stmt); break;
     }
@@ -1544,7 +1544,7 @@ void Builder::assignStatement(const Stmt& stmt)
     {
         noteChange(target);
         // An immutable variable gets its only value here.
-        const bool isFirst = target.steps.empty() && target.variable != none && !graph->variables[target.variable].isMutable;
+        const bool isFirst = target.steps.empty() && target.variable != None && !graph->variables[target.variable].isMutable;
         const Type* type = typeOf(target);
         if (!isFirst && properties.needsDrop(type))
         {

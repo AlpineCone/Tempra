@@ -75,7 +75,7 @@ private:
 
     std::string toText(const Place& place) const
     {
-        if (place.global == nullptr && place.variable == none)
+        if (place.global == nullptr && place.variable == None)
         {
             return "nothing";
         }

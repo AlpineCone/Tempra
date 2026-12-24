@@ -23,7 +23,7 @@ namespace
 namespace json = llvm::json;
 
 /// How long the user has to stop writing before the whole program is checked.
-constexpr std::chrono::milliseconds quietTime{150};
+constexpr std::chrono::milliseconds QuietTime{150};
 
 void send(json::Object message)
 {
@@ -87,7 +87,7 @@ public:
         {
             changed.wait(lock, isReady);
         }
-        else if (!changed.wait_for(lock, quietTime, isReady))
+        else if (!changed.wait_for(lock, QuietTime, isReady))
         {
             return Result::Quiet;
         }

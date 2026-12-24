@@ -306,7 +306,7 @@ llvm::Function* Generator::declare(const Function& function)
     llvm::Function* made =
         llvm::Function::Create(lower(signature), isInC ? llvm::GlobalValue::ExternalLinkage : llvm::GlobalValue::InternalLinkage,
             known != nullptr ? ""
-                : isHelped   ? std::format("{}function{}", bridgePrefix, functions.size())
+                : isHelped   ? std::format("{}function{}", BridgePrefix, functions.size())
                              : function.linkName,
             *module);
     if (known != nullptr)
@@ -326,7 +326,7 @@ llvm::Function* Generator::declare(const Function& function)
     }
     if (isHelped)
     {
-        const std::string name = std::format("{}door{}", bridgePrefix, doors.size());
+        const std::string name = std::format("{}door{}", BridgePrefix, doors.size());
         calls.addFunction(name, function.type, made->getName());
         // Only its address matters.
         doors[&function] =
@@ -372,7 +372,7 @@ llvm::FunctionCallee Generator::callerOf(const Type* function, const Signature& 
     std::string& name = callers[{function, signature.isVariadic, more}];
     if (name.empty())
     {
-        name = std::format("{}call{}", bridgePrefix, callers.size());
+        name = std::format("{}call{}", BridgePrefix, callers.size());
         calls.addCall(name, function, more, signature.isVariadic);
     }
     std::vector<llvm::Type*> parameters = lower(signature)->params().vec();
@@ -389,7 +389,7 @@ void Generator::addBridges(llvm::Module& whole, std::unique_ptr<llvm::Module> br
     std::vector<std::string> names;
     for (const llvm::Function& function : *bridges)
     {
-        if (function.getName().starts_with(bridgePrefix))
+        if (function.getName().starts_with(BridgePrefix))
         {
             names.push_back(function.getName().str());
         }
@@ -670,8 +670,8 @@ void Generator::defineStart()
         llvm::GlobalValue::ExternalLinkage, "main", *module);
     prepare(*start);
     begin(*start);
-    builder.CreateStore(code->getArg(0), globalOf(program.coreGlobal("startCount")));
-    builder.CreateStore(code->getArg(1), globalOf(program.coreGlobal("startValues")));
+    builder.CreateStore(code->getArg(0), globalOf(program.coreGlobal("StartCount")));
+    builder.CreateStore(code->getArg(1), globalOf(program.coreGlobal("StartValues")));
     if (options.runsTests)
     {
         runTests();

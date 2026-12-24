@@ -75,7 +75,7 @@ const Type* TypeTable::find(std::string_view name) const
     {
         return nullptr;
     }
-    if (isFloat ? bits < smallestFloatBits || bits > largestFloatBits : bits > largestIntegerBits)
+    if (isFloat ? bits < SmallestFloatBits || bits > LargestFloatBits : bits > LargestIntegerBits)
     {
         return nullptr;
     }
@@ -228,9 +228,9 @@ std::string toString(const Type* type)
             return "str";
         }
         return std::format("{}[]{}{}", owner, change, inner());
-    case TypeKind::Array: return type->length >= unknownLength ? "[?]" + inner() : std::format("[{}]{}", type->length, inner());
+    case TypeKind::Array: return type->length >= UnknownLength ? "[?]" + inner() : std::format("[{}]{}", type->length, inner());
     case TypeKind::Vector:
-        return std::format("vector<{}, {}>", toString(type->element), type->length >= unknownLength ? "?" : std::to_string(type->length));
+        return std::format("vector<{}, {}>", toString(type->element), type->length >= UnknownLength ? "?" : std::to_string(type->length));
     case TypeKind::Optional: return "?" + inner();
     case TypeKind::Result: return std::format("{}!{}", type->failure->name, inner());
     case TypeKind::Function:

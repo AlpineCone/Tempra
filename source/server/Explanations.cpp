@@ -23,7 +23,7 @@ namespace json = llvm::json;
 namespace
 {
 
-constexpr std::pair<std::string_view, std::string_view> builtinFunctions[] = {
+constexpr std::pair<std::string_view, std::string_view> BuiltinFunctions[] = {
     {"cast", "To cast<To>(value)\n\nConverts a number, a character or an enum. Stops the program if the value does not fit."},
     {"truncate", "To truncate<To>(value)\n\nConverts an integer, and keeps only the bits that fit."},
     {"bitCast", "To bitCast<To>(value)\n\nThe same bytes as another type of the same size. This is unsafe for some types."},
@@ -48,8 +48,8 @@ constexpr std::pair<std::string_view, std::string_view> builtinFunctions[] = {
 
 std::string_view aboutBuiltin(std::string_view name)
 {
-    const auto found = std::ranges::find(builtinFunctions, name, &std::pair<std::string_view, std::string_view>::first);
-    return found != std::end(builtinFunctions) ? found->second : std::string_view();
+    const auto found = std::ranges::find(BuiltinFunctions, name, &std::pair<std::string_view, std::string_view>::first);
+    return found != std::end(BuiltinFunctions) ? found->second : std::string_view();
 }
 
 std::string inFence(std::string_view text, std::string_view language)
@@ -303,7 +303,7 @@ static std::optional<Layout> layoutOf(const Type* type)
         case TypeKind::Interface:
         case TypeKind::Parameter:
         case TypeKind::Type: return false;
-        case TypeKind::Array: return part->length < unknownLength && isKnown(part->element);
+        case TypeKind::Array: return part->length < UnknownLength && isKnown(part->element);
         case TypeKind::Vector:
         case TypeKind::Optional: return isKnown(part->element);
         case TypeKind::Result: return (part->element->is(TypeKind::Void) || isKnown(part->element)) && isKnown(part->failure);

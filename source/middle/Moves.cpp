@@ -25,7 +25,7 @@ struct Part
 {
     Place place;
     const Type* type = nullptr;
-    uint32_t parent = none;
+    uint32_t parent = None;
     std::map<std::tuple<StepKind, uint32_t, uint32_t>, uint32_t> children{};
     uint32_t end = 0; ///< The parts of this one have the numbers from its own to here.
     /// Not a value, but whether the destructor of the parent will run.
@@ -89,7 +89,7 @@ private:
 
     struct Found
     {
-        uint32_t part = none;
+        uint32_t part = None;
         size_t steps = 0; ///< How many steps of the place it covers.
         bool isExact = false; ///< Whether the place is this part, and not something in it.
     };
@@ -128,7 +128,8 @@ private:
             return false; // The fields of a union are one.
         }
         // What a class has from its base class is a part of its own.
-        while (isObject && type->structure->base != nullptr && (step.kind == StepKind::Base ? type != step.type : step.index < type->structure->inheritedFields))
+        while (isObject && type->structure->base != nullptr &&
+            (step.kind == StepKind::Base ? type != step.type : step.index < type->structure->inheritedFields))
         {
             type = type->structure->base->type;
             if (!child(part, {StepKind::Base, 0, 0, type}, made))
@@ -141,7 +142,8 @@ private:
 
     bool child(uint32_t& part, const Step& step, MoveCheck* made) const
     {
-        if (step.kind == StepKind::Index || step.kind == StepKind::Element || (step.kind == StepKind::Follow && !parts[part].type->isOwned()))
+        if (step.kind == StepKind::Index || step.kind == StepKind::Element ||
+            (step.kind == StepKind::Follow && !parts[part].type->isOwned()))
         {
             return false;
         }
@@ -170,7 +172,7 @@ private:
         const auto root = roots.find(place.variable);
         if (place.global != nullptr || root == roots.end())
         {
-            return none;
+            return None;
         }
         uint32_t part = root->second;
         const Type* type = graph->variables[place.variable].type;
@@ -178,7 +180,7 @@ private:
         {
             if (!isWhole(step.kind) && ((isWholePart(part, type)) || !descend(part, step, type, this)))
             {
-                return none;
+                return None;
             }
             type = step.type;
         }
@@ -192,7 +194,7 @@ private:
     {
         const auto number = static_cast<uint32_t>(parts.size());
         parts.push_back({.place = {}, .type = nullptr, .parent = part, .children = {}, .isDestructor = true});
-        parts[part].children[{StepKind::Follow, none, none}] = number;
+        parts[part].children[{StepKind::Follow, None, None}] = number;
     }
 
     void collect()
@@ -220,7 +222,7 @@ private:
                 }
                 if (action.kind == ActionKind::Disarm)
                 {
-                    if (const uint32_t part = track(action.place); part != none)
+                    if (const uint32_t part = track(action.place); part != None)
                     {
                         addDestructor(part);
                     }
@@ -284,7 +286,7 @@ private:
         for (const uint32_t part : order)
         {
             Part& moved = sorted.emplace_back(std::move(parts[part]));
-            moved.parent = moved.parent == none ? none : newNumber[moved.parent];
+            moved.parent = moved.parent == None ? None : newNumber[moved.parent];
             for (auto& [key, inside] : moved.children)
             {
                 inside = newNumber[inside];
@@ -340,7 +342,7 @@ private:
                 return i;
             }
         }
-        return none;
+        return None;
     }
 
     enum class Fixed : uint8_t
@@ -402,7 +404,7 @@ private:
     void reportFixed(const Operand& operand, Fixed why, SourceRange range) const
     {
         const Place& place = operand.place;
-        const Variable* variable = place.variable != none ? &graph->variables[place.variable] : nullptr;
+        const Variable* variable = place.variable != None ? &graph->variables[place.variable] : nullptr;
         const std::string name = quotedName(*graph, place);
         const std::string copyHint = "write '&' for a pointer to it, or make a copy";
         switch (why)
@@ -411,7 +413,8 @@ private:
         case Fixed::Lent:
             if (isCapture(*graph, place))
             {
-                report(*graph, range, std::format("{} cannot be given away here, because this short function may run again", name), copyHint);
+                report(
+                    *graph, range, std::format("{} cannot be given away here, because this short function may run again", name), copyHint);
             }
             else if (variable->isAddress && variable->isParameter && place.steps.size() == 1)
             {
@@ -427,7 +430,9 @@ private:
         case Fixed::Element:
             report(*graph, range, "an element cannot be taken out of its list like this", "swap it with another value, or make a copy");
             break;
-        case Fixed::Global: report(*graph, range, std::format("{} belongs to the whole program and cannot be given away", name), copyHint); break;
+        case Fixed::Global:
+            report(*graph, range, std::format("{} belongs to the whole program and cannot be given away", name), copyHint);
+            break;
         case Fixed::Destructor:
             report(*graph, range, std::format("{} cannot be taken out, because the destructor needs it", name),
                 "a method that ends with 'own' can leave out the destructor with 'discard this;'");
@@ -467,7 +472,7 @@ private:
                         if (operand.kind == Operand::Kind::Move && whyFixed(operand) == Fixed::No)
                         {
                             const Found moved = find(operand.place);
-                            if (moved.part != none && moved.isExact && part >= moved.part && part < parts[moved.part].end)
+                            if (moved.part != None && moved.isExact && part >= moved.part && part < parts[moved.part].end)
                             {
                                 found = each.range;
                             }
@@ -481,7 +486,7 @@ private:
                     each.kind == ActionKind::Begin)
                 {
                     const Found target = find(each.place);
-                    isSet = target.part != none && target.isExact && part >= target.part && part < parts[target.part].end;
+                    isSet = target.part != None && target.isExact && part >= target.part && part < parts[target.part].end;
                 }
             }
             if (isSet)
@@ -530,17 +535,17 @@ private:
     void use(const Known& known, const Place& place, SourceRange range, bool isWayOnly = false) const
     {
         const Found found = find(place);
-        if (found.part == none || (isWayOnly && found.isExact && place.steps.empty()))
+        if (found.part == None || (isWayOnly && found.isExact && place.steps.empty()))
         {
             return;
         }
-        uint32_t gone = none;
+        uint32_t gone = None;
         if (isWayOnly && found.isExact)
         {
             // The parts around it must be there, unless they are only the sum of it.
-            for (uint32_t around = parts[found.part].parent; around != none && gone == none; around = parts[around].parent)
+            for (uint32_t around = parts[found.part].parent; around != None && gone == None; around = parts[around].parent)
             {
-                gone = isThere(known, around) || parts[around].isSum ? none : around;
+                gone = isThere(known, around) || parts[around].isSum ? None : around;
             }
         }
         else if (found.isExact)
@@ -551,7 +556,7 @@ private:
         {
             gone = parts[found.part].isSum ? firstGone(known, found.part) : found.part;
         }
-        if (gone != none && isReporting)
+        if (gone != None && isReporting)
         {
             reportGone(gone, range);
         }
@@ -578,13 +583,13 @@ private:
             {
                 reportFixed(operand, why, range);
             }
-            if (why == Fixed::Destructor && found.isExact && found.part != none)
+            if (why == Fixed::Destructor && found.isExact && found.part != None)
             {
                 set(known, found.part, false);
             }
             return;
         }
-        if (found.isExact && found.part != none)
+        if (found.isExact && found.part != None)
         {
             set(known, found.part, false);
         }
@@ -606,13 +611,13 @@ private:
     /// A place gets a value.
     void give(Known& known, const Place& place, SourceRange range)
     {
-        if (place.variable == none)
+        if (place.variable == None)
         {
             return;
         }
         Found found = find(place);
         const Type* around = place.steps.size() > 1 ? place.steps[place.steps.size() - 2].type : graph->variables[place.variable].type;
-        if (found.part != none && !found.isExact && found.steps + 1 == place.steps.size() && place.steps.back().kind == StepKind::Field &&
+        if (found.part != None && !found.isExact && found.steps + 1 == place.steps.size() && place.steps.back().kind == StepKind::Field &&
             around->structure->fields[place.steps.back().index].isShared)
         {
             found.isExact = true; // One field of a union is all of it.
@@ -621,7 +626,7 @@ private:
         {
             use(known, place, range, true);
         }
-        if (found.part == none || !found.isExact)
+        if (found.part == None || !found.isExact)
         {
             return;
         }
@@ -640,7 +645,7 @@ private:
         switch (action.kind)
         {
         case ActionKind::Assign:
-            if (action.value.place.variable != none)
+            if (action.value.place.variable != None)
             {
                 use(known, action.value.place, action.range, action.value.isForMaking);
             }
@@ -655,11 +660,12 @@ private:
             }
             break;
         case ActionKind::Require:
-            if (const Found found = find(action.place); found.part != none && isReporting)
+            if (const Found found = find(action.place); found.part != None && isReporting)
             {
-                if (const uint32_t gone = firstGone(known, found.part); gone != none)
+                if (const uint32_t gone = firstGone(known, found.part); gone != None)
                 {
-                    report(*graph, action.range, std::format("the constructor does not always set {}", quotedName(*graph, parts[gone].place)),
+                    report(*graph, action.range,
+                        std::format("the constructor does not always set {}", quotedName(*graph, parts[gone].place)),
                         "every field needs a value, here or in its declaration");
                 }
             }
@@ -667,13 +673,13 @@ private:
         case ActionKind::Begin:
         case ActionKind::Forget:
         case ActionKind::Drop:
-            if (const Found found = find(action.place); found.part != none && found.isExact)
+            if (const Found found = find(action.place); found.part != None && found.isExact)
             {
                 set(known, found.part, false);
             }
             break;
         case ActionKind::Disarm:
-            if (const Found found = find(action.place); found.part != none)
+            if (const Found found = find(action.place); found.part != None)
             {
                 for (const auto& [key, inside] : parts[found.part].children)
                 {
@@ -770,7 +776,7 @@ private:
             body();
             return;
         }
-        if (flags[part] == none)
+        if (flags[part] == None)
         {
             flags[part] = declare({.type = program.types.boolean, .range = here, .isMutable = true});
         }
@@ -790,7 +796,7 @@ private:
         }
         bool isAnyThere = false;
         bool isAnyGone = false;
-        uint32_t destructor = none;
+        uint32_t destructor = None;
         for (uint32_t i = part; i < whole.end; ++i)
         {
             if (parts[i].isDestructor)
@@ -822,7 +828,7 @@ private:
             ifThere(known, part, [&] { add(ActionKind::ReleaseMemory, parts[part].place).isLast = isLast; });
             return;
         }
-        if (destructor != none && destructor > part && parts[destructor].parent == part && known.maybeThere[destructor])
+        if (destructor != None && destructor > part && parts[destructor].parent == part && known.maybeThere[destructor])
         {
             // As long as there is a destructor, all the rest is there as well.
             const uint32_t after = newBlock();
@@ -860,11 +866,11 @@ private:
         const auto partAt = [&](StepKind kind, size_t index)
         {
             const auto found = parts[part].children.find({kind, static_cast<uint32_t>(index), 0});
-            return found != parts[part].children.end() ? found->second : none;
+            return found != parts[part].children.end() ? found->second : None;
         };
         for (size_t i = info.fields.size(); i-- > info.inheritedFields;)
         {
-            if (const uint32_t field = partAt(StepKind::Field, i); field != none)
+            if (const uint32_t field = partAt(StepKind::Field, i); field != None)
             {
                 drop(known, field);
             }
@@ -879,7 +885,7 @@ private:
             return;
         }
         const Place base = with(parts[part].place, {StepKind::Base, 0, 0, info.base->type});
-        if (const uint32_t inside = partAt(StepKind::Base, 0); inside != none)
+        if (const uint32_t inside = partAt(StepKind::Base, 0); inside != None)
         {
             add(ActionKind::SetClass, base);
             drop(known, inside);
@@ -895,7 +901,7 @@ private:
 
     void writeDrops()
     {
-        flags.assign(parts.size(), none);
+        flags.assign(parts.size(), None);
         const size_t count = graph->blocks.size();
         // The numbers of the first blocks stay, because others lead there.
         for (uint32_t i = 0; i < count; ++i)
@@ -916,7 +922,7 @@ private:
                 {
                     const Found found = find(action.place);
                     isLast = action.isLast;
-                    if (found.part != none && found.isExact)
+                    if (found.part != None && found.isExact)
                     {
                         drop(known, found.part);
                     }
@@ -939,7 +945,7 @@ private:
     /// Keeps the flags up to date.
     void writeFlags()
     {
-        if (std::ranges::all_of(flags, [](uint32_t flag) { return flag == none; }))
+        if (std::ranges::all_of(flags, [](uint32_t flag) { return flag == None; }))
         {
             return;
         }
@@ -948,7 +954,7 @@ private:
             for (uint32_t i = 0; i < parts.size(); ++i)
             {
                 const bool isNew = before.maybeThere[i] != after.maybeThere[i] || before.maybeGone[i] != after.maybeGone[i];
-                if (flags[i] != none && isNew)
+                if (flags[i] != None && isNew)
                 {
                     assign(variablePlace(flags[i]),
                         value(ValueKind::Use, program.types.boolean, {number(after.maybeThere[i], program.types.boolean)}));

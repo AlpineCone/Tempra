@@ -24,7 +24,7 @@ class HeaderReader;
 class CppReader;
 
 /// What the functions that Clang makes for calls to C start with.
-inline constexpr const char* bridgePrefix = "tempraBridge_";
+inline constexpr const char* BridgePrefix = "tempraBridge_";
 
 /// What a name in a C header stands for. A name can be a type and something
 /// else at the same time, such as `stat`.

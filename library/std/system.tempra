@@ -14,9 +14,9 @@ extern "C"
     isize GetStdHandle(uint32 number);
 }
 
-public int32 standardInput = 0;
-public int32 standardOutput = 1;
-public int32 standardErrorOutput = 2;
+public int32 StandardInput = 0;
+public int32 StandardOutput = 1;
+public int32 StandardErrorOutput = 2;
 
 /// The handle of the input, the output or the error output on Windows.
 public isize standardHandle(int32 number)
@@ -31,7 +31,7 @@ public isize standardHandle(int32 number)
     }
 }
 
-var bool isConsolePrepared = false;
+var bool IsConsolePrepared = false;
 
 /// Writes all of the text to the output or the error output, exactly as it is. Returns
 /// false if that fails.
@@ -41,10 +41,10 @@ public bool writeAll(int32 file, str text)
     {
         unsafe
         {
-            if (!isConsolePrepared)
+            if (!IsConsolePrepared)
             {
                 // Consoles expect the letters of one country otherwise.
-                isConsolePrepared = true;
+                IsConsolePrepared = true;
                 _ = SetConsoleOutputCP(65001);
             }
         }

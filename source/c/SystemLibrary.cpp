@@ -33,7 +33,7 @@ namespace
 
 /// Changes whenever the same sources are compiled in another way, so that old
 /// results are not used again.
-constexpr llvm::StringRef recipe = "5 " LLVM_VERSION_STRING;
+constexpr llvm::StringRef Recipe = "5 " LLVM_VERSION_STRING;
 
 /// A file to compile, and its name in the end.
 struct Source
@@ -130,7 +130,7 @@ std::vector<Source> linuxSources(const std::string& processor, const std::vector
     for (const std::string& path : {"arch/" + processor, std::string("arch/generic"), std::string("src/include"),
              std::string("src/internal"), "bits/" + processor, std::string("include")})
     {
-        flags.push_back("-I" + std::string(virtualFolder) + "/linux/musl/" + path);
+        flags.push_back("-I" + std::string(VirtualFolder) + "/linux/musl/" + path);
     }
     addFolders({"musl/src/"}, processor, flags, sources);
     sources.push_back({"linux/musl/crt/rcrt1.c", "start.o", flags});
@@ -173,7 +173,7 @@ std::vector<Source> windowsSources(const std::string& processor, const std::vect
     std::vector<std::string> flags = common;
     flags.insert(flags.end(),
         {"-std=gnu99", "-fno-builtin", "-D_CRTBLD", "-D_WIN32_WINNT=0x0f00", "-D__MSVCRT_VERSION__=0x600", "-D__USE_MINGW_ANSI_STDIO=0",
-            "-I" + std::string(virtualFolder) + "/windows/crt/include"});
+            "-I" + std::string(VirtualFolder) + "/windows/crt/include"});
     const auto add = [&](llvm::StringRef name, const std::string& object, const char* define)
     {
         Source& made = sources.emplace_back("windows/crt/" + name.str(), object, flags);
@@ -463,12 +463,12 @@ bool hasOwnLibrary(const llvm::Triple& triple)
 bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::string& problem)
 {
     const bool isGlibc = usesGlibc(triple);
-    std::string all = recipe.str() + linuxRuntime + (isGlibc ? glibcRuntime : triple.isAndroid() ? androidRuntime : "");
-    const std::vector<PackedArchive> parts = isGlibc ? std::vector{packedLinux, packedGlibc}
-        : triple.isAndroid()                         ? std::vector{packedLinux, packedAndroid}
-        : triple.isOSLinux()                         ? std::vector{packedLinux}
-        : triple.isMacOSX()                          ? std::vector{packedMacos}
-                                                     : std::vector{packedLinux, packedWindows};
+    std::string all = Recipe.str() + LinuxRuntime + (isGlibc ? GlibcRuntime : triple.isAndroid() ? AndroidRuntime : "");
+    const std::vector<PackedArchive> parts = isGlibc ? std::vector{PackedLinux, PackedGlibc}
+        : triple.isAndroid()                         ? std::vector{PackedLinux, PackedAndroid}
+        : triple.isOSLinux()                         ? std::vector{PackedLinux}
+        : triple.isMacOSX()                          ? std::vector{PackedMacos}
+                                                     : std::vector{PackedLinux, PackedWindows};
     for (const PackedArchive& part : parts)
     {
         const llvm::XXH128_hash_t hash = llvm::xxh3_128bits(llvm::ArrayRef(reinterpret_cast<const uint8_t*>(part.bytes), part.packedSize));

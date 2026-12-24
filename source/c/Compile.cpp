@@ -192,7 +192,7 @@ bool compileFile(const std::string& source, const COptions& options, const std::
 bool compileInternal(const std::string& source, const COptions& options, const std::vector<std::string>& flags, const std::string& output,
     std::string& messages)
 {
-    return compileFile(std::string(virtualFolder) + "/" + source, options, flags, output, messages);
+    return compileFile(std::string(VirtualFolder) + "/" + source, options, flags, output, messages);
 }
 
 namespace
@@ -249,11 +249,11 @@ bool compileRuntime(const COptions& options, const std::string& output, std::str
 {
     if (llvm::Triple(options.triple).getOS() == llvm::Triple::UnknownOS)
     {
-        return compileFile(std::string(virtualFolder) + "/runtime.c", options, {"-O2", "-fno-builtin"}, output, messages,
-            {{"runtime.c", std::string(windowsRuntime) + bareRuntime}});
+        return compileFile(std::string(VirtualFolder) + "/runtime.c", options, {"-O2", "-fno-builtin"}, output, messages,
+            {{"runtime.c", std::string(WindowsRuntime) + BareRuntime}});
     }
-    const char* const text = llvm::Triple(options.triple).isMacOSX() ? macosRuntime : windowsRuntime;
-    return compileFile(std::string(virtualFolder) + "/runtime.c", options, {"-O2"}, output, messages, {{"runtime.c", text}});
+    const char* const text = llvm::Triple(options.triple).isMacOSX() ? MacosRuntime : WindowsRuntime;
+    return compileFile(std::string(VirtualFolder) + "/runtime.c", options, {"-O2"}, output, messages, {{"runtime.c", text}});
 }
 
 } // namespace tempra

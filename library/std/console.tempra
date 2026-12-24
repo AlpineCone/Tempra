@@ -56,25 +56,25 @@ void writeFormatted(int32 file, Format text, str ending)
 /// 'console.printLine("Hello, {name}! 2 + 2 is {2 + 2}.");'.
 public void printLine(Format text)
 {
-    writeFormatted(system.standardOutput, text, "\n");
+    writeFormatted(system.StandardOutput, text, "\n");
 }
 
 /// Writes to the output of the program without starting a new line after it.
 public void print(Format text)
 {
-    writeFormatted(system.standardOutput, text, "");
+    writeFormatted(system.StandardOutput, text, "");
 }
 
 /// Writes a line where programs report problems.
 public void printErrorLine(Format text)
 {
-    writeFormatted(system.standardErrorOutput, text, "\n");
+    writeFormatted(system.StandardErrorOutput, text, "\n");
 }
 
 /// The same without starting a new line after it.
 public void printError(Format text)
 {
-    writeFormatted(system.standardErrorOutput, text, "");
+    writeFormatted(system.StandardErrorOutput, text, "");
 }
 
 // -------------------------------------------------------------------- input
@@ -94,7 +94,7 @@ struct BufferedInput
         comptime if (target.system == .Windows)
         {
             var uint32 size = 0;
-            if (unsafe ReadFile(system.standardHandle(system.standardInput), &var buffer[0], 4096, &var size, null) != 0)
+            if (unsafe ReadFile(system.standardHandle(system.StandardInput), &var buffer[0], 4096, &var size, null) != 0)
             {
                 end = cast<usize>(size);
             }
@@ -103,7 +103,7 @@ struct BufferedInput
         {
             while (true)
             {
-                val size = unsafe read(system.standardInput, &var buffer[0], buffer.length);
+                val size = unsafe read(system.StandardInput, &var buffer[0], buffer.length);
                 if (size >= 0 || !system.wasInterrupted())
                 {
                     end = cast<usize>(max(size, 0));
@@ -115,7 +115,7 @@ struct BufferedInput
     }
 }
 
-var bufferedInput = BufferedInput {};
+var WaitingInput = BufferedInput {};
 
 /// Reads what the user types into a console of Windows, which gives UTF-16. Null if the
 /// input comes from somewhere else.
@@ -123,7 +123,7 @@ var bufferedInput = BufferedInput {};
 {
     comptime if (target.system == .Windows)
     {
-        val handle = system.standardHandle(system.standardInput);
+        val handle = system.standardHandle(system.StandardInput);
         var uint32 mode = 0;
         if (unsafe GetConsoleMode(handle, &var mode) == 0)
         {
@@ -162,20 +162,20 @@ public ?string readLine()
     {
         while (true)
         {
-            if (bufferedInput.start == bufferedInput.end && !bufferedInput.fill())
+            if (WaitingInput.start == WaitingInput.end && !WaitingInput.fill())
             {
                 return if (line.length == 0) null else line;
             }
-            val waiting = bufferedInput.buffer[bufferedInput.start..bufferedInput.end];
+            val waiting = WaitingInput.buffer[WaitingInput.start..WaitingInput.end];
             val position = waiting.find('\n');
             line.append(waiting[..(position ?? waiting.length)]);
             if (position != null)
             {
-                bufferedInput.start += position + 1;
+                WaitingInput.start += position + 1;
                 line.shorten(line.trimLineEnd().length);
                 return line;
             }
-            bufferedInput.start = bufferedInput.end;
+            WaitingInput.start = WaitingInput.end;
         }
     }
 }

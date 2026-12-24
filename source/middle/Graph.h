@@ -14,7 +14,7 @@ namespace tempra
 // memory are checked on this form, and both machine code and the interpreter
 // start from it.
 
-constexpr uint32_t none = UINT32_MAX;
+constexpr uint32_t None = UINT32_MAX;
 
 /// Something in the graph that has memory of its own.
 struct Variable
@@ -59,7 +59,7 @@ struct Step
 /// A variable or a global, and the way from there to a part of it.
 struct Place
 {
-    uint32_t variable = none;
+    uint32_t variable = None;
     const Global* global = nullptr;
     std::vector<Step> steps;
 

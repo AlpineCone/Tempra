@@ -75,7 +75,7 @@ struct Loan
     Place place;
     bool isMutable = false;
     SourceRange range;
-    uint32_t parameter = none; ///< Its variable.
+    uint32_t parameter = None; ///< Its variable.
 };
 
 /// The loans of all variables at one point.
@@ -267,7 +267,7 @@ private:
             {
                 const Value& value = action.value;
                 const bool isLoan = value.kind == ValueKind::AddressOf || value.kind == ValueKind::Reborrow ||
-                    (value.kind == ValueKind::Closure && value.place.variable != none);
+                    (value.kind == ValueKind::Closure && value.place.variable != None);
                 if (action.kind != ActionKind::Assign || !isLoan)
                 {
                     continue;
@@ -301,7 +301,7 @@ private:
 
     static void usePlace(llvm::BitVector& used, const Place& place)
     {
-        if (place.variable != none)
+        if (place.variable != None)
         {
             used.set(place.variable);
         }
@@ -327,7 +327,7 @@ private:
     {
         const auto target = [&](const Place& place)
         {
-            if (place.variable == none)
+            if (place.variable == None)
             {
                 return;
             }
@@ -356,7 +356,7 @@ private:
             break;
         default: break;
         }
-        if (action.kind == ActionKind::Assign && action.value.place.variable != none)
+        if (action.kind == ActionKind::Assign && action.value.place.variable != None)
         {
             usePlace(used, action.value.place);
         }
@@ -452,7 +452,7 @@ private:
         case ValueKind::Reborrow:
         case ValueKind::Closure:
         {
-            if (value.place.variable == none)
+            if (value.place.variable == None)
             {
                 for (const Operand& operand : value.operands)
                 {
@@ -530,7 +530,7 @@ private:
             }
             return;
         }
-        if (target.variable == none)
+        if (target.variable == None)
         {
             return;
         }
@@ -644,7 +644,7 @@ private:
     /// variables hold which are used later.
     void access(const Known& known, const llvm::BitVector& later, const Place& where, Access kind, SourceRange range) const
     {
-        if (!isReporting || where.variable == none || where.global != nullptr)
+        if (!isReporting || where.variable == None || where.global != nullptr)
         {
             return;
         }
@@ -774,7 +774,7 @@ private:
         {
         case ActionKind::Assign:
         {
-            if (value.place.variable != none)
+            if (value.place.variable != None)
             {
                 const bool isLoan =
                     value.kind == ValueKind::AddressOf || value.kind == ValueKind::Reborrow || value.kind == ValueKind::Closure;
@@ -815,11 +815,11 @@ private:
     void change(Known& known, const llvm::BitVector& later, const Action& action, const Held& held)
     {
         const Place place = simple(action.place);
-        if (place.variable == none && place.global == nullptr)
+        if (place.variable == None && place.global == nullptr)
         {
             return;
         }
-        if (place.variable != none)
+        if (place.variable != None)
         {
             const bool isWhole = place.steps.empty();
             llvm::BitVector others = later;
@@ -847,7 +847,7 @@ private:
                 {
                     access(known, later, operand.place, Access::Read, action.range);
                 }
-                else if (operand.kind == Operand::Kind::Move && operand.place.variable != none)
+                else if (operand.kind == Operand::Kind::Move && operand.place.variable != None)
                 {
                     // Nothing else in this step may point to it either.
                     const bool isPlain = operand.place.steps.empty() && graph.variables[operand.place.variable].name.empty();
@@ -936,7 +936,7 @@ private:
                 store(known, held[i].outer, more, action.range);
             }
         }
-        const bool holds = action.place.variable != none && properties.holdsBorrow(typeOf(graph, action.place));
+        const bool holds = action.place.variable != None && properties.holdsBorrow(typeOf(graph, action.place));
         change(known, later, action, holds ? result : Held());
     }
 

@@ -55,7 +55,7 @@ public:
             llvm::DiagnosticPrinterRawOStream printer(stream);
             information.print(printer);
         }
-        const llvm::NamedMDNode* places = errors.module.getNamedMetadata(assemblyPlaces);
+        const llvm::NamedMDNode* places = errors.module.getNamedMetadata(AssemblyPlaces);
         if (places != nullptr && cookie > 0 && cookie <= places->getNumOperands())
         {
             const auto* place = llvm::cast<llvm::MDString>(places->getOperand(static_cast<unsigned>(cookie - 1))->getOperand(0));

@@ -221,7 +221,7 @@ public struct File
         {
             return 0;
         }
-        val wantedSize = min(buffer.length, largestChunk);
+        val wantedSize = min(buffer.length, LargestChunk);
         comptime if (target.system == .Windows)
         {
             var uint32 readSize = 0;
@@ -288,7 +288,7 @@ public struct File
 
     FileError!usize writeSome([]uint8 bytes) var
     {
-        val wantedSize = min(bytes.length, largestChunk);
+        val wantedSize = min(bytes.length, LargestChunk);
         comptime if (target.system == .Windows)
         {
             var uint32 writtenSize = 0;
@@ -384,7 +384,7 @@ enum Origin
 }
 
 /// No system reads or writes more than this at once.
-usize largestChunk = 1 << 30;
+usize LargestChunk = 1 << 30;
 
 /// Writes many small texts to a file, and collects them so that this is fast. 'finish' has
 /// to be called at the end, and tells whether something failed.

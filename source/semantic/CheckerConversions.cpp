@@ -124,7 +124,7 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
         APFloat real(semanticsOf(type));
         real.convertFromAPInt(number, true, APFloat::rmNearestTiesToEven);
         real = roundedTo(type, real);
-        APSInt back(literalBits, false);
+        APSInt back(LiteralBits, false);
         bool exact = false;
         real.convertToInteger(back, APFloat::rmTowardZero, &exact);
         if (!exact || back != number)

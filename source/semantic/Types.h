@@ -44,7 +44,7 @@ enum class TypeKind : uint8_t
 
 /// An array whose length is a parameter of generic code has a length from here
 /// on, so that different parameters give different types.
-constexpr uint64_t unknownLength = uint64_t{1} << 62;
+constexpr uint64_t UnknownLength = uint64_t{1} << 62;
 
 /// Types are unique: two types are the same exactly when their pointers are.
 struct Type
@@ -93,9 +93,9 @@ struct Type
 };
 
 /// The widest numbers that code can name.
-constexpr uint32_t largestIntegerBits = 65'535;
-constexpr uint32_t smallestFloatBits = 8;
-constexpr uint32_t largestFloatBits = 128;
+constexpr uint32_t LargestIntegerBits = 65'535;
+constexpr uint32_t SmallestFloatBits = 8;
+constexpr uint32_t LargestFloatBits = 128;
 
 /// How many bits of a float are for the exponent. Between the formats of IEEE
 /// 754 both parts only ever grow, so a smaller float fits into a larger one.

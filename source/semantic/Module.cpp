@@ -138,7 +138,7 @@ private:
         {
             return found->second;
         }
-        for (const LibraryModule* each = libraryModules; each->name != nullptr; ++each)
+        for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
         {
             if (each->name == name)
             {
@@ -193,7 +193,7 @@ private:
                 return found;
             }
             std::string all;
-            for (const LibraryModule* each = libraryModules; each->name != nullptr; ++each)
+            for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
             {
                 all += std::format("{}'{}'", all.empty() ? "" : ", ", each->name);
             }
@@ -252,7 +252,7 @@ bool loadModules(const std::string& path, const FileReader& read, ModuleSet& set
 std::string importWholeLibrary()
 {
     std::string text;
-    for (const LibraryModule* each = libraryModules; each->name != nullptr; ++each)
+    for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
     {
         if (std::string_view(each->name).starts_with("std."))
         {

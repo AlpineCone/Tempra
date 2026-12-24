@@ -35,11 +35,11 @@ namespace
 using clang::QualType;
 
 /// What the names of the types start with that tell what a macro is.
-constexpr std::string_view probePrefix = "tempraProbe_";
-constexpr const char* probePragma = "tempra_probe_macros";
+constexpr std::string_view ProbePrefix = "tempraProbe_";
+constexpr const char* ProbePragma = "tempra_probe_macros";
 
 /// Arithmetic on literals happens in this width.
-constexpr unsigned literalBits = 256;
+constexpr unsigned LiteralBits = 256;
 
 } // namespace
 
@@ -83,9 +83,9 @@ void HeaderReader::index()
         else if (auto* named = llvm::dyn_cast<clang::NamedDecl>(decl); named != nullptr && named->getIdentifier() != nullptr)
         {
             const std::string_view name = view(named->getName());
-            if (name.starts_with(probePrefix))
+            if (name.starts_with(ProbePrefix))
             {
-                names[name.substr(probePrefix.size())].probe = llvm::dyn_cast<clang::TypedefDecl>(named);
+                names[name.substr(ProbePrefix.size())].probe = llvm::dyn_cast<clang::TypedefDecl>(named);
             }
             else
             {
@@ -612,7 +612,7 @@ CSymbol HeaderReader::makeFunction(const clang::FunctionDecl& function)
     made.isUnsafe = hasPointer || made.isVariadic;
     if (needsBridge)
     {
-        made.linkName = bridgePrefix + name.str();
+        made.linkName = BridgePrefix + name.str();
         made.isBridge = true;
         bridged.push_back(&function);
     }
@@ -630,7 +630,7 @@ Expr* HeaderReader::make(ExprKind kind, const Type* type)
 Expr* HeaderReader::integer(const llvm::APSInt& value, const Type* natural)
 {
     Expr* expr = make(ExprKind::Integer, types.int32);
-    expr->integer = &program.integers.emplace_back(value.extend(literalBits), false);
+    expr->integer = &program.integers.emplace_back(value.extend(LiteralBits), false);
     expr->isUntyped = true;
     expr->natural = natural;
     return expr;
@@ -680,7 +680,7 @@ CSymbol HeaderReader::computed(std::string_view macro, const clang::Expr& expres
     made.name = program.texts.emplace_back(macro);
     made.module = current;
     made.access = Access::Public;
-    made.linkName = std::format("{}macro_{}", bridgePrefix, macro);
+    made.linkName = std::format("{}macro_{}", BridgePrefix, macro);
     made.result = made.success = result;
     made.signature = made.check = State::Done;
     made.type = types.function(result, {}, {});
@@ -801,7 +801,7 @@ std::string HeaderReader::bridgeTo(const clang::FunctionDecl& function)
         parameters += (parameters.empty() ? "" : ", ") + declare(type, inMemory(type) ? "*" + place : place);
         arguments += (i == 0 ? "" : ", ") + (inMemory(type) ? "*" + place : place);
     }
-    const std::string head = std::format("{}{}({})", bridgePrefix, name, parameters.empty() ? "void" : parameters);
+    const std::string head = std::format("{}{}({})", BridgePrefix, name, parameters.empty() ? "void" : parameters);
     const std::string call = std::format("({})({});", name, arguments);
     // Intrinsics are only for processors with certain features.
     const auto* target = function.getAttr<clang::TargetAttr>();
@@ -883,7 +883,7 @@ struct HeaderReader::Probe : clang::PragmaHandler
 {
     HeaderReader& reader;
 
-    explicit Probe(HeaderReader& reader) : PragmaHandler(probePragma), reader(reader) {}
+    explicit Probe(HeaderReader& reader) : PragmaHandler(ProbePragma), reader(reader) {}
 
     void HandlePragma(clang::Preprocessor& preprocessor, clang::PragmaIntroducer, clang::Token& first) override
     {
@@ -901,7 +901,7 @@ struct HeaderReader::Probe : clang::PragmaHandler
                 {
                     break;
                 }
-                text += std::format("typedef __typeof__({}) {}{};\n", name, probePrefix, name);
+                text += std::format("typedef __typeof__({}) {}{};\n", name, ProbePrefix, name);
                 name = soleName(*macro);
             }
         }
@@ -1025,7 +1025,7 @@ void HeaderReader::read(ModuleSet& set)
     {
         consumer = std::make_unique<Diagnostics>(*this);
         const std::string name = isCpp() ? "imports.cpp" : "imports.c";
-        const auto system = createFileSystem(options, {{name, text + std::string(addition()) + "#pragma " + probePragma + "\n"}});
+        const auto system = createFileSystem(options, {{name, text + std::string(addition()) + "#pragma " + ProbePragma + "\n"}});
         std::vector<std::string> command = commandFor(name);
         command.insert(command.end() - 1, {"-fsyntax-only", "-ferror-limit=0", "-fno-spell-checking"});
         if (options.keepsComments)
@@ -1389,7 +1389,7 @@ std::unique_ptr<llvm::Module> HeaderReader::makeBridges(llvm::LLVMContext& conte
     std::string bridges;
     for (const clang::FunctionDecl* function : bridged)
     {
-        if (isWanted(bridgePrefix + function->getName().str()))
+        if (isWanted(BridgePrefix + function->getName().str()))
         {
             bridges += bridgeTo(*function);
         }
@@ -1439,7 +1439,7 @@ std::vector<std::string> HeaderReader::commandFor(const std::string& name) const
         // Some types that a public function uses have a name that is private.
         command.insert(command.end(), {"-std=c++23", "-fno-access-control"});
     }
-    command.push_back(std::string(virtualFolder) + "/" + name);
+    command.push_back(std::string(VirtualFolder) + "/" + name);
     return command;
 }
 

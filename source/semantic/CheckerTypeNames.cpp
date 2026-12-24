@@ -638,7 +638,7 @@ const Type* Checker::resolveVector(const NamedType& named)
             element->is(TypeKind::Parameter) ? "ask for ': Number'" : "use an array");
         return types.error;
     }
-    if (*length == 0 || (*length > 256 && *length < unknownLength))
+    if (*length == 0 || (*length > 256 && *length < UnknownLength))
     {
         error(rangeOf(named.arguments[1]), "a vector has 1 to 256 elements");
         return types.error;
@@ -784,7 +784,7 @@ std::string Checker::suggestType(std::string_view name)
 
 bool Checker::checkArraySize(const Type* type, SourceRange range)
 {
-    if (type->isError() || isAbstract(type) || layoutOf(type).size < largestArray)
+    if (type->isError() || isAbstract(type) || layoutOf(type).size < LargestArray)
     {
         return true;
     }
@@ -794,12 +794,12 @@ bool Checker::checkArraySize(const Type* type, SourceRange range)
 
 Expr* Checker::lengthOf(const Type* array, SourceRange range)
 {
-    if (array->length < unknownLength)
+    if (array->length < UnknownLength)
     {
         return typedInteger(APSInt(APInt(64, array->length), true), types.usize, range);
     }
     Expr* length = make(ExprKind::Unknown, types.usize, range);
-    length->index = array->length - unknownLength;
+    length->index = array->length - UnknownLength;
     return length;
 }
 
@@ -814,7 +814,7 @@ std::optional<uint64_t> Checker::arrayLength(const Node* node)
     }
     if (value->kind == ExprKind::Unknown)
     {
-        return unknownLength + value->index;
+        return UnknownLength + value->index;
     }
     if (value->kind != ExprKind::Integer)
     {
