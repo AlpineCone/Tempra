@@ -1,0 +1,432 @@
+// Reads TrueType fonts: which outline belongs to a letter, and how wide it is.
+import drawing.shapes;
+
+public enum FontError
+{
+    NotAFont,
+    NoTable(string name),
+}
+
+/// A point of an outline. Between points that are not on the line, it is a curve that they
+/// pull towards them.
+struct OutlinePoint
+{
+    shapes.Point place;
+    bool isOnLine;
+}
+
+/// The outline of a letter as closed lines, in units of the font. 'y' goes up.
+public struct Outline
+{
+    /// Each of these goes on from its last point to the first one.
+    public List<List<shapes.Point>> lines = [];
+}
+
+public struct Font
+{
+    List<uint8> data;
+    usize glyphs = 0; // Where the tables start.
+    usize places = 0;
+    usize characters = 0;
+    usize widths = 0;
+    usize widthCount = 0;
+    usize glyphCount = 0;
+    bool hasLongPlaces = false;
+    /// How many units the size of the font is.
+    public float32 unitsPerSize = 1;
+    /// How far the letters go up and down from the line that they stand on. 'descent' is
+    /// below zero.
+    public float32 ascent = 0;
+    public float32 descent = 0;
+
+    public FontError!this([]uint8 bytes)
+    {
+        data = bytes.toList();
+        if (data.length < 12)
+        {
+            fail .NotAFont;
+        }
+        val head = try findTable("head");
+        unitsPerSize = cast<float32>(readUnit(head + 18));
+        hasLongPlaces = readUnit(head + 50) != 0;
+        val lines = try findTable("hhea");
+        ascent = cast<float32>(readSigned(lines + 4));
+        descent = cast<float32>(readSigned(lines + 6));
+        widthCount = readUnit(lines + 34);
+        glyphCount = readUnit(try findTable("maxp") + 4);
+        widths = try findTable("hmtx");
+        places = try findTable("loca");
+        glyphs = try findTable("glyf");
+        characters = try findCharacters();
+        if (unitsPerSize == 0 || widthCount == 0)
+        {
+            fail .NotAFont;
+        }
+    }
+
+    // A font that is broken reads as zeros, and shows wrong letters.
+    uint8 readByte(usize place)
+    {
+        return if (place < data.length) data[place] else 0;
+    }
+
+    usize readUnit(usize place)
+    {
+        return cast<usize>(readByte(place)) << 8 | readByte(place + 1);
+    }
+
+    int32 readSigned(usize place)
+    {
+        val number = cast<int32>(readUnit(place));
+        return if (number >= 0x8000) number - 0x10000 else number;
+    }
+
+    usize readLong(usize place)
+    {
+        return readUnit(place) << 16 | readUnit(place + 2);
+    }
+
+    FontError!usize findTable(str name)
+    {
+        for (i in 0..readUnit(4))
+        {
+            val entry = 12 + i * 16;
+            if (entry + 16 <= data.length && data[entry..entry + 4].asText() == name)
+            {
+                return readLong(entry + 8);
+            }
+        }
+        fail .NoTable(string(name));
+    }
+
+    /// The table that knows the outline of each character of Unicode.
+    FontError!usize findCharacters()
+    {
+        val table = try findTable("cmap");
+        var usize found = 0;
+        for (i in 0..readUnit(table + 2))
+        {
+            val entry = table + 4 + i * 8;
+            val place = table + readLong(entry + 4);
+            val kind = readUnit(place);
+            if (kind == 12)
+            {
+                return place;
+            }
+            if (kind == 4)
+            {
+                found = place;
+            }
+        }
+        if (found == 0)
+        {
+            fail .NoTable("cmap");
+        }
+        return found;
+    }
+
+    /// The number of the outline for a character. 0 if the font does not have it.
+    public usize glyphOf(char32 character)
+    {
+        val code = cast<usize>(cast<uint32>(character));
+        if (readUnit(characters) == 12)
+        {
+            var usize low = 0;
+            var usize high = readLong(characters + 12);
+            while (low < high)
+            {
+                val middle = (low + high) / 2;
+                val group = characters + 16 + middle * 12;
+                if (code < readLong(group))
+                {
+                    high = middle;
+                }
+                else if (code > readLong(group + 4))
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    return readLong(group + 8) + code - readLong(group);
+                }
+            }
+            return 0;
+        }
+        val size = readUnit(characters + 6); // Twice the number of parts, as everything here.
+        for (part in 0..size / 2)
+        {
+            val i = part * 2;
+            if (code > readUnit(characters + 14 + i))
+            {
+                continue;
+            }
+            val first = readUnit(characters + 16 + size + i);
+            if (code < first)
+            {
+                return 0;
+            }
+            val step = readUnit(characters + 16 + 2 * size + i);
+            val offsetPlace = characters + 16 + 3 * size + i;
+            val offset = readUnit(offsetPlace);
+            if (offset == 0)
+            {
+                return (code + step) & 0xFFFF;
+            }
+            val glyph = readUnit(offsetPlace + offset + 2 * (code - first));
+            return if (glyph == 0) 0 else (glyph + step) & 0xFFFF;
+        }
+        return 0;
+    }
+
+    /// How far it is from a letter to the next one.
+    public float32 widthOf(usize glyph)
+    {
+        val index = if (glyph < widthCount) glyph else widthCount - 1;
+        return cast<float32>(readUnit(widths + index * 4));
+    }
+
+    public Outline outlineOf(usize glyph)
+    {
+        var outline = Outline {};
+        addOutline(var outline, glyph, Placement {}, 0);
+        return outline;
+    }
+
+    void addOutline(var Outline outline, usize glyph, Placement placement, uint32 depth)
+    {
+        if (glyph >= glyphCount || depth > 8)
+        {
+            return;
+        }
+        val start = if (hasLongPlaces) readLong(places + glyph * 4) else readUnit(places + glyph * 2) * 2;
+        val end = if (hasLongPlaces) readLong(places + glyph * 4 + 4) else readUnit(places + glyph * 2 + 2) * 2;
+        if (end <= start)
+        {
+            return; // A space.
+        }
+        val place = glyphs + start;
+        val lineCount = readSigned(place);
+        if (lineCount < 0)
+        {
+            addParts(var outline, place + 10, placement, depth);
+            return;
+        }
+        var ends = List<usize>();
+        for (i in 0..cast<usize>(lineCount))
+        {
+            ends.add(readUnit(place + 10 + i * 2));
+        }
+        val last = *(ends.last() ?? return);
+        val points = readPoints(place + 10 + ends.length * 2, last + 1, placement);
+        var usize first = 0;
+        for (endOfLine in ends)
+        {
+            if (endOfLine >= first && endOfLine < points.length)
+            {
+                outline.lines.add(flatten(points[first..endOfLine + 1]));
+            }
+            first = endOfLine + 1;
+        }
+    }
+
+    /// Reads points as the font packs them: first what is special about each, then all 'x',
+    /// and then all 'y', as steps from the one before.
+    List<OutlinePoint> readPoints(usize start, usize count, Placement placement)
+    {
+        var place = start + 2 + readUnit(start); // Skips a program for old screens.
+        var flags = List<uint8>();
+        while (flags.length < count && place < data.length)
+        {
+            val flag = readByte(place);
+            place += 1;
+            flags.add(flag);
+            if (flag & 8 != 0)
+            {
+                for (_ in 0..readByte(place))
+                {
+                    flags.add(flag);
+                }
+                place += 1;
+            }
+        }
+        flags.shorten(if (count < flags.length) count else flags.length);
+        var xs = List<int32>();
+        var ys = List<int32>();
+        readSteps(var xs, flags, var place, 2, 16);
+        readSteps(var ys, flags, var place, 4, 32);
+        var points = List<OutlinePoint>();
+        for (i, flag in flags)
+        {
+            points.add(OutlinePoint { place = placement.apply(cast<float32>(xs[i]), cast<float32>(ys[i])), isOnLine = flag & 1 != 0 });
+        }
+        return points;
+    }
+
+    void readSteps(var List<int32> numbers, []uint8 flags, var usize place, uint8 isShort, uint8 isSame)
+    {
+        var int32 number = 0;
+        for (flag in flags)
+        {
+            if (flag & isShort != 0)
+            {
+                val step = cast<int32>(readByte(place));
+                number += if (flag & isSame != 0) step else -step;
+                place += 1;
+            }
+            else if (flag & isSame == 0)
+            {
+                number += readSigned(place);
+                place += 2;
+            }
+            numbers.add(number);
+        }
+    }
+
+    /// Letters such as 'é' are put together from others.
+    void addParts(var Outline outline, usize start, Placement placement, uint32 depth)
+    {
+        var place = start;
+        while (true)
+        {
+            val flags = readUnit(place);
+            val glyph = readUnit(place + 2);
+            place += 4;
+            var part = Placement {};
+            val hasUnits = flags & 1 != 0;
+            if (flags & 2 != 0) // Otherwise it says which points should meet, which no font does.
+            {
+                part.x = cast<float32>(if (hasUnits) readSigned(place) else signedByte(place));
+                part.y = cast<float32>(if (hasUnits) readSigned(place + 2) else signedByte(place + 1));
+            }
+            place += if (hasUnits) 4 else 2;
+            if (flags & 0x08 != 0)
+            {
+                part.xx = readFraction(place);
+                part.yy = part.xx;
+                place += 2;
+            }
+            else if (flags & 0x40 != 0)
+            {
+                part.xx = readFraction(place);
+                part.yy = readFraction(place + 2);
+                place += 4;
+            }
+            else if (flags & 0x80 != 0)
+            {
+                part.xx = readFraction(place);
+                part.xy = readFraction(place + 2);
+                part.yx = readFraction(place + 4);
+                part.yy = readFraction(place + 6);
+                place += 8;
+            }
+            addOutline(var outline, glyph, part.within(placement), depth + 1);
+            if (flags & 0x20 == 0 || place >= data.length)
+            {
+                return;
+            }
+        }
+    }
+
+    int32 signedByte(usize place)
+    {
+        val number = cast<int32>(readByte(place));
+        return if (number >= 0x80) number - 0x100 else number;
+    }
+
+    float32 readFraction(usize place)
+    {
+        return cast<float32>(readSigned(place)) / 16384;
+    }
+}
+
+/// How a part of a letter is turned and moved.
+struct Placement
+{
+    float32 xx = 1;
+    float32 xy = 0;
+    float32 yx = 0;
+    float32 yy = 1;
+    float32 x = 0;
+    float32 y = 0;
+
+    shapes.Point apply(float32 px, float32 py)
+    {
+        return shapes.Point { x = xx * px + yx * py + x, y = xy * px + yy * py + y };
+    }
+
+    /// The same as this one first, and then the other.
+    Placement within(Placement other)
+    {
+        val start = other.apply(x, y);
+        return Placement
+        {
+            xx = xx * other.xx + xy * other.yx,
+            xy = xx * other.xy + xy * other.yy,
+            yx = yx * other.xx + yy * other.yx,
+            yy = yx * other.xy + yy * other.yy,
+            x = start.x,
+            y = start.y,
+        };
+    }
+}
+
+/// Turns the curves into short straight lines.
+List<shapes.Point> flatten([]OutlinePoint points)
+{
+    // It starts at a point on the line. If there is none, between two of the others.
+    var start = middle(points[0].place, points[points.length - 1].place);
+    var usize first = 0;
+    for (i, point in points)
+    {
+        if (point.isOnLine)
+        {
+            start = point.place;
+            first = i + 1;
+            break;
+        }
+    }
+    var line = [start].toList();
+    var now = start;
+    var ?shapes.Point pull = null;
+    for (i in 0..points.length)
+    {
+        val point = points[(first + i) % points.length];
+        if (pull != null)
+        {
+            val to = if (point.isOnLine) point.place else middle(pull, point.place);
+            addCurve(var line, now, pull, to);
+            now = to;
+        }
+        else if (point.isOnLine)
+        {
+            line.add(point.place);
+            now = point.place;
+        }
+        pull = if (point.isOnLine) null else point.place;
+    }
+    if (pull != null)
+    {
+        addCurve(var line, now, pull, start);
+    }
+    return line;
+}
+
+shapes.Point middle(shapes.Point a, shapes.Point b)
+{
+    return shapes.Point { x = (a.x + b.x) / 2, y = (a.y + b.y) / 2 };
+}
+
+void addCurve(var List<shapes.Point> line, shapes.Point from, shapes.Point pull, shapes.Point to)
+{
+    val steps = 8;
+    for (i in 1..=steps)
+    {
+        val t = cast<float32>(i) / cast<float32>(steps);
+        val rest = 1 - t;
+        line.add(shapes.Point
+        {
+            x = rest * rest * from.x + 2 * rest * t * pull.x + t * t * to.x,
+            y = rest * rest * from.y + 2 * rest * t * pull.y + t * t * to.y,
+        });
+    }
+}

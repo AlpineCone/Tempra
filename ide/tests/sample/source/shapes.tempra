@@ -1,0 +1,22 @@
+/// A shape with a **size**.
+public struct Shape
+{
+    /// How long each side is.
+    public float64 size;
+
+    /// How much space it takes, as in `size * size`.
+    public float64 area()
+    {
+        return size * size;
+    }
+}
+
+public List<Shape> makeShapes(int32 count)
+{
+    var result = List<Shape>();
+    for (number in 0..count)
+    {
+        result.add(Shape { size = cast<float64>(number) + 1 });
+    }
+    return result;
+}

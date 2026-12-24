@@ -2,7 +2,7 @@
 
 Tempra is a programming language with the look of C++ and C#, and the memory safety of Rust without lifetime names. Its compiler is one program that needs nothing else: it brings along LLVM, Clang for C and C++ code, and the linker.
 
-> Tempra is at its beginning, and things still change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64. Headers of C and C++ can be imported directly, and a language server is built in. The IDE is still to come.
+> Tempra is at its beginning, and things still change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64. Headers of C and C++ can be imported directly, and a language server is built in. An editor written in Tempra is in [ide](ide).
 
 ```tempra
 import std.console;
@@ -46,6 +46,21 @@ public struct Inventory
     var inventory = try Inventory("stock.txt");
     inventory.add("apples", 3);
     console.printLine("There are {inventory.countOf("apples")} apples.");
+}
+```
+
+Loops go over lists, ranges and maps, and a `switch` knows every case of an enum:
+
+```tempra
+for (name, var count in counts)
+{
+    count += 1;
+}
+switch (event)
+{
+    .Typed(letters) => text.append(letters),
+    .Moved(x, y) => place = Point { x = x, y = y },
+    .Closed => return,
 }
 ```
 
@@ -146,6 +161,8 @@ void main()
 Objects of C++ are owned, borrowed and destroyed like all others, so a pointer into a `std::vector` that grows is an error here. Only calls where C++ could keep or give an address that nobody can check need `unsafe`, once at the call or once at the import. An exception ends the program, or becomes an error after `throws` at the end of the import. Not there yet are classes that derive from one of C++, and templates of functions without their arguments. A program that uses C++ needs the C++ library of the system it is built for.
 
 ## Editors
+
+[ide](ide) is an editor for Tempra that is written in Tempra, with SDL as its only library.
 
 `tempra language-server` speaks the Language Server Protocol, so every editor that knows it can complete code, explain names and keywords, find and rename everything in all files of a project, fix common mistakes, and show errors while you write. Names from C and C++ headers work like all others, with the comments of the header. What the compiler learned about C++ headers is kept for the next time, so they cost time only once, or again after they change.
 

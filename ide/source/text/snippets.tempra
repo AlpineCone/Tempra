@@ -1,0 +1,71 @@
+// Texts with places to fill in, such as 'add(${1:amount})$0'.
+
+public struct Stop
+{
+    public usize start; // Bytes in the text.
+    public usize end;
+}
+
+public struct Snippet
+{
+    public string text;
+    public List<Stop> stops; // In the order in which they are filled in.
+}
+
+struct NumberedStop
+{
+    int32 number;
+    Stop stop;
+}
+
+public Snippet read(str source)
+{
+    var content = string("");
+    var found = List<NumberedStop>();
+    var usize place = 0;
+    while (place < source.length)
+    {
+        val letter = source[place];
+        if (letter == '\\' && place + 1 < source.length)
+        {
+            content.append(source[place + 1..place + 2]);
+            place += 2;
+        }
+        else if (letter == '$' && place + 1 < source.length && source[place + 1].isDigit())
+        {
+            val number = source[place + 1..place + 2].parse<int32>() catch (_) 0;
+            found.add(NumberedStop { number = number, stop = Stop { start = content.length, end = content.length } });
+            place += 2;
+        }
+        else if (source[place..].startsWith("${{"))
+        {
+            val length = source[place..].find("}}") ?? source.length - place;
+            val inner = source[place + 2..place + length];
+            val colon = inner.find(":") ?? inner.length;
+            val start = content.length;
+            content.append(inner[min(colon + 1, inner.length)..]);
+            found.add(NumberedStop { number = inner[..colon].parse<int32>() catch (_) 0, stop = Stop { start = start, end = content.length } });
+            place = min(place + length + 1, source.length);
+        }
+        else
+        {
+            content.append(source[place..place + 1]);
+            place += 1;
+        }
+    }
+    // The one with the number 0 is the last one.
+    found.sortBy((a, b) => a.number != 0 && (b.number == 0 || a.number < b.number));
+    var stops = List<Stop>();
+    for (each in found)
+    {
+        stops.add(Stop { start = each.stop.start, end = each.stop.end });
+    }
+    return Snippet { text = content, stops = stops };
+}
+
+test "snippets"
+{
+    val snippet = read("f($0, ${{1:name}})");
+    expect(snippet.text == "f(, name)");
+    expect(snippet.stops.length == 2 && snippet.stops[0].start == 4 && snippet.stops[0].end == 8 && snippet.stops[1].start == 2);
+}

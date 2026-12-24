@@ -1,0 +1,67 @@
+// Between the path of a file and its address, such as 'file:///home/ada/notes.txt'.
+
+public string addressOf(str path)
+{
+    var result = string("file://");
+    if (!path.startsWith("/"))
+    {
+        result.append("/"); // On Windows, a path starts with a letter.
+    }
+    for (byte in path.bytes())
+    {
+        val letter = cast<char8>(byte);
+        if (letter == '\\')
+        {
+            result.append("/");
+        }
+        else if (byte < 0x80 && (letter.isLetter() || letter.isDigit() || "/-._~".contains(letter)))
+        {
+            result.appendCharacter(cast<char32>(letter));
+        }
+        else
+        {
+            result.writeText("%");
+            result.write("{byte:02x}");
+        }
+    }
+    return result;
+}
+
+public string pathOf(str address)
+{
+    var rest = if (address.startsWith("file://")) address[7..] else address;
+    if (target.system == .Windows && rest.startsWith("/"))
+    {
+        rest = rest[1..];
+    }
+    var bytes = List<uint8>();
+    var usize place = 0;
+    while (place < rest.length)
+    {
+        if (rest[place] == '%' && place + 2 < rest.length + 0)
+        {
+            bytes.add(rest[place + 1..place + 3].parse<uint8>(16) catch (_) 63);
+            place += 3;
+        }
+        else
+        {
+            bytes.add(cast<uint8>(rest[place]));
+            place += 1;
+        }
+    }
+    return string(bytes.view().asText());
+}
+
+test "addresses"
+{
+    if (target.system != .Windows)
+    {
+        expect(addressOf("/a b/é.tempra") == "file:///a%20b/%c3%a9.tempra");
+        expect(pathOf("file:///a%20b/%C3%a9.tempra") == "/a b/é.tempra");
+    }
+    else
+    {
+        expect(addressOf("C:\\a b") == "file:///C%3a/a%20b");
+        expect(pathOf("file:///C%3a/a%20b") == "C:/a b");
+    }
+}

@@ -1,0 +1,105 @@
+// The files of the open folder, as a tree.
+import projectFiles;
+import std.paths;
+
+public struct Node
+{
+    public string path;
+    public string name;
+    public uint32 depth;
+    public bool isFolder;
+    public bool isOpen = false;
+}
+
+public struct FileTree
+{
+    /// Every visible row, from the top.
+    public List<Node> nodes = [];
+    string folder;
+
+    public this(str folder)
+    {
+        this.folder = string(folder);
+        refresh();
+    }
+
+    /// Opens or closes a folder.
+    public void toggle(usize index) var
+    {
+        val node = &var nodes[index];
+        if (!node.isFolder)
+        {
+            return;
+        }
+        node.isOpen = !node.isOpen;
+        val depth = node.depth;
+        if (node.isOpen)
+        {
+            nodes.insertAll(index + 1, nodesIn(nodes[index].path, depth + 1));
+            return;
+        }
+        var end = index + 1;
+        while (end < nodes.length && nodes[end].depth > depth)
+        {
+            end += 1;
+        }
+        nodes.removeRange(index + 1, end);
+    }
+
+    /// Reads everything again, and leaves the folders open that are.
+    public void refresh() var
+    {
+        var opened = Set<string>();
+        for (node in nodes)
+        {
+            if (node.isOpen)
+            {
+                _ = opened.add(node.path.clone());
+            }
+        }
+        nodes = nodesIn(folder, 0);
+        var usize index = 0;
+        while (index < nodes.length)
+        {
+            if (nodes[index].isFolder && opened.contains(nodes[index].path))
+            {
+                toggle(index);
+            }
+            index += 1;
+        }
+    }
+
+    /// Opens the folders around a file. Returns its row.
+    public ?usize reveal(str path) var
+    {
+        var usize index = 0;
+        while (index < nodes.length)
+        {
+            val node = &nodes[index];
+            if (node.path == path)
+            {
+                return index;
+            }
+            val isAround = node.isFolder && path.startsWith(node.path) && path[node.path.length..].startsWith("/");
+            if (isAround && !node.isOpen)
+            {
+                toggle(index);
+            }
+            index += 1;
+        }
+        return null;
+    }
+}
+
+List<Node> nodesIn(str folder, uint32 depth)
+{
+    var result = List<Node>();
+    for (entry in projectFiles.sortedEntries(folder))
+    {
+        if (!projectFiles.isHidden(entry.name))
+        {
+            result.add(Node { path = paths.join(folder, entry.name), name = entry.name.clone(), depth = depth, isFolder = entry.kind == .Folder });
+        }
+    }
+    return result;
+}

@@ -1,0 +1,189 @@
+// Everything that the editor can do on request, and the keys for it.
+import window;
+
+public enum Command
+{
+    ShowCommands,
+    OpenFile,
+    NewFile,
+    FindSymbol,
+    ListSymbols,
+    GoToLine,
+    Save,
+    SaveAll,
+    CloseFile,
+    Leave,
+    NextFile,
+    PreviousFile,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    SelectNext,
+    Find,
+    FindNext,
+    FindPrevious,
+    FindInFiles,
+    ToggleComment,
+    CopyLines,
+    RemoveLines,
+    MoveLinesUp,
+    MoveLinesDown,
+    Indent,
+    Unindent,
+    Suggest,
+    ShowParameters,
+    ShowInformation,
+    GoToDefinition,
+    GoBack,
+    GoForward,
+    ListReferences,
+    Rename,
+    Fix,
+    Format,
+    NextProblem,
+    Build,
+    Run,
+    Test,
+    Stop,
+    ToggleFiles,
+    TogglePanel,
+    ToggleTheme,
+    Larger,
+    Smaller,
+    NormalSize,
+}
+
+public ref struct Entry
+{
+    public Command command;
+    public str title;
+    public window.Key key = .Other;
+    public window.Modifiers modifiers = window.Modifiers {};
+}
+
+window.Modifiers none = window.Modifiers {};
+window.Modifiers control = window.Modifiers { control = true };
+window.Modifiers controlShift = window.Modifiers { control = true, shift = true };
+window.Modifiers shift = window.Modifiers { shift = true };
+window.Modifiers alt = window.Modifiers { alt = true };
+window.Modifiers altShift = window.Modifiers { alt = true, shift = true };
+
+public []Entry entries = [
+    Entry { command = .ShowCommands, title = "Show all commands", key = .Letter('p'), modifiers = controlShift },
+    Entry { command = .OpenFile, title = "Open file", key = .Letter('p'), modifiers = control },
+    Entry { command = .NewFile, title = "New file", key = .Letter('n'), modifiers = control },
+    Entry { command = .FindSymbol, title = "Find name in the project", key = .Letter('t'), modifiers = control },
+    Entry { command = .ListSymbols, title = "Find name in this file", key = .Letter('o'), modifiers = controlShift },
+    Entry { command = .GoToLine, title = "Go to line", key = .Letter('g'), modifiers = control },
+    Entry { command = .Save, title = "Save", key = .Letter('s'), modifiers = control },
+    Entry { command = .SaveAll, title = "Save all", key = .Letter('s'), modifiers = controlShift },
+    Entry { command = .CloseFile, title = "Close file", key = .Letter('w'), modifiers = control },
+    Entry { command = .Leave, title = "Leave the editor", key = .Letter('q'), modifiers = control },
+    Entry { command = .NextFile, title = "Next file", key = .Tab, modifiers = control },
+    Entry { command = .PreviousFile, title = "Previous file", key = .Tab, modifiers = controlShift },
+    Entry { command = .Undo, title = "Undo", key = .Letter('z'), modifiers = control },
+    Entry { command = .Redo, title = "Redo", key = .Letter('z'), modifiers = controlShift },
+    Entry { command = .Redo, title = "Redo", key = .Letter('y'), modifiers = control },
+    Entry { command = .Cut, title = "Cut", key = .Letter('x'), modifiers = control },
+    Entry { command = .Copy, title = "Copy", key = .Letter('c'), modifiers = control },
+    Entry { command = .Paste, title = "Paste", key = .Letter('v'), modifiers = control },
+    Entry { command = .SelectAll, title = "Select all", key = .Letter('a'), modifiers = control },
+    Entry { command = .SelectNext, title = "Select word, then the next one like it", key = .Letter('d'), modifiers = control },
+    Entry { command = .Find, title = "Find in this file", key = .Letter('f'), modifiers = control },
+    Entry { command = .FindNext, title = "Find next", key = .Function(3), modifiers = none },
+    Entry { command = .FindPrevious, title = "Find previous", key = .Function(3), modifiers = shift },
+    Entry { command = .FindInFiles, title = "Find in all files", key = .Letter('f'), modifiers = controlShift },
+    Entry { command = .ToggleComment, title = "Turn lines into comments and back", key = .Letter('/'), modifiers = control },
+    Entry { command = .CopyLines, title = "Copy lines down", key = .Down, modifiers = altShift },
+    Entry { command = .RemoveLines, title = "Remove lines", key = .Letter('k'), modifiers = controlShift },
+    Entry { command = .MoveLinesUp, title = "Move lines up", key = .Up, modifiers = alt },
+    Entry { command = .MoveLinesDown, title = "Move lines down", key = .Down, modifiers = alt },
+    Entry { command = .Indent, title = "Indent lines", key = .Letter(']'), modifiers = control },
+    Entry { command = .Unindent, title = "Unindent lines", key = .Letter('['), modifiers = control },
+    Entry { command = .Suggest, title = "Show suggestions", key = .Letter(' '), modifiers = control },
+    Entry { command = .ShowParameters, title = "Show parameters", key = .Letter(' '), modifiers = controlShift },
+    Entry { command = .ShowInformation, title = "Show documentation", key = .Letter('i'), modifiers = control },
+    Entry { command = .GoToDefinition, title = "Go to definition", key = .Function(12), modifiers = none },
+    Entry { command = .GoBack, title = "Go back", key = .Left, modifiers = alt },
+    Entry { command = .GoForward, title = "Go forward", key = .Right, modifiers = alt },
+    Entry { command = .ListReferences, title = "List all uses", key = .Function(12), modifiers = shift },
+    Entry { command = .Rename, title = "Rename", key = .Function(2), modifiers = none },
+    Entry { command = .Fix, title = "Show fixes", key = .Letter('.'), modifiers = control },
+    Entry { command = .Format, title = "Format file", key = .Letter('f'), modifiers = altShift },
+    Entry { command = .NextProblem, title = "Go to next problem", key = .Function(8), modifiers = none },
+    Entry { command = .Build, title = "Build", key = .Letter('b'), modifiers = controlShift },
+    Entry { command = .Run, title = "Build and run", key = .Function(5), modifiers = none },
+    Entry { command = .Test, title = "Run the tests", key = .Function(6), modifiers = none },
+    Entry { command = .Stop, title = "Stop the program", key = .Function(5), modifiers = shift },
+    Entry { command = .ToggleFiles, title = "Show or hide the files", key = .Letter('b'), modifiers = control },
+    Entry { command = .TogglePanel, title = "Show or hide the panel", key = .Letter('j'), modifiers = control },
+    Entry { command = .ToggleTheme, title = "Change between dark and light" },
+    Entry { command = .Larger, title = "Larger letters", key = .Letter('='), modifiers = control },
+    Entry { command = .Smaller, title = "Smaller letters", key = .Letter('-'), modifiers = control },
+    Entry { command = .NormalSize, title = "Normal letters", key = .Letter('0'), modifiers = control },
+];
+
+public ?Command commandFor(window.Key key, window.Modifiers modifiers)
+{
+    for (entry in entries)
+    {
+        if (entry.key == key && entry.modifiers == modifiers && key != window.Key.Other)
+        {
+            return entry.command;
+        }
+    }
+    return null;
+}
+
+public ?Entry entryOf(Command command)
+{
+    for (entry in entries)
+    {
+        if (entry.command == command)
+        {
+            return entry;
+        }
+    }
+    return null;
+}
+
+/// The keys as people write them, such as 'Ctrl+Shift+P'.
+public string describeKeys(Entry entry)
+{
+    var result = string("");
+    if (entry.key == .Other)
+    {
+        return result;
+    }
+    val isMac = target.system == .MacOs;
+    result.append(if (entry.modifiers.control) (if (isMac) "Cmd+" else "Ctrl+") else "");
+    result.append(if (entry.modifiers.alt) (if (isMac) "Option+" else "Alt+") else "");
+    result.append(if (entry.modifiers.shift) "Shift+" else "");
+    switch (entry.key)
+    {
+        .Function(number) => result.write("F{number}"),
+        .Letter(letter) =>
+        {
+            if (letter == ' ')
+            {
+                result.append("Space");
+            }
+            else
+            {
+                result.appendCharacter(cast<char32>(letter.toUpper()));
+            }
+        }
+        .Tab => result.append("Tab"),
+        .Up => result.append("Up"),
+        .Down => result.append("Down"),
+        .Left => result.append("Left"),
+        .Right => result.append("Right"),
+        else =>
+        {
+        }
+    }
+    return result;
+}

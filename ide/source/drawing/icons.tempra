@@ -1,0 +1,151 @@
+// Small pictures made of lines, on a grid of 16 by 16.
+import drawing.raster;
+import drawing.shapes;
+import std.math;
+
+public enum Icon
+{
+    Close,
+    Right, // Something that can be opened.
+    Down,
+    Folder,
+    File,
+    Play,
+    Hammer,
+    Search,
+    Error,
+    Warning,
+    Hint,
+    Dot,
+    Up,
+    Menu,
+}
+
+/// Draws an icon in this size.
+public raster.Mask draw(Icon icon, usize size)
+{
+    var pen = Pen { area = raster.Raster(size + 1, size + 1), scale = cast<float32>(size) / 16 };
+    switch (icon)
+    {
+        .Close =>
+        {
+            pen.line([4.5, 4.5, 11.5, 11.5]);
+            pen.line([11.5, 4.5, 4.5, 11.5]);
+        }
+        .Right => pen.line([6.5, 4.5, 10, 8, 6.5, 11.5]),
+        .Down => pen.line([4.5, 6.5, 8, 10, 11.5, 6.5]),
+        .Up => pen.line([4.5, 9.5, 8, 6, 11.5, 9.5]),
+        .Folder => pen.line([2, 4, 2, 12.5, 14, 12.5, 14, 5.5, 8, 5.5, 6.5, 3.5, 2, 3.5, 2, 5]),
+        .File => pen.line([4, 2.5, 4, 13.5, 12.5, 13.5, 12.5, 6, 9, 2.5, 3.5, 2.5]),
+        .Play => pen.fill([5, 3, 13, 8, 5, 13]),
+        .Hammer =>
+        {
+            pen.line([3, 13, 9, 7]);
+            pen.line([6.5, 4.5, 11.5, 9.5]);
+            pen.line([8, 3, 13, 8]);
+        }
+        .Search =>
+        {
+            pen.circle(7, 7, 4);
+            pen.line([10, 10, 13.5, 13.5]);
+        }
+        .Error =>
+        {
+            pen.circle(8, 8, 5.5);
+            pen.line([6, 6, 10, 10]);
+            pen.line([10, 6, 6, 10]);
+        }
+        .Warning =>
+        {
+            pen.line([8, 2.5, 14, 13, 2, 13, 8, 2.5]);
+            pen.line([8, 6.5, 8, 9.5]);
+            pen.line([8, 10.8, 8, 11.8]);
+        }
+        .Hint =>
+        {
+            pen.circle(8, 8, 5.5);
+            pen.line([8, 7.5, 8, 11]);
+            pen.line([8, 4.8, 8, 5.9]);
+        }
+        .Dot => pen.disk(8, 8, 3.5),
+        .Menu =>
+        {
+            pen.line([3, 4.5, 13, 4.5]);
+            pen.line([3, 8, 13, 8]);
+            pen.line([3, 11.5, 13, 11.5]);
+        }
+    }
+    return pen.area.finish();
+}
+
+struct Pen
+{
+    raster.Raster area;
+    float32 scale;
+
+    /// Goes from point to point. The numbers are 'x' and 'y' of each.
+    void line([]float32 numbers) var
+    {
+        for (i in 1..numbers.length / 2)
+        {
+            stroke(numbers[i * 2 - 2], numbers[i * 2 - 1], numbers[i * 2], numbers[i * 2 + 1]);
+        }
+    }
+
+    void stroke(float32 x1, float32 y1, float32 x2, float32 y2) var
+    {
+        // All of these turn the same way, so they add up where two meet.
+        val length = math.hypot(x2 - x1, y2 - y1);
+        val alongX = (x2 - x1) / length * halfWidth;
+        val alongY = (y2 - y1) / length * halfWidth;
+        fill([
+            x1 - alongX - alongY, y1 - alongY + alongX,
+            x2 + alongX - alongY, y2 + alongY + alongX,
+            x2 + alongX + alongY, y2 + alongY - alongX,
+            x1 - alongX + alongY, y1 - alongY - alongX,
+        ]);
+    }
+
+    void circle(float32 x, float32 y, float32 radius) var
+    {
+        fill(roundPoints(x, y, radius + halfWidth));
+        // This one turns the other way, and so it takes away what is inside.
+        val inner = roundPoints(x, y, radius - halfWidth);
+        var points = List<float32>();
+        for (i in 0..inner.length / 2)
+        {
+            val from = inner.length - 2 - i * 2;
+            points.addAll(inner[from..from + 2]);
+        }
+        fill(points);
+    }
+
+    void disk(float32 x, float32 y, float32 radius) var
+    {
+        fill(roundPoints(x, y, radius));
+    }
+
+    void fill([]float32 numbers) var
+    {
+        var points = List<shapes.Point>();
+        for (i in 0..numbers.length / 2)
+        {
+            points.add(shapes.Point { x = numbers[i * 2] * scale, y = numbers[i * 2 + 1] * scale });
+        }
+        area.addLine(points);
+    }
+}
+
+float32 halfWidth = 0.65;
+
+List<float32> roundPoints(float32 x, float32 y, float32 radius)
+{
+    var points = List<float32>();
+    for (i in 0..32)
+    {
+        val angle = cast<float32>(math.pi) * 2 * cast<float32>(i) / 32;
+        points.add(x + radius * angle.cos());
+        points.add(y + radius * angle.sin());
+    }
+    return points;
+}

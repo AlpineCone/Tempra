@@ -1,0 +1,103 @@
+// All colors in one place.
+import drawing.shapes;
+import text.coloring;
+
+public struct Theme
+{
+    public shapes.Color background; // Of the text.
+    public shapes.Color side; // Of the files, tabs and lists.
+    public shapes.Color raised; // Of what lies above the rest.
+    public shapes.Color line; // Between areas.
+    public shapes.Color text;
+    public shapes.Color faint; // Text that matters less.
+    public shapes.Color accent;
+    public shapes.Color selection;
+    public shapes.Color hovered;
+    public shapes.Color chosen; // A row in a list.
+    public shapes.Color currentLine;
+    public shapes.Color highlight; // Behind the same name elsewhere.
+    public shapes.Color found;
+    public shapes.Color error;
+    public shapes.Color warning;
+    public shapes.Color keyword;
+    public shapes.Color typeName;
+    public shapes.Color function;
+    public shapes.Color property;
+    public shapes.Color number;
+    public shapes.Color string;
+    public shapes.Color comment;
+    public shapes.Color module;
+
+    public shapes.Color colorOf(coloring.Kind kind)
+    {
+        return switch (kind)
+        {
+            .Plain, .Variable => text,
+            .Keyword => keyword,
+            .Type => typeName,
+            .Function => function,
+            .Parameter => text,
+            .Property => property,
+            .EnumValue, .Number => number,
+            .Module => module,
+            .Text => string,
+            .Value => keyword,
+            .Comment => comment,
+            .Attribute => module,
+        };
+    }
+}
+
+public Theme dark = Theme
+{
+    background = shapes.colorOf(0x1E2127),
+    side = shapes.colorOf(0x181B20),
+    raised = shapes.colorOf(0x262A32),
+    line = shapes.colorOf(0x2C313A),
+    text = shapes.colorOf(0xD3D7DE),
+    faint = shapes.colorOf(0x7D8594),
+    accent = shapes.colorOf(0xE58F4B),
+    selection = shapes.colorOf(0x36445C),
+    hovered = shapes.colorOf(0x252A32),
+    chosen = shapes.colorOf(0x303846),
+    currentLine = shapes.colorOf(0x23272E),
+    highlight = shapes.colorOf(0x343B47),
+    found = shapes.colorOf(0x5A4A22),
+    error = shapes.colorOf(0xE5636A),
+    warning = shapes.colorOf(0xE0B04C),
+    keyword = shapes.colorOf(0xC792EA),
+    typeName = shapes.colorOf(0x66C7B4),
+    function = shapes.colorOf(0x7DB4F5),
+    property = shapes.colorOf(0xB9C3D4),
+    number = shapes.colorOf(0xE5A56B),
+    string = shapes.colorOf(0x9CC98A),
+    comment = shapes.colorOf(0x6B7484),
+    module = shapes.colorOf(0xD9C07C),
+};
+
+public Theme light = Theme
+{
+    background = shapes.colorOf(0xFFFFFF),
+    side = shapes.colorOf(0xF3F4F6),
+    raised = shapes.colorOf(0xFFFFFF),
+    line = shapes.colorOf(0xDADDE3),
+    text = shapes.colorOf(0x24292F),
+    faint = shapes.colorOf(0x7A828E),
+    accent = shapes.colorOf(0xC8641B),
+    selection = shapes.colorOf(0xCFE0F7),
+    hovered = shapes.colorOf(0xE8EAEE),
+    chosen = shapes.colorOf(0xDCE3EE),
+    currentLine = shapes.colorOf(0xF5F6F8),
+    highlight = shapes.colorOf(0xE3E7EE),
+    found = shapes.colorOf(0xF8E3A1),
+    error = shapes.colorOf(0xC9303B),
+    warning = shapes.colorOf(0xA87400),
+    keyword = shapes.colorOf(0x8A3FB5),
+    typeName = shapes.colorOf(0x0F7B6C),
+    function = shapes.colorOf(0x1F62B8),
+    property = shapes.colorOf(0x3D4B63),
+    number = shapes.colorOf(0xA8530F),
+    string = shapes.colorOf(0x3A7A24),
+    comment = shapes.colorOf(0x7A828E),
+    module = shapes.colorOf(0x8A6A00),
+};

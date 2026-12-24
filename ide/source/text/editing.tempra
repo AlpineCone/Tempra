@@ -1,0 +1,1143 @@
+// What happens to an open text while somebody types: carets, colors, and everything that has
+// a place in the text and moves along with it.
+import text.coloring;
+import text.documents;
+import text.places;
+import text.snippets;
+
+/// Something that the language server found.
+public struct Mark
+{
+    public places.Span span;
+    public string message;
+    public int32 severity; // 1 is an error, 2 a warning, and higher numbers are hints.
+}
+
+/// Words that the editor shows between the letters, such as a type that was not written.
+public struct Hint
+{
+    public places.Place place;
+    public string text;
+}
+
+public enum Movement
+{
+    Left,
+    Right,
+    Up,
+    Down,
+    WordLeft,
+    WordRight,
+    LineStart,
+    LineEnd,
+    PageUp,
+    PageDown,
+    DocumentStart,
+    DocumentEnd,
+}
+
+enum LastAction
+{
+    None,
+    Word,
+    Space,
+    Removal,
+}
+
+public usize indentWidth = 4;
+
+public struct Editing
+{
+    public documents.Document document;
+    /// In the order of the text. There is always one.
+    public List<documents.Caret> carets;
+    public coloring.Language language;
+    /// What each line begins with, as far as that is known.
+    List<coloring.State> states = [];
+    List<List<coloring.Piece>> tokens = [];
+    public List<Mark> marks = [];
+    public List<Hint> hints = [];
+    public List<places.Span> highlights = [];
+    LastAction lastAction = .None;
+    /// Where a closing bracket was added that nobody typed.
+    List<places.Place> addedEnds = [];
+    /// What is left to fill in after a suggestion was taken. The first one is selected.
+    List<places.Span> stops = [];
+
+    public this(str content, coloring.Language language)
+    {
+        document = documents.Document(content);
+        carets = [documents.caretAt(places.Place { line = 0, column = 0 })].toList();
+        this.language = language;
+    }
+
+    /// The caret that the view follows.
+    public documents.Caret mainCaret => carets[carets.length - 1];
+
+    /// Where the word starts that is being typed, or the caret if there is none.
+    public places.Place startOfTyped()
+    {
+        val head = mainCaret.head;
+        val word = document.wordAt(head);
+        return if (word.start < head && word.end >= head) word.start else head;
+    }
+
+    public void setCaret(documents.Caret caret) var
+    {
+        carets.clear();
+        carets.add(caret);
+        lastAction = .None;
+        addedEnds.clear();
+    }
+
+    public void goTo(places.Place place) var
+    {
+        setCaret(documents.caretAt(document.nearest(place)));
+    }
+
+    public void select(places.Span span) var
+    {
+        setCaret(documents.Caret { anchor = document.nearest(span.start), head = document.nearest(span.end) });
+    }
+
+    /// Adds a caret, or removes the one that is there.
+    public void addCaret(documents.Caret caret) var
+    {
+        carets.add(caret);
+        tidyCarets();
+    }
+
+    /// Sorts the carets, and makes one out of those that touch.
+    void tidyCarets() var
+    {
+        carets.sortBy((a, b) => a.span.start < b.span.start);
+        var kept = List<documents.Caret>();
+        for (caret in carets)
+        {
+            if (!kept.isEmpty)
+            {
+                val last = &var kept[kept.length - 1];
+                val touches = caret.span.start < last.span.end || caret.span.start == last.span.end && (caret.isEmpty || last.isEmpty);
+                if (touches)
+                {
+                    if (!caret.isEmpty)
+                    {
+                        val end = if (caret.span.end > last.span.end) caret.span.end else last.span.end;
+                        *last = documents.Caret { anchor = last.span.start, head = end };
+                    }
+                    continue;
+                }
+            }
+            kept.add(caret);
+        }
+        carets = kept;
+    }
+
+    // --------------------------------------------------------------- changes
+
+    /// Replaces a span, and moves everything that has a place behind it.
+    places.Place replace(places.Span span, str content) var
+    {
+        val end = document.replace(span, content);
+        follow(documents.Change { span = span, text = string(content) }, end);
+        return end;
+    }
+
+    void follow(documents.Change change, places.Place end) var
+    {
+        val span = change.span;
+        for (var caret in carets)
+        {
+            caret.anchor = places.moved(caret.anchor, span, end);
+            caret.head = places.moved(caret.head, span, end);
+        }
+        for (var mark in marks)
+        {
+            mark.span = places.Span { start = places.moved(mark.span.start, span, end), end = places.moved(mark.span.end, span, end) };
+        }
+        for (var hint in hints)
+        {
+            hint.place = places.moved(hint.place, span, end);
+        }
+        for (var place in addedEnds)
+        {
+            place = places.moved(place, span, end);
+        }
+        for (var stop in stops)
+        {
+            // A place grows with what is written in it.
+            val start = if (stop.start == span.start) stop.start else places.moved(stop.start, span, end);
+            stop = places.Span { start = start, end = places.moved(stop.end, span, end) };
+        }
+        highlights.clear();
+        states.shorten(min(states.length, span.start.line + 1));
+        followTokens(span, end);
+    }
+
+    void followTokens(places.Span span, places.Place end) var
+    {
+        if (span.end.line >= tokens.length)
+        {
+            return;
+        }
+        // What was in front of the change and behind it is in one line now, or in two.
+        var before = List<coloring.Piece>();
+        for (piece in tokens[span.start.line])
+        {
+            if (piece.start < span.start.column)
+            {
+                before.add(coloring.Piece { start = piece.start, end = min(piece.end, span.start.column), kind = piece.kind });
+            }
+        }
+        var after = List<coloring.Piece>();
+        for (piece in tokens[span.end.line])
+        {
+            if (piece.end > span.end.column)
+            {
+                val start = max(piece.start, span.end.column);
+                after.add(coloring.Piece
+                {
+                    start = start - span.end.column + end.column,
+                    end = piece.end - span.end.column + end.column,
+                    kind = piece.kind,
+                });
+            }
+        }
+        tokens.removeRange(span.start.line, span.end.line + 1);
+        var added = List<List<coloring.Piece>>();
+        for (_ in span.start.line..end.line)
+        {
+            added.add(List<coloring.Piece>());
+        }
+        if (added.isEmpty)
+        {
+            // Letters inside of a word get its color.
+            if (!before.isEmpty && !after.isEmpty && before[before.length - 1].kind == after[0].kind)
+            {
+                before[before.length - 1].end = after[0].start;
+            }
+            before.addAll(after);
+            added.add(before);
+        }
+        else
+        {
+            added[0] = before;
+            added.add(after);
+        }
+        tokens.insertAll(span.start.line, added);
+    }
+
+    /// Does several changes in one step. They are in the order of the text and do not touch.
+    public void apply(own List<documents.Change> changes, bool joins = false) var
+    {
+        document.beginStep(carets);
+        for (i in 0..changes.length)
+        {
+            val change = &changes[changes.length - 1 - i];
+            _ = replace(change.span, change.text);
+        }
+        tidyCarets();
+        document.endStep(carets, joins);
+        lastAction = .None;
+    }
+
+    /// Does one change at each caret, which goes to the end of the new text. 'back' says how
+    /// many letters of it stay behind the caret.
+    void applyAtCarets(own List<documents.Change> changes, LastAction action, usize back = 0) var
+    {
+        val joins = action != .None && action == lastAction;
+        document.beginStep(carets);
+        for (i in 0..changes.length)
+        {
+            val index = changes.length - 1 - i;
+            val end = replace(changes[index].span, changes[index].text);
+            carets[index] = documents.caretAt(places.Place { line = end.line, column = end.column - back });
+        }
+        tidyCarets();
+        document.endStep(carets, joins);
+        lastAction = action;
+    }
+
+    public void undo() var
+    {
+        restore(document.undo() ?? return);
+    }
+
+    public void redo() var
+    {
+        restore(document.redo() ?? return);
+    }
+
+    void restore(own List<documents.Caret> newCarets) var
+    {
+        // Everything moved more than once, so it waits for the server.
+        states.clear();
+        tokens.clear();
+        hints.clear();
+        highlights.clear();
+        addedEnds.clear();
+        stops.clear();
+        marks.clear();
+        carets = newCarets;
+        lastAction = .None;
+    }
+
+    // ---------------------------------------------------------------- typing
+
+    /// Puts letters in that were typed.
+    public void typeText(str typed) var
+    {
+        val opening = if (typed.length == 1) endFor(typed[0]) else null;
+        val caret = mainCaret;
+        val line = document.lineAt(caret.head.line);
+        val next = if (caret.head.column < line.length) line[caret.head.column] else '\0';
+        if (carets.length == 1 && typed.length == 1 && next == typed[0] && addedEnds.view().contains(caret.head))
+        {
+            // The one that is there already is meant.
+            val index = addedEnds.view().find(caret.head) ?? 0;
+            addedEnds.removeAt(index);
+            carets[0] = documents.caretAt(document.after(caret.head));
+            return;
+        }
+        if (opening != null && carets.any((each) => !each.isEmpty))
+        {
+            surround(typed, opening);
+            return;
+        }
+        val isQuote = typed == "\"" || typed == "'";
+        val previous = if (caret.head.column > 0) line[caret.head.column - 1] else '\0';
+        val canClose = !documents.isWordLetter(next) && next != '"' && next != '(' && !(isQuote && (documents.isWordLetter(previous) || previous == '\\'));
+        if (opening != null && canClose && language != .None)
+        {
+            applyAtCarets(changesTo("{typed}{opening}"), .None, 1);
+            for (each in carets)
+            {
+                addedEnds.add(each.head);
+            }
+            return;
+        }
+        if (typed == "}}" && carets.length == 1 && caret.isEmpty && line[..caret.head.column].trim() == "")
+        {
+            // It goes under the line that has the '{'.
+            val start = places.Place { line = caret.head.line, column = 0 };
+            val spaces = " ".repeat(indentBefore(caret.head));
+            var changes = List<documents.Change>();
+            changes.add(documents.Change { span = places.Span { start = start, end = caret.head }, text = "{spaces}}}" });
+            applyAtCarets(changes, .None);
+            return;
+        }
+        val action = if (typed == " ") LastAction.Space else if (typed.length <= 4 && documents.isWordLetter(typed[0])) LastAction.Word else LastAction.None;
+        applyAtCarets(changesTo(typed), action);
+    }
+
+    /// Puts brackets or quotes around what is selected.
+    void surround(str start, str end) var
+    {
+        var changes = List<documents.Change>();
+        for (caret in carets)
+        {
+            changes.add(documents.Change { span = caret.span, text = "{start}{document.textOf(caret.span)}{end}" });
+        }
+        applyAtCarets(changes, .None, 1);
+    }
+
+    /// Replaces what is selected at each caret by the same text.
+    List<documents.Change> changesTo(str content)
+    {
+        var changes = List<documents.Change>();
+        for (caret in carets)
+        {
+            changes.add(documents.Change { span = caret.span, text = string(content) });
+        }
+        return changes;
+    }
+
+    /// Puts a text in at each caret. If it has as many lines as there are carets, each gets one.
+    public void paste(str content) var
+    {
+        var changes = changesTo(content);
+        if (carets.length > 1)
+        {
+            var lines = List<string>();
+            for (line in content.lines())
+            {
+                lines.add(string(line));
+            }
+            if (lines.length == carets.length)
+            {
+                for (i, var change in changes)
+                {
+                    change.text = lines[i].clone();
+                }
+            }
+        }
+        applyAtCarets(changes, .None);
+    }
+
+    /// Replaces a span by a text with places to fill in, and selects the first of them.
+    public void fillIn(places.Span span, snippets.Snippet snippet) var
+    {
+        carets = [documents.Caret { anchor = span.start, head = span.end }].toList();
+        applyAtCarets(changesTo(snippet.text), .None);
+        stops.clear();
+        for (stop in snippet.stops)
+        {
+            val start = placeIn(snippet.text, stop.start, span.start);
+            stops.add(places.Span { start = start, end = placeIn(snippet.text, stop.end, span.start) });
+        }
+        if (stops.isEmpty)
+        {
+            return;
+        }
+        val last = stops[stops.length - 1].end;
+        showStop();
+        if (document.lineAt(last.line)[last.column..].startsWith(")"))
+        {
+            addedEnds.add(last);
+        }
+    }
+
+    /// Changes the text somewhere else, and leaves the carets where they are in it.
+    public void addBefore(own List<documents.Change> changes) var
+    {
+        document.beginStep(carets);
+        for (i in 0..changes.length)
+        {
+            val change = &changes[changes.length - 1 - i];
+            _ = replace(change.span, change.text);
+        }
+        document.endStep(carets, true);
+    }
+
+    /// Goes to the next place to fill in. Returns whether there was one.
+    public bool nextStop() var
+    {
+        val head = mainCaret.head;
+        if (stops.length < 2 || head < stops[0].start || head > stops[0].end)
+        {
+            stops.clear();
+            return false;
+        }
+        stops.removeAt(0);
+        showStop();
+        return true;
+    }
+
+    public void leaveStops() var
+    {
+        stops.clear();
+    }
+
+    void showStop() var
+    {
+        val stop = stops[0];
+        carets = [documents.Caret { anchor = stop.start, head = stop.end }].toList();
+        lastAction = .None;
+        if (stops.length == 1)
+        {
+            stops.clear();
+        }
+    }
+
+    /// Begins a new line that starts under the one before it.
+    public void newLine() var
+    {
+        var changes = List<documents.Change>();
+        var usize back = 0;
+        for (caret in carets)
+        {
+            val span = caret.span;
+            val line = document.lineAt(span.start.line);
+            val before = line[..span.start.column];
+            val after = document.lineAt(span.end.line)[span.end.column..];
+            val width = min(indentOf(line), span.start.column);
+            val opens = before.trimEnd().endsWith("{{") || before.trimEnd().endsWith("(") || before.trimEnd().endsWith("[");
+            val inner = " ".repeat(width + (if (opens) indentWidth else 0));
+            val trimmed = after.trimStart();
+            if (opens && carets.length == 1 && (trimmed.startsWith("}}") || trimmed.startsWith(")") || trimmed.startsWith("]")))
+            {
+                val outer = " ".repeat(width);
+                back = outer.length + 1;
+                changes.add(documents.Change { span = span, text = "\n{inner}\n{outer}" });
+            }
+            else
+            {
+                changes.add(documents.Change { span = span, text = "\n{inner}" });
+            }
+        }
+        if (back == 0)
+        {
+            applyAtCarets(changes, .None);
+            return;
+        }
+        // The caret stays in the line in the middle.
+        applyAtCarets(changes, .None);
+        val line = mainCaret.head.line - 1;
+        carets[0] = documents.caretAt(places.Place { line = line, column = document.lineAt(line).length });
+    }
+
+    /// Removes what is selected, or else what is on one side of each caret.
+    public void remove(Movement movement) var
+    {
+        var changes = List<documents.Change>();
+        for (caret in carets)
+        {
+            changes.add(documents.Change { span = if (caret.isEmpty) removedAt(caret.head, movement) else caret.span, text = string("") });
+        }
+        // Two carets in one word would both remove it.
+        for (i in 1..changes.length)
+        {
+            if (changes[i].span.start < changes[i - 1].span.end)
+            {
+                changes[i].span = places.Span { start = changes[i - 1].span.end, end = changes[i].span.end };
+            }
+        }
+        applyAtCarets(changes, .Removal);
+    }
+
+    places.Span removedAt(places.Place head, Movement movement)
+    {
+        val line = document.lineAt(head.line);
+        if (movement == .Left && head.column > 0)
+        {
+            if (head.column < line.length && endFor(line[head.column - 1]) == line[head.column..head.column + 1] && addedEnds.view().contains(head))
+            {
+                // Both brackets go away if there is nothing in them.
+                return places.Span { start = document.before(head), end = document.after(head) };
+            }
+            if (line[..head.column].trim() == "")
+            {
+                // Back by one step of the indentation.
+                return places.Span { start = places.Place { line = head.line, column = (head.column - 1) / indentWidth * indentWidth }, end = head };
+            }
+        }
+        val other = moved(head, movement, 1);
+        return places.between(head, other);
+    }
+
+    /// Goes to the next step of the indentation, or moves the selected lines there.
+    public void indent() var
+    {
+        if (carets.any((caret) => caret.span.start.line != caret.span.end.line))
+        {
+            var changes = List<documents.Change>();
+            for (line in selectedLines())
+            {
+                if (document.lineAt(line).length != 0)
+                {
+                    val start = places.Place { line = line, column = 0 };
+                    changes.add(documents.Change { span = places.Span { start = start, end = start }, text = " ".repeat(indentWidth) });
+                }
+            }
+            apply(changes);
+            return;
+        }
+        var changes = List<documents.Change>();
+        for (caret in carets)
+        {
+            changes.add(documents.Change { span = caret.span, text = " ".repeat(indentWidth - caret.span.start.column % indentWidth) });
+        }
+        applyAtCarets(changes, .Space);
+    }
+
+    public void unindent() var
+    {
+        var changes = List<documents.Change>();
+        for (line in selectedLines())
+        {
+            val extra = min(indentOf(document.lineAt(line)), indentWidth);
+            if (extra != 0)
+            {
+                changes.add(documents.Change
+                {
+                    span = places.Span { start = places.Place { line = line, column = 0 }, end = places.Place { line = line, column = extra } },
+                    text = string(""),
+                });
+            }
+        }
+        apply(changes);
+    }
+
+    /// The numbers of all lines with a caret or a part of a selection.
+    List<usize> selectedLines()
+    {
+        var lines = List<usize>();
+        for (caret in carets)
+        {
+            val span = caret.span;
+            // A selection that ends at the start of a line does not mean that line.
+            val last = if (span.end.column == 0 && span.end.line > span.start.line) span.end.line - 1 else span.end.line;
+            for (line in span.start.line..last + 1)
+            {
+                if (lines.isEmpty || lines[lines.length - 1] < line)
+                {
+                    lines.add(line);
+                }
+            }
+        }
+        return lines;
+    }
+
+    /// Puts '//' in front of the selected lines, or takes it away if all of them have it.
+    public void toggleComment() var
+    {
+        val lines = selectedLines();
+        var usize column = 1000;
+        var bool hasAll = true;
+        for (index in lines)
+        {
+            val line = document.lineAt(index);
+            if (line.trim() != "")
+            {
+                column = min(column, indentOf(line));
+                hasAll &= line.trimStart().startsWith("//");
+            }
+        }
+        var changes = List<documents.Change>();
+        for (index in lines)
+        {
+            val line = document.lineAt(index);
+            if (line.trim() == "")
+            {
+                continue;
+            }
+            val start = if (hasAll) indentOf(line) else column;
+            usize length = if (!hasAll) 0 else if (line[start..].startsWith("// ")) 3 else 2;
+            changes.add(documents.Change { span = spanIn(index, start, length), text = string(if (hasAll) "" else "// ") });
+        }
+        apply(changes);
+    }
+
+    /// Moves the selected lines up or down by one.
+    public void moveLines(bool isUp) var
+    {
+        val lines = selectedLines();
+        val first = lines[0];
+        val last = lines[lines.length - 1];
+        if (lines.length != last - first + 1 || (isUp && first == 0) || (!isUp && last + 1 == document.lineCount))
+        {
+            return;
+        }
+        // The line on the other side goes around them, so the carets stay in theirs.
+        document.beginStep(carets);
+        val moving = string(document.lineAt(if (isUp) first - 1 else last + 1));
+        if (isUp)
+        {
+            val end = places.Place { line = last, column = document.lineAt(last).length };
+            val kept = carets.view().toList();
+            _ = replace(places.Span { start = end, end = end }, "\n{moving}");
+            _ = replace(lineSpan(first - 1), "");
+            carets = kept;
+            for (var caret in carets)
+            {
+                caret.anchor.line -= 1;
+                caret.head.line -= 1;
+            }
+        }
+        else
+        {
+            val start = places.Place { line = last, column = document.lineAt(last).length };
+            val kept = carets.view().toList();
+            _ = replace(places.Span { start = start, end = places.Place { line = last + 1, column = moving.length } }, "");
+            val top = places.Place { line = first, column = 0 };
+            _ = replace(places.Span { start = top, end = top }, "{moving}\n");
+            carets = kept;
+            for (var caret in carets)
+            {
+                caret.anchor.line += 1;
+                caret.head.line += 1;
+            }
+        }
+        document.endStep(carets);
+    }
+
+    /// Puts a copy of the selected lines under them.
+    public void copyLines() var
+    {
+        val lines = selectedLines();
+        val last = lines[lines.length - 1];
+        val end = places.Place { line = last, column = document.lineAt(last).length };
+        val copy = document.textOf(places.Span { start = places.Place { line = lines[0], column = 0 }, end = end });
+        val start = places.Place { line = lines[0], column = 0 };
+        document.beginStep(carets);
+        _ = replace(places.Span { start = start, end = start }, "{copy}\n");
+        document.endStep(carets);
+        lastAction = .None;
+    }
+
+    public void removeLines() var
+    {
+        val lines = selectedLines();
+        document.beginStep(carets);
+        for (i in 0..lines.length)
+        {
+            _ = replace(lineSpan(lines[lines.length - 1 - i]), "");
+        }
+        tidyCarets();
+        document.endStep(carets);
+        lastAction = .None;
+    }
+
+    /// A line with its end, or with that of the line before it if it is the last one.
+    places.Span lineSpan(usize line)
+    {
+        val length = document.lineAt(line).length;
+        if (line + 1 < document.lineCount)
+        {
+            return places.Span { start = places.Place { line = line, column = 0 }, end = places.Place { line = line + 1, column = 0 } };
+        }
+        val start = if (line == 0) places.Place { line = 0, column = 0 } else document.before(places.Place { line = line, column = 0 });
+        return places.Span { start = start, end = places.Place { line = line, column = length } };
+    }
+
+    /// What is selected. Without a selection, the whole line, with its end.
+    public string selectedText()
+    {
+        var result = string("");
+        for (i, caret in carets)
+        {
+            if (caret.isEmpty)
+            {
+                result.append(document.lineAt(caret.head.line));
+                result.append("\n");
+            }
+            else
+            {
+                result.append(if (i != 0) "\n" else "");
+                result.append(document.textOf(caret.span));
+            }
+        }
+        return result;
+    }
+
+    /// Removes what 'selectedText' returns.
+    public void cut() var
+    {
+        if (carets.all((caret) => caret.isEmpty))
+        {
+            removeLines();
+            return;
+        }
+        applyAtCarets(changesTo(""), .None);
+    }
+
+    // -------------------------------------------------------------- movement
+
+    public void move(Movement movement, bool selects, usize pageSize = 1) var
+    {
+        for (i in 0..carets.length)
+        {
+            var caret = carets[i];
+            var head = caret.head;
+            val isVertical = movement == .Up || movement == .Down || movement == .PageUp || movement == .PageDown;
+            if (!selects && !caret.isEmpty && (movement == .Left || movement == .Right))
+            {
+                // It goes to the side of the selection.
+                head = if (movement == .Left) caret.span.start else caret.span.end;
+            }
+            else if (isVertical)
+            {
+                val wanted = caret.wantedColumn ?? lettersBefore(caret.head);
+                head = vertical(caret.head, movement, pageSize, wanted);
+                caret.wantedColumn = wanted;
+            }
+            else
+            {
+                head = moved(caret.head, movement, pageSize);
+            }
+            caret.head = head;
+            if (!selects)
+            {
+                caret.anchor = head;
+            }
+            if (!isVertical)
+            {
+                caret.wantedColumn = null;
+            }
+            carets[i] = caret;
+        }
+        lastAction = .None;
+        tidyCarets();
+    }
+
+    places.Place vertical(places.Place head, Movement movement, usize pageSize, usize wanted)
+    {
+        val count = if (movement == .Up || movement == .Down) 1 else pageSize;
+        val isUp = movement == .Up || movement == .PageUp;
+        if (isUp && head.line == 0)
+        {
+            return places.Place { line = 0, column = 0 };
+        }
+        if (!isUp && head.line + 1 == document.lineCount)
+        {
+            return document.lastPlace;
+        }
+        val line = if (isUp) head.line - min(count, head.line) else min(head.line + count, document.lineCount - 1);
+        return placeAfter(line, wanted);
+    }
+
+    places.Place moved(places.Place head, Movement movement, usize pageSize)
+    {
+        return switch (movement)
+        {
+            .Left => document.before(head),
+            .Right => document.after(head),
+            .WordLeft => document.previousWord(head),
+            .WordRight => document.nextWord(head),
+            .LineStart => lineStart(head),
+            .LineEnd => places.Place { line = head.line, column = document.lineAt(head.line).length },
+            .DocumentStart => places.Place { line = 0, column = 0 },
+            .DocumentEnd => document.lastPlace,
+            .Up, .Down, .PageUp, .PageDown => vertical(head, movement, pageSize, lettersBefore(head)),
+        };
+    }
+
+    /// The first letter of the line, or its very start if that is where the caret is.
+    places.Place lineStart(places.Place head)
+    {
+        val first = indentOf(document.lineAt(head.line));
+        return places.Place { line = head.line, column = if (head.column == first) 0 else first };
+    }
+
+    usize lettersBefore(places.Place place)
+    {
+        var usize count = 0;
+        for (letter in document.lineAt(place.line)[..place.column])
+        {
+            count += if (documents.isInside(letter)) 0 else 1;
+        }
+        return count;
+    }
+
+    places.Place placeAfter(usize line, usize letters)
+    {
+        var place = places.Place { line = line, column = 0 };
+        for (_ in 0..letters)
+        {
+            if (place.column == document.lineAt(line).length)
+            {
+                break;
+            }
+            place = document.after(place);
+        }
+        return place;
+    }
+
+    public void selectAll() var
+    {
+        setCaret(documents.Caret { anchor = places.Place { line = 0, column = 0 }, head = document.lastPlace });
+    }
+
+    /// Selects the word at the caret. After that, adds a caret where the same text comes next.
+    public void selectNext() var
+    {
+        val caret = mainCaret;
+        if (caret.isEmpty)
+        {
+            val word = document.wordAt(caret.head);
+            if (!word.isEmpty)
+            {
+                carets[carets.length - 1] = documents.Caret { anchor = word.start, head = word.end };
+            }
+            return;
+        }
+        val wanted = document.textOf(caret.span);
+        val found = find(wanted, caret.span.end, true) ?? return;
+        val isKnown = carets.any((each) => each.span == found);
+        if (!isKnown)
+        {
+            carets.add(documents.Caret { anchor = found.start, head = found.end });
+            carets.sortBy((a, b) => a.span.start < b.span.start);
+        }
+    }
+
+    /// Where a text comes next, going on at the start after the end. It has to be in one line.
+    public ?places.Span find(str wanted, places.Place start, bool distinguishesCase)
+    {
+        if (wanted.length == 0)
+        {
+            return null;
+        }
+        for (i in 0..document.lineCount + 1)
+        {
+            val index = (start.line + i) % document.lineCount;
+            val line = document.lineAt(index);
+            val from = if (i == 0) min(start.column, line.length) else 0;
+            val column = findIn(line, wanted, from, distinguishesCase) ?? continue;
+            return spanIn(index, column, wanted.length);
+        }
+        return null;
+    }
+
+    /// The same backwards, from the end of the text that would be found.
+    public ?places.Span findBefore(str wanted, places.Place start, bool distinguishesCase)
+    {
+        if (wanted.length == 0)
+        {
+            return null;
+        }
+        for (i in 0..document.lineCount + 1)
+        {
+            val index = (start.line + document.lineCount * 2 - i) % document.lineCount;
+            val line = document.lineAt(index);
+            val limit = if (i == 0) min(start.column, line.length) else line.length;
+            var ?usize last = null;
+            var usize from = 0;
+            while (true)
+            {
+                val column = findIn(line[..limit], wanted, from, distinguishesCase) ?? break;
+                last = column;
+                from = column + 1;
+            }
+            if (last != null)
+            {
+                return spanIn(index, last, wanted.length);
+            }
+        }
+        return null;
+    }
+
+    /// Every place in some lines that has this text.
+    public List<places.Span> findAll(str wanted, usize firstLine, usize endLine, bool distinguishesCase)
+    {
+        var result = List<places.Span>();
+        if (wanted.length == 0)
+        {
+            return result;
+        }
+        for (index in firstLine..min(endLine, document.lineCount))
+        {
+            var usize from = 0;
+            while (true)
+            {
+                val column = findIn(document.lineAt(index), wanted, from, distinguishesCase) ?? break;
+                result.add(spanIn(index, column, wanted.length));
+                from = column + wanted.length;
+            }
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- colors
+
+    /// The colored pieces of a line, in order and without overlaps.
+    public List<coloring.Piece> piecesOf(usize line) var
+    {
+        while (states.length <= line)
+        {
+            var ignored = List<coloring.Piece>();
+            val state = if (states.isEmpty) coloring.State.Code
+                else coloring.color(document.lineAt(states.length - 1), states[states.length - 1], language, var ignored);
+            states.add(state);
+        }
+        var pieces = List<coloring.Piece>();
+        _ = coloring.color(document.lineAt(line), states[line], language, var pieces);
+        if (line >= tokens.length)
+        {
+            return pieces;
+        }
+        // The server knows better what the names are.
+        var better = List<coloring.Piece>();
+        var usize next = 0;
+        val known = tokens[line].view();
+        for (piece in pieces)
+        {
+            val isName = piece.kind != .Keyword && piece.kind != .Text && piece.kind != .Comment && piece.kind != .Number && piece.kind != .Value;
+            while (next < known.length && known[next].end <= piece.start)
+            {
+                next += 1;
+            }
+            val isKnown = isName && next < known.length && known[next].start <= piece.start && known[next].end >= piece.end;
+            better.add(if (isKnown) coloring.Piece { start = piece.start, end = piece.end, kind = known[next].kind } else piece);
+        }
+        return better;
+    }
+
+    /// Takes over what the server said about the current text.
+    public void setTokens(own List<List<coloring.Piece>> newTokens) var
+    {
+        tokens = newTokens;
+    }
+
+    usize indentBefore(places.Place place)
+    {
+        // The bracket that this one closes is in the first line above with one more of them.
+        var int32 depth = 0;
+        for (i in 1..=place.line)
+        {
+            val index = place.line - i;
+            val line = document.lineAt(index);
+            for (j in 0..line.length)
+            {
+                val letter = line[line.length - 1 - j];
+                depth += if (letter == '}') 1 else if (letter == '{') -1 else 0;
+                if (depth < 0)
+                {
+                    return indentOf(line);
+                }
+            }
+        }
+        return 0;
+    }
+}
+
+/// Where a byte of a text is that was put in at a place.
+places.Place placeIn(str content, usize offset, places.Place start)
+{
+    var place = start;
+    for (letter in content[..offset])
+    {
+        place = if (letter == '\n') places.Place { line = place.line + 1, column = 0 }
+            else places.Place { line = place.line, column = place.column + 1 };
+    }
+    return place;
+}
+
+/// How many spaces a line starts with.
+public usize indentOf(str line)
+{
+    var usize count = 0;
+    while (count < line.length && line[count] == ' ')
+    {
+        count += 1;
+    }
+    return count;
+}
+
+/// What closes a bracket or quote.
+?str endFor(char8 letter)
+{
+    return switch (letter)
+    {
+        '(' => ")",
+        '[' => "]",
+        '{' => "}}",
+        '"' => "\"",
+        '\'' => "'",
+        else => null,
+    };
+}
+
+?usize findIn(str line, str wanted, usize start, bool distinguishesCase)
+{
+    if (line.length < start + wanted.length)
+    {
+        return null;
+    }
+    if (distinguishesCase)
+    {
+        val column = line[start..].find(wanted) ?? return null;
+        return start + column;
+    }
+    for (column in start..line.length - wanted.length + 1)
+    {
+        if (line[column..column + wanted.length].equalsIgnoringCase(wanted))
+        {
+            return column;
+        }
+    }
+    return null;
+}
+
+places.Span spanIn(usize line, usize column, usize length)
+{
+    return places.Span { start = places.Place { line = line, column = column }, end = places.Place { line = line, column = column + length } };
+}
+
+Editing editingWith(str content, usize line, usize column)
+{
+    var editing = Editing(content, .Tempra);
+    editing.goTo(places.Place { line = line, column = column });
+    return editing;
+}
+
+test "typing brackets"
+{
+    var editing = editingWith("f", 0, 1);
+    editing.typeText("(");
+    expect(editing.document.wholeText() == "f()");
+    editing.typeText("a");
+    editing.typeText(")");
+    expect(editing.document.wholeText() == "f(a)");
+    expect(editing.mainCaret.head.column == 4);
+    editing.typeText("{{");
+    editing.newLine();
+    editing.typeText("x");
+    expect(editing.document.wholeText() == "f(a){{\n    x\n}}");
+    editing.undo();
+    editing.undo();
+    expect(editing.document.wholeText() == "f(a){{}}");
+}
+
+test "closing a block"
+{
+    var editing = editingWith("void f()\n{{\n    a;\n", 3, 0);
+    editing.typeText("    ");
+    editing.typeText("}}");
+    expect(editing.document.wholeText() == "void f()\n{{\n    a;\n}}");
+}
+
+test "several carets"
+{
+    var editing = editingWith("one two\none\none", 0, 0);
+    editing.selectNext();
+    editing.selectNext();
+    editing.selectNext();
+    expect(editing.carets.length == 3);
+    editing.typeText("x");
+    editing.typeText("yz");
+    expect(editing.document.wholeText() == "xyz two\nxyz\nxyz");
+    editing.remove(.Left);
+    expect(editing.document.wholeText() == "xy two\nxy\nxy");
+    editing.move(.LineStart, false);
+    editing.paste("1\n2\n3");
+    expect(editing.document.wholeText() == "1xy two\n2xy\n3xy");
+}
+
+test "lines"
+{
+    var editing = editingWith("a\nb\nc", 1, 1);
+    editing.moveLines(true);
+    expect(editing.document.wholeText() == "b\na\nc" && editing.mainCaret.head.line == 0);
+    editing.moveLines(false);
+    editing.moveLines(false);
+    expect(editing.document.wholeText() == "a\nc\nb" && editing.mainCaret.head.line == 2);
+    editing.copyLines();
+    expect(editing.document.wholeText() == "a\nc\nb\nb" && editing.mainCaret.head.line == 3);
+    editing.removeLines();
+    expect(editing.document.wholeText() == "a\nc\nb");
+    editing.selectAll();
+    editing.toggleComment();
+    expect(editing.document.wholeText() == "// a\n// c\n// b");
+    editing.toggleComment();
+    editing.indent();
+    expect(editing.document.wholeText() == "    a\n    c\n    b");
+    editing.unindent();
+    expect(editing.document.wholeText() == "a\nc\nb");
+}
+
+test "searching"
+{
+    val editing = editingWith("ab AB\nab", 0, 0);
+    expect((editing.find("ab", places.Place { line = 0, column = 1 }, true) ?? return).start.line == 1);
+    expect((editing.find("ab", places.Place { line = 0, column = 1 }, false) ?? return).start.column == 3);
+    expect((editing.findBefore("ab", places.Place { line = 0, column = 1 }, true) ?? return).start.line == 1);
+    expect(editing.findAll("ab", 0, 2, false).length == 3);
+}
+
+test "places to fill in"
+{
+    var file = Editing("x = ad;", .Tempra);
+    val word = places.Span { start = places.Place { line = 0, column = 4 }, end = places.Place { line = 0, column = 6 } };
+    file.fillIn(word, snippets.read("add<${{1:Type}}>($0)"));
+    expect(file.document.wholeText() == "x = add<Type>();");
+    expect(file.selectedText() == "Type");
+    file.typeText("i");
+    file.typeText("nt8");
+    expect(file.document.wholeText() == "x = add<int8>();");
+    expect(file.nextStop());
+    file.typeText("5");
+    file.typeText(")");
+    expect(file.document.wholeText() == "x = add<int8>(5);");
+    expect(!file.nextStop());
+}

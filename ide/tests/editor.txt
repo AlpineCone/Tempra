@@ -1,0 +1,69 @@
+# Writes and changes a program in a real window, as a person would. Run it with tests/editor.sh.
+expect void main()
+wait 1000
+click 900 301
+expectProblems 0
+
+# Typing, with brackets and suggestions.
+key end
+key enter
+type if(total>3
+key end
+key enter
+type {
+key enter
+type list.le
+expectSuggestion length
+key escape
+key ctrl+z
+key end
+key shift+home
+type consol
+expectSuggestion console
+key enter
+type .printL
+expectSuggestion printLine
+key escape
+type ine("large");
+expectProblems 0
+
+# Saving puts it in order.
+key ctrl+s
+expect     if (total > 3)
+expect         console.printLine("large");
+
+# A mistake is shown, and undone.
+type wrong
+expectProblems 1
+key ctrl+backspace
+expectProblems 0
+
+# Another name, in all files.
+key ctrl+p
+type shapes
+key enter
+expect public struct Shape
+key ctrl+g
+type 14
+key enter
+key ctrl+right
+key ctrl+right
+key ctrl+right
+key ctrl+right
+key ctrl+right
+wait 200
+key f2
+wait 2000
+type createShapes
+key enter
+expect createShapes(int32 count)
+key ctrl+tab
+expect shapes.createShapes(3)
+
+# It runs.
+key f5
+expectOutput The area of all 3 shapes is 14.00
+expectOutput large
+picture editor.png
+wait 300
+close

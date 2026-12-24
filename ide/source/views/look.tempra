@@ -1,0 +1,38 @@
+// What all views share when they draw: colors, letters and distances.
+import drawing.canvas;
+import std.math;
+import theme;
+
+public struct Look
+{
+    public theme.Theme theme;
+    /// How many pixels a distance of 1 is.
+    public float32 scale;
+    public canvas.Style code;
+    public canvas.Style codeBold;
+    public canvas.Style words;
+    public canvas.Style small;
+    /// The height of a line of code.
+    public float32 lineHeight;
+    /// The height of a row in a list.
+    public float32 rowHeight;
+
+    public this(theme.Theme theme, float32 scale, float32 fontSize)
+    {
+        this.theme = theme;
+        this.scale = scale;
+        val size = (fontSize * scale).round();
+        code = canvas.Style { face = .Code, size = size };
+        codeBold = canvas.Style { face = .CodeBold, size = size };
+        words = canvas.Style { face = .Words, size = (13 * scale).round() };
+        small = canvas.Style { face = .Words, size = (12 * scale).round() };
+        lineHeight = (size * 1.5).round();
+        rowHeight = (26 * scale).round();
+    }
+
+    /// A distance in pixels.
+    public float32 of(float32 distance)
+    {
+        return (distance * scale).round();
+    }
+}

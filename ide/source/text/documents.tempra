@@ -1,0 +1,390 @@
+// A text that is being edited, with everything that was done to it.
+import text.places;
+
+/// One change: the text of a span is replaced by another one.
+public struct Change
+{
+    public places.Span span;
+    public string text;
+}
+
+/// A place where typing happens. What is between 'anchor' and 'head' is selected.
+public struct Caret : Copyable
+{
+    public places.Place anchor;
+    public places.Place head;
+    /// Where the caret wants to be when it goes up and down through short lines.
+    public ?usize wantedColumn = null;
+
+    public places.Span span => places.between(anchor, head);
+    public bool isEmpty => anchor == head;
+}
+
+/// A caret with nothing selected.
+public Caret caretAt(places.Place place)
+{
+    return Caret { anchor = place, head = place };
+}
+
+/// Changes that are undone together.
+struct Step
+{
+    List<Change> undo; // From the last one to the first one.
+    List<Change> redo;
+    List<Caret> before;
+    List<Caret> after;
+}
+
+public enum LineEnd
+{
+    Unix,
+    Windows,
+}
+
+public struct Document
+{
+    List<string> lines;
+    public LineEnd lineEnd = .Unix;
+    List<Step> done = [];
+    List<Step> undone = [];
+    ?Step current = null;
+    /// How many steps there were when it was saved. Null if that state cannot come back.
+    ?usize savedAt = 0;
+    /// Goes up with every change.
+    public int32 version = 0;
+    /// What was changed since somebody asked for it, for those that have their own copy.
+    List<Change> news = [];
+
+    public this(str text)
+    {
+        lines = List<string>();
+        lineEnd = if (text.contains("\r\n")) .Windows else .Unix;
+        for (line in text.split("\n"))
+        {
+            lines.add(string(if (line.endsWith("\r")) line[..line.length - 1] else line));
+        }
+    }
+
+    public usize lineCount => lines.length;
+
+    public str lineAt(usize index)
+    {
+        return lines[index];
+    }
+
+    public places.Place lastPlace => places.Place { line = lines.length - 1, column = lines[lines.length - 1].length };
+
+    public bool isChanged => savedAt == null || savedAt != done.length;
+
+    public void markSaved() var
+    {
+        savedAt = done.length;
+    }
+
+    /// The whole text, with '\n' at the ends of lines.
+    public string wholeText()
+    {
+        return textOf(places.Span { start = places.Place { line = 0, column = 0 }, end = lastPlace });
+    }
+
+    /// The whole text as it belongs into the file.
+    public string fileText()
+    {
+        val whole = wholeText();
+        return if (lineEnd == .Windows) whole.replace("\n", "\r\n") else whole;
+    }
+
+    public string textOf(places.Span span)
+    {
+        if (span.start.line == span.end.line)
+        {
+            return string(lineAt(span.start.line)[span.start.column..span.end.column]);
+        }
+        var result = string(lineAt(span.start.line)[span.start.column..]);
+        for (index in span.start.line + 1..span.end.line)
+        {
+            result.append("\n");
+            result.append(lineAt(index));
+        }
+        result.append("\n");
+        result.append(lineAt(span.end.line)[..span.end.column]);
+        return result;
+    }
+
+    /// The nearest place that exists, and is not inside of a letter.
+    public places.Place nearest(places.Place place)
+    {
+        if (place.line >= lines.length)
+        {
+            return lastPlace;
+        }
+        val letters = lineAt(place.line);
+        var column = min(place.column, letters.length);
+        while (column > 0 && column < letters.length && isInside(letters[column]))
+        {
+            column -= 1;
+        }
+        return places.Place { line = place.line, column = column };
+    }
+
+    /// The place one letter further, which may be in the next line.
+    public places.Place after(places.Place place)
+    {
+        val letters = lineAt(place.line);
+        if (place.column >= letters.length)
+        {
+            return if (place.line + 1 < lines.length) places.Place { line = place.line + 1, column = 0 } else place;
+        }
+        var column = place.column + 1;
+        while (column < letters.length && isInside(letters[column]))
+        {
+            column += 1;
+        }
+        return places.Place { line = place.line, column = column };
+    }
+
+    /// The place one letter back.
+    public places.Place before(places.Place place)
+    {
+        if (place.column == 0)
+        {
+            return if (place.line > 0) places.Place { line = place.line - 1, column = lines[place.line - 1].length } else place;
+        }
+        val letters = lineAt(place.line);
+        var column = place.column - 1;
+        while (column > 0 && isInside(letters[column]))
+        {
+            column -= 1;
+        }
+        return places.Place { line = place.line, column = column };
+    }
+
+    /// Where the next word starts, or the line ends.
+    public places.Place nextWord(places.Place place)
+    {
+        val letters = lineAt(place.line);
+        if (place.column >= letters.length)
+        {
+            return after(place);
+        }
+        var column = place.column;
+        val kind = kindOf(letters[column]);
+        while (column < letters.length && kindOf(letters[column]) == kind)
+        {
+            column += 1;
+        }
+        while (column < letters.length && letters[column] == ' ')
+        {
+            column += 1;
+        }
+        return places.Place { line = place.line, column = column };
+    }
+
+    /// Where the word starts that the place is in, or the one before it.
+    public places.Place previousWord(places.Place place)
+    {
+        if (place.column == 0)
+        {
+            return before(place);
+        }
+        val letters = lineAt(place.line);
+        var column = place.column;
+        while (column > 0 && letters[column - 1] == ' ')
+        {
+            column -= 1;
+        }
+        if (column == 0)
+        {
+            return places.Place { line = place.line, column = 0 };
+        }
+        val kind = kindOf(letters[column - 1]);
+        while (column > 0 && kindOf(letters[column - 1]) == kind)
+        {
+            column -= 1;
+        }
+        return places.Place { line = place.line, column = column };
+    }
+
+    /// The word around a place. Empty if there is none.
+    public places.Span wordAt(places.Place place)
+    {
+        val letters = lineAt(place.line);
+        var start = min(place.column, letters.length);
+        var end = start;
+        while (start > 0 && isWordLetter(letters[start - 1]))
+        {
+            start -= 1;
+        }
+        while (end < letters.length && isWordLetter(letters[end]))
+        {
+            end += 1;
+        }
+        return places.Span { start = places.Place { line = place.line, column = start }, end = places.Place { line = place.line, column = end } };
+    }
+
+    // ---------------------------------------------------------------- changes
+
+    /// Starts something that can be undone in one step.
+    public void beginStep([]Caret carets) var
+    {
+        if (current == null)
+        {
+            current = Step { undo = [], redo = [], before = carets.toList(), after = [] };
+        }
+    }
+
+    /// Ends the step. With 'joins', it becomes a part of the one before it, as letters do that
+    /// are typed one after the other.
+    public void endStep([]Caret carets, bool joins = false) var
+    {
+        var step = exchange(var current, null) ?? return;
+        if (step.undo.isEmpty)
+        {
+            return;
+        }
+        undone.clear();
+        if (savedAt != null && savedAt > done.length)
+        {
+            savedAt = null;
+        }
+        step.after = carets.toList();
+        if (joins && !done.isEmpty && savedAt != done.length)
+        {
+            val last = &var done[done.length - 1];
+            last.redo.insertAll(last.redo.length, step.redo);
+            last.undo.insertAll(last.undo.length, step.undo);
+            last.after = step.after;
+            return;
+        }
+        done.add(step);
+    }
+
+    /// Replaces the text of a span. Returns where the new text ends.
+    public places.Place replace(places.Span span, str text) var
+    {
+        val old = textOf(span);
+        val newEnd = apply(span, text);
+        if (current != null)
+        {
+            current.undo.add(Change { span = places.Span { start = span.start, end = newEnd }, text = old });
+            current.redo.add(Change { span = span, text = string(text) });
+        }
+        return newEnd;
+    }
+
+    places.Place apply(places.Span span, str text) var
+    {
+        version += 1;
+        news.add(Change { span = span, text = string(text) });
+        var rest = string(lineAt(span.end.line)[span.end.column..]);
+        lines[span.start.line].shorten(span.start.column);
+        // The lines in between go away, and the new ones come in.
+        if (span.end.line > span.start.line)
+        {
+            lines.removeRange(span.start.line + 1, span.end.line + 1);
+        }
+        var index = span.start.line;
+        var bool isFirst = true;
+        var added = List<string>();
+        for (part in text.split("\n"))
+        {
+            if (isFirst)
+            {
+                lines[index].append(part);
+                isFirst = false;
+            }
+            else
+            {
+                added.add(string(part));
+            }
+        }
+        index += added.length;
+        lines.insertAll(span.start.line + 1, added);
+        val column = lines[index].length;
+        lines[index].append(rest);
+        return places.Place { line = index, column = column };
+    }
+
+    /// Takes the last step back. Returns the carets from before it, or null if there is none.
+    public ?List<Caret> undo() var
+    {
+        val step = done.removeLast() ?? return null;
+        for (i in 0..step.undo.length)
+        {
+            val change = &step.undo[step.undo.length - 1 - i];
+            _ = apply(change.span, change.text);
+        }
+        val carets = step.before.view().toList();
+        undone.add(step);
+        return carets;
+    }
+
+    public ?List<Caret> redo() var
+    {
+        val step = undone.removeLast() ?? return null;
+        for (change in step.redo)
+        {
+            _ = apply(change.span, change.text);
+        }
+        val carets = step.after.view().toList();
+        done.add(step);
+        return carets;
+    }
+
+    /// What was changed since the last call.
+    public List<Change> takeNews() var
+    {
+        return exchange(var news, []);
+    }
+}
+
+/// Whether a byte belongs to the letter that began before it.
+public bool isInside(char8 byte)
+{
+    return cast<uint8>(byte) & 0xC0 == 0x80;
+}
+
+public bool isWordLetter(char8 letter)
+{
+    return letter.isLetter() || letter.isDigit() || letter == '_' || cast<uint8>(letter) >= 0x80;
+}
+
+uint8 kindOf(char8 letter)
+{
+    return if (letter == ' ' || letter == '\t') 0 else if (isWordLetter(letter)) 1 else 2;
+}
+
+places.Place at(usize line, usize column)
+{
+    return places.Place { line = line, column = column };
+}
+
+test "changes and undo"
+{
+    var document = Document("one\ntwo\nthree");
+    val carets = [caretAt(at(0, 0))];
+    document.beginStep(carets);
+    val end = document.replace(places.Span { start = at(0, 1), end = at(2, 2) }, "X\nY\nZ");
+    expect(end == at(2, 1));
+    _ = document.replace(places.Span { start = at(0, 0), end = at(0, 0) }, "12");
+    document.endStep(carets);
+    expect(document.wholeText() == "12oX\nY\nZree");
+    expect(document.isChanged);
+    _ = document.undo();
+    expect(document.wholeText() == "one\ntwo\nthree");
+    expect(!document.isChanged);
+    _ = document.redo();
+    expect(document.wholeText() == "12oX\nY\nZree");
+    expect(document.undo() != null && document.undo() == null);
+}
+
+test "letters and words"
+{
+    val document = Document("héllo  wörld(x)\r\nnext");
+    expect(document.lineEnd == .Windows && document.fileText().contains("\r\n"));
+    expect(document.after(at(0, 1)) == at(0, 3) && document.before(at(0, 3)) == at(0, 1));
+    expect(document.nearest(at(0, 2)) == at(0, 1));
+    expect(document.nextWord(at(0, 0)) == at(0, 8) && document.previousWord(at(0, 8)) == at(0, 0));
+    expect(document.textOf(document.wordAt(at(0, 10))) == "wörld");
+    expect(document.after(at(0, 17)) == at(1, 0) && document.before(at(1, 0)) == at(0, 17));
+}

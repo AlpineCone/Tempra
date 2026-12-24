@@ -1,0 +1,285 @@
+// Takes over what the language server says.
+import app;
+import language.addresses;
+import language.client;
+import language.messages;
+import text.coloring;
+import text.editing;
+import text.places;
+import views.field;
+import views.panel;
+import views.picker;
+import views.words;
+import window;
+
+/// Takes over everything that has come.
+internal void takeAnswers(this var app.App editor)
+{
+    while (editor.server != null)
+    {
+        val received = editor.server.next() ?? break;
+        val question = editor.questions.remove(received.id) ?? app.Question { path = string(""), version = 0 };
+        editor.needsPicture = true;
+        editor.takeAnswer(received, question);
+    }
+}
+
+/// An answer about a file. What is about an older state of it does not matter anymore.
+void takeAnswer(this var app.App editor, own client.Received received, app.Question question)
+{
+    val index = editor.indexOfFile(question.path) ?? editor.views.length;
+    val isThere = index < editor.views.length;
+    val isCurrent = isThere && editor.views[index].file.document.version == question.version;
+    val isShown = isCurrent && index == editor.current;
+    if (received.id == editor.formatThenSave && editor.formatThenSave != 0)
+    {
+        editor.formatThenSave = 0;
+        switch (own received.reply)
+        {
+            .Edits(edits) => editor.format(index, edits, isCurrent),
+            else =>
+            {
+            }
+        }
+        if (isThere)
+        {
+            _ = editor.write(index);
+        }
+        return;
+    }
+    switch (own received.reply)
+    {
+        .Problems(list) => editor.takeProblems(list),
+        .Started => editor.refreshAt = window.now(),
+        .Ended =>
+        {
+            editor.server = null;
+            editor.say("The language server has stopped");
+        }
+        .Suggestions(items) =>
+        {
+            // More letters can have been typed since the question.
+            if (isThere && index == editor.current)
+            {
+                editor.showSuggestions(items);
+            }
+        }
+        .Explained(item) =>
+        {
+            if (item.documentation != null)
+            {
+                editor.suggestions.setAbout(words.arrange(editor.screen, editor.look, item.documentation.value, editor.look.of(420)));
+            }
+        }
+        .Hover(found) =>
+        {
+            if (isShown && found != null && found.range != null)
+            {
+                val arranged = words.arrange(editor.screen, editor.look, found.contents.value, editor.look.of(560));
+                editor.hover = if (arranged.height > 0) app.Hover { words = arranged, place = found.range.start.place } else null;
+            }
+        }
+        .Signature(found) =>
+        {
+            val help = if (isShown && found != null && !found.signatures.isEmpty) found else null;
+            editor.signature = if (help != null) app.Signature { help = help } else null;
+        }
+        .Definition(found) =>
+        {
+            if (found != null)
+            {
+                val path = addresses.pathOf(found.uri);
+                val place = found.range.start.place;
+                editor.goTo(path, places.Span { start = place, end = place });
+            }
+            else
+            {
+                editor.say("There is no definition to go to");
+            }
+        }
+        .References(found) => editor.showReferences(found),
+        .Symbols(symbols) =>
+        {
+            var items = List<picker.Item>();
+            addSymbols(symbols, question.path, "", var items);
+            if (editor.picker != null && editor.picker.purpose == .Names)
+            {
+                editor.picker.setItems(items);
+            }
+        }
+        .FoundSymbols(symbols) =>
+        {
+            var items = List<picker.Item>();
+            for (symbol in symbols)
+            {
+                items.add(picker.Item
+                {
+                    name = symbol.name.clone(),
+                    about = symbol.containerName.clone(),
+                    choice = .Place(addresses.pathOf(symbol.location.uri), symbol.location.range.span),
+                });
+            }
+            if (editor.picker != null && editor.picker.purpose == .AllNames)
+            {
+                editor.picker.setItems(items);
+            }
+        }
+        .Highlights(found) =>
+        {
+            if (isCurrent)
+            {
+                val file = &var editor.views[index].file;
+                file.highlights.clear();
+                for (each in found)
+                {
+                    file.highlights.add(each.range.span);
+                }
+            }
+        }
+        .Hints(hints) =>
+        {
+            if (isCurrent)
+            {
+                val file = &var editor.views[index].file;
+                file.hints.clear();
+                for (hint in hints)
+                {
+                    val text = string(hint.label.trim());
+                    file.hints.add(editing.Hint { place = hint.position.place, text = text });
+                }
+            }
+        }
+        .Tokens(data) =>
+        {
+            if (isCurrent)
+            {
+                val file = &var editor.views[index].file;
+                file.setTokens(tokensFrom(data, file.document.lineCount));
+            }
+        }
+        .Edits(edits) => editor.format(index, edits, isCurrent),
+        .RenameStart(found) =>
+        {
+            if (isShown && found != null)
+            {
+                var input = field.Field {};
+                input.set(found.placeholder);
+                input.selectAll();
+                editor.closePopups();
+                editor.renaming = app.RenameInput { place = found.range.start.place, input = input };
+            }
+            else
+            {
+                editor.say("Nothing here can get another name");
+            }
+        }
+        .Rename(edit) =>
+        {
+            if (edit != null)
+            {
+                editor.applyEverywhere(edit);
+            }
+        }
+        .Actions(actions) =>
+        {
+            var items = List<picker.Item>();
+            for (i, action in actions)
+            {
+                items.add(picker.Item { name = action.title.clone(), choice = .Fix(i) });
+            }
+            if (items.isEmpty)
+            {
+                editor.say("There is nothing to fix here");
+                return;
+            }
+            editor.fixes = actions;
+            editor.picker = picker.Picker(.Fixes, items);
+        }
+        .Failed(message) => editor.say(message),
+    }
+}
+
+void format(this var app.App editor, usize index, []messages.TextEdit edits, bool isCurrent)
+{
+    if (isCurrent && !edits.isEmpty)
+    {
+        editor.views[index].file.apply(app.changesOf(edits));
+        editor.textChanged();
+    }
+}
+
+void showSuggestions(this var app.App editor, own List<messages.Suggestion> items)
+{
+    val file = &editor.views[editor.current].file;
+    val head = file.mainCaret.head;
+    val start = file.startOfTyped();
+    if (editor.suggestionsAt == null || editor.suggestionsAt != start)
+    {
+        return;
+    }
+    val typed = file.document.textOf(places.Span { start = start, end = head });
+    editor.suggestions.show(items, start, typed);
+    editor.explainAt = window.now() + 60;
+}
+
+void showReferences(this var app.App editor, []messages.Location found)
+{
+    editor.panel.found = panel.PageContent {};
+    for (location in found)
+    {
+        val path = addresses.pathOf(location.uri);
+        val line = editor.lineOf(path, location.range.start.line);
+        editor.panel.found.items.add(panel.Row { content = line, goal = panel.Goal { path = path, span = location.range.span } });
+    }
+    editor.panel.page = .Found;
+    editor.showsPanel = true;
+}
+
+void addSymbols([]messages.Symbol symbols, str path, str around, var List<picker.Item> items)
+{
+    for (symbol in symbols)
+    {
+        items.add(picker.Item { name = symbol.name.clone(), about = string(around), choice = .Place(string(path), symbol.selectionRange.span) });
+        val inner = if (around == "") symbol.name.clone() else "{around}.{symbol.name}";
+        addSymbols(symbol.children, path, inner, var items);
+    }
+}
+
+/// The kinds in the order in which the server counts them.
+[]coloring.Kind kinds = [
+    coloring.Kind.Module, .Type, .Type, .Function, .Function, .Variable, .Parameter, .Property, .EnumValue, .Keyword, .Text, .Number, .Comment,
+    .Attribute,
+];
+
+/// Each name is five numbers: how many lines and letters after the one before, how long it is,
+/// what it is, and something more about it.
+List<List<coloring.Piece>> tokensFrom([]usize data, usize lineCount)
+{
+    var lines = List<List<coloring.Piece>>();
+    for (_ in 0..lineCount)
+    {
+        lines.add(List<coloring.Piece>());
+    }
+    var usize line = 0;
+    var usize column = 0;
+    var usize place = 0;
+    while (place + 4 < data.length)
+    {
+        column = if (data[place] == 0) column + data[place + 1] else data[place + 1];
+        line += data[place];
+        val kind = data[place + 3];
+        if (line < lines.length && kind < kinds.length)
+        {
+            lines[line].add(coloring.Piece { start = column, end = column + data[place + 2], kind = kinds[kind] });
+        }
+        place += 5;
+    }
+    return lines;
+}
+
+test "colors from the server"
+{
+    val lines = tokensFrom([0, 4, 3, 1, 0, 0, 5, 2, 3, 0, 2, 1, 1, 9, 0], 3);
+    expect(lines[0].length == 2 && lines[1].isEmpty && lines[2].length == 1);
+    expect(lines[0][1].start == 9 && lines[0][1].end == 11 && lines[0][1].kind == .Function && lines[2][0].kind == .Keyword);
+}

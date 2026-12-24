@@ -1,0 +1,14 @@
+// A small program.
+import shapes;
+import std.console;
+
+void main()
+{
+    val list = shapes.makeShapes(3);
+    var total = 0.0;
+    for (shape in list)
+    {
+        total += shape.area();
+    }
+    console.printLine("The area of all {list.length} shapes is {total:.2}");
+}

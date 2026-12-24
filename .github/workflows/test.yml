@@ -95,3 +95,24 @@ jobs:
         with:
           name: tempra-${{ matrix.package }}
           path: compiler
+      - name: Build the editor
+        run: |
+          cd ide
+          ../compiler/tempra vendor https://github.com/AlpineJoyrider/TempraPackages main sdl
+          ../compiler/tempra test
+          ../compiler/tempra build -O2
+      - name: Screen
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb libegl1 libgles2 libgl1-mesa-dri libxcursor1 libxi6 libxrandr2 libxss1 libxfixes3
+      - name: Use the editor
+        run: |
+          mkdir files && cd files
+          bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: editor-${{ matrix.package }}
+          path: |
+            files/editor.png
+            ide/build/O2/tempraEditor*
+          if-no-files-found: ignore

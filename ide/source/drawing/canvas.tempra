@@ -1,0 +1,431 @@
+// Draws areas, text and icons with SDL. Everything with a smooth edge is drawn once, kept in
+// one large picture, and copied from there.
+import drawing.fonts;
+import drawing.icons;
+import drawing.raster;
+import drawing.shapes;
+import std.math;
+import std.system;
+unsafe import c "SDL3/SDL.h" as sdl;
+
+public enum Face
+{
+    Code, // Every letter has the same width.
+    CodeBold,
+    Words,
+}
+
+/// What a font looks like in one size.
+public struct Style
+{
+    public Face face;
+    public float32 size;
+}
+
+/// Something in the large picture.
+enum Stamp
+{
+    Letter(Face face, uint32 size, char32 character, uint8 phase),
+    Corner(uint32 radius),
+    Icon(icons.Icon icon, uint32 size),
+}
+
+struct Stored
+{
+    sdl.SDL_FRect area;
+    float32 left; // How far it is from the pen.
+    float32 top;
+}
+
+struct LoadedFont
+{
+    fonts.Font font;
+    float32 heightOfX;
+
+    this(own fonts.Font font)
+    {
+        this.font = font;
+        heightOfX = 0;
+        for (line in this.font.outlineOf(this.font.glyphOf('x')).lines)
+        {
+            for (point in line)
+            {
+                heightOfX = max(heightOfX, point.y);
+            }
+        }
+    }
+}
+
+uint32 pictureSize = 2048;
+
+public struct Canvas
+{
+    raw *var sdl.SDL_Renderer renderer;
+    raw *var sdl.SDL_Texture picture;
+    List<LoadedFont> loadedFonts;
+    Map<Stamp, Stored> stamps;
+    // Where the next one goes in the picture: in rows, from left to right.
+    uint32 nextX = 0;
+    uint32 nextY = 0;
+    uint32 rowHeight = 0;
+
+    /// Takes over the renderer.
+    public fonts.FontError!this(raw *var sdl.SDL_Renderer renderer)
+    {
+        this.renderer = renderer;
+        picture = sdl.SDL_CreateTexture(renderer, sdl.SDL_PIXELFORMAT_RGBA32, sdl.SDL_TEXTUREACCESS_STATIC, cast<int32>(pictureSize),
+            cast<int32>(pictureSize)) ?? panic("there is no memory for the letters");
+        _ = sdl.SDL_SetTextureBlendMode(picture, sdl.SDL_BLENDMODE_BLEND);
+        _ = sdl.SDL_SetTextureScaleMode(picture, sdl.SDL_SCALEMODE_NEAREST);
+        _ = sdl.SDL_SetRenderDrawBlendMode(renderer, sdl.SDL_BLENDMODE_BLEND);
+        loadedFonts = [
+            LoadedFont(try fonts.Font(embed("fonts/JetBrainsMono-Regular.ttf"))),
+            LoadedFont(try fonts.Font(embed("fonts/JetBrainsMono-Bold.ttf"))),
+            LoadedFont(try fonts.Font(embed("fonts/Inter.ttf"))),
+        ];
+        stamps = Map<Stamp, Stored>();
+    }
+
+    ~this()
+    {
+        sdl.SDL_DestroyTexture(picture);
+        sdl.SDL_DestroyRenderer(renderer);
+    }
+
+    /// The size of what can be drawn on.
+    public shapes.Area area()
+    {
+        var int32 width = 0;
+        var int32 height = 0;
+        _ = sdl.SDL_GetCurrentRenderOutputSize(renderer, &var width, &var height);
+        return shapes.Area { x = 0, y = 0, width = cast<float32>(width), height = cast<float32>(height) };
+    }
+
+    public void show() var
+    {
+        _ = sdl.SDL_RenderPresent(renderer);
+    }
+
+    /// Saves what was drawn since 'show' as a PNG file. Returns whether that worked.
+    public bool save(str path)
+    {
+        val name = system.CText(path) catch (_) return false;
+        val surface = sdl.SDL_RenderReadPixels(renderer, null);
+        defer sdl.SDL_DestroySurface(surface);
+        return sdl.SDL_SavePNG(surface, name.pointer);
+    }
+
+    /// Lets nothing be drawn outside of an area, until the next call.
+    public void clip(?shapes.Area area) var
+    {
+        if (area == null)
+        {
+            _ = sdl.SDL_SetRenderClipRect(renderer, null);
+            return;
+        }
+        val rectangle = sdl.SDL_Rect
+        {
+            x = cast<int32>(area.x),
+            y = cast<int32>(area.y),
+            w = cast<int32>(area.width),
+            h = cast<int32>(area.height),
+        };
+        _ = sdl.SDL_SetRenderClipRect(renderer, &rectangle);
+    }
+
+    public void fill(shapes.Area area, shapes.Color color) var
+    {
+        val rectangle = sdl.SDL_FRect { x = area.x, y = area.y, w = area.width, h = area.height };
+        _ = sdl.SDL_SetRenderDrawColor(renderer, color.red, color.green, color.blue, color.alpha);
+        _ = sdl.SDL_RenderFillRect(renderer, &rectangle);
+    }
+
+    /// Fills an area with round corners.
+    public void fillRound(shapes.Area area, float32 radius, shapes.Color color) var
+    {
+        val r = cast<uint32>(min(radius, min(area.width, area.height) / 2));
+        if (r == 0)
+        {
+            fill(area, color);
+            return;
+        }
+        val size = cast<float32>(r);
+        var rest = area;
+        val top = rest.takeTop(size);
+        val bottom = rest.takeBottom(size);
+        fill(rest, color);
+        fill(shapes.Area { x = top.x + size, y = top.y, width = top.width - 2 * size, height = size }, color);
+        fill(shapes.Area { x = top.x + size, y = bottom.y, width = top.width - 2 * size, height = size }, color);
+        // One corner, turned four times.
+        val corner = storedOf(.Corner(r)) ?? return;
+        setColor(color);
+        val right = area.right - size;
+        drawCorner(corner, area.x, top.y, sdl.SDL_FLIP_NONE);
+        drawCorner(corner, right, top.y, sdl.SDL_FLIP_HORIZONTAL);
+        drawCorner(corner, area.x, bottom.y, sdl.SDL_FLIP_VERTICAL);
+        drawCorner(corner, right, bottom.y, sdl.SDL_FLIP_HORIZONTAL_AND_VERTICAL);
+    }
+
+    void drawCorner(Stored corner, float32 x, float32 y, sdl.SDL_FlipMode flip) var
+    {
+        val place = sdl.SDL_FRect { x = x, y = y, w = corner.area.w, h = corner.area.h };
+        _ = sdl.SDL_RenderTextureRotated(renderer, picture, &corner.area, &place, 0, null, flip);
+    }
+
+    /// Fills a round area that lies above the others: with a shadow and a line around it.
+    public void fillRaised(shapes.Area area, float32 radius, shapes.Color color, shapes.Color lineColor) var
+    {
+        for (i in 1..=6)
+        {
+            val spread = cast<float32>(i) * 2;
+            val shadow = shapes.Area { x = area.x - spread, y = area.y - spread + 4, width = area.width + 2 * spread, height = area.height + 2 * spread };
+            fillRound(shadow, radius + spread, shapes.Color { red = 0, green = 0, blue = 0, alpha = 14 });
+        }
+        fillRound(area.inside(-1), radius + 1, lineColor);
+        fillRound(area, radius, color);
+    }
+
+    /// Draws a text that starts at 'x' and stands on the line 'y'. Returns where it ends.
+    public float32 write(str text, float32 x, float32 y, Style style, shapes.Color color) var
+    {
+        setColor(color);
+        var pen = x;
+        for (character in text.characters())
+        {
+            pen += writeCharacter(character, pen, y, style);
+        }
+        return pen;
+    }
+
+    /// Draws a text in the middle between the top and the bottom of an area. It is cut off at
+    /// the end, with '…', if it is too long.
+    public float32 writeIn(shapes.Area area, str text, Style style, shapes.Color color) var
+    {
+        val line = lineIn(area, style);
+        if (widthOf(text, style) <= area.width)
+        {
+            return write(text, area.x, line, style, color);
+        }
+        val room = area.width - widthOfCharacter('…', style);
+        var pen = area.x;
+        setColor(color);
+        for (character in text.characters())
+        {
+            if (pen + widthOfCharacter(character, style) > area.x + room)
+            {
+                break;
+            }
+            pen += writeCharacter(character, pen, line, style);
+        }
+        return pen + writeCharacter('…', pen, line, style);
+    }
+
+    /// The line on which a text has to stand to be in the middle of an area.
+    public float32 lineIn(shapes.Area area, Style style)
+    {
+        // Small letters look as if they were in the middle if capital ones are.
+        return (area.y + (area.height + style.size * 0.72) / 2).round();
+    }
+
+    /// Draws one letter that stands on the line 'y'.
+    public void writeLetter(char32 character, float32 x, float32 y, Style style, shapes.Color color) var
+    {
+        setColor(color);
+        _ = writeCharacter(character, x, y, style);
+    }
+
+    float32 writeCharacter(char32 character, float32 x, float32 y, Style style) var
+    {
+        val width = widthOfCharacter(character, style);
+        if (character == ' ')
+        {
+            return width;
+        }
+        // Letters of words can start inside of a pixel, in steps of a quarter.
+        val quarters = (x * 4).round();
+        val column = (quarters / 4).floor();
+        val phase = cast<uint8>(quarters - column * 4);
+        val stored = storedOf(.Letter(style.face, cast<uint32>(style.size * 8), character, phase)) ?? return width;
+        val place = sdl.SDL_FRect { x = column + stored.left, y = y + stored.top, w = stored.area.w, h = stored.area.h };
+        _ = sdl.SDL_RenderTexture(renderer, picture, &stored.area, &place);
+        return width;
+    }
+
+    public float32 widthOf(str text, Style style)
+    {
+        var float32 width = 0;
+        for (character in text.characters())
+        {
+            width += widthOfCharacter(character, style);
+        }
+        return width;
+    }
+
+    public float32 widthOfCharacter(char32 character, Style style)
+    {
+        val font = &loadedFonts[indexOf(style.face)].font;
+        val width = font.widthOf(font.glyphOf(character)) * style.size / font.unitsPerSize;
+        return if (style.face == .Words) width else width.round();
+    }
+
+    public void drawIcon(icons.Icon icon, shapes.Area area, float32 size, shapes.Color color) var
+    {
+        val stored = storedOf(.Icon(icon, cast<uint32>(size))) ?? return;
+        setColor(color);
+        val place = sdl.SDL_FRect
+        {
+            x = (area.x + (area.width - size) / 2).round(),
+            y = (area.y + (area.height - size) / 2).round(),
+            w = stored.area.w,
+            h = stored.area.h,
+        };
+        _ = sdl.SDL_RenderTexture(renderer, picture, &stored.area, &place);
+    }
+
+    void setColor(shapes.Color color) var
+    {
+        _ = sdl.SDL_SetTextureColorMod(picture, color.red, color.green, color.blue);
+        _ = sdl.SDL_SetTextureAlphaMod(picture, color.alpha);
+    }
+
+    /// Where something is in the large picture. It is drawn first if it is not there yet.
+    ?Stored storedOf(Stamp stamp) var
+    {
+        val known = stamps.get(stamp);
+        if (known != null)
+        {
+            return *known;
+        }
+        val made = make(stamp) ?? return null;
+        if (made.mask.width > pictureSize || made.mask.height > pictureSize)
+        {
+            return null;
+        }
+        val width = cast<uint32>(made.mask.width);
+        val height = cast<uint32>(made.mask.height);
+        if (nextX + width > pictureSize)
+        {
+            nextX = 0;
+            nextY += rowHeight;
+            rowHeight = 0;
+        }
+        if (nextY + height > pictureSize)
+        {
+            // It is full, so it starts again with what is still used.
+            stamps.clear();
+            nextX = 0;
+            nextY = 0;
+            rowHeight = 0;
+        }
+        var pixels = List<uint8>();
+        pixels.reserve(made.mask.pixels.length * 4);
+        for (covered in made.mask.pixels)
+        {
+            pixels.addAll([255, 255, 255, covered]);
+        }
+        val place = sdl.SDL_Rect { x = cast<int32>(nextX), y = cast<int32>(nextY), w = cast<int32>(width), h = cast<int32>(height) };
+        _ = sdl.SDL_UpdateTexture(picture, &place, pixels.view().pointer, cast<int32>(width * 4));
+        val stored = Stored
+        {
+            area = sdl.SDL_FRect { x = cast<float32>(nextX), y = cast<float32>(nextY), w = cast<float32>(width), h = cast<float32>(height) },
+            left = made.left,
+            top = made.top,
+        };
+        nextX += width;
+        rowHeight = max(rowHeight, height);
+        stamps.set(stamp, stored);
+        return stored;
+    }
+
+    ?Made make(Stamp stamp)
+    {
+        return switch (stamp)
+        {
+            .Letter(face, size, character, phase) => makeLetter(face, cast<float32>(size) / 8, character, cast<float32>(phase) / 4),
+            .Corner(radius) => Made { mask = makeCorner(cast<float32>(radius)), left = 0, top = 0 },
+            .Icon(icon, size) => Made { mask = icons.draw(icon, size), left = 0, top = 0 },
+        };
+    }
+
+    ?Made makeLetter(Face face, float32 size, char32 character, float32 phase)
+    {
+        val loaded = &loadedFonts[indexOf(face)];
+        val scale = size / loaded.font.unitsPerSize;
+        // Most letters are as high as an 'x'. If that is a whole number of pixels, their upper
+        // edge is sharp.
+        val height = loaded.heightOfX * scale;
+        val scaleY = if (height > 1) scale * height.round() / height else scale;
+        val outline = loaded.font.outlineOf(loaded.font.glyphOf(character));
+        var ?shapes.Area bounds = null;
+        for (line in outline.lines)
+        {
+            for (point in line)
+            {
+                bounds = widened(bounds, shapes.Point { x = point.x * scale + phase, y = -point.y * scaleY });
+            }
+        }
+        if (bounds == null)
+        {
+            return null;
+        }
+        val left = bounds.x.floor();
+        val top = bounds.y.floor();
+        var letter = raster.Raster(cast<usize>(bounds.right.floor() - left) + 1, cast<usize>(bounds.bottom.ceil() - top) + 1);
+        for (line in outline.lines)
+        {
+            var points = List<shapes.Point>();
+            for (point in line)
+            {
+                points.add(shapes.Point { x = point.x * scale + phase - left, y = -point.y * scaleY - top });
+            }
+            letter.addLine(points);
+        }
+        return Made { mask = letter.finish(), left = left, top = top };
+    }
+}
+
+struct Made
+{
+    raster.Mask mask;
+    float32 left;
+    float32 top;
+}
+
+usize indexOf(Face face)
+{
+    return cast<usize>(cast<uint8>(face));
+}
+
+/// The smallest area with this one and the point.
+shapes.Area widened(?shapes.Area area, shapes.Point point)
+{
+    if (area == null)
+    {
+        return shapes.Area { x = point.x, y = point.y, width = 0, height = 0 };
+    }
+    val left = min(area.x, point.x);
+    val top = min(area.y, point.y);
+    return shapes.Area { x = left, y = top, width = max(area.right, point.x) - left, height = max(area.bottom, point.y) - top };
+}
+
+/// The upper left quarter of a disk.
+raster.Mask makeCorner(float32 radius)
+{
+    var points = [shapes.Point { x = radius, y = radius }].toList();
+    for (i in 0..=16)
+    {
+        val angle = cast<float32>(math.pi) / 2 * cast<float32>(i) / 16;
+        points.add(shapes.Point { x = max(radius - radius * angle.cos(), 0), y = max(radius - radius * angle.sin(), 0) });
+    }
+    val size = cast<usize>(radius);
+    var area = raster.Raster(size + 1, size);
+    area.addLine(points);
+    val mask = area.finish();
+    // The points on the right side needed one pixel more.
+    var pixels = List<uint8>();
+    for (row in 0..size)
+    {
+        pixels.addAll(mask.pixels[row * (size + 1)..row * (size + 1) + size]);
+    }
+    return raster.Mask { width = size, height = size, pixels = pixels };
+}

@@ -1,0 +1,319 @@
+// Finds out the colors of a line from its letters alone. That is quick enough for every line
+// on the screen, and works before the language server has answered.
+import text.documents;
+
+/// What a piece of a line is.
+public enum Kind
+{
+    Plain,
+    Keyword,
+    Type,
+    Function,
+    Variable,
+    Parameter,
+    Property,
+    EnumValue,
+    Module,
+    Number,
+    Text,
+    Value, // The braces around a value in a text.
+    Comment,
+    Attribute,
+}
+
+public struct Piece : Copyable
+{
+    public usize start;
+    public usize end;
+    public Kind kind;
+}
+
+public enum Language
+{
+    Tempra,
+    C,
+    None,
+}
+
+/// What goes on from one line to the next one.
+public enum State
+{
+    Code,
+    Comment,
+    Text, // Between """ and """.
+}
+
+public Language languageOf(str path)
+{
+    if (path.endsWith(".tempra"))
+    {
+        return .Tempra;
+    }
+    for (ending in [".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hxx", ".m", ".mm"])
+    {
+        if (path.endsWith(ending))
+        {
+            return .C;
+        }
+    }
+    return .None;
+}
+
+/// Adds the pieces of a line, and returns what the next line begins with.
+public State color(str line, State state, Language language, var List<Piece> pieces)
+{
+    if (language == .None)
+    {
+        return .Code;
+    }
+    var painter = Painter { line = line, language = language };
+    return painter.paint(state, var pieces);
+}
+
+ref struct Painter
+{
+    str line;
+    Language language;
+    usize place = 0;
+
+    State paint(State start, var List<Piece> pieces) var
+    {
+        if (start != .Code)
+        {
+            val isEnded = finish(start, 0, var pieces);
+            if (!isEnded)
+            {
+                return start;
+            }
+        }
+        return paintCode(false, var pieces);
+    }
+
+    /// Goes on with a comment or text of several lines. Returns whether it ends in this one.
+    bool finish(State state, usize first, var List<Piece> pieces) var
+    {
+        val mark = if (state == .Comment) "*/" else "\"\"\"";
+        val length = line[place..].find(mark);
+        place = if (length != null) place + length + mark.length else line.length;
+        pieces.add(Piece { start = first, end = place, kind = if (state == .Comment) .Comment else .Text });
+        return length != null;
+    }
+
+    char8 letterAt(usize index)
+    {
+        return if (index < line.length) line[index] else '\0';
+    }
+
+    /// Colors code up to the end of the line, or in a text up to the '}' after a value.
+    State paintCode(bool isInText, var List<Piece> pieces) var
+    {
+        var usize depth = 0;
+        while (place < line.length)
+        {
+            val first = place;
+            val letter = line[place];
+            if (line[place..].startsWith("//"))
+            {
+                place = line.length;
+                pieces.add(Piece { start = first, end = place, kind = .Comment });
+            }
+            else if (line[place..].startsWith("/*"))
+            {
+                place += 2;
+                if (!finish(.Comment, first, var pieces))
+                {
+                    return .Comment;
+                }
+            }
+            else if (line[place..].startsWith("\"\"\"") && language == .Tempra)
+            {
+                place += 3;
+                if (!finish(.Text, first, var pieces))
+                {
+                    return .Text;
+                }
+            }
+            else if (letter == '"')
+            {
+                paintText(var pieces);
+            }
+            else if (letter == '\'')
+            {
+                place += 1;
+                while (place < line.length && line[place] != '\'')
+                {
+                    place += if (line[place] == '\\') 2 else 1;
+                }
+                place = min(place + 1, line.length);
+                pieces.add(Piece { start = first, end = place, kind = .Text });
+            }
+            else if (letter.isDigit())
+            {
+                skipNumber();
+                pieces.add(Piece { start = first, end = place, kind = .Number });
+            }
+            else if (documents.isWordLetter(letter))
+            {
+                skipWord();
+                pieces.add(Piece { start = first, end = place, kind = kindOf(line[first..place], first) });
+            }
+            else if (letter == '@' || letter == '#' && language == .C)
+            {
+                place += 1;
+                skipWord();
+                pieces.add(Piece { start = first, end = place, kind = .Attribute });
+            }
+            else
+            {
+                if (isInText && letter == '}' && depth == 0)
+                {
+                    return .Code;
+                }
+                depth += if (letter == '{') 1 else 0;
+                depth -= if (letter == '}' && depth > 0) 1 else 0;
+                place += 1;
+            }
+        }
+        return .Code;
+    }
+
+    /// Colors a text with the values in it.
+    void paintText(var List<Piece> pieces) var
+    {
+        var first = place;
+        place += 1;
+        while (place < line.length && line[place] != '"')
+        {
+            if (line[place] == '\\')
+            {
+                place = min(place + 2, line.length);
+            }
+            else if (line[place] == '{' && language == .Tempra)
+            {
+                if (letterAt(place + 1) == '{')
+                {
+                    place += 2;
+                    continue;
+                }
+                pieces.add(Piece { start = first, end = place, kind = .Text });
+                pieces.add(Piece { start = place, end = place + 1, kind = .Value });
+                place += 1;
+                _ = paintCode(true, var pieces);
+                first = place;
+                if (place < line.length)
+                {
+                    place += 1;
+                    pieces.add(Piece { start = first, end = place, kind = .Value });
+                    first = place;
+                }
+            }
+            else
+            {
+                place += 1;
+            }
+        }
+        place = min(place + 1, line.length);
+        pieces.add(Piece { start = first, end = place, kind = .Text });
+    }
+
+    void skipWord() var
+    {
+        while (place < line.length && documents.isWordLetter(line[place]))
+        {
+            place += 1;
+        }
+    }
+
+    void skipNumber() var
+    {
+        while (place < line.length)
+        {
+            val isPoint = line[place] == '.' && letterAt(place + 1).isDigit();
+            val isSign = (line[place] == '-' || line[place] == '+') && letterAt(place - 1).toLower() == 'e';
+            if (!isPoint && !isSign && !documents.isWordLetter(line[place]))
+            {
+                return;
+            }
+            place += 1;
+        }
+    }
+
+    Kind kindOf(str word, usize first)
+    {
+        if (language == .C)
+        {
+            return if (cKeywords.contains(word)) .Keyword else if (letterAt(place) == '(') .Function else .Plain;
+        }
+        val isMember = first > 0 && line[first - 1] == '.' && !line[..first].endsWith("..");
+        if (!isMember && keywords.contains(word))
+        {
+            return .Keyword;
+        }
+        if (isBuiltIn(word))
+        {
+            return .Type;
+        }
+        if (letterAt(place) == '(' && !word[0].isUpper())
+        {
+            return .Function;
+        }
+        if (word[0].isUpper())
+        {
+            return if (isMember && !letterAt(first - 2).isLetter()) .EnumValue else .Type;
+        }
+        return if (isMember) .Property else .Plain;
+    }
+}
+
+bool isUpper(this char8 letter)
+{
+    return letter >= 'A' && letter <= 'Z';
+}
+
+/// Types such as 'int32' and 'uint7'.
+bool isBuiltIn(str word)
+{
+    if (["void", "bool", "never", "str", "string", "usize", "isize", "char8", "char16", "char32"].contains(word))
+    {
+        return true;
+    }
+    for (start in ["int", "uint", "float", "bfloat"])
+    {
+        if (word.length > start.length && word.startsWith(start) && word[start.length..].bytes().all((each) => each >= 48 && each <= 57))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+[]str keywords = [
+    "abstract", "as", "asm", "async", "await", "base", "break", "catch", "class", "comptime", "continue", "defer", "discard",
+    "else", "enum", "errdefer", "extern", "fail", "false", "for", "if", "import", "in", "interface", "internal", "new", "null",
+    "operator", "override", "own", "private", "protected", "public", "raw", "ref", "return", "static", "struct", "switch",
+    "test", "this", "true", "try", "type", "union", "unsafe", "val", "var", "virtual", "while", "yield",
+];
+
+[]str cKeywords = [
+    "alignas", "alignof", "auto", "bool", "break", "case", "catch", "char", "class", "concept", "const", "constexpr", "continue",
+    "decltype", "default", "delete", "do", "double", "else", "enum", "explicit", "extern", "false", "float", "for", "friend", "goto",
+    "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "nullptr", "operator", "override", "private",
+    "protected", "public", "register", "requires", "return", "short", "signed", "sizeof", "static", "static_assert", "struct",
+    "switch", "template", "this", "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "virtual", "void",
+    "volatile", "while",
+];
+
+test "colors"
+{
+    var pieces = List<Piece>();
+    expect(color("val x = names[1e-5]; // \"a\"", .Code, .Tempra, var pieces) == .Code);
+    expect(pieces.length == 5 && pieces[0].kind == .Keyword && pieces[3].end == 18 && pieces[4].kind == .Comment);
+    pieces.clear();
+    val nested = "f(\"a{{{{b {{x.y(\"}}\")}} c\", .Red) /* and";
+    expect(color(nested, .Code, .Tempra, var pieces) == .Comment);
+    expect(pieces[1].kind == .Text && pieces[1].end == 8 && pieces[2].kind == .Value);
+    expect(pieces[pieces.length - 2].kind == .EnumValue);
+    pieces.clear();
+    expect(color("more */ int32", .Comment, .Tempra, var pieces) == .Code);
+    expect(pieces[0].end == 7 && pieces[1].kind == .Type);
+}

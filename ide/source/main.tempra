@@ -1,0 +1,120 @@
+// The Tempra editor.
+//
+//     tempraEditor [folder or file]
+import answers;
+import app;
+import input;
+import picture;
+import play;
+import std.console;
+import std.files;
+import std.paths;
+import std.processes;
+
+!int32 main([]string arguments)
+{
+    var ?string opened = null;
+    var ?play.Player player = null;
+    var usize index = 0;
+    while (index < arguments.length)
+    {
+        if (arguments[index] == "--play" && index + 1 < arguments.length)
+        {
+            player = play.Player(try files.readText(arguments[index + 1]));
+            index += 1;
+        }
+        else
+        {
+            opened = arguments[index].clone();
+        }
+        index += 1;
+    }
+    val here = try files.currentFolder();
+    val path = paths.join(here, opened ?? string(""));
+    val isFolder = files.isFolder(path);
+    val folder = if (isFolder) withoutEnd(path) else projectOf(path);
+    var editor = app.App(findCompiler(), folder) catch (error)
+    {
+        console.printErrorLine("The editor cannot start: {app.describe(error)}");
+        return 1;
+    }
+    if (!isFolder)
+    {
+        _ = editor.open(path);
+    }
+    while (!editor.isClosing)
+    {
+        val event = editor.frame.wait(if (player != null) 5 else editor.timeToWait());
+        if (event != null)
+        {
+            editor.handle(event);
+            // Whatever has come in the meantime belongs to the same picture.
+            while (true)
+            {
+                val more = editor.frame.wait(0) ?? break;
+                editor.handle(more);
+            }
+        }
+        if (player != null)
+        {
+            player.go(var editor);
+        }
+        editor.takeAnswers();
+        editor.takeOutput();
+        editor.takeFound();
+        editor.doWhatIsDue();
+        editor.blink();
+        if (editor.needsPicture)
+        {
+            editor.needsPicture = false;
+            editor.draw();
+        }
+    }
+    return if (player != null && player.hasFailed) 1 else 0;
+}
+
+string withoutEnd(str path)
+{
+    return string(if (path.length > 1 && paths.isSeparator(path[path.length - 1])) path[..path.length - 1] else path);
+}
+
+/// The folder of the project that a file belongs to, or the folder that it is in.
+string projectOf(str path)
+{
+    var folder = paths.folder(path);
+    while (!folder.isEmpty)
+    {
+        if (files.isFile(paths.join(folder, "project.tempra")))
+        {
+            return string(folder);
+        }
+        val outer = paths.folder(folder);
+        if (outer.length == folder.length)
+        {
+            break;
+        }
+        folder = outer;
+    }
+    return string(paths.folder(path));
+}
+
+/// The compiler that the environment names, or the one beside the editor, or the one that the
+/// system finds.
+string findCompiler()
+{
+    val named = processes.environment("TEMPRA");
+    if (named != null)
+    {
+        return named;
+    }
+    val program = processes.programPath();
+    if (program != null)
+    {
+        val beside = paths.join(paths.folder(program), if (target.system == .Windows) "tempra.exe" else "tempra");
+        if (files.isFile(beside))
+        {
+            return beside;
+        }
+    }
+    return string("tempra");
+}

@@ -1,0 +1,188 @@
+// What could stand at the caret.
+import drawing.canvas;
+import drawing.shapes;
+import language.messages;
+import text.matching;
+import text.places;
+import views.look;
+import views.rows;
+import views.words;
+
+struct Fitting
+{
+    usize index;
+    int32 score;
+}
+
+public struct Suggestions
+{
+    public List<messages.Suggestion> items = [];
+    List<usize> visible = [];
+    public rows.Rows rows = rows.Rows {};
+    /// Where the word starts that gets replaced.
+    public places.Place start = places.Place { line = 0, column = 0 };
+    /// The documentation of the chosen one, once the server has said it.
+    ?words.Words about = null;
+    ?usize aboutIndex = null;
+
+    public bool isOpen => !visible.isEmpty;
+
+    public void close() var
+    {
+        items.clear();
+        visible.clear();
+        about = null;
+        aboutIndex = null;
+    }
+
+    public void show(own List<messages.Suggestion> newItems, places.Place newStart, str typed) var
+    {
+        items = newItems;
+        start = newStart;
+        search(typed);
+    }
+
+    /// Keeps what fits to the letters in front of the caret.
+    public void search(str typed) var
+    {
+        var fitting = List<Fitting>();
+        for (index, item in items)
+        {
+            val name = if (item.label.startsWith(".")) item.label[1..] else item.label[..];
+            fitting.add(Fitting { index = index, score = matching.score(typed, name) ?? continue });
+        }
+        fitting.sortBy((a, b) =>
+        {
+            // Names that start with the letters are all as good, so what the server thinks counts.
+            val aScore = min(a.score, matching.startScore);
+            val bScore = min(b.score, matching.startScore);
+            return if (aScore != bScore) aScore > bScore else items[a.index].sortText < items[b.index].sortText;
+        });
+        visible.clear();
+        for (each in fitting)
+        {
+            visible.add(each.index);
+        }
+        rows.chosen = 0;
+        rows.scroll = 0;
+        about = null;
+        aboutIndex = null;
+        // It is of no use to suggest what is there already.
+        if (visible.length == 1 && items[visible[0]].label == typed)
+        {
+            visible.clear();
+        }
+    }
+
+    public ?*messages.Suggestion chosen()
+    {
+        return if (rows.chosen < visible.length) &items[visible[rows.chosen]] else null;
+    }
+
+    /// Whether the documentation of the chosen one should be asked for.
+    public bool needsAbout => isOpen && aboutIndex != visible[rows.chosen];
+
+    public void askedAbout() var
+    {
+        aboutIndex = visible[rows.chosen];
+        about = null;
+    }
+
+    public void setAbout(own words.Words explanation) var
+    {
+        about = if (explanation.height > 0) explanation else null;
+    }
+
+    /// Draws the list under a line, or above it if there is no room.
+    public shapes.Area draw(var canvas.Canvas screen, look.Look look, shapes.Area window, shapes.Area caret) var
+    {
+        val rowHeight = look.of(24);
+        val count = min(visible.length, 10);
+        var float32 widest = look.of(160);
+        for (i in 0..min(visible.length, 200))
+        {
+            val item = &items[visible[i]];
+            widest = max(widest, screen.widthOf(item.label, look.code) + min(screen.widthOf(item.detail, look.small), look.of(200)) + look.of(20));
+        }
+        val width = min(widest + look.of(44), look.of(520));
+        val height = cast<float32>(count) * rowHeight + look.of(8);
+        val fitsBelow = caret.bottom + height + look.of(4) <= window.bottom;
+        val area = shapes.Area
+        {
+            x = max(min(caret.x - look.of(34), window.right - width - look.of(4)), window.x),
+            y = if (fitsBelow) caret.bottom + look.of(2) else caret.y - height - look.of(2),
+            width = width,
+            height = height,
+        };
+        screen.fillRaised(area, look.of(6), look.theme.raised, look.theme.line);
+        val inner = area.inside(look.of(4));
+        rows.place(inner, rowHeight, visible.length);
+        screen.clip(inner);
+        for (index in rows.first..rows.end)
+        {
+            val item = &items[visible[index]];
+            val row = rows.areaOf(index);
+            if (index == rows.chosen)
+            {
+                screen.fillRound(row, look.of(4), look.theme.chosen);
+            }
+            var rest = row;
+            val sign = signOf(item.kind, look);
+            val signArea = rest.takeLeft(look.of(26));
+            val signWidth = screen.widthOf(sign.letter, look.codeBold);
+            _ = screen.write(sign.letter, signArea.center.x - signWidth / 2, screen.lineIn(signArea, look.codeBold), look.codeBold, sign.color);
+            _ = rest.takeLeft(look.of(4));
+            _ = rest.takeRight(look.of(8));
+            val end = screen.writeIn(rest, item.label, look.code, look.theme.text);
+            val left = end + look.of(14);
+            if (rest.right - left > look.of(30))
+            {
+                val detailWidth = min(screen.widthOf(item.detail, look.small), rest.right - left);
+                val place = shapes.Area { x = rest.right - detailWidth, y = rest.y, width = detailWidth + 1, height = rest.height };
+                _ = screen.writeIn(place, item.detail, look.small, look.theme.faint);
+            }
+        }
+        rows.drawBar(var screen, look);
+        screen.clip(null);
+        if (about != null)
+        {
+            val aboutWidth = about.width + look.of(24);
+            val fitsRight = area.right + aboutWidth + look.of(6) <= window.right;
+            val place = shapes.Area
+            {
+                x = if (fitsRight) area.right + look.of(4) else max(area.x - aboutWidth - look.of(4), window.x),
+                y = area.y,
+                width = aboutWidth,
+                height = min(about.height + look.of(20), window.bottom - area.y),
+            };
+            screen.fillRaised(place, look.of(6), look.theme.raised, look.theme.line);
+            screen.clip(place.inside(1));
+            about.draw(var screen, shapes.Point { x = place.x + look.of(12), y = place.y + look.of(10) });
+            screen.clip(null);
+        }
+        return area;
+    }
+}
+
+ref struct Sign
+{
+    str letter;
+    shapes.Color color;
+}
+
+/// A letter that says what a name is. The numbers are those of the protocol.
+Sign signOf(int32 kind, look.Look look)
+{
+    val colors = &look.theme;
+    return switch (kind)
+    {
+        2, 3, 4 => Sign { letter = "f", color = colors.function },
+        5, 10 => Sign { letter = "p", color = colors.property },
+        6 => Sign { letter = "v", color = colors.text },
+        7, 8, 13, 22, 25 => Sign { letter = "T", color = colors.typeName },
+        9 => Sign { letter = "m", color = colors.module },
+        14 => Sign { letter = "k", color = colors.keyword },
+        20, 21 => Sign { letter = "e", color = colors.number },
+        else => Sign { letter = "·", color = colors.faint },
+    };
+}

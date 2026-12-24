@@ -1,0 +1,100 @@
+// Colors, points and areas. All sizes are in pixels of the screen.
+
+public struct Color
+{
+    public uint8 red;
+    public uint8 green;
+    public uint8 blue;
+    public uint8 alpha = 255;
+
+    /// The color with more or less of what is behind it.
+    public Color withAlpha(uint8 newAlpha)
+    {
+        return Color { red = red, green = green, blue = blue, alpha = newAlpha };
+    }
+}
+
+/// The color with a number as people write it, such as 0xFF8000.
+public Color colorOf(uint32 number)
+{
+    return Color
+    {
+        red = truncate<uint8>(number >> 16),
+        green = truncate<uint8>(number >> 8),
+        blue = truncate<uint8>(number),
+    };
+}
+
+public struct Point
+{
+    public float32 x;
+    public float32 y;
+}
+
+public struct Area
+{
+    public float32 x;
+    public float32 y;
+    public float32 width;
+    public float32 height;
+
+    public float32 right => x + width;
+    public float32 bottom => y + height;
+    public Point center => Point { x = x + width / 2, y = y + height / 2 };
+
+    public bool contains(Point point)
+    {
+        return point.x >= x && point.x < right && point.y >= y && point.y < bottom;
+    }
+
+    /// What is left without a border.
+    public Area inside(float32 border)
+    {
+        return Area { x = x + border, y = y + border, width = max(width - 2 * border, 0), height = max(height - 2 * border, 0) };
+    }
+
+    /// The part that is also in the other one.
+    public Area common(Area other)
+    {
+        val left = max(x, other.x);
+        val top = max(y, other.y);
+        return Area
+        {
+            x = left,
+            y = top,
+            width = max(min(right, other.right) - left, 0),
+            height = max(min(bottom, other.bottom) - top, 0),
+        };
+    }
+
+    // These cut a piece off, and return it.
+    public Area takeTop(float32 size) var
+    {
+        val piece = Area { x = x, y = y, width = width, height = min(size, height) };
+        y += piece.height;
+        height -= piece.height;
+        return piece;
+    }
+
+    public Area takeBottom(float32 size) var
+    {
+        val taken = min(size, height);
+        height -= taken;
+        return Area { x = x, y = y + height, width = width, height = taken };
+    }
+
+    public Area takeLeft(float32 size) var
+    {
+        val piece = Area { x = x, y = y, width = min(size, width), height = height };
+        x += piece.width;
+        width -= piece.width;
+        return piece;
+    }
+
+    public Area takeRight(float32 size) var
+    {
+        val taken = min(size, width);
+        width -= taken;
+        return Area { x = x + width, y = y, width = taken, height = height };
+    }
+}

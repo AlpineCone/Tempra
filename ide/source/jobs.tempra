@@ -1,0 +1,99 @@
+// A program that runs beside the editor, such as a build, and what it writes.
+import std.files;
+import std.processes;
+import std.threads;
+import window;
+
+public enum News
+{
+    Text(string text),
+    Ended,
+}
+
+struct Message
+{
+    uint32 job;
+    News news;
+}
+
+threads.Queue<Message> received = threads.Queue<Message>();
+/// The next number for a job.
+threads.Locked<uint32> jobCount = threads.Locked<uint32>(0);
+
+public struct Job
+{
+    ?processes.Process process;
+    uint32 number;
+
+    public processes.ProcessError!this([]str command, str folder)
+    {
+        val options = processes.StartOptions { folder = string(folder), connectsOutput = true, joinsErrors = true, isSeparate = true };
+        var started = try processes.start(command, options);
+        var output = exchange(var started.output, null) ?? fail .NotFound;
+        process = started;
+        var uint32 given = 0;
+        jobCount.use((var count) =>
+        {
+            count += 1;
+            given = count;
+        });
+        number = given;
+        val reader = try threads.start(own () => read(given, var output));
+        reader.detach();
+    }
+
+    ~this()
+    {
+        stop();
+    }
+
+    public void stop() var
+    {
+        if (process != null)
+        {
+            process.stop();
+        }
+    }
+
+    /// What the program did since the last call, or null.
+    public ?News next() var
+    {
+        while (true)
+        {
+            val message = received.tryTake() ?? return null;
+            // What comes from an earlier job does not matter anymore.
+            if (message.job == number)
+            {
+                return message.news;
+            }
+        }
+    }
+
+    /// The exit code of a program that has ended.
+    public int32 result() var
+    {
+        val ended = exchange(var process, null) ?? return -1;
+        return ended.wait() catch (_) -1;
+    }
+}
+
+void read(uint32 job, var files.File output)
+{
+    var chunk = List<uint8>();
+    for (_ in 0..16384)
+    {
+        chunk.add(0);
+    }
+    while (true)
+    {
+        val count = output.read(chunk.varView()) catch (_) 0;
+        if (count == 0)
+        {
+            break;
+        }
+        received.add(Message { job = job, news = .Text(string(chunk[..count].asText())) });
+        window.wake();
+    }
+    received.add(Message { job = job, news = .Ended });
+    window.wake();
+}

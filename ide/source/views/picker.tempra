@@ -1,0 +1,173 @@
+// A list in the middle of the window that gets shorter while somebody types.
+import commands;
+import drawing.canvas;
+import drawing.shapes;
+import std.math;
+import text.matching;
+import text.places;
+import views.field;
+import views.look;
+import views.rows;
+
+public enum Choice
+{
+    Command(commands.Command command),
+    File(string path),
+    Place(string path, places.Span span),
+    Fix(usize index),
+    SaveAndClose,
+    CloseWithoutSaving,
+    Nothing,
+}
+
+public struct Item
+{
+    public string name;
+    public string about = "";
+    public string keys = "";
+    public Choice choice;
+}
+
+public enum Purpose
+{
+    Commands,
+    Files,
+    Names, // In the open file.
+    AllNames, // The server searches for them.
+    Line,
+    NewFile,
+    Fixes,
+    CloseFile,
+    CloseEditor,
+}
+
+struct Fitting
+{
+    usize index;
+    int32 score;
+}
+
+public struct Picker
+{
+    public Purpose purpose;
+    public field.Field input = field.Field {};
+    public List<Item> items = [];
+    List<usize> visible = [];
+    public rows.Rows rows = rows.Rows {};
+
+    public this(Purpose purpose, own List<Item> items)
+    {
+        this.purpose = purpose;
+        this.items = items;
+        search();
+    }
+
+    public void setItems(own List<Item> newItems) var
+    {
+        items = newItems;
+        search();
+    }
+
+    /// Finds out what fits to the typed text.
+    public void search() var
+    {
+        var fitting = List<Fitting>();
+        for (index, item in items)
+        {
+            val score = if (purpose == .AllNames) 0 else scoreOf(item) ?? continue;
+            fitting.add(Fitting { index = index, score = score });
+        }
+        if (input.content.length != 0)
+        {
+            fitting.sortBy((a, b) => a.score > b.score || a.score == b.score && a.index < b.index);
+        }
+        visible.clear();
+        for (each in fitting)
+        {
+            visible.add(each.index);
+        }
+        rows.chosen = 0;
+        rows.scroll = 0;
+    }
+
+    ?int32 scoreOf(Item item)
+    {
+        val direct = matching.score(input.content, item.name);
+        // A file can also be found by its folder.
+        val whole = if (item.about.length == 0) null else matching.score(input.content, "{item.about}/{item.name}");
+        return if (direct == null) whole else direct + 500;
+    }
+
+    public ?*Item chosen()
+    {
+        return itemAt(rows.chosen);
+    }
+
+    public ?*Item itemAt(usize row)
+    {
+        return if (row < visible.length) &items[visible[row]] else null;
+    }
+
+    /// Draws the list, and returns the area that it takes.
+    public shapes.Area draw(var canvas.Canvas screen, look.Look look, shapes.Area window) var
+    {
+        val width = min(look.of(620), window.width - look.of(40));
+        val most = cast<usize>((window.height * 0.6) / look.rowHeight);
+        val count = min(visible.length, max(most, 3));
+        val border = look.of(8);
+        val fieldHeight = look.of(32);
+        val listHeight = cast<float32>(count) * look.rowHeight;
+        val area = shapes.Area
+        {
+            x = (window.x + (window.width - width) / 2).round(),
+            y = window.y + look.of(48),
+            width = width,
+            height = border * 2 + fieldHeight + (if (count > 0) listHeight + border else 0),
+        };
+        screen.fillRaised(area, look.of(8), look.theme.raised, look.theme.line);
+        var rest = area.inside(border);
+        input.draw(var screen, look, rest.takeTop(fieldHeight), invitationOf(purpose), true);
+        _ = rest.takeTop(border);
+        rows.place(rest, look.rowHeight, visible.length);
+        screen.clip(rest);
+        for (index in rows.first..rows.end)
+        {
+            val item = &items[visible[index]];
+            val row = rows.areaOf(index);
+            if (index == rows.chosen)
+            {
+                screen.fillRound(row, look.of(5), look.theme.chosen);
+            }
+            var inner = row;
+            _ = inner.takeLeft(look.of(10));
+            _ = inner.takeRight(look.of(10));
+            val keysWidth = screen.widthOf(item.keys, look.small);
+            _ = screen.writeIn(inner.takeRight(keysWidth + 1), item.keys, look.small, look.theme.faint);
+            val end = screen.writeIn(inner, item.name, look.words, look.theme.text);
+            _ = inner.takeLeft(end - inner.x + look.of(12));
+            if (inner.width > look.of(30))
+            {
+                _ = screen.writeIn(inner, item.about, look.small, look.theme.faint);
+            }
+        }
+        rows.drawBar(var screen, look);
+        screen.clip(null);
+        return area;
+    }
+}
+
+str invitationOf(Purpose purpose)
+{
+    return switch (purpose)
+    {
+        .Commands => "What should happen?",
+        .Files => "Name of a file",
+        .Names => "Name in this file",
+        .AllNames => "Name in the project",
+        .Line => "Number of a line",
+        .NewFile => "Path of the new file",
+        .Fixes => "Fix",
+        .CloseFile => "This file has changes that are not saved",
+        .CloseEditor => "Some files have changes that are not saved",
+    };
+}

@@ -1,0 +1,458 @@
+// Draws the whole window, and notes what a click on each part of it hits.
+import app;
+import commands;
+import drawing.canvas;
+import drawing.icons;
+import drawing.shapes;
+import std.paths;
+import views.panel;
+import views.targets;
+import views.textView;
+
+internal void draw(this var app.App editor)
+{
+    val whole = editor.screen.area();
+    val colors = editor.look.theme;
+    editor.spots.clear();
+    editor.screen.clip(null);
+    editor.screen.fill(whole, colors.background);
+    var rest = whole;
+    val status = rest.takeBottom(editor.look.of(26));
+    if (editor.showsTree)
+    {
+        editor.drawTree(rest.takeLeft(min(editor.look.of(editor.treeWidth), whole.width * 0.6)));
+    }
+    val top = rest.takeTop(editor.look.of(38));
+    if (editor.showsPanel)
+    {
+        editor.drawPanel(rest.takeBottom(min(editor.look.of(editor.panelHeight), rest.height * 0.8)));
+    }
+    editor.drawTabs(top);
+    editor.drawText(rest);
+    editor.drawStatus(status);
+    editor.drawPopups(rest, whole);
+    if (!editor.pictureName.isEmpty)
+    {
+        _ = editor.screen.save(exchange(var editor.pictureName, string("")));
+    }
+    editor.screen.show();
+}
+
+bool isHovered(this app.App editor, shapes.Area area)
+{
+    return editor.picker == null && area.contains(editor.pointer);
+}
+
+void drawTree(this var app.App editor, shapes.Area area)
+{
+    val look = editor.look;
+    editor.screen.fill(area, look.theme.side);
+    var rest = area;
+    val edge = rest.takeRight(1);
+    editor.screen.fill(edge, look.theme.line);
+    var title = rest.takeTop(look.of(38));
+    _ = title.takeLeft(look.of(14));
+    _ = editor.screen.writeIn(title, paths.fileName(editor.folder), canvas.Style { face = .Words, size = look.words.size }, look.theme.faint);
+    editor.treeRows.place(rest, look.rowHeight, editor.tree.nodes.length);
+    if (exchange(var editor.needsReveal, false))
+    {
+        editor.treeRows.showChosen();
+    }
+    editor.screen.clip(rest);
+    for (index in editor.treeRows.first..editor.treeRows.end)
+    {
+        val node = &editor.tree.nodes[index];
+        val row = editor.treeRows.areaOf(index);
+        val isShown = editor.current < editor.views.length && editor.views[editor.current].path == node.path;
+        val inner = shapes.Area { x = row.x + look.of(6), y = row.y, width = row.width - look.of(12), height = row.height };
+        if (isShown)
+        {
+            editor.screen.fillRound(inner, look.of(5), look.theme.chosen);
+        }
+        else if (rest.contains(editor.pointer) && row.contains(editor.pointer) && editor.picker == null)
+        {
+            editor.screen.fillRound(inner, look.of(5), look.theme.hovered);
+        }
+        var place = inner;
+        _ = place.takeLeft(look.of(4 + cast<float32>(node.depth) * 14));
+        val arrow = place.takeLeft(look.of(16));
+        if (node.isFolder)
+        {
+            editor.screen.drawIcon(if (node.isOpen) .Down else .Right, arrow, look.of(12), look.theme.faint);
+        }
+        val icon = place.takeLeft(look.of(20));
+        editor.screen.drawIcon(if (node.isFolder) .Folder else .File, icon, look.of(15), if (node.isFolder) look.theme.accent else look.theme.faint);
+        _ = place.takeLeft(look.of(4));
+        val hasProblem = editor.hasErrors(node.path);
+        _ = editor.screen.writeIn(place, node.name, look.words, if (hasProblem) look.theme.error else look.theme.text);
+        editor.spots.add(targets.Spot { area = row.common(rest), target = .TreeRow(index) });
+    }
+    editor.treeRows.drawBar(var editor.screen, look);
+    editor.screen.clip(null);
+    val handle = shapes.Area { x = area.right - look.of(4), y = area.y, width = look.of(8), height = area.height };
+    editor.spots.add(targets.Spot { area = handle, target = .TreeEdge });
+}
+
+void drawTabs(this var app.App editor, shapes.Area area)
+{
+    val look = editor.look;
+    editor.screen.fill(area, look.theme.side);
+    var line = area;
+    editor.screen.fill(line.takeBottom(1), look.theme.line);
+    var rest = area;
+    // The buttons on the right come first, because they always need their space.
+    val isRunning = editor.job != null;
+    val buttons = [
+        commands.Command.TogglePanel,
+        if (isRunning) commands.Command.Stop else commands.Command.Run,
+        commands.Command.Build,
+        commands.Command.OpenFile,
+    ];
+    for (button in buttons)
+    {
+        val place = rest.takeRight(look.of(34));
+        val inner = place.inside(look.of(4));
+        if (editor.isHovered(place))
+        {
+            editor.screen.fillRound(inner, look.of(5), look.theme.hovered);
+        }
+        val icon = switch (button)
+        {
+            .TogglePanel => icons.Icon.Menu,
+            .Run => icons.Icon.Play,
+            .Stop => icons.Icon.Close,
+            .Build => icons.Icon.Hammer,
+            else => icons.Icon.Search,
+        };
+        val color = if (button == .Run) look.theme.string else if (button == .Stop) look.theme.error else look.theme.faint;
+        editor.screen.drawIcon(icon, inner, look.of(16), color);
+        editor.spots.add(targets.Spot { area = place, target = .Command(button) });
+    }
+    // If there are too many files, those in front of the visible one are left out.
+    var usize first = 0;
+    var float32 needed = 0;
+    for (index in 0..editor.views.length)
+    {
+        needed += if (index <= editor.current) editor.widthOfTab(index) else 0;
+    }
+    while (needed > rest.width && first < editor.current)
+    {
+        needed -= editor.widthOfTab(first);
+        first += 1;
+    }
+    editor.screen.clip(rest);
+    for (index in first..editor.views.length)
+    {
+        val tab = rest.takeLeft(editor.widthOfTab(index));
+        if (tab.width <= 0)
+        {
+            break;
+        }
+        val isShown = index == editor.current;
+        val isHovered = editor.isHovered(tab);
+        if (isShown)
+        {
+            editor.screen.fill(tab, look.theme.background);
+            var top = tab;
+            editor.screen.fill(top.takeTop(look.of(2)), look.theme.accent);
+        }
+        else if (isHovered)
+        {
+            editor.screen.fill(tab, look.theme.hovered);
+        }
+        var side = tab;
+        editor.screen.fill(side.takeRight(1), look.theme.line);
+        editor.spots.add(targets.Spot { area = tab, target = .Tab(index) });
+        var inner = tab;
+        _ = inner.takeLeft(look.of(14));
+        val close = inner.takeRight(look.of(30));
+        val hasErrors = editor.hasErrors(editor.views[index].path);
+        val color = if (hasErrors) look.theme.error else if (isShown) look.theme.text else look.theme.faint;
+        _ = editor.screen.writeIn(inner, editor.views[index].title(), look.words, color);
+        val isChanged = editor.views[index].file.document.isChanged;
+        val isOnClose = editor.isHovered(close);
+        if (isChanged && !isOnClose)
+        {
+            editor.screen.drawIcon(.Dot, close, look.of(14), look.theme.accent);
+        }
+        else if (isShown || isHovered)
+        {
+            editor.screen.drawIcon(.Close, close, look.of(12), if (isOnClose) look.theme.text else look.theme.faint);
+        }
+        editor.spots.add(targets.Spot { area = close, target = .CloseTab(index) });
+    }
+    editor.screen.clip(null);
+}
+
+float32 widthOfTab(this app.App editor, usize index)
+{
+    return editor.screen.widthOf(editor.views[index].title(), editor.look.words) + editor.look.of(48);
+}
+
+void drawText(this var app.App editor, shapes.Area area)
+{
+    val look = editor.look;
+    editor.textArea = area;
+    if (editor.current >= editor.views.length)
+    {
+        editor.drawWelcome(area);
+        return;
+    }
+    var rest = area;
+    if (editor.finder != null)
+    {
+        val bar = rest.takeTop(look.of(42));
+        editor.drawFinder(bar);
+        editor.textArea = rest;
+    }
+    val shown = &var editor.views[editor.current];
+    shown.wanted = if (editor.finder != null) editor.finder.input.content.clone() else string("");
+    val hasFocus = editor.focus == .Text && editor.picker == null && editor.renaming == null && editor.isFocused;
+    shown.draw(var editor.screen, look, rest, hasFocus && editor.isCaretVisible);
+    val track = shown.scrollTrack(rest, look);
+    editor.spots.add(targets.Spot { area = rest, target = .Text });
+    editor.spots.add(targets.Spot { area = track, target = .ScrollBar });
+    if (hasFocus)
+    {
+        editor.frame.setTextPlace(shown.areaOf(shown.file.mainCaret.head));
+    }
+}
+
+void drawWelcome(this var app.App editor, shapes.Area area)
+{
+    val look = editor.look;
+    val large = canvas.Style { face = .Words, size = look.of(30) };
+    val width = editor.screen.widthOf("Tempra", large);
+    var y = area.center.y - look.of(110);
+    val title = shapes.Area { x = area.center.x - width / 2, y = y, width = width + 1, height = look.of(40) };
+    _ = editor.screen.writeIn(title, "Tempra", large, look.theme.faint);
+    y += look.of(60);
+    for (command in [commands.Command.OpenFile, .FindSymbol, .FindInFiles, .Run, .ShowCommands])
+    {
+        val entry = commands.entryOf(command) ?? continue;
+        val row = shapes.Area { x = area.center.x - look.of(150), y = y, width = look.of(300), height = look.of(26) };
+        _ = editor.screen.writeIn(row, entry.title, look.words, look.theme.faint);
+        val keys = commands.describeKeys(entry);
+        val keysWidth = editor.screen.widthOf(keys, look.words);
+        _ = editor.screen.writeIn(shapes.Area { x = row.right - keysWidth, y = y, width = keysWidth + 1, height = row.height }, keys, look.words, look.theme.text);
+        editor.spots.add(targets.Spot { area = row, target = .Command(command) });
+        y += look.of(28);
+    }
+}
+
+void drawFinder(this var app.App editor, shapes.Area area)
+{
+    val look = editor.look;
+    editor.screen.fill(area, look.theme.side);
+    var line = area;
+    editor.screen.fill(line.takeBottom(1), look.theme.line);
+    var rest = area.inside(look.of(6));
+    val place = rest.takeLeft(min(look.of(360), rest.width * 0.6));
+    if (editor.finder != null)
+    {
+        editor.finder.input.draw(var editor.screen, look, place, if (editor.finder.isForAllFiles) "Find in all files" else "Find in this file", editor.focus == .Find && editor.picker == null);
+        val wanted = editor.finder.input.content.clone();
+        val file = &editor.views[editor.current].file;
+        val found = file.findAll(wanted, 0, file.document.lineCount, false);
+        val caret = file.mainCaret.span;
+        var usize number = 0;
+        for (i, span in found)
+        {
+            number = if (span == caret) i + 1 else number;
+        }
+        val text = if (wanted.length == 0) string("") else if (found.isEmpty) string("Nothing found") else if (number == 0) "{found.length} found" else "{number} of {found.length}";
+        _ = rest.takeLeft(look.of(12));
+        _ = editor.screen.writeIn(rest, text, look.words, look.theme.faint);
+    }
+    editor.spots.add(targets.Spot { area = area, target = .Nothing });
+    editor.spots.add(targets.Spot { area = place, target = .FindField });
+}
+
+void drawPanel(this var app.App editor, shapes.Area area)
+{
+    val look = editor.look;
+    editor.screen.fill(area, look.theme.side);
+    var rest = area;
+    editor.screen.fill(rest.takeTop(1), look.theme.line);
+    var head = rest.takeTop(look.of(32));
+    _ = head.takeLeft(look.of(6));
+    for (page in [panel.Page.Problems, .Found, .Output])
+    {
+        val count = if (page == .Problems) editor.panel.problems.items.length else if (page == .Found) editor.panel.found.items.length else 0;
+        val name = switch (page)
+        {
+            .Problems => "Problems",
+            .Found => "Found",
+            .Output => "Output",
+        };
+        val title = if (count > 0) "{name} ({count})" else string(name);
+        val place = head.takeLeft(editor.screen.widthOf(title, look.words) + look.of(20));
+        val isShown = editor.panel.page == page;
+        var inner = place;
+        _ = inner.takeLeft(look.of(10));
+        _ = editor.screen.writeIn(inner, title, look.words, if (isShown || editor.isHovered(place)) look.theme.text else look.theme.faint);
+        if (isShown)
+        {
+            var under = shapes.Area { x = inner.x, y = place.y, width = inner.width - look.of(10), height = place.height };
+            editor.screen.fill(under.takeBottom(look.of(2)), look.theme.accent);
+        }
+        editor.spots.add(targets.Spot { area = place, target = .PanelPage(page) });
+    }
+    val content = editor.panel.current();
+    val hovered = if (editor.picker == null) content.rows.at(editor.pointer) else null;
+    editor.panel.draw(var editor.screen, look, rest, hovered);
+    val shown = editor.panel.current();
+    for (index in shown.rows.first..shown.rows.end)
+    {
+        editor.spots.add(targets.Spot { area = shown.rows.areaOf(index).common(rest), target = .PanelRow(index) });
+    }
+    val handle = shapes.Area { x = area.x, y = area.y - look.of(3), width = area.width, height = look.of(7) };
+    editor.spots.add(targets.Spot { area = handle, target = .PanelEdge });
+}
+
+void drawStatus(this var app.App editor, shapes.Area area)
+{
+    val look = editor.look;
+    editor.screen.fill(area, look.theme.side);
+    var line = area;
+    editor.screen.fill(line.takeTop(1), look.theme.line);
+    var rest = area;
+    _ = rest.takeLeft(look.of(12));
+    _ = rest.takeRight(look.of(12));
+    // How many errors and warnings there are.
+    var left = rest;
+    for (severity in 1..=2)
+    {
+        val count = "{editor.countProblems(severity)}";
+        val icon = left.takeLeft(look.of(18));
+        editor.screen.drawIcon(if (severity == 1) .Error else .Warning, icon, look.of(13), if (count == "0") look.theme.faint else textView.colorOf(severity, look));
+        val width = editor.screen.widthOf(count, look.small);
+        _ = editor.screen.writeIn(left.takeLeft(width + look.of(12)), count, look.small, look.theme.faint);
+    }
+    editor.spots.add(targets.Spot { area = shapes.Area { x = rest.x, y = rest.y, width = left.x - rest.x, height = rest.height }, target = .PanelPage(.Problems) });
+    val message = if (editor.job != null) "{editor.jobTitle}…" else editor.message.clone();
+    _ = editor.screen.writeIn(left, message, look.small, look.theme.text);
+    if (editor.current < editor.views.length)
+    {
+        val file = &editor.views[editor.current].file;
+        val head = file.mainCaret.head;
+        val selected = if (file.mainCaret.isEmpty) 0 else file.document.textOf(file.mainCaret.span).length;
+        val carets = if (file.carets.length > 1) "{file.carets.length} carets   " else if (selected > 0) "{selected} selected   " else string("");
+        val language = switch (file.language)
+        {
+            .Tempra => "Tempra",
+            .C => "C and C++",
+            .None => "Text",
+        };
+        val text = "{carets}Line {head.line + 1}, column {head.column + 1}   {language}";
+        val width = editor.screen.widthOf(text, look.small);
+        _ = editor.screen.writeIn(rest.takeRight(width + 1), text, look.small, look.theme.faint);
+    }
+}
+
+// ------------------------------------------------------------------- popups
+
+void drawPopups(this var app.App editor, shapes.Area area, shapes.Area whole)
+{
+    val look = editor.look;
+    if (editor.current < editor.views.length)
+    {
+        editor.drawHover(whole);
+        editor.drawSignature(area);
+        val shown = &editor.views[editor.current];
+        if (editor.suggestions.isOpen)
+        {
+            val caret = shown.areaOf(editor.suggestions.start);
+            val list = editor.suggestions.draw(var editor.screen, look, area, caret);
+            editor.spots.add(targets.Spot { area = list, target = .Nothing });
+            for (index in editor.suggestions.rows.first..editor.suggestions.rows.end)
+            {
+                editor.spots.add(targets.Spot { area = editor.suggestions.rows.areaOf(index).common(list), target = .Suggestion(index) });
+            }
+        }
+        if (editor.renaming != null)
+        {
+            val place = shown.areaOf(editor.renaming.place);
+            val box = shapes.Area { x = place.x - look.of(8), y = place.bottom + look.of(4), width = look.of(260), height = look.of(38) };
+            editor.screen.fillRaised(box, look.of(6), look.theme.raised, look.theme.line);
+            editor.renaming.input.draw(var editor.screen, look, box.inside(look.of(4)), "New name", true);
+            editor.spots.add(targets.Spot { area = box, target = .Nothing });
+        }
+    }
+    if (editor.picker != null)
+    {
+        val box = editor.picker.draw(var editor.screen, look, whole);
+        editor.spots.add(targets.Spot { area = whole, target = .Outside });
+        editor.spots.add(targets.Spot { area = box, target = .Nothing });
+        for (index in editor.picker.rows.first..editor.picker.rows.end)
+        {
+            editor.spots.add(targets.Spot { area = editor.picker.rows.areaOf(index).common(box), target = .PickerRow(index) });
+        }
+    }
+}
+
+void drawHover(this var app.App editor, shapes.Area whole)
+{
+    val look = editor.look;
+    if (editor.hover == null)
+    {
+        return;
+    }
+    val hover = &editor.hover;
+    val letter = editor.views[editor.current].areaOf(hover.place);
+    val size = shapes.Point { x = hover.words.width + look.of(24), y = min(hover.words.height + look.of(18), whole.height * 0.5) };
+    val isAbove = letter.y - size.y - look.of(4) >= whole.y;
+    val box = shapes.Area
+    {
+        x = max(min(letter.x, whole.right - size.x - look.of(8)), whole.x),
+        y = if (isAbove) letter.y - size.y - look.of(4) else letter.bottom + look.of(4),
+        width = size.x,
+        height = size.y,
+    };
+    editor.screen.fillRaised(box, look.of(6), look.theme.raised, look.theme.line);
+    editor.screen.clip(box.inside(1));
+    hover.words.draw(var editor.screen, shapes.Point { x = box.x + look.of(12), y = box.y + look.of(9) });
+    editor.screen.clip(null);
+    editor.spots.add(targets.Spot { area = box, target = .Hover });
+}
+
+/// The parameters of the function that is being called, with the current one in bold.
+void drawSignature(this var app.App editor, shapes.Area area)
+{
+    val look = editor.look;
+    if (editor.signature == null)
+    {
+        return;
+    }
+    val help = &editor.signature.help;
+    val shown = &help.signatures[min(help.activeSignature, help.signatures.length - 1)];
+    val label = shown.label.view();
+    var usize start = 0;
+    var usize end = 0;
+    if (help.activeParameter < shown.parameters.length)
+    {
+        start = min(shown.parameters[help.activeParameter].label[0], label.length);
+        end = min(shown.parameters[help.activeParameter].label[1], label.length);
+    }
+    val count = if (help.signatures.length > 1) "{help.activeSignature + 1} of {help.signatures.length}   " else string("");
+    val countWidth = editor.screen.widthOf(count, look.small);
+    val width = min(editor.screen.widthOf(label, look.code) + countWidth + look.of(24), area.width);
+    val caret = editor.views[editor.current].areaOf(editor.views[editor.current].file.mainCaret.head);
+    val height = look.lineHeight + look.of(10);
+    val isAbove = caret.y - height - look.of(4) >= area.y;
+    val box = shapes.Area
+    {
+        x = max(min(caret.x - look.of(20), area.right - width), area.x),
+        y = if (isAbove) caret.y - height - look.of(4) else caret.bottom + look.of(4),
+        width = width,
+        height = height,
+    };
+    editor.screen.fillRaised(box, look.of(6), look.theme.raised, look.theme.line);
+    editor.screen.clip(box.inside(1));
+    var x = editor.screen.write(count, box.x + look.of(12), editor.screen.lineIn(box, look.small), look.small, look.theme.faint);
+    val foot = editor.screen.lineIn(box, look.code);
+    x = editor.screen.write(label[..start], x, foot, look.code, look.theme.faint);
+    x = editor.screen.write(label[start..end], x, foot, look.codeBold, look.theme.accent);
+    _ = editor.screen.write(label[end..], x, foot, look.code, look.theme.faint);
+    editor.screen.clip(null);
+}

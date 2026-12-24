@@ -1,0 +1,176 @@
+// Uses the editor by itself, to test it. Each line of a script does one thing:
+//
+//     type some letters
+//     key ctrl+shift+p
+//     click 100 200
+//     move 100 200
+//     wait 500                 milliseconds
+//     picture /tmp/name.png
+//     expect some text         in the visible file
+//     expectOutput some text   in a line of a program or the compiler
+//     expectSuggestion name    is the chosen one
+//     expectProblems 2
+//     close
+//
+// What is expected may take a while. If it never comes, the editor ends with 1.
+import app;
+import drawing.shapes;
+import input;
+import std.console;
+import window;
+
+public struct Player
+{
+    List<string> steps = [];
+    usize next = 0;
+    uint64 waitsUntil = 0;
+    ?uint64 givesUpAt = null; // Set while something is expected.
+    public bool hasFailed = false;
+
+    public this(str script)
+    {
+        for (line in script.lines())
+        {
+            if (!line.trim().isEmpty && !line.startsWith("#"))
+            {
+                steps.add(string(line));
+            }
+        }
+    }
+
+    /// Does the next step if it is time for it.
+    public void go(var app.App editor) var
+    {
+        if (next >= steps.length || window.now() < waitsUntil)
+        {
+            return;
+        }
+        val step = steps[next].view();
+        val parts = step.cut(" ");
+        val what = if (parts != null) parts.before else step;
+        val rest = if (parts != null) parts.after else "";
+        if (what.startsWith("expect") && !isTrue(what, rest, editor))
+        {
+            val end = givesUpAt ?? window.now() + patience;
+            givesUpAt = end;
+            if (window.now() > end)
+            {
+                console.printErrorLine("this did not happen: {step}");
+                val chosen = editor.suggestions.chosen();
+                if (chosen != null)
+                {
+                    console.printErrorLine("suggested: '{chosen.label}'");
+                }
+                if (editor.current < editor.views.length)
+                {
+                    console.printErrorLine(editor.views[editor.current].file.document.fileText());
+                }
+                hasFailed = true;
+                editor.isClosing = true;
+            }
+            return;
+        }
+        givesUpAt = null;
+        next += 1;
+        waitsUntil = window.now() + 30;
+        switch (what)
+        {
+            "type" =>
+            {
+                for (character in rest.characters())
+                {
+                    editor.handle(.Text("{character}"));
+                }
+            }
+            "key" => editor.handle(keyFrom(rest)),
+            "wait" => waitsUntil = window.now() + (rest.trim().parse<uint64>() catch (_) 0),
+            "move" => editor.handle(.Move(pointFrom(rest))),
+            "click" =>
+            {
+                editor.handle(.Move(pointFrom(rest)));
+                editor.handle(.Press(pointFrom(rest), .Left, 1, window.Modifiers {}));
+                editor.handle(.Release(pointFrom(rest), .Left));
+            }
+            "double" => editor.handle(.Press(pointFrom(rest), .Left, 2, window.Modifiers {})),
+            "picture" => editor.savePicture(rest),
+            "close" => editor.isClosing = true,
+            "expect", "expectOutput", "expectSuggestion", "expectProblems" =>
+            {
+            }
+            else =>
+            {
+                console.printErrorLine("no such step: {step}");
+                hasFailed = true;
+            }
+        }
+    }
+}
+
+/// How many milliseconds something may take that is expected.
+uint64 patience = 30000;
+
+/// Whether what a step expects is there.
+bool isTrue(str what, str wanted, app.App editor)
+{
+    switch (what)
+    {
+        "expect" => return editor.current < editor.views.length && editor.views[editor.current].file.document.fileText().contains(wanted),
+        "expectOutput" =>
+        {
+            for (row in editor.panel.output.items)
+            {
+                if (row.content.contains(wanted))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        "expectSuggestion" =>
+        {
+            val chosen = editor.suggestions.chosen();
+            return chosen != null && chosen.label == wanted;
+        }
+        "expectProblems" => return "{editor.panel.problems.items.length}" == wanted,
+        else => return true,
+    }
+}
+
+shapes.Point pointFrom(str text)
+{
+    var words = text.words();
+    val x = (words.next() ?? "0").parse<float32>() catch (_) 0;
+    val y = (words.next() ?? "0").parse<float32>() catch (_) 0;
+    return shapes.Point { x = x, y = y };
+}
+
+window.Event keyFrom(str text)
+{
+    var modifiers = window.Modifiers {};
+    var key = window.Key.Other;
+    for (part in text.trim().split("+"))
+    {
+        switch (part)
+        {
+            "ctrl" => modifiers.control = true,
+            "shift" => modifiers.shift = true,
+            "alt" => modifiers.alt = true,
+            "enter" => key = .Enter,
+            "escape" => key = .Escape,
+            "backspace" => key = .Backspace,
+            "delete" => key = .Delete,
+            "tab" => key = .Tab,
+            "left" => key = .Left,
+            "right" => key = .Right,
+            "up" => key = .Up,
+            "down" => key = .Down,
+            "home" => key = .Home,
+            "end" => key = .End,
+            "pageup" => key = .PageUp,
+            "pagedown" => key = .PageDown,
+            "space" => key = .Letter(' '),
+            else => key = if (part.length > 1 && part[0] == 'f') .Function(part[1..].parse<uint8>() catch (_) 1) else .Letter(part[0]),
+        }
+    }
+    return .Key(key, modifiers);
+}

@@ -1,0 +1,108 @@
+// Fills outlines with smooth edges.
+import drawing.shapes;
+import std.math;
+
+/// How much of each pixel is covered, from 0 to 255, row by row.
+public struct Mask
+{
+    public usize width;
+    public usize height;
+    public List<uint8> pixels;
+}
+
+/// Collects lines, and finds out what is inside them. Each line only writes down where the
+/// covered part begins and how fast, and 'finish' adds that up from left to right.
+public struct Raster
+{
+    usize width;
+    usize height;
+    List<float32> changes = [];
+
+    public this(usize width, usize height)
+    {
+        this.width = width;
+        this.height = height;
+        changes.reserve(width * height + 2);
+        for (_ in 0..width * height + 2)
+        {
+            changes.add(0);
+        }
+    }
+
+    /// Adds a closed line. Its points have to be inside, and not on the right side. 'y' goes down.
+    public void addLine([]shapes.Point points) var
+    {
+        for (i, point in points)
+        {
+            addEdge(point, points[(i + 1) % points.length]);
+        }
+    }
+
+    void addEdge(shapes.Point first, shapes.Point second) var
+    {
+        if (first.y == second.y)
+        {
+            return;
+        }
+        val isDown = first.y < second.y;
+        val top = if (isDown) first else second;
+        val bottom = if (isDown) second else first;
+        val slope = (bottom.x - top.x) / (bottom.y - top.y);
+        var x = top.x;
+        val end = cast<usize>(bottom.y.ceil());
+        for (row in cast<usize>(top.y.floor())..(if (end < height) end else height))
+        {
+            val from = max(cast<float32>(row), top.y);
+            val to = min(cast<float32>(row + 1), bottom.y);
+            val nextX = (x + slope * (to - from)).clamp(min(top.x, bottom.x), max(top.x, bottom.x)); // Not outside of it, by rounding.
+            addPiece(row * width, x, nextX, if (isDown) to - from else from - to);
+            x = nextX;
+        }
+    }
+
+    /// The part of an edge in one row of pixels. 'size' is how much of the row it goes through.
+    void addPiece(usize row, float32 fromX, float32 toX, float32 size) var
+    {
+        val left = min(fromX, toX);
+        val right = max(fromX, toX);
+        val firstColumn = left.floor();
+        val first = row + cast<usize>(firstColumn);
+        val count = cast<usize>(right.ceil() - firstColumn);
+        if (count <= 1)
+        {
+            // All in one pixel. What is right of the edge in it is covered.
+            val part = (left + right) / 2 - firstColumn;
+            changes[first] += size * (1 - part);
+            changes[first + 1] += size * part;
+            return;
+        }
+        // Each pixel gets its part of the covered area, and the next ones the difference.
+        val perPixel = size / (right - left);
+        val start = 1 - (left - firstColumn);
+        var covered = perPixel * start * start / 2;
+        changes[first] += covered;
+        for (i in 1..count - 1)
+        {
+            val area = perPixel * (start + cast<float32>(i) - 0.5);
+            changes[first + i] += area - covered;
+            covered = area;
+        }
+        val rest = right - (firstColumn + cast<float32>(count - 1));
+        val area = size - perPixel * rest * rest / 2;
+        changes[first + count - 1] += area - covered;
+        changes[first + count] += size - area;
+    }
+
+    public Mask finish()
+    {
+        var pixels = List<uint8>();
+        pixels.reserve(width * height);
+        var float32 covered = 0;
+        for (change in changes[..width * height])
+        {
+            covered += change;
+            pixels.add(cast<uint8>(min(covered.abs(), 1) * 255 + 0.5));
+        }
+        return Mask { width = width, height = height, pixels = pixels };
+    }
+}

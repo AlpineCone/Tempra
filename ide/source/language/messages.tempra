@@ -1,0 +1,321 @@
+// What an editor and a language server tell each other. The names and shapes are those of the
+// Language Server Protocol. It is agreed on that columns count bytes.
+import text.documents;
+import text.places;
+
+public struct Position
+{
+    public usize line;
+    public usize character;
+
+    public places.Place place => places.Place { line = line, column = character };
+}
+
+public struct Range
+{
+    public Position start;
+    public Position end;
+
+    public places.Span span => places.Span { start = start.place, end = end.place };
+}
+
+public Position positionOf(places.Place place)
+{
+    return Position { line = place.line, character = place.column };
+}
+
+public Range rangeOf(places.Span span)
+{
+    return Range { start = positionOf(span.start), end = positionOf(span.end) };
+}
+
+public struct TextEdit
+{
+    public Range range;
+    public string newText;
+}
+
+public struct Location
+{
+    public string uri;
+    public Range range;
+}
+
+public struct Markup
+{
+    public string value = "";
+}
+
+public struct Problem
+{
+    public Range range;
+    public string message;
+    public int32 severity = 1; // 1 is an error, 2 a warning, and higher numbers are hints.
+}
+
+public struct ProblemList
+{
+    public string uri;
+    public List<Problem> diagnostics = [];
+}
+
+public struct Suggestion
+{
+    public string label;
+    public int32 kind = 1;
+    public string detail = "";
+    public string sortText = "";
+    public ?string insertText = null;
+    public int32 insertTextFormat = 1; // 2 if the text has places to fill in.
+    public List<TextEdit> additionalTextEdits = [];
+    public int32 data = 0;
+    public ?Markup documentation = null;
+
+    public Suggestion clone()
+    {
+        var edits = List<TextEdit>();
+        for (edit in additionalTextEdits)
+        {
+            edits.add(TextEdit { range = edit.range, newText = edit.newText.clone() });
+        }
+        return Suggestion
+        {
+            label = label.clone(),
+            kind = kind,
+            insertText = if (insertText != null) insertText.clone() else null,
+            insertTextFormat = insertTextFormat,
+            additionalTextEdits = edits,
+            data = data,
+        };
+    }
+}
+
+public struct SuggestionList
+{
+    public List<Suggestion> items = [];
+}
+
+public struct Hover
+{
+    public Markup contents;
+    public ?Range range = null;
+}
+
+public struct ParameterLabel
+{
+    public [2]usize label; // Where it is in the label of the signature.
+}
+
+public struct Signature
+{
+    public string label;
+    public List<ParameterLabel> parameters = [];
+    public ?Markup documentation = null;
+}
+
+public struct SignatureHelp
+{
+    public List<Signature> signatures = [];
+    public usize activeSignature = 0;
+    public usize activeParameter = 0;
+}
+
+public struct Symbol
+{
+    public string name;
+    public int32 kind = 0;
+    public Range selectionRange;
+    public List<Symbol> children = [];
+}
+
+public struct FoundSymbol
+{
+    public string name;
+    public int32 kind = 0;
+    public string containerName = "";
+    public Location location;
+}
+
+public struct Highlight
+{
+    public Range range;
+}
+
+public struct Hint
+{
+    public Position position;
+    public string label;
+    public bool paddingLeft = false;
+    public bool paddingRight = false;
+}
+
+public struct Tokens
+{
+    public List<usize> data = [];
+}
+
+public struct WorkspaceEdit
+{
+    public Map<string, List<TextEdit>> changes = Map<string, List<TextEdit>>();
+}
+
+public struct Rename
+{
+    public Range range;
+    public string placeholder = "";
+}
+
+public struct Action
+{
+    public string title;
+    public ?WorkspaceEdit edit = null;
+}
+
+// ------------------------------------------------------------- what is asked
+
+public struct DocumentName
+{
+    public string uri;
+}
+
+public struct DocumentVersion
+{
+    public string uri;
+    public int32 version;
+}
+
+public struct OpenedDocument
+{
+    public string uri;
+    public string languageId = "tempra";
+    public int32 version;
+    public string text;
+}
+
+public struct Opened
+{
+    public OpenedDocument textDocument;
+}
+
+public struct ContentChange
+{
+    public Range range;
+    public string text;
+}
+
+public struct Changed
+{
+    public DocumentVersion textDocument;
+    public List<ContentChange> contentChanges;
+}
+
+public struct AboutDocument
+{
+    public DocumentName textDocument;
+}
+
+public struct AboutPlace
+{
+    public DocumentName textDocument;
+    public Position position;
+}
+
+public struct ReferenceContext
+{
+    public bool includeDeclaration = true;
+}
+
+public struct AboutReferences
+{
+    public DocumentName textDocument;
+    public Position position;
+    public ReferenceContext context = ReferenceContext {};
+}
+
+public struct AboutRename
+{
+    public DocumentName textDocument;
+    public Position position;
+    public string newName;
+}
+
+public struct FormatStyle
+{
+    public int32 tabSize = 4;
+    public bool insertSpaces = true;
+}
+
+public struct AboutFormat
+{
+    public DocumentName textDocument;
+    public FormatStyle options = FormatStyle {};
+}
+
+public struct AboutRange
+{
+    public DocumentName textDocument;
+    public Range range;
+}
+
+public struct ActionContext
+{
+    public List<Problem> diagnostics = [];
+}
+
+public struct AboutActions
+{
+    public DocumentName textDocument;
+    public Range range;
+    public ActionContext context = ActionContext {};
+}
+
+public struct Query
+{
+    public string query;
+}
+
+public struct Folder
+{
+    public string uri;
+    public string name;
+}
+
+public struct GeneralAbilities
+{
+    public List<string> positionEncodings;
+}
+
+public struct Abilities
+{
+    public GeneralAbilities general;
+}
+
+public struct Start
+{
+    public ?int32 processId = null;
+    public List<Folder> workspaceFolders;
+    public Abilities capabilities;
+}
+
+public struct Nothing
+{
+}
+
+/// What this editor can do: it counts in bytes.
+public Abilities abilities()
+{
+    var encodings = List<string>();
+    encodings.add(string("utf-8"));
+    return Abilities { general = GeneralAbilities { positionEncodings = encodings } };
+}
+
+/// What a document says about its changes.
+public List<ContentChange> contentChanges(own List<documents.Change> changes)
+{
+    var result = List<ContentChange>();
+    for (change in changes)
+    {
+        result.add(ContentChange { range = rangeOf(change.span), text = change.text.clone() });
+    }
+    return result;
+}

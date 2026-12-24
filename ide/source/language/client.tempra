@@ -1,0 +1,403 @@
+// Talks to 'tempra language-server', which knows everything about the code.
+import language.addresses;
+import language.messages;
+import std.files;
+import std.json;
+import std.processes;
+import std.threads;
+import text.documents;
+import text.places;
+import window;
+
+/// What the server said, in the order in which it came. The thread that reads puts it here.
+threads.Queue<string> received = threads.Queue<string>();
+
+public enum Reply
+{
+    Problems(messages.ProblemList list),
+    Suggestions(List<messages.Suggestion> items),
+    Explained(messages.Suggestion item),
+    Hover(?messages.Hover hover),
+    Signature(?messages.SignatureHelp help),
+    Definition(?messages.Location place),
+    References(List<messages.Location> places),
+    Symbols(List<messages.Symbol> symbols),
+    FoundSymbols(List<messages.FoundSymbol> symbols),
+    Highlights(List<messages.Highlight> places),
+    Hints(List<messages.Hint> hints),
+    Tokens(List<usize> data),
+    Edits(List<messages.TextEdit> edits),
+    RenameStart(?messages.Rename rename),
+    Rename(?messages.WorkspaceEdit edit),
+    Actions(List<messages.Action> actions),
+    Failed(string message),
+    Started,
+    Ended, // The server is gone.
+}
+
+public struct Received
+{
+    public int64 id; // What 'ask...' returned, or 0.
+    public Reply reply;
+}
+
+enum Purpose : Copyable
+{
+    Start,
+    Suggestions,
+    Explained,
+    Hover,
+    Signature,
+    Definition,
+    References,
+    Symbols,
+    FoundSymbols,
+    Highlights,
+    Hints,
+    Tokens,
+    Edits,
+    RenameStart,
+    Rename,
+    Actions,
+}
+
+/// The part of each message that says what the rest is about.
+struct Header
+{
+    public ?int64 id = null;
+    public ?string method = null;
+    public ?ServerError error = null;
+}
+
+struct ServerError
+{
+    public string message = "";
+}
+
+struct Answer<T>
+{
+    public ?T result = null;
+}
+
+struct Notice<T>
+{
+    public T params;
+}
+
+public struct Client
+{
+    processes.Process server;
+    int64 lastId = 0;
+    Map<int64, Purpose> waiting = Map<int64, Purpose>();
+    bool isStarted = false;
+
+    /// Starts the compiler with this path as a server for a folder.
+    public processes.ProcessError!this(str compiler, str folder)
+    {
+        server = try processes.start([compiler, "language-server"], processes.StartOptions { connectsInput = true, connectsOutput = true });
+        var output = exchange(var server.output, null) ?? fail .NotFound;
+        val reader = try threads.start(own () => read(var output));
+        reader.detach();
+        var folders = List<messages.Folder>();
+        folders.add(messages.Folder { uri = addresses.addressOf(folder), name = string("project") });
+        _ = ask("initialize", messages.Start { workspaceFolders = folders, capabilities = messages.abilities() }, .Start);
+    }
+
+    ~this()
+    {
+        server.stop();
+    }
+
+    // ------------------------------------------------------------ questions
+
+    public void open(str path, documents.Document document) var
+    {
+        tell("textDocument/didOpen", messages.Opened
+        {
+            textDocument = messages.OpenedDocument { uri = addresses.addressOf(path), version = document.version, text = document.wholeText() },
+        });
+    }
+
+    public void change(str path, int32 version, own List<documents.Change> changes) var
+    {
+        tell("textDocument/didChange", messages.Changed
+        {
+            textDocument = messages.DocumentVersion { uri = addresses.addressOf(path), version = version },
+            contentChanges = messages.contentChanges(changes),
+        });
+    }
+
+    public void save(str path) var
+    {
+        tell("textDocument/didSave", aboutDocument(path));
+    }
+
+    public void close(str path) var
+    {
+        tell("textDocument/didClose", aboutDocument(path));
+    }
+
+    public int64 askSuggestions(str path, places.Place place) var
+    {
+        return ask("textDocument/completion", aboutPlace(path, place), .Suggestions);
+    }
+
+    /// Asks for what the documentation says about a suggestion.
+    public int64 askExplanation(messages.Suggestion item) var
+    {
+        return ask("completionItem/resolve", messages.Suggestion { label = item.label.clone(), kind = item.kind, data = item.data }, .Explained);
+    }
+
+    public int64 askHover(str path, places.Place place) var
+    {
+        return ask("textDocument/hover", aboutPlace(path, place), .Hover);
+    }
+
+    public int64 askSignature(str path, places.Place place) var
+    {
+        return ask("textDocument/signatureHelp", aboutPlace(path, place), .Signature);
+    }
+
+    public int64 askDefinition(str path, places.Place place) var
+    {
+        return ask("textDocument/definition", aboutPlace(path, place), .Definition);
+    }
+
+    public int64 askReferences(str path, places.Place place) var
+    {
+        val about = messages.AboutReferences { textDocument = documentName(path), position = messages.positionOf(place) };
+        return ask("textDocument/references", about, .References);
+    }
+
+    public int64 askHighlights(str path, places.Place place) var
+    {
+        return ask("textDocument/documentHighlight", aboutPlace(path, place), .Highlights);
+    }
+
+    public int64 askRenameStart(str path, places.Place place) var
+    {
+        return ask("textDocument/prepareRename", aboutPlace(path, place), .RenameStart);
+    }
+
+    public int64 askRename(str path, places.Place place, str newName) var
+    {
+        val about = messages.AboutRename { textDocument = documentName(path), position = messages.positionOf(place), newName = string(newName) };
+        return ask("textDocument/rename", about, .Rename);
+    }
+
+    public int64 askSymbols(str path) var
+    {
+        return ask("textDocument/documentSymbol", aboutDocument(path), .Symbols);
+    }
+
+    public int64 askEverywhere(str name) var
+    {
+        return ask("workspace/symbol", messages.Query { query = string(name) }, .FoundSymbols);
+    }
+
+    public int64 askTokens(str path) var
+    {
+        return ask("textDocument/semanticTokens/full", aboutDocument(path), .Tokens);
+    }
+
+    public int64 askHints(str path, places.Span span) var
+    {
+        return ask("textDocument/inlayHint", messages.AboutRange { textDocument = documentName(path), range = messages.rangeOf(span) }, .Hints);
+    }
+
+    public int64 askFormat(str path) var
+    {
+        return ask("textDocument/formatting", messages.AboutFormat { textDocument = documentName(path) }, .Edits);
+    }
+
+    public int64 askActions(str path, places.Span span) var
+    {
+        return ask("textDocument/codeAction", messages.AboutActions { textDocument = documentName(path), range = messages.rangeOf(span) }, .Actions);
+    }
+
+    // -------------------------------------------------------------- answers
+
+    /// The next thing that the server said. Null if there is nothing now.
+    public ?Received next() var
+    {
+        while (true)
+        {
+            val text = received.tryTake() ?? return null;
+            if (text == "")
+            {
+                return Received { id = 0, reply = .Ended };
+            }
+            // What is no message in the right shape is of no use.
+            val answer = understand(text) catch (_) null;
+            if (answer != null)
+            {
+                return answer;
+            }
+        }
+    }
+
+    json.Error!?Received understand(str text) var
+    {
+        val header = try json.read<Header>(text);
+        if (header.id == null)
+        {
+            if (header.method != null && header.method == "textDocument/publishDiagnostics")
+            {
+                val notice = try json.read<Notice<messages.ProblemList>>(text);
+                return Received { id = 0, reply = .Problems(notice.params) };
+            }
+            return null;
+        }
+        val purpose = waiting.remove(header.id) ?? return null;
+        if (header.error != null)
+        {
+            return Received { id = header.id, reply = .Failed(header.error.message.clone()) };
+        }
+        return Received { id = header.id, reply = try replyTo(purpose, text) };
+    }
+
+    json.Error!Reply replyTo(Purpose purpose, str text) var
+    {
+        switch (purpose)
+        {
+            .Start =>
+            {
+                isStarted = true;
+                tell("initialized", messages.Nothing {});
+                return .Started;
+            }
+            .Suggestions => return .Suggestions((try resultOf<messages.SuggestionList>(text) ?? messages.SuggestionList {}).items),
+            .Explained => return .Explained(try resultOf<messages.Suggestion>(text) ?? messages.Suggestion { label = string("") }),
+            .Hover => return .Hover(try resultOf<messages.Hover>(text)),
+            .Signature => return .Signature(try resultOf<messages.SignatureHelp>(text)),
+            .Definition => return .Definition(try resultOf<messages.Location>(text)),
+            .References => return .References(try listOf<messages.Location>(text)),
+            .Symbols => return .Symbols(try listOf<messages.Symbol>(text)),
+            .FoundSymbols => return .FoundSymbols(try listOf<messages.FoundSymbol>(text)),
+            .Highlights => return .Highlights(try listOf<messages.Highlight>(text)),
+            .Hints => return .Hints(try listOf<messages.Hint>(text)),
+            .Tokens => return .Tokens((try resultOf<messages.Tokens>(text) ?? messages.Tokens {}).data),
+            .Edits => return .Edits(try listOf<messages.TextEdit>(text)),
+            .RenameStart => return .RenameStart(try resultOf<messages.Rename>(text)),
+            .Rename => return .Rename(try resultOf<messages.WorkspaceEdit>(text)),
+            .Actions => return .Actions(try listOf<messages.Action>(text)),
+        }
+    }
+
+    // -------------------------------------------------------------- sending
+
+    int64 ask<T>(str method, T parameters, Purpose purpose) var
+    {
+        lastId += 1;
+        waiting.set(lastId, purpose);
+        send("{{\"jsonrpc\":\"2.0\",\"id\":{lastId},\"method\":{json.write(method)},\"params\":{json.write(parameters)}}}");
+        return lastId;
+    }
+
+    void tell<T>(str method, T parameters) var
+    {
+        send("{{\"jsonrpc\":\"2.0\",\"method\":{json.write(method)},\"params\":{json.write(parameters)}}}");
+    }
+
+    void send(Format message) var
+    {
+        var string content = "";
+        message.writeTo(&var content);
+        var string text = "Content-Length: {content.length}\r\n\r\n";
+        text.append(content);
+        if (server.input != null)
+        {
+            // If the server is gone, the thread that reads says so.
+            server.input.writeText(text) catch (_)
+            {
+            }
+        }
+    }
+}
+
+messages.DocumentName documentName(str path)
+{
+    return messages.DocumentName { uri = addresses.addressOf(path) };
+}
+
+messages.AboutDocument aboutDocument(str path)
+{
+    return messages.AboutDocument { textDocument = documentName(path) };
+}
+
+messages.AboutPlace aboutPlace(str path, places.Place place)
+{
+    return messages.AboutPlace { textDocument = documentName(path), position = messages.positionOf(place) };
+}
+
+json.Error!?T resultOf<T>(str text)
+{
+    val answer = try json.read<Answer<T>>(text);
+    return answer.result;
+}
+
+json.Error!List<T> listOf<T>(str text)
+{
+    return try resultOf<List<T>>(text) ?? List<T>();
+}
+
+/// Reads what the server says until it ends. Runs on a thread of its own.
+void read(var files.File file)
+{
+    var buffer = List<uint8>();
+    var chunk = List<uint8>();
+    for (_ in 0..65536)
+    {
+        chunk.add(0);
+    }
+    while (true)
+    {
+        val count = file.read(chunk.varView()) catch (_) 0;
+        if (count == 0)
+        {
+            break;
+        }
+        buffer.addAll(chunk[..count]);
+        var usize start = 0;
+        while (true)
+        {
+            val message = findMessage(buffer[start..]) ?? break;
+            received.add(string(buffer[start + message.start..start + message.end].asText()));
+            start += message.end;
+        }
+        buffer.removeRange(0, start);
+        window.wake();
+    }
+    received.add(string(""));
+    window.wake();
+}
+
+struct Part
+{
+    usize start;
+    usize end;
+}
+
+/// Where the content of the first message is, if all of it is there.
+?Part findMessage([]uint8 bytes)
+{
+    val text = bytes.asText();
+    val headerEnd = text.find("\r\n\r\n") ?? return null;
+    var usize length = 0;
+    for (line in text[..headerEnd].lines())
+    {
+        if (line.toLower().startsWith("content-length:"))
+        {
+            length = line[15..].trim().parse<usize>() catch (_) 0;
+        }
+    }
+    val start = headerEnd + 4;
+    return if (start + length <= bytes.length) Part { start = start, end = start + length } else null;
+}
+
+test "messages"
+{
+    val part = findMessage("Content-Length: 5\r\nOther: x\r\n\r\nhello rest".bytes());
+    expect(part != null && part.end - part.start == 5);
+    expect(findMessage("Content-Length: 50\r\n\r\nhello".bytes()) == null);
+}

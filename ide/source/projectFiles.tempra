@@ -1,0 +1,119 @@
+// The files of the open folder.
+import std.files;
+import std.paths;
+import std.threads;
+import text.places;
+import window;
+
+/// Folders that nobody wants to see or search.
+public bool isHidden(str name)
+{
+    return name.startsWith(".") || name == "build" || name == "node_modules";
+}
+
+/// What is in a folder: folders first, each in the order of the alphabet.
+public List<files.FolderEntry> sortedEntries(str folder)
+{
+    var found = files.entries(folder) catch (_) List<files.FolderEntry>();
+    found.sortBy((a, b) =>
+    {
+        val aIsFolder = a.kind == .Folder;
+        val bIsFolder = b.kind == .Folder;
+        return if (aIsFolder != bIsFolder) aIsFolder else a.name.toLower() < b.name.toLower();
+    });
+    return found;
+}
+
+usize mostFiles = 20000;
+
+/// The paths of all files, without the path of the folder in front of them.
+public List<string> listFiles(str folder)
+{
+    var result = List<string>();
+    addFiles(folder, "", var result);
+    return result;
+}
+
+void addFiles(str folder, str inner, var List<string> result)
+{
+    val whole = if (inner == "") string(folder) else paths.join(folder, inner);
+    for (entry in sortedEntries(whole))
+    {
+        if (isHidden(entry.name) || result.length >= mostFiles)
+        {
+            continue;
+        }
+        val path = if (inner == "") entry.name.clone() else "{inner}/{entry.name}";
+        if (entry.kind == .Folder)
+        {
+            addFiles(folder, path, var result);
+        }
+        else
+        {
+            result.add(path);
+        }
+    }
+}
+
+// ------------------------------------------------------------ search in files
+
+public struct Found
+{
+    public uint32 search; // Which search found it.
+    public string path; // Empty when the search is at its end.
+    public places.Span span;
+    public string line;
+}
+
+/// What searches found, on their threads.
+public threads.Queue<Found> found = threads.Queue<Found>();
+
+usize mostFound = 2000;
+
+/// Looks for a text in all files, without caring about capital letters if the wanted text has none.
+public void startSearch(uint32 number, str folder, str wanted)
+{
+    val ownFolder = string(folder);
+    val ownWanted = string(wanted);
+    val thread = threads.start(own () => search(number, ownFolder, ownWanted)) catch (_) return;
+    thread.detach();
+}
+
+void search(uint32 number, str folder, str wanted)
+{
+    val distinguishesCase = wanted.toLower() != wanted;
+    var usize count = 0;
+    for (inner in listFiles(folder))
+    {
+        val path = paths.join(folder, inner);
+        val content = files.readText(path) catch (_) continue;
+        if (content.contains("\0"))
+        {
+            continue; // This is no text.
+        }
+        var usize index = 0;
+        for (line in content.lines())
+        {
+            val column = if (distinguishesCase) line.find(wanted) else line.toLower().find(wanted);
+            if (column != null)
+            {
+                val span = places.Span
+                {
+                    start = places.Place { line = index, column = column },
+                    end = places.Place { line = index, column = column + wanted.length },
+                };
+                val shown = line.trim();
+                found.add(Found { search = number, path = path.clone(), span = span, line = string(shown[..min(shown.length, 300)]) });
+                count += 1;
+            }
+            index += 1;
+        }
+        if (count >= mostFound)
+        {
+            break;
+        }
+    }
+    val nowhere = places.Place { line = 0, column = 0 };
+    found.add(Found { search = number, path = string(""), span = places.Span { start = nowhere, end = nowhere }, line = string("") });
+    window.wake();
+}

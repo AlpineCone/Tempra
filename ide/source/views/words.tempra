@@ -1,0 +1,191 @@
+// Explanations in Markdown: paragraphs, code, and a few words that stand out.
+import drawing.canvas;
+import drawing.shapes;
+import text.coloring;
+import views.look;
+
+struct Run
+{
+    string content;
+    canvas.Style style;
+    shapes.Color color;
+    float32 x;
+}
+
+struct Line
+{
+    List<Run> runs = [];
+    float32 height;
+}
+
+/// A text that was put into lines of a certain width.
+public struct Words
+{
+    List<Line> lines = [];
+    public float32 width = 0;
+    public float32 height = 0;
+
+    /// Draws everything from this place on.
+    public void draw(var canvas.Canvas screen, shapes.Point place)
+    {
+        var y = place.y;
+        for (line in lines)
+        {
+            for (run in line.runs)
+            {
+                val area = shapes.Area { x = place.x + run.x, y = y, width = 0, height = line.height };
+                _ = screen.write(run.content, area.x, screen.lineIn(area, run.style), run.style, run.color);
+            }
+            y += line.height;
+        }
+    }
+}
+
+public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32 mostWidth)
+{
+    var writer = Arranger { mostWidth = mostWidth, words = Words {} };
+    var bool isCode = false;
+    var state = coloring.State.Code;
+    for (line in markdown.lines())
+    {
+        if (line.startsWith("```"))
+        {
+            isCode = !isCode;
+            state = .Code;
+        }
+        else if (isCode)
+        {
+            var pieces = List<coloring.Piece>();
+            state = coloring.color(line, state, .Tempra, var pieces);
+            var usize done = 0;
+            for (piece in pieces)
+            {
+                writer.add(screen, line[done..piece.start], look.code, look.theme.text);
+                writer.add(screen, line[piece.start..piece.end], look.code, look.theme.colorOf(piece.kind));
+                done = piece.end;
+            }
+            writer.add(screen, line[done..], look.code, look.theme.text);
+            writer.endLine(look.lineHeight);
+        }
+        else if (line.trim() == "" || line.startsWith("---"))
+        {
+            if (!writer.words.lines.isEmpty)
+            {
+                writer.endLine(look.of(8));
+            }
+        }
+        else
+        {
+            addWords(var writer, screen, look, line);
+            writer.endLine(look.of(20));
+        }
+    }
+    // Nothing is needed below the last line.
+    while (true)
+    {
+        val height = writer.lastEmptyHeight() ?? break;
+        _ = writer.words.lines.removeLast();
+        writer.words.height -= height;
+    }
+    return writer.words;
+}
+
+/// A line of a paragraph, with 'code' and **strong** words in it.
+void addWords(var Arranger writer, canvas.Canvas screen, look.Look look, str line)
+{
+    var bool isCode = false;
+    var bool isStrong = false;
+    var usize start = 0;
+    var usize place = 0;
+    while (place <= line.length)
+    {
+        val isMark = place < line.length && (line[place] == '`' || !isCode && line[place..].startsWith("**"));
+        if (!isMark && place < line.length)
+        {
+            place += 1;
+            continue;
+        }
+        val style = if (isCode) canvas.Style { face = .Code, size = look.words.size } else look.words;
+        val color = if (isCode) look.theme.typeName else if (isStrong) look.theme.text else look.theme.text.withAlpha(210);
+        for (word in line[start..place].split(" "))
+        {
+            writer.addWord(screen, word, style, color, look.of(20));
+        }
+        writer.joinNext();
+        if (place == line.length)
+        {
+            break;
+        }
+        if (line[place] == '`')
+        {
+            isCode = !isCode;
+            place += 1;
+        }
+        else
+        {
+            isStrong = !isStrong;
+            place += 2;
+        }
+        start = place;
+    }
+}
+
+struct Arranger
+{
+    float32 mostWidth;
+    Words words;
+    List<Run> runs = [];
+    float32 x = 0;
+    bool needsSpace = false;
+
+    void add(canvas.Canvas screen, str content, canvas.Style style, shapes.Color color) var
+    {
+        if (content.length != 0)
+        {
+            runs.add(Run { content = string(content), style = style, color = color, x = x });
+            x += screen.widthOf(content, style);
+        }
+    }
+
+    /// Adds a word after a space, or in the next line if there is no room.
+    void addWord(canvas.Canvas screen, str word, canvas.Style style, shapes.Color color, float32 height) var
+    {
+        val space = if (needsSpace) screen.widthOfCharacter(' ', style) else 0;
+        if (x + space + screen.widthOf(word, style) > mostWidth && x > 0)
+        {
+            endLine(height);
+        }
+        else
+        {
+            x += space;
+        }
+        add(screen, word, style, color);
+        needsSpace = true;
+    }
+
+    /// The height of the last line, or null if there is something in it.
+    ?float32 lastEmptyHeight()
+    {
+        val last = words.lines.last();
+        if (last == null || !last.runs.isEmpty)
+        {
+            return null;
+        }
+        return last.height;
+    }
+
+    /// The next word follows without a space.
+    void joinNext() var
+    {
+        needsSpace = false;
+    }
+
+    void endLine(float32 height) var
+    {
+        words.width = max(words.width, x);
+        words.height += height;
+        words.lines.add(Line { runs = exchange(var runs, []), height = height });
+        x = 0;
+        needsSpace = false;
+    }
+}

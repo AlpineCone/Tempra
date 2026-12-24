@@ -1,0 +1,69 @@
+// Finds names of which somebody types only some letters.
+
+/// Names that start with the wanted letters have at least this score, all others less.
+public int32 startScore = 10000;
+
+/// How well a name fits, or null if the letters are not in it in this order. Letters at the
+/// start of a word and next to each other count more.
+public ?int32 score(str wanted, str name)
+{
+    if (wanted.length == 0)
+    {
+        return 0;
+    }
+    if (name.startsWith(wanted))
+    {
+        return startScore + cast<int32>(200 - min(name.length, 200));
+    }
+    var int32 best = -1;
+    for (start in 0..name.length)
+    {
+        if (name[start].toLower() == wanted[0].toLower())
+        {
+            best = max(best, scoreFrom(wanted, name, start) ?? break);
+        }
+    }
+    return if (best >= 0) min(best, startScore - 1) else null;
+}
+
+?int32 scoreFrom(str wanted, str name, usize start)
+{
+    var int32 total = 0;
+    var usize next = 0;
+    var usize previous = 0;
+    for (i in start..name.length)
+    {
+        if (next < wanted.length && name[i].toLower() == wanted[next].toLower())
+        {
+            total += if (next > 0 && previous + 1 == i) 25 else 2;
+            total += if (startsWord(name, i)) 10 else 0;
+            total += if (i == 0) 20 else 0;
+            total += if (name[i] == wanted[next]) 1 else 0;
+            previous = i;
+            next += 1;
+        }
+    }
+    return if (next == wanted.length) max(total * 8 - cast<int32>(min(name.length, 100)) / 4, 0) else null;
+}
+
+bool startsWord(str name, usize place)
+{
+    if (place == 0)
+    {
+        return true;
+    }
+    val before = name[place - 1];
+    return !before.isLetter() && !before.isDigit() || name[place].isUpper() && !before.isUpper();
+}
+
+test "names from some letters"
+{
+    val exact = score("list", "list") ?? 0;
+    val start = score("list", "listFiles") ?? 0;
+    val inner = score("list", "fileList") ?? 0;
+    val spread = score("list", "lazyInputStream") ?? 0;
+    expect(exact > start && start > inner && inner > spread);
+    expect((score("printL", "printLine") ?? 0) >= startScore && (score("printL", "printErrorLine") ?? 0) < startScore);
+    expect(score("fv", "views/fileView.tempra") != null && score("vf", "file") == null);
+    expect((score("tv", "textView") ?? 0) > (score("tv", "activity") ?? 0));
+}

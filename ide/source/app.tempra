@@ -1,0 +1,1201 @@
+// The editor as a whole: what is open, and what each command does.
+import commands;
+import drawing.canvas;
+import drawing.shapes;
+import jobs;
+import language.addresses;
+import language.client;
+import language.messages;
+import projectFiles;
+import std.files;
+import std.paths;
+import text.documents;
+import text.editing;
+import text.places;
+import text.snippets;
+import theme;
+import views.field;
+import views.fileTree;
+import views.look;
+import views.panel;
+import views.picker;
+import views.rows;
+import views.suggestions;
+import views.targets;
+import views.textView;
+import views.words;
+import window;
+
+/// What was asked about a file, and in which state it was then.
+internal struct Question
+{
+    internal string path;
+    internal int32 version;
+}
+
+/// An explanation next to something in the text.
+internal struct Hover
+{
+    internal words.Words words;
+    internal places.Place place;
+}
+
+internal struct Signature
+{
+    internal messages.SignatureHelp help;
+}
+
+internal struct RenameInput
+{
+    internal places.Place place;
+    internal field.Field input;
+}
+
+internal struct FindBar
+{
+    internal field.Field input = field.Field {};
+    internal bool isForAllFiles = false; // Whether Enter searches in all files.
+}
+
+/// Where the typed letters go.
+internal enum Focus
+{
+    Text,
+    Find,
+}
+
+internal enum Dragging
+{
+    Nothing,
+    Text(places.Span start, uint32 clicks),
+    ScrollBar,
+    TreeEdge,
+    PanelEdge,
+}
+
+public struct App
+{
+    internal window.Window frame;
+    internal canvas.Canvas screen;
+    internal look.Look look;
+    internal bool isDark = true;
+    internal float32 fontSize = 14;
+    internal string compiler;
+    internal string folder;
+    internal ?client.Client server = null;
+    internal Map<int64, Question> questions = Map<int64, Question>();
+
+    internal List<textView.TextView> views = [];
+    internal usize current = 0;
+    /// Where the person was before, and where they came back from.
+    internal List<panel.Goal> past = [];
+    internal List<panel.Goal> future = [];
+
+    internal fileTree.FileTree tree;
+    internal rows.Rows treeRows = rows.Rows {};
+    internal bool showsTree = true;
+    internal float32 treeWidth = 230;
+    internal panel.Panel panel = panel.Panel {};
+    internal bool showsPanel = false;
+    internal float32 panelHeight = 200;
+    internal Map<string, List<messages.Problem>> problems = Map<string, List<messages.Problem>>();
+
+    internal Focus focus = .Text;
+    internal ?picker.Picker picker = null;
+    internal ?FindBar finder = null;
+    internal suggestions.Suggestions suggestions = suggestions.Suggestions {};
+    internal ?places.Place suggestionsAt = null; // Where the word starts that suggestions were asked for.
+    internal ?Signature signature = null;
+    internal ?Hover hover = null;
+    internal ?RenameInput renaming = null;
+    internal List<messages.Action> fixes = [];
+
+    internal ?jobs.Job job = null;
+    internal string jobTitle = "";
+    internal string message = "";
+    internal uint64 messageUntil = 0;
+    internal uint32 searchNumber = 0;
+
+    /// What a click hits, from the last picture. The later ones are above the others.
+    internal List<targets.Spot> spots = [];
+    internal Dragging dragging = .Nothing;
+    internal shapes.Point pointer = shapes.Point { x = -1, y = -1 };
+    internal shapes.Area textArea = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
+
+    // Times in milliseconds at which something is due, or 0.
+    internal uint64 refreshAt = 0; // Colors and hints.
+    internal uint64 highlightAt = 0;
+    internal uint64 hoverAt = 0;
+    internal uint64 explainAt = 0;
+    internal uint64 caretMovedAt = 0;
+    internal int64 formatThenSave = 0; // The question that the file waits for before it is saved.
+    internal bool needsPicture = true;
+    internal bool isCaretVisible = true;
+    internal bool isFocused = true;
+    internal bool isClosing = false;
+    internal string pictureName = ""; // Where the next picture is saved, for tests.
+
+    public Error!this(str compiler, str folder)
+    {
+        this.compiler = string(compiler);
+        this.folder = string(folder);
+        frame = window.Window("Tempra", 1360, 860) catch (error) fail .Window(error);
+        screen = canvas.Canvas(frame.makeRenderer() catch (error) fail .Window(error)) catch (_) fail .Font;
+        look = look.Look(theme.dark, 1, 14);
+        tree = fileTree.FileTree(folder);
+        startServer();
+        setLook();
+        setTitle();
+    }
+
+    void startServer() var
+    {
+        server = client.Client(compiler, folder) catch (_) null;
+        if (server == null)
+        {
+            say("'{compiler}' did not start, so there is no help with the code");
+        }
+    }
+
+    internal void setLook() var
+    {
+        look = look.Look(if (isDark) theme.dark else theme.light, frame.scale(), fontSize);
+        needsPicture = true;
+    }
+
+    /// Shows a message at the bottom for some seconds.
+    internal void say(own string text) var
+    {
+        message = text;
+        messageUntil = window.now() + 6000;
+        needsPicture = true;
+    }
+
+    // --------------------------------------------------------------- open files
+
+    /// The file that is visible, or null if none is open.
+    internal ?*var textView.TextView view() var
+    {
+        return if (current < views.length) &var views[current] else null;
+    }
+
+    internal ?usize indexOfFile(str path)
+    {
+        for (index, each in views)
+        {
+            if (each.path == path)
+            {
+                return index;
+            }
+        }
+        return null;
+    }
+
+    /// Opens a file, or shows it if it is open. Returns whether that worked.
+    public bool open(str path) var
+    {
+        closePopups();
+        val known = indexOfFile(path);
+        if (known != null)
+        {
+            show(known);
+            return true;
+        }
+        val content = files.readText(path) catch (error)
+        {
+            say("{path}: {error}");
+            return false;
+        };
+        if (content.contains("\0"))
+        {
+            say("'{paths.fileName(path)}' is no text");
+            return false;
+        }
+        var opened = textView.TextView(string(path), content);
+        if (server != null && opened.file.language == .Tempra)
+        {
+            server.open(path, opened.file.document);
+        }
+        setMarks(var opened);
+        views.add(opened);
+        show(views.length - 1);
+        return true;
+    }
+
+    internal void show(usize index) var
+    {
+        current = index;
+        closePopups();
+        focus = .Text;
+        refreshAt = window.now();
+        caretMoved();
+        setTitle();
+        val path = if (index < views.length) views[index].path.clone() else return;
+        val row = tree.reveal(path);
+        if (row != null)
+        {
+            treeRows.chosen = row;
+            needsReveal = true;
+        }
+    }
+
+    internal bool needsReveal = false;
+
+    internal void setTitle() var
+    {
+        val name = paths.fileName(folder);
+        if (current < views.length)
+        {
+            frame.setTitle("{views[current].title()} – {name} – Tempra");
+        }
+        else
+        {
+            frame.setTitle("{name} – Tempra");
+        }
+        needsPicture = true;
+    }
+
+    /// Goes to a place in a file, and remembers where the person was.
+    internal void goTo(str path, places.Span span) var
+    {
+        rememberPlace();
+        future.clear();
+        visit(path, span);
+    }
+
+    void visit(str path, places.Span span) var
+    {
+        if (!open(path))
+        {
+            return;
+        }
+        val shown = view() ?? return;
+        shown.file.select(span);
+        shown.showCaret();
+        caretMoved();
+    }
+
+    /// Where the caret is, or null if no file is open.
+    ?panel.Goal here()
+    {
+        if (current >= views.length)
+        {
+            return null;
+        }
+        return panel.Goal { path = views[current].path.clone(), span = views[current].file.mainCaret.span };
+    }
+
+    /// The same if the server knows the file.
+    ?panel.Goal asked()
+    {
+        val isKnown = current < views.length && views[current].file.language == .Tempra && server != null;
+        return if (isKnown) here() else null;
+    }
+
+    void rememberPlace() var
+    {
+        val place = here() ?? return;
+        past.add(place);
+    }
+
+    void goBack() var
+    {
+        val goal = past.removeLast() ?? return;
+        val place = here();
+        if (place != null)
+        {
+            future.add(place);
+        }
+        visit(goal.path, goal.span);
+    }
+
+    void goForward() var
+    {
+        val goal = future.removeLast() ?? return;
+        rememberPlace();
+        visit(goal.path, goal.span);
+    }
+
+    /// Closes a file, or asks first if it has changes.
+    internal void closeFile(usize index) var
+    {
+        if (index >= views.length)
+        {
+            return;
+        }
+        if (views[index].file.document.isChanged)
+        {
+            show(index);
+            var items = List<picker.Item>();
+            items.add(picker.Item { name = string("Save it and close it"), choice = .SaveAndClose });
+            items.add(picker.Item { name = string("Close it without saving"), choice = .CloseWithoutSaving });
+            items.add(picker.Item { name = string("Leave it open"), choice = .Nothing });
+            picker = picker.Picker(.CloseFile, items);
+            needsPicture = true;
+            return;
+        }
+        dropFile(index);
+    }
+
+    internal void dropFile(usize index) var
+    {
+        val gone = views.removeAt(index);
+        if (server != null && gone.file.language == .Tempra)
+        {
+            server.close(gone.path);
+        }
+        show(if (current > index || current == views.length && current > 0) current - 1 else current);
+    }
+
+    /// Leaves, or asks first if there are changes.
+    internal void close() var
+    {
+        var bool hasChanges = false;
+        for (each in views)
+        {
+            hasChanges = hasChanges || each.file.document.isChanged;
+        }
+        if (!hasChanges)
+        {
+            isClosing = true;
+            return;
+        }
+        var items = List<picker.Item>();
+        items.add(picker.Item { name = string("Save all and leave"), choice = .SaveAndClose });
+        items.add(picker.Item { name = string("Leave without saving"), choice = .CloseWithoutSaving });
+        items.add(picker.Item { name = string("Stay"), choice = .Nothing });
+        picker = picker.Picker(.CloseEditor, items);
+        needsPicture = true;
+    }
+
+    // ------------------------------------------------------------------- saving
+
+    /// Formats the visible file and saves it.
+    void save() var
+    {
+        val place = asked();
+        if (place != null && server != null)
+        {
+            formatThenSave = server.askFormat(place.path);
+            remember(formatThenSave);
+        }
+        else if (current < views.length)
+        {
+            _ = write(current);
+        }
+    }
+
+    /// Writes a file to the disk. Returns whether that worked.
+    internal bool write(usize index) var
+    {
+        val shown = &var views[index];
+        files.writeText(shown.path, shown.file.document.fileText()) catch (error)
+        {
+            val path = shown.path.clone();
+            say("{path}: {error}");
+            return false;
+        }
+        shown.file.document.markSaved();
+        if (server != null && shown.file.language == .Tempra)
+        {
+            server.save(shown.path);
+        }
+        needsPicture = true;
+        return true;
+    }
+
+    internal bool writeAll() var
+    {
+        var bool isDone = true;
+        for (index in 0..views.length)
+        {
+            if (views[index].file.document.isChanged)
+            {
+                isDone = write(index) && isDone;
+            }
+        }
+        return isDone;
+    }
+
+    /// Reads files again that another program has changed, if they have no changes here.
+    internal void readAgain() var
+    {
+        for (var each in views)
+        {
+            if (each.file.document.isChanged)
+            {
+                continue;
+            }
+            val content = files.readText(each.path) catch (_) continue;
+            if (content == each.file.document.fileText())
+            {
+                continue;
+            }
+            val caret = each.file.mainCaret.head;
+            val all = places.Span { start = places.Place { line = 0, column = 0 }, end = each.file.document.lastPlace };
+            each.file.apply([documents.Change { span = all, text = content.replace("\r\n", "\n") }]);
+            each.file.document.markSaved();
+            each.file.goTo(caret);
+        }
+        tree.refresh();
+        needsPicture = true;
+    }
+
+    // ----------------------------------------------------------------- commands
+
+    internal void run(commands.Command command) var
+    {
+        needsPicture = true;
+        hover = null;
+        switch (command)
+        {
+            .ShowCommands => showCommands(),
+            .OpenFile => showFiles(),
+            .FindSymbol =>
+            {
+                picker = picker.Picker(.AllNames, []);
+                searchNames();
+            }
+            .ListSymbols => askNames(),
+            .GoToLine => picker = picker.Picker(.Line, []),
+            .NewFile => picker = picker.Picker(.NewFile, []),
+            .Save => save(),
+            .Leave => close(),
+            .SaveAll => _ = writeAll(),
+            .CloseFile => closeFile(current),
+            .NextFile => show(if (views.length == 0) 0 else (current + 1) % views.length),
+            .PreviousFile => show(if (views.length == 0) 0 else (current + views.length - 1) % views.length),
+            .Find => showFinder(),
+            .FindNext => findNext(false),
+            .FindPrevious => findNext(true),
+            .FindInFiles => findInFiles(),
+            .Suggest => askSuggestions(),
+            .ShowParameters => askSignature(),
+            .ShowInformation =>
+            {
+                val place = here() ?? return;
+                askHover(place.span.start);
+            }
+            .GoToDefinition =>
+            {
+                val place = here() ?? return;
+                askDefinition(place.span.start);
+            }
+            .GoBack => goBack(),
+            .GoForward => goForward(),
+            .ListReferences =>
+            {
+                val place = asked() ?? return;
+                if (server != null)
+                {
+                    remember(server.askReferences(place.path, place.span.start));
+                }
+            }
+            .Rename =>
+            {
+                val place = asked() ?? return;
+                if (server != null)
+                {
+                    remember(server.askRenameStart(place.path, place.span.start));
+                }
+            }
+            .Fix =>
+            {
+                val place = asked() ?? return;
+                if (server != null)
+                {
+                    remember(server.askActions(place.path, place.span));
+                }
+            }
+            .Format =>
+            {
+                val place = asked() ?? return;
+                if (server != null)
+                {
+                    remember(server.askFormat(place.path));
+                }
+            }
+            .NextProblem => goToNextProblem(),
+            .Build => start("build", "Building"),
+            .Run => start("run", "Running"),
+            .Test => start("test", "Testing"),
+            .Stop =>
+            {
+                if (job != null)
+                {
+                    job.stop();
+                }
+            }
+            .ToggleFiles => showsTree = !showsTree,
+            .TogglePanel => showsPanel = !showsPanel,
+            .ToggleTheme =>
+            {
+                isDark = !isDark;
+                setLook();
+            }
+            .Larger =>
+            {
+                fontSize = min(fontSize + 1, 40);
+                setLook();
+            }
+            .Smaller =>
+            {
+                fontSize = max(fontSize - 1, 8);
+                setLook();
+            }
+            .NormalSize =>
+            {
+                fontSize = 14;
+                setLook();
+            }
+            else =>
+            {
+                val shown = view() ?? return;
+                edit(var shown.file, command);
+                shown.showCaret();
+                textChanged();
+            }
+        }
+    }
+
+    void showCommands() var
+    {
+        var items = List<picker.Item>();
+        for (entry in commands.entries)
+        {
+            items.add(picker.Item { name = string(entry.title), keys = commands.describeKeys(entry), choice = .Command(entry.command) });
+        }
+        picker = picker.Picker(.Commands, items);
+    }
+
+    void showFiles() var
+    {
+        var items = List<picker.Item>();
+        for (path in projectFiles.listFiles(folder))
+        {
+            items.add(picker.Item
+            {
+                name = string(paths.fileName(path)),
+                about = string(paths.folder(path)),
+                choice = .File(paths.join(folder, path)),
+            });
+        }
+        picker = picker.Picker(.Files, items);
+    }
+
+    /// Does what was chosen in a list.
+    internal void take(picker.Choice choice, picker.Purpose purpose) var
+    {
+        needsPicture = true;
+        switch (choice)
+        {
+            .Command(command) => run(command),
+            .File(path) => goTo(path, places.Span { start = places.Place { line = 0, column = 0 }, end = places.Place { line = 0, column = 0 } }),
+            .Place(path, span) => goTo(path, span),
+            .Fix(index) =>
+            {
+                val fix = fixes.removeAt(index);
+                if (fix.edit != null)
+                {
+                    applyEverywhere(fix.edit);
+                }
+            }
+            .SaveAndClose =>
+            {
+                if (purpose == .CloseFile)
+                {
+                    if (write(current))
+                    {
+                        dropFile(current);
+                    }
+                }
+                else
+                {
+                    isClosing = writeAll();
+                }
+            }
+            .CloseWithoutSaving =>
+            {
+                if (purpose == .CloseFile)
+                {
+                    dropFile(current);
+                }
+                else
+                {
+                    isClosing = true;
+                }
+            }
+            .Nothing =>
+            {
+            }
+        }
+    }
+
+    /// Does what was typed for a list that has no rows.
+    internal void takeText(str typed, picker.Purpose purpose) var
+    {
+        if (purpose == .Line)
+        {
+            val number = typed.trim().parse<usize>() catch (_) return;
+            val path = (view() ?? return).path.clone();
+            val place = places.Place { line = max(number, 1) - 1, column = 0 };
+            goTo(path, places.Span { start = place, end = place });
+        }
+        else if (purpose == .NewFile && typed.trim() != "")
+        {
+            val path = paths.join(folder, typed.trim());
+            if (!files.exists(path))
+            {
+                files.createFolders(paths.folder(path)) catch (_)
+                {
+                }
+                files.writeText(path, "") catch (error)
+                {
+                    say("{path}: {error}");
+                    return;
+                }
+                tree.refresh();
+            }
+            _ = open(path);
+        }
+    }
+
+    // ------------------------------------------------------------------ finding
+
+    void showFinder() var
+    {
+        val shown = view() ?? return;
+        val selected = shown.file.selectedText();
+        if (finder == null)
+        {
+            finder = FindBar {};
+        }
+        if (selected.length != 0 && !selected.contains("\n"))
+        {
+            finder.input.set(selected);
+        }
+        finder.input.selectAll();
+        finder.isForAllFiles = false;
+        focus = .Find;
+    }
+
+    internal void closeFinder() var
+    {
+        finder = null;
+        focus = .Text;
+        needsPicture = true;
+    }
+
+    internal void findNext(bool backwards) var
+    {
+        val wanted = if (finder != null) finder.input.content.clone() else return;
+        val shown = view() ?? return;
+        val span = shown.file.mainCaret.span;
+        val found = if (backwards) shown.file.findBefore(wanted, span.start, false) else shown.file.find(wanted, span.end, false);
+        if (found != null)
+        {
+            shown.file.select(found);
+            shown.showCaret();
+            caretMoved();
+        }
+    }
+
+    internal void findInFiles() var
+    {
+        val wanted = if (finder != null) finder.input.content.clone() else if (current < views.length) views[current].file.selectedText() else string("");
+        if (wanted.length == 0 || wanted.contains("\n"))
+        {
+            showFinder();
+            if (finder != null)
+            {
+                finder.isForAllFiles = true;
+            }
+            return;
+        }
+        searchNumber += 1;
+        panel.found = panel.PageContent {};
+        panel.page = .Found;
+        showsPanel = true;
+        projectFiles.startSearch(searchNumber, folder, wanted);
+    }
+
+    /// Takes over what a search has found so far.
+    internal void takeFound() var
+    {
+        while (true)
+        {
+            val each = projectFiles.found.tryTake() ?? break;
+            if (each.search != searchNumber)
+            {
+                continue;
+            }
+            needsPicture = true;
+            if (each.path == "")
+            {
+                val count = panel.found.items.length;
+                say("Found {count} {if (count == 1) "line" else "lines"}");
+                continue;
+            }
+            panel.found.items.add(panel.Row { content = each.line.clone(), goal = panel.Goal { path = each.path.clone(), span = each.span } });
+        }
+    }
+
+    // ----------------------------------------------------------------- programs
+
+    /// Runs the compiler for the open folder.
+    void start(str what, str title) var
+    {
+        _ = writeAll();
+        job = null;
+        panel.clearOutput();
+        panel.page = .Output;
+        showsPanel = true;
+        jobTitle = string(title);
+        job = jobs.Job([compiler, what], folder) catch (error)
+        {
+            say("{compiler}: {error}");
+            return;
+        };
+    }
+
+    internal void takeOutput() var
+    {
+        while (job != null)
+        {
+            val news = job.next() ?? break;
+            needsPicture = true;
+            switch (news)
+            {
+                .Text(text) => panel.addOutput(text, folder),
+                .Ended =>
+                {
+                    panel.finishOutput(folder);
+                    val code = job.result();
+                    say(if (code == 0) "{jobTitle}: done" else "{jobTitle}: ended with {code}");
+                    job = null;
+                }
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------- problems
+
+    /// Underlines what is wrong in a file, as far as the server has said it.
+    internal void setMarks(var textView.TextView shown)
+    {
+        shown.file.marks.clear();
+        val known = problems.get(shown.path) ?? return;
+        for (problem in *known)
+        {
+            shown.file.marks.add(editing.Mark { span = problem.range.span, message = problem.message.clone(), severity = problem.severity });
+        }
+    }
+
+    internal void takeProblems(own messages.ProblemList list) var
+    {
+        val path = addresses.pathOf(list.uri);
+        problems.set(path.clone(), list.diagnostics);
+        val index = indexOfFile(path);
+        if (index != null)
+        {
+            // The view and the problems are different parts of this value.
+            var marks = List<editing.Mark>();
+            for (problem in *(problems.get(path) ?? return))
+            {
+                marks.add(editing.Mark { span = problem.range.span, message = problem.message.clone(), severity = problem.severity });
+            }
+            views[index].file.marks = marks;
+        }
+        panel.problems.items.clear();
+        for (file, found in problems)
+        {
+            for (problem in found)
+            {
+                panel.problems.items.add(panel.Row
+                {
+                    content = problem.message.clone(),
+                    severity = problem.severity,
+                    goal = panel.Goal { path = file.clone(), span = problem.range.span },
+                });
+            }
+        }
+        panel.problems.items.sortBy((a, b) => (a.severity ?? 9) < (b.severity ?? 9));
+        needsPicture = true;
+    }
+
+    internal bool hasErrors(str path)
+    {
+        val known = problems.get(path) ?? return false;
+        for (problem in *known)
+        {
+            if (problem.severity == 1)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// A line of a file, open or not.
+    internal string lineOf(str path, usize line)
+    {
+        val index = indexOfFile(path);
+        if (index != null)
+        {
+            val document = &views[index].file.document;
+            return if (line < document.lineCount) string(document.lineAt(line).trim()) else string("");
+        }
+        val content = files.readText(path) catch (_) return string("");
+        for (i, each in content.lines())
+        {
+            if (i == line)
+            {
+                return string(each.trim());
+            }
+        }
+        return string("");
+    }
+
+    internal usize countProblems(int32 severity)
+    {
+        var usize count = 0;
+        for (_, list in problems)
+        {
+            for (problem in list)
+            {
+                count += if (problem.severity == severity) 1 else 0;
+            }
+        }
+        return count;
+    }
+
+    void goToNextProblem() var
+    {
+        val shown = view() ?? return;
+        val head = shown.file.mainCaret.head;
+        var ?places.Span best = null;
+        var ?places.Span first = null;
+        for (mark in shown.file.marks)
+        {
+            val place = mark.span.start;
+            first = if (first == null || place < first.start) mark.span else first;
+            best = if (place > head && (best == null || place < best.start)) mark.span else best;
+        }
+        val goal = best ?? first ?? return;
+        shown.file.goTo(goal.start);
+        shown.showCaret();
+        caretMoved();
+        askHover(goal.start);
+    }
+
+    // ------------------------------------------------------------------ changes
+
+    internal void closePopups() var
+    {
+        closeSuggestions();
+        signature = null;
+        hover = null;
+        hoverAt = 0;
+        renaming = null;
+        needsPicture = true;
+    }
+
+    internal void caretMoved() var
+    {
+        caretMovedAt = window.now();
+        highlightAt = caretMovedAt + 180;
+        needsPicture = true;
+    }
+
+    /// Has to be called after the text may have changed: tells the server about it.
+    internal void textChanged() var
+    {
+        for (var each in views)
+        {
+            val news = each.file.document.takeNews();
+            if (!news.isEmpty && server != null && each.file.language == .Tempra)
+            {
+                server.change(each.path, each.file.document.version, news);
+                refreshAt = window.now() + 120;
+            }
+        }
+        caretMoved();
+    }
+
+    /// Changes several files. Those that are not open yet get opened.
+    internal void applyEverywhere(own messages.WorkspaceEdit edit) var
+    {
+        val shown = current;
+        for (address, edits in edit.changes)
+        {
+            val path = addresses.pathOf(address);
+            if (!open(path))
+            {
+                continue;
+            }
+            views[current].file.apply(changesOf(edits));
+        }
+        if (shown < views.length)
+        {
+            show(shown);
+        }
+        textChanged();
+    }
+
+    /// Replaces a part of the visible file by a suggestion, and adds an import if it needs one.
+    internal void putIn(places.Span span, messages.Suggestion chosen) var
+    {
+        val shown = view() ?? return;
+        val text = if (chosen.insertText != null) chosen.insertText.view() else chosen.label.view();
+        val snippet = if (chosen.insertTextFormat == 2) snippets.read(text) else snippets.Snippet { text = string(text), stops = [] };
+        shown.file.fillIn(span, snippet);
+        val opened = snippet.text.contains("(");
+        if (!chosen.additionalTextEdits.isEmpty)
+        {
+            shown.file.addBefore(changesOf(chosen.additionalTextEdits));
+        }
+        shown.showCaret();
+        closeSuggestions();
+        textChanged();
+        if (opened)
+        {
+            askSignature();
+        }
+    }
+
+    // ---------------------------------------------------------------- questions
+
+    /// Remembers what a question is about, so that an answer that comes too late does no harm.
+    internal void remember(int64 id) var
+    {
+        val shown = view() ?? return;
+        val question = Question { path = shown.path.clone(), version = shown.file.document.version };
+        questions.set(id, question);
+    }
+
+    internal void askSuggestions() var
+    {
+        val place = asked() ?? return;
+        if (server != null)
+        {
+            suggestionsAt = views[current].file.startOfTyped();
+            remember(server.askSuggestions(place.path, place.span.end));
+        }
+    }
+
+    internal void closeSuggestions() var
+    {
+        suggestions.close();
+        suggestionsAt = null; // An answer that still comes is not wanted anymore.
+    }
+
+    internal void askSignature() var
+    {
+        val place = asked() ?? return;
+        if (server != null)
+        {
+            remember(server.askSignature(place.path, place.span.end));
+        }
+    }
+
+    internal void askHover(places.Place place) var
+    {
+        hover = null;
+        if (current >= views.length)
+        {
+            return;
+        }
+        var text = string("");
+        for (mark in views[current].file.marks)
+        {
+            if (mark.span.contains(place) || mark.span.start == place)
+            {
+                text.append(mark.message);
+                text.append("\n\n");
+            }
+        }
+        if (text.length != 0)
+        {
+            hover = Hover { words = words.arrange(screen, look, text, look.of(560)), place = place };
+            needsPicture = true;
+            return;
+        }
+        val shown = asked() ?? return;
+        if (server != null)
+        {
+            remember(server.askHover(shown.path, place));
+        }
+    }
+
+    internal void askDefinition(places.Place place) var
+    {
+        val shown = asked() ?? return;
+        if (server != null)
+        {
+            remember(server.askDefinition(shown.path, place));
+        }
+    }
+
+    void askNames() var
+    {
+        val shown = asked() ?? return;
+        picker = picker.Picker(.Names, []);
+        if (server != null)
+        {
+            remember(server.askSymbols(shown.path));
+        }
+    }
+
+    internal void searchNames() var
+    {
+        if (picker != null && server != null)
+        {
+            questions.set(server.askEverywhere(picker.input.content), Question { path = string(""), version = 0 });
+        }
+    }
+
+    /// Asks for what is due by now.
+    internal void doWhatIsDue() var
+    {
+        val time = window.now();
+        val shown = asked();
+        if (refreshAt != 0 && time >= refreshAt)
+        {
+            refreshAt = 0;
+            if (shown != null && server != null)
+            {
+                val all = places.Span { start = places.Place { line = 0, column = 0 }, end = views[current].file.document.lastPlace };
+                val tokens = server.askTokens(shown.path);
+                val hints = server.askHints(shown.path, all);
+                remember(tokens);
+                remember(hints);
+            }
+        }
+        if (highlightAt != 0 && time >= highlightAt)
+        {
+            highlightAt = 0;
+            if (current < views.length)
+            {
+                views[current].file.highlights.clear();
+                needsPicture = true;
+            }
+            if (shown != null && server != null)
+            {
+                remember(server.askHighlights(shown.path, shown.span.end));
+            }
+        }
+        if (explainAt != 0 && time >= explainAt)
+        {
+            explainAt = 0;
+            val item = suggestions.chosen();
+            if (item != null && suggestions.needsAbout && server != null)
+            {
+                remember(server.askExplanation(*item));
+                suggestions.askedAbout();
+            }
+        }
+        if (hoverAt != 0 && time >= hoverAt)
+        {
+            hoverAt = 0;
+            val place = if (current < views.length) views[current].letterAt(pointer) else null;
+            if (place != null)
+            {
+                askHover(place);
+            }
+        }
+        if (messageUntil != 0 && time >= messageUntil)
+        {
+            messageUntil = 0;
+            message = string("");
+            needsPicture = true;
+        }
+    }
+
+    /// How many milliseconds can pass until something has to be done, if nothing comes.
+    internal int32 timeToWait()
+    {
+        val time = window.now();
+        var uint64 next = if (isFocused) caretMovedAt + (time - caretMovedAt) / blinkTime * blinkTime + blinkTime else time + 60000;
+        for (due in [refreshAt, highlightAt, hoverAt, explainAt, messageUntil])
+        {
+            next = if (due != 0) min(next, due) else next;
+        }
+        return if (next > time) cast<int32>(next - time) else 0;
+    }
+
+    /// Lets the caret appear and disappear.
+    internal void blink() var
+    {
+        val shows = (window.now() - caretMovedAt) / blinkTime % 2 == 0;
+        if (shows != isCaretVisible && isFocused)
+        {
+            isCaretVisible = shows;
+            needsPicture = true;
+        }
+    }
+
+    internal void savePicture(str path) var
+    {
+        // The next picture is drawn, and saved before it is shown.
+        pictureName = string(path);
+        needsPicture = true;
+    }
+}
+
+uint64 blinkTime = 530;
+
+/// Why the editor could not start.
+internal string describe(Error error)
+{
+    return switch (error)
+    {
+        .Window(reason) => "{reason}",
+        .Font => string("the letters cannot be drawn"),
+    };
+}
+
+public enum Error
+{
+    Window(window.WindowError error),
+    Font,
+}
+
+internal List<documents.Change> changesOf([]messages.TextEdit edits)
+{
+    var result = List<documents.Change>();
+    for (edit in edits)
+    {
+        result.add(documents.Change { span = edit.range.span, text = edit.newText.clone() });
+    }
+    result.sortBy((a, b) => a.span.start < b.span.start);
+    return result;
+}
+
+/// The commands that only change the text or the carets.
+void edit(var editing.Editing file, commands.Command command)
+{
+    switch (command)
+    {
+        .Undo => file.undo(),
+        .Redo => file.redo(),
+        .Cut =>
+        {
+            window.copyText(file.selectedText());
+            file.cut();
+        }
+        .Copy => window.copyText(file.selectedText()),
+        .Paste => file.paste(window.copiedText()),
+        .SelectAll => file.selectAll(),
+        .SelectNext => file.selectNext(),
+        .ToggleComment => file.toggleComment(),
+        .CopyLines => file.copyLines(),
+        .RemoveLines => file.removeLines(),
+        .MoveLinesUp => file.moveLines(true),
+        .MoveLinesDown => file.moveLines(false),
+        .Indent => file.indent(),
+        .Unindent => file.unindent(),
+        else =>
+        {
+        }
+    }
+}

@@ -1,0 +1,85 @@
+// The rows of a list that can be longer than its area.
+import drawing.canvas;
+import drawing.shapes;
+import std.math;
+import views.look;
+
+public struct Rows
+{
+    public float32 scroll = 0;
+    public usize chosen = 0;
+    public ?usize hovered = null;
+    shapes.Area area = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
+    float32 height = 1;
+    usize count = 0;
+
+    /// Says where the list is now, and how long it is.
+    public void place(shapes.Area newArea, float32 rowHeight, usize newCount) var
+    {
+        area = newArea;
+        height = rowHeight;
+        count = newCount;
+        chosen = min(chosen, if (count == 0) 0 else count - 1);
+        limit();
+    }
+
+    void limit() var
+    {
+        scroll = scroll.clamp(0, max(cast<float32>(count) * height - area.height, 0)).round();
+    }
+
+    public void scrollBy(float32 distance) var
+    {
+        scroll -= distance;
+        limit();
+    }
+
+    /// The first visible row, and the one after the last.
+    public usize first => min(cast<usize>(scroll / height), count);
+    public usize end => min(cast<usize>((scroll + area.height) / height) + 1, count);
+
+    public shapes.Area areaOf(usize index)
+    {
+        return shapes.Area { x = area.x, y = area.y + cast<float32>(index) * height - scroll, width = area.width, height = height };
+    }
+
+    public ?usize at(shapes.Point point)
+    {
+        if (!area.contains(point))
+        {
+            return null;
+        }
+        val index = cast<usize>((point.y - area.y + scroll) / height);
+        return if (index < count) index else null;
+    }
+
+    /// Goes up or down in the list, and around at its ends.
+    public void choose(int32 step) var
+    {
+        if (count == 0)
+        {
+            return;
+        }
+        chosen = if (step < 0) (if (chosen == 0) count - 1 else chosen - 1) else (chosen + 1) % count;
+        showChosen();
+    }
+
+    public void showChosen() var
+    {
+        val top = cast<float32>(chosen) * height;
+        scroll = scroll.clamp(top + height - area.height, max(top, 0));
+        limit();
+    }
+
+    public void drawBar(var canvas.Canvas screen, look.Look look)
+    {
+        val all = cast<float32>(count) * height;
+        if (all <= area.height)
+        {
+            return;
+        }
+        val size = max(area.height * area.height / all, look.of(20));
+        val y = area.y + scroll / (all - area.height) * (area.height - size);
+        screen.fillRound(shapes.Area { x = area.right - look.of(8), y = y, width = look.of(6), height = size }, look.of(3), look.theme.faint.withAlpha(70));
+    }
+}

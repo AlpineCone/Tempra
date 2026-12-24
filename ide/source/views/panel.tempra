@@ -1,0 +1,156 @@
+// The lists under the text: problems, what a search found, and what programs write.
+import drawing.canvas;
+import drawing.icons;
+import drawing.shapes;
+import std.math;
+import std.paths;
+import text.places;
+import views.look;
+import views.rows;
+import views.textView;
+
+public enum Page
+{
+    Problems,
+    Found,
+    Output,
+}
+
+public struct Goal
+{
+    public string path;
+    public places.Span span;
+}
+
+public struct Row
+{
+    public string content;
+    public ?int32 severity = null;
+    public ?Goal goal = null; // Where a click goes.
+}
+
+public struct PageContent
+{
+    public List<Row> items = [];
+    public rows.Rows rows = rows.Rows {};
+}
+
+public struct Panel
+{
+    public Page page = .Output;
+    public PageContent problems = PageContent {};
+    public PageContent found = PageContent {};
+    public PageContent output = PageContent {};
+    /// What a program wrote after its last whole line.
+    string started = "";
+
+    public *var PageContent current() var
+    {
+        return switch (page)
+        {
+            .Problems => &var problems,
+            .Found => &var found,
+            .Output => &var output,
+        };
+    }
+
+    public void clearOutput() var
+    {
+        output = PageContent {};
+        started = string("");
+    }
+
+    /// Adds what a program wrote. 'folder' is where it runs.
+    public void addOutput(str written, str folder) var
+    {
+        started.append(written);
+        while (true)
+        {
+            val end = started.find("\n") ?? break;
+            addLine(string(started[..end].trimEnd()), folder);
+            started = string(started[end + 1..]);
+        }
+    }
+
+    public void finishOutput(str folder) var
+    {
+        if (started.length != 0)
+        {
+            addLine(exchange(var started, string("")), folder);
+        }
+    }
+
+    void addLine(own string line, str folder) var
+    {
+        val severity = if (line.contains(": error: ")) 1 else if (line.contains(": warning: ")) 2 else null;
+        val goal = goalIn(line, folder);
+        output.items.add(Row { content = line, severity = severity, goal = goal });
+        output.rows.scroll = 1e9; // The end stays visible.
+    }
+
+    public void draw(var canvas.Canvas screen, look.Look look, shapes.Area area, ?usize hovered) var
+    {
+        val isOutput = page == .Output;
+        val shownPage = page;
+        val content = current();
+        content.rows.place(area, if (isOutput) (look.lineHeight * 0.9).round() else look.rowHeight, content.items.length);
+        screen.clip(area);
+        for (index in content.rows.first..content.rows.end)
+        {
+            val item = &content.items[index];
+            val row = content.rows.areaOf(index);
+            if (hovered == index && item.goal != null)
+            {
+                screen.fill(row, look.theme.hovered);
+            }
+            var rest = row;
+            _ = rest.takeLeft(look.of(14));
+            _ = rest.takeRight(look.of(14));
+            if (isOutput)
+            {
+                val color = if (item.severity == null) look.theme.text else textView.colorOf(item.severity, look);
+                _ = screen.writeIn(rest, item.content, look.code, color);
+                continue;
+            }
+            if (item.severity != null)
+            {
+                val icon = if (item.severity == 1) icons.Icon.Error else if (item.severity == 2) icons.Icon.Warning else icons.Icon.Hint;
+                screen.drawIcon(icon, rest.takeLeft(look.of(22)), look.of(15), textView.colorOf(item.severity, look));
+            }
+            if (item.goal != null)
+            {
+                val place = "{paths.fileName(item.goal.path)}:{item.goal.span.start.line + 1}";
+                val style = if (shownPage == .Found) look.code else look.words;
+                val end = screen.writeIn(shapes.Area { x = rest.x, y = rest.y, width = rest.width * 0.75, height = rest.height }, item.content, style, look.theme.text);
+                _ = screen.writeIn(shapes.Area { x = end + look.of(12), y = rest.y, width = rest.right - end - look.of(12), height = rest.height }, place, look.small, look.theme.faint);
+            }
+        }
+        content.rows.drawBar(var screen, look);
+        screen.clip(null);
+    }
+}
+
+/// Finds the place in a message such as 'main.tempra:3:5: error: ...'.
+public ?Goal goalIn(str line, str folder)
+{
+    // On Windows, a path can start with a letter and a colon.
+    val start = line.length - line.trimStart().length;
+    val skipped = if (line.length > start + 2 && line[start + 1] == ':') start + 2 else start;
+    val colon = skipped + (line[skipped..].find(":") ?? return null);
+    var parts = line[colon + 1..].split(":");
+    val number = (parts.next() ?? return null).parse<usize>() catch (_) return null;
+    val column = (parts.next() ?? "1").parse<usize>() catch (_) 1;
+    if (number == 0)
+    {
+        return null;
+    }
+    val place = places.Place { line = number - 1, column = max(column, 1) - 1 };
+    return Goal { path = paths.join(folder, line[start..colon]), span = places.Span { start = place, end = place } };
+}
+
+test "places in messages"
+{
+    val goal = goalIn("source/main.tempra:3:5: error: no", "/a") ?? return expect(false);
+    expect(goal.path == "/a/source/main.tempra" && goal.span.start.line == 2 && goal.span.start.column == 4);
+    expect(goalIn("note: nothing", "/a") == null);
+}

@@ -1,0 +1,5 @@
+Project project = Project
+{
+    name = "sample",
+    outputs = [Output { name = "sample" }],
+};

@@ -1,0 +1,322 @@
+// The window and what the person does in it.
+import drawing.shapes;
+import std.system;
+unsafe import c "SDL3/SDL.h" as sdl;
+
+public enum Key
+{
+    Enter,
+    Escape,
+    Backspace,
+    Delete,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Function(uint8 number),
+    Letter(char8 letter), // What the key writes without others: a small letter, digit or sign.
+    Other,
+}
+
+/// The other keys that are held.
+public struct Modifiers
+{
+    public bool control = false; // The command key on a Mac.
+    public bool shift = false;
+    public bool alt = false;
+}
+
+public enum MouseButton
+{
+    Left,
+    Middle,
+    Right,
+}
+
+public enum Event
+{
+    Key(Key key, Modifiers modifiers),
+    Text(string text),
+    Press(shapes.Point place, MouseButton button, uint32 clicks, Modifiers modifiers),
+    Release(shapes.Point place, MouseButton button),
+    Move(shapes.Point place),
+    Wheel(shapes.Point place, float32 x, float32 y, Modifiers modifiers),
+    FocusGained,
+    FocusLost,
+    Dropped(string path),
+    Close,
+    Changed, // The window has another size, or something else that needs a new picture.
+    Woken, // By 'wake'.
+}
+
+public enum Pointer
+{
+    Arrow,
+    Text,
+    Hand,
+    SideBySide, // To move something to the left and right.
+    UpAndDown,
+}
+
+public enum WindowError : Formattable
+{
+    Failed(string reason),
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        switch (this)
+        {
+            .Failed(reason) => writer.writeText(reason),
+        }
+    }
+}
+
+WindowError lastError()
+{
+    val text = sdl.SDL_GetError();
+    return .Failed(if (text != null) string(unsafe system.textFromC(text)) else string("unknown"));
+}
+
+public struct Window
+{
+    raw *var sdl.SDL_Window window;
+    [5]?raw *var sdl.SDL_Cursor pointers = [null; 5];
+    Pointer pointer = .Arrow;
+
+    public WindowError!this(str title, int32 width, int32 height)
+    {
+        val name = system.CText(title) catch (_) fail .Failed(string("the title has a zero"));
+        if (!sdl.SDL_Init(sdl.SDL_INIT_VIDEO))
+        {
+            fail lastError();
+        }
+        val flags = sdl.SDL_WINDOW_RESIZABLE | sdl.SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        window = sdl.SDL_CreateWindow(name.pointer, width, height, flags) ?? fail lastError();
+        _ = sdl.SDL_StartTextInput(window);
+    }
+
+    ~this()
+    {
+        for (each in pointers)
+        {
+            sdl.SDL_DestroyCursor(each);
+        }
+        sdl.SDL_DestroyWindow(window);
+        sdl.SDL_Quit();
+    }
+
+    /// Makes what a 'Canvas' draws with.
+    public WindowError!raw *var sdl.SDL_Renderer makeRenderer()
+    {
+        val renderer = sdl.SDL_CreateRenderer(window, null) ?? fail lastError();
+        _ = sdl.SDL_SetRenderVSync(renderer, 1);
+        return renderer;
+    }
+
+    /// How much larger everything has to be than on an old screen.
+    public float32 scale()
+    {
+        val found = sdl.SDL_GetWindowDisplayScale(window);
+        return if (found > 0) found else 1;
+    }
+
+    public void setTitle(str title) var
+    {
+        val name = system.CText(title) catch (_) return;
+        _ = sdl.SDL_SetWindowTitle(window, name.pointer);
+    }
+
+    public void setPointer(Pointer newPointer) var
+    {
+        if (newPointer == pointer)
+        {
+            return;
+        }
+        pointer = newPointer;
+        val index = cast<usize>(cast<uint8>(newPointer));
+        if (pointers[index] == null)
+        {
+            pointers[index] = sdl.SDL_CreateSystemCursor(switch (newPointer)
+            {
+                .Arrow => sdl.SDL_SYSTEM_CURSOR_DEFAULT,
+                .Text => sdl.SDL_SYSTEM_CURSOR_TEXT,
+                .Hand => sdl.SDL_SYSTEM_CURSOR_POINTER,
+                .SideBySide => sdl.SDL_SYSTEM_CURSOR_EW_RESIZE,
+                .UpAndDown => sdl.SDL_SYSTEM_CURSOR_NS_RESIZE,
+            });
+        }
+        _ = sdl.SDL_SetCursor(pointers[index]);
+    }
+
+    /// Tells the system where letters appear, for languages that choose them from a list.
+    public void setTextPlace(shapes.Area area) var
+    {
+        val factor = density();
+        val place = sdl.SDL_Rect
+        {
+            x = cast<int32>(area.x / factor),
+            y = cast<int32>(area.y / factor),
+            w = cast<int32>(area.width / factor),
+            h = cast<int32>(area.height / factor),
+        };
+        _ = sdl.SDL_SetTextInputArea(window, &place, 0);
+    }
+
+    float32 density()
+    {
+        val found = sdl.SDL_GetWindowPixelDensity(window);
+        return if (found > 0) found else 1;
+    }
+
+    shapes.Point placeOf(float32 x, float32 y)
+    {
+        val factor = density();
+        return shapes.Point { x = x * factor, y = y * factor };
+    }
+
+    /// Waits for the next event, but not longer than some milliseconds. Null if nothing came
+    /// that matters. With 0 it does not wait, and below that it waits forever.
+    public ?Event wait(int32 milliseconds) var
+    {
+        var sdl.SDL_Event event = unsafe uninitialized<sdl.SDL_Event>();
+        if (!sdl.SDL_WaitEventTimeout(&var event, milliseconds))
+        {
+            return null;
+        }
+        unsafe
+        {
+            val kind = event.type;
+            if (kind == cast<uint32>(sdl.SDL_EVENT_KEY_DOWN))
+            {
+                return .Key(keyOf(event.key.key), modifiersOf(event.key.mod));
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_TEXT_INPUT))
+            {
+                val text = event.text.text;
+                return if (text != null) .Text(string(system.textFromC(text))) else null;
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_MOUSE_BUTTON_DOWN))
+            {
+                val button = buttonOf(event.button.button) ?? return null;
+                val place = placeOf(event.button.x, event.button.y);
+                return .Press(place, button, event.button.clicks, modifiersOf(sdl.SDL_GetModState()));
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_MOUSE_BUTTON_UP))
+            {
+                return .Release(placeOf(event.button.x, event.button.y), buttonOf(event.button.button) ?? return null);
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_MOUSE_MOTION))
+            {
+                return .Move(placeOf(event.motion.x, event.motion.y));
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_MOUSE_WHEEL))
+            {
+                val place = placeOf(event.wheel.mouse_x, event.wheel.mouse_y);
+                return .Wheel(place, event.wheel.x, event.wheel.y, modifiersOf(sdl.SDL_GetModState()));
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_DROP_FILE))
+            {
+                val path = event.drop.data;
+                return if (path != null) .Dropped(string(system.textFromC(path))) else null;
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_QUIT))
+            {
+                return .Close;
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_USER))
+            {
+                return .Woken;
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_WINDOW_FOCUS_GAINED))
+            {
+                return .FocusGained;
+            }
+            if (kind == cast<uint32>(sdl.SDL_EVENT_WINDOW_FOCUS_LOST))
+            {
+                return .FocusLost;
+            }
+            if (kind >= cast<uint32>(sdl.SDL_EVENT_WINDOW_FIRST) && kind <= cast<uint32>(sdl.SDL_EVENT_WINDOW_LAST))
+            {
+                return .Changed;
+            }
+        }
+        return null;
+    }
+}
+
+Key keyOf(uint32 code)
+{
+    return switch (code)
+    {
+        sdl.SDLK_RETURN, sdl.SDLK_KP_ENTER => .Enter,
+        sdl.SDLK_ESCAPE => .Escape,
+        sdl.SDLK_BACKSPACE => .Backspace,
+        sdl.SDLK_DELETE => .Delete,
+        sdl.SDLK_TAB => .Tab,
+        sdl.SDLK_LEFT => .Left,
+        sdl.SDLK_RIGHT => .Right,
+        sdl.SDLK_UP => .Up,
+        sdl.SDLK_DOWN => .Down,
+        sdl.SDLK_HOME => .Home,
+        sdl.SDLK_END => .End,
+        sdl.SDLK_PAGEUP => .PageUp,
+        sdl.SDLK_PAGEDOWN => .PageDown,
+        else => if (code >= sdl.SDLK_F1 && code <= sdl.SDLK_F12) .Function(cast<uint8>(code - sdl.SDLK_F1 + 1))
+            else if (code >= 32 && code < 127) .Letter(cast<char8>(code))
+            else .Other,
+    };
+}
+
+Modifiers modifiersOf(sdl.SDL_Keymod keys)
+{
+    val control = if (target.system == .MacOs) sdl.SDL_KMOD_GUI else sdl.SDL_KMOD_CTRL;
+    return Modifiers
+    {
+        control = cast<uint32>(keys) & control != 0,
+        shift = cast<uint32>(keys) & sdl.SDL_KMOD_SHIFT != 0,
+        alt = cast<uint32>(keys) & sdl.SDL_KMOD_ALT != 0,
+    };
+}
+
+?MouseButton buttonOf(uint8 number)
+{
+    return switch (number)
+    {
+        1 => .Left,
+        2 => .Middle,
+        3 => .Right,
+        else => null,
+    };
+}
+
+/// Lets 'wait' return. Any thread can call this.
+public void wake()
+{
+    var sdl.SDL_Event event = unsafe uninitialized<sdl.SDL_Event>();
+    event.user = sdl.SDL_UserEvent { type = cast<uint32>(sdl.SDL_EVENT_USER) };
+    _ = sdl.SDL_PushEvent(&var event);
+}
+
+/// Milliseconds since the program started.
+public uint64 now()
+{
+    return sdl.SDL_GetTicks();
+}
+
+public void copyText(str text)
+{
+    val copy = system.CText(text) catch (_) return;
+    _ = sdl.SDL_SetClipboardText(copy.pointer);
+}
+
+public string copiedText()
+{
+    val text = sdl.SDL_GetClipboardText() ?? return string("");
+    defer sdl.SDL_free(text);
+    return string(unsafe system.textFromC(text)).replace("\r\n", "\n");
+}

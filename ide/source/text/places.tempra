@@ -1,0 +1,52 @@
+// Places in a text.
+
+/// A line, and how many bytes of it are in front of the place. Both start at 0.
+public struct Place : Ordered
+{
+    public usize line;
+    public usize column;
+
+    public Order operator <=>(Place other)
+    {
+        return if (line != other.line) compare(line, other.line) else compare(column, other.column);
+    }
+}
+
+/// Everything from one place up to another one, which does not come before it.
+public struct Span
+{
+    public Place start;
+    public Place end;
+
+    public bool isEmpty => start == end;
+
+    public bool contains(Place place)
+    {
+        return place >= start && place <= end;
+    }
+}
+
+/// The span between two places, whichever comes first.
+public Span between(Place a, Place b)
+{
+    return if (a <= b) Span { start = a, end = b } else Span { start = b, end = a };
+}
+
+/// Where a place is after the text of 'old' was replaced, and the new text ends at 'newEnd'.
+/// Places inside of it go to its new end.
+public Place moved(Place place, Span old, Place newEnd)
+{
+    if (place < old.start || place == old.start && old.isEmpty == false)
+    {
+        return place;
+    }
+    if (place <= old.end)
+    {
+        return newEnd;
+    }
+    if (place.line == old.end.line)
+    {
+        return Place { line = newEnd.line, column = newEnd.column + place.column - old.end.column };
+    }
+    return Place { line = place.line - old.end.line + newEnd.line, column = place.column };
+}

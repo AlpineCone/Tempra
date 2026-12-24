@@ -1,0 +1,145 @@
+// A text of one line that somebody types, such as what to search for.
+import drawing.canvas;
+import drawing.shapes;
+import text.documents;
+import views.look;
+import window;
+
+public struct Field
+{
+    public string content = "";
+    usize caret = 0;
+    usize anchor = 0; // What is between this and the caret is selected.
+    float32 scroll = 0;
+
+    public void set(str newContent) var
+    {
+        content = string(newContent);
+        anchor = 0;
+        caret = content.length;
+    }
+
+    public void selectAll() var
+    {
+        anchor = 0;
+        caret = content.length;
+    }
+
+    public void insert(str typed) var
+    {
+        val start = min(caret, anchor);
+        val end = max(caret, anchor);
+        var result = string(content[..start]);
+        result.append(typed.replace("\n", " "));
+        val newCaret = result.length;
+        result.append(content[end..]);
+        content = result;
+        caret = newCaret;
+        anchor = newCaret;
+    }
+
+    /// Returns whether the key was for the field.
+    public bool press(window.Key key, window.Modifiers modifiers) var
+    {
+        switch (key)
+        {
+            .Backspace =>
+            {
+                if (caret == anchor)
+                {
+                    anchor = if (modifiers.control) 0 else before(caret);
+                }
+                insert("");
+            }
+            .Delete =>
+            {
+                if (caret == anchor)
+                {
+                    anchor = after(caret);
+                }
+                insert("");
+            }
+            .Left => moveTo(if (caret != anchor && !modifiers.shift) min(caret, anchor) else before(caret), modifiers.shift),
+            .Right => moveTo(if (caret != anchor && !modifiers.shift) max(caret, anchor) else after(caret), modifiers.shift),
+            .Home => moveTo(0, modifiers.shift),
+            .End => moveTo(content.length, modifiers.shift),
+            .Letter(letter) =>
+            {
+                if (!modifiers.control)
+                {
+                    return false;
+                }
+                switch (letter)
+                {
+                    'a' => selectAll(),
+                    'c' => window.copyText(content[min(caret, anchor)..max(caret, anchor)]),
+                    'x' =>
+                    {
+                        window.copyText(content[min(caret, anchor)..max(caret, anchor)]);
+                        insert("");
+                    }
+                    'v' => insert(window.copiedText()),
+                    else => return false,
+                }
+            }
+            else => return false,
+        }
+        return true;
+    }
+
+    void moveTo(usize place, bool selects) var
+    {
+        caret = place;
+        anchor = if (selects) anchor else place;
+    }
+
+    usize before(usize place)
+    {
+        var result = if (place == 0) 0 else place - 1;
+        while (result > 0 && documents.isInside(content[result]))
+        {
+            result -= 1;
+        }
+        return result;
+    }
+
+    usize after(usize place)
+    {
+        var result = min(place + 1, content.length);
+        while (result < content.length && documents.isInside(content[result]))
+        {
+            result += 1;
+        }
+        return result;
+    }
+
+    /// Draws the field. 'invitation' is what stands there while it is empty.
+    public void draw(var canvas.Canvas screen, look.Look look, shapes.Area area, str invitation, bool hasFocus) var
+    {
+        val colors = &look.theme;
+        screen.fillRound(area, look.of(5), if (hasFocus) colors.accent else colors.line);
+        screen.fillRound(area.inside(look.of(1)), look.of(4), colors.background);
+        val inner = area.inside(look.of(1));
+        val room = shapes.Area { x = inner.x + look.of(8), y = inner.y, width = inner.width - look.of(16), height = inner.height };
+        if (content.length == 0)
+        {
+            _ = screen.writeIn(room, invitation, look.words, colors.faint);
+        }
+        screen.clip(room.inside(-1));
+        val caretX = screen.widthOf(content[..caret], look.words);
+        scroll = scroll.clamp(max(caretX - room.width + look.of(4), 0), caretX);
+        if (caret != anchor)
+        {
+            val anchorX = screen.widthOf(content[..anchor], look.words);
+            val from = min(caretX, anchorX);
+            val place = shapes.Area { x = room.x + from - scroll, y = room.y + look.of(4), width = max(caretX, anchorX) - from, height = room.height - look.of(8) };
+            screen.fill(place, colors.selection);
+        }
+        _ = screen.write(content, room.x - scroll, screen.lineIn(room, look.words), look.words, colors.text);
+        if (hasFocus)
+        {
+            screen.fill(shapes.Area { x = room.x + caretX - scroll, y = room.y + look.of(5), width = look.of(1.5), height = room.height - look.of(10) }, colors.accent);
+        }
+        screen.clip(null);
+    }
+}
