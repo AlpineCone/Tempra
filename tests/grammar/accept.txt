@@ -125,6 +125,7 @@ switch (x) { .A => { go(); } .B => return, else => run(), }
 defer file.close();
 errdefer { release(pixels); }
 try file.readInto(var pixels.bytes);
+try unsafe file.readRaw(place);
 save(x) catch (e) { return; }
 comptime if (target.system == .Windows) { useConsole(); }
 _ = f();

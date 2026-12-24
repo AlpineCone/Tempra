@@ -182,7 +182,8 @@ Expr* Checker::checkAddress(const UnaryExpr& node, bool isMutable)
         }
         return checkSlice(*slice, true);
     }
-    Expr* value = settle(checkPlace(node.operand));
+    // After a test, the address is that of the value in an optional, unless somebody wants the other.
+    Expr* value = known(settle(checkPlace(node.operand)));
     if (value->type->isError())
     {
         return errorExpr(range);

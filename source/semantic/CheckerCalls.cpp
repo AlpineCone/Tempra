@@ -139,11 +139,11 @@ Expr* Checker::checkMemberCall(const CallExpr& node, const MemberExpr& member, c
         return type != nullptr ? checkConstruction(node, type, candidates.range)
                                : callValue(node, symbolValue(*outside.symbol, member.name, &member, member.arguments));
     }
-    if (const auto* name = as<NameExpr>(member.base); name != nullptr && member.name.text == "of")
+    if (const auto* name = as<NameExpr>(member.base); name != nullptr && (member.name.text == "of" || member.name.text == "getDefault"))
     {
         if (const Local* field = findFieldInfo(name->name.text))
         {
-            return checkFieldOf(node, field);
+            return member.name.text == "of" ? checkFieldOf(node, field) : checkFieldDefault(node, field);
         }
     }
     if (const Type* type = asTypeName(member.base))
@@ -458,6 +458,98 @@ int Checker::distanceTo(const Node* node, const Expr* value, const Local& parame
     return type->is(TypeKind::Optional) && !value->type->is(TypeKind::Optional) ? 2 : 1;
 }
 
+namespace
+{
+
+/// Finds out which one of two generic functions says more about its parameters. `[]T` says
+/// more than `T`, and so does `T` with an interface that it needs.
+struct Precision
+{
+    const FunctionDecl& first;
+    const FunctionDecl& second;
+    bool isFirstMore = false;
+    bool isSecondMore = false;
+
+    static const GenericParameter* genericOf(const Node* node, const FunctionDecl& function)
+    {
+        const auto* type = as<NamedType>(node);
+        const auto* value = as<NameExpr>(node);
+        const bool isPlain = type != nullptr ? type->path.size() == 1 && type->arguments.empty() : value != nullptr;
+        if (!isPlain)
+        {
+            return nullptr;
+        }
+        const std::string_view name = type != nullptr ? type->path[0].text : value->name.text;
+        const auto found = std::ranges::find(function.generics, name, [](const GenericParameter& each) { return each.name.text; });
+        return found != function.generics.end() ? &*found : nullptr;
+    }
+
+    void compare(const Node* a, const Node* b)
+    {
+        if (a == nullptr || b == nullptr)
+        {
+            return;
+        }
+        const GenericParameter* anyA = genericOf(a, first);
+        const GenericParameter* anyB = genericOf(b, second);
+        if (anyA != nullptr || anyB != nullptr)
+        {
+            isFirstMore |= anyB != nullptr && (anyA == nullptr || (!anyA->bounds.empty() && anyB->bounds.empty()));
+            isSecondMore |= anyA != nullptr && (anyB == nullptr || (!anyB->bounds.empty() && anyA->bounds.empty()));
+        }
+        else if (a->kind == b->kind)
+        {
+            compareParts(a, b);
+        }
+    }
+
+    void compareParts(const Node* a, const Node* b)
+    {
+        if (const auto* pointer = as<PointerType>(a))
+        {
+            compare(pointer->target, as<PointerType>(b)->target);
+        }
+        else if (const auto* slice = as<SliceType>(a))
+        {
+            compare(slice->element, as<SliceType>(b)->element);
+        }
+        else if (const auto* array = as<ArrayType>(a))
+        {
+            compare(array->length, as<ArrayType>(b)->length);
+            compare(array->element, as<ArrayType>(b)->element);
+        }
+        else if (const auto* optional = as<OptionalType>(a))
+        {
+            compare(optional->value, as<OptionalType>(b)->value);
+        }
+        else if (const auto* result = as<ResultType>(a))
+        {
+            compare(result->error, as<ResultType>(b)->error);
+            compare(result->value, as<ResultType>(b)->value);
+        }
+        else if (const auto* named = as<NamedType>(a); named != nullptr && named->arguments.size() == as<NamedType>(b)->arguments.size())
+        {
+            for (size_t i = 0; i < named->arguments.size(); ++i)
+            {
+                compare(named->arguments[i], as<NamedType>(b)->arguments[i]);
+            }
+        }
+    }
+};
+
+/// Whether one of two generic functions that both take the arguments was written for fewer types.
+bool isMorePrecise(const FunctionDecl& first, const FunctionDecl& second)
+{
+    Precision precision{first, second};
+    for (size_t i = 0; i < std::min(first.parameters.size(), second.parameters.size()); ++i)
+    {
+        precision.compare(first.parameters[i].type, second.parameters[i].type);
+    }
+    return precision.isFirstMore && !precision.isSecondMore;
+}
+
+} // namespace
+
 Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& node, const Type* wanted, Arguments& given)
 {
     const SourceRange range = rangeOf(&node);
@@ -530,7 +622,16 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
             return a.farness < b.farness;
         }
         // The one that was written for these types, and without defaults.
-        return a.isGeneric != b.isGeneric ? b.isGeneric : a.function->parameters.size() < b.function->parameters.size();
+        if (a.isGeneric != b.isGeneric)
+        {
+            return b.isGeneric;
+        }
+        if (a.isGeneric && isMorePrecise(*a.function->declaration, *b.function->declaration))
+        {
+            return true;
+        }
+        return a.function->parameters.size() < b.function->parameters.size() &&
+            !(a.isGeneric && isMorePrecise(*b.function->declaration, *a.function->declaration));
     };
     for (Fit& fit : fits)
     {
@@ -1271,7 +1372,25 @@ Expr* Checker::checkComptimeCall(const CallExpr& node, const NameExpr& callee, s
         }
         return isAbstract(type) ? make(ExprKind::Unknown, types.text, range) : textExpr(toString(type), types.text, range);
     }
-    const Expr* text = checkConstant(node.arguments[0], types.text, "this text");
+    const Expr* text = nullptr;
+    if (name == "compileError")
+    {
+        // This text can have values in it.
+        const Body outer = enterComptime();
+        Expr* value = coerce(checkValue(node.arguments[0], nullptr), coreType("Format"));
+        if (value->kind != ExprKind::Error)
+        {
+            Expr* kept = make(ExprKind::Call, types.text, value->range, functionValue(*coreFunction("keepText"), value->range, true));
+            kept->items = program.arena.copy(std::vector{value});
+            value = kept;
+        }
+        body = outer;
+        text = computeConstant(value, node.arguments[0], "this text");
+    }
+    else
+    {
+        text = checkConstant(node.arguments[0], types.text, "this text");
+    }
     if (text->kind == ExprKind::Unknown)
     {
         return make(ExprKind::Unknown, name == "embed" ? types.slice(types.find("uint8"), false) : types.never, range);

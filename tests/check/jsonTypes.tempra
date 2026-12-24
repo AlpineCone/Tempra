@@ -1,0 +1,28 @@
+// Types that JSON cannot have.
+import std.console;
+import std.json;
+
+enum Shape
+{
+    Circle(float64 radius),
+}
+
+struct Secret
+{
+    public int32 known;
+    int32 hidden;
+}
+
+struct Holder
+{
+    public Shape shape;
+}
+
+!void main()
+{
+    val shape = Shape.Circle(1);
+    console.printLine(json.write(shape)); //! JSON has nothing for the type 'Shape'
+    val secret = try json.read<Secret>("{{}}"); //! 'Secret' cannot be read from JSON, because its field 'hidden' is neither public nor has a default
+    val holder = try json.read<Holder>("{{}}"); //! 'Shape' cannot be read from JSON
+    console.printLine("{secret.known} {5:0} {"a":05}"); //! a width must follow this '0'
+}

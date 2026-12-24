@@ -1,0 +1,108 @@
+// Reading and writing JSON.
+import std.console;
+import std.json;
+import std.math;
+
+enum Theme
+{
+    Light,
+    Dark,
+}
+
+struct Window
+{
+    public int32 width = 800;
+    public ?int32 height;
+}
+
+struct Settings
+{
+    public string title;
+    public Theme theme = .Dark;
+    public Window window;
+    public List<string> files = [];
+    public Map<string, float64> scales;
+    public [2]uint8 pair;
+    public ?own *Window other;
+    uint32 changes = 7;
+}
+
+void show(str text)
+{
+    val value = json.read<json.Value>(text) catch (error)
+    {
+        console.printLine(error.describe());
+        return;
+    };
+    console.printLine("{json.write(value)}");
+}
+
+void showSettings(str text)
+{
+    val settings = json.read<Settings>(text) catch (error)
+    {
+        console.printLine(error.describe());
+        return;
+    };
+    console.printLine("{json.write(settings)}");
+}
+
+!void main()
+{
+    show(" [1, -2.5, 1e3, true, null, \"a\\n\\u00e9\\ud83d\\ude00\", {{\"x\": {{}}, \"y\": []}}, 12345678901234567890] ");
+    showSettings("{{\"title\": \"One\", \"window\": {{\"height\": 5, \"more\": [1, {{}}]}}, \"scales\": {{\"a\": 0.5}}, \"pair\": [1, 2], \"theme\": \"Light\", \"other\": {{}}, \"files\": [\"x\", \"y\"]}}");
+    showSettings("{{\"title\": \"One\", \"files\": [\"x\", \"y\"], \"window\": {{}}, \"scales\": {{}}}}");
+    showSettings("{{\"title\": \"One\", \"title\": \"Two\"}}");
+    showSettings("{{\"title\": \"One\", \"pair\": [1, 300]}}");
+    showSettings("{{\"title\": \"One\", \"pair\": [1]}}");
+    showSettings("{{\"theme\": \"Blue\"}}");
+    showSettings("{{\"window\": {{\"width\": 1.5}}}}");
+    show("[1, 2,]");
+    show("[1 2]");
+    show("{{\"a\": 1,\n \"é\" 2}}");
+    show("01");
+    show("\"a");
+    show("\"\\x\"");
+    show("\"\\ud800\"");
+    show("[true] x");
+    show("");
+    show("nul");
+    show("{"[".repeat(200)}");
+    val value = try json.read<json.Value>("{{\"user\": {{\"name\": \"Ada\", \"age\": 36}}}}");
+    val user = value.get("user") ?? return;
+    val name = user.get("name") ?? return;
+    val age = user.get("age") ?? return;
+    console.printLine("{name.asText() ?? "?"} {age.asInteger() ?? 0} {age.asNumber() ?? 0} {user.get("size") == null}");
+    console.printLine("{json.write(value, 2)}");
+    [3]float64 numbers = [1.0, 0.1, math.Infinity];
+    console.printLine("{json.write(numbers)} {json.write("tab\t\"\\\u{1}")} {json.write('é')}");
+}
+
+// prints:
+// [1,-2.5,1000.0,true,null,"a\né😀",{"x":{},"y":[]},1.2345678901234567e+19]
+// {"title":"One","theme":"Light","window":{"width":800,"height":5},"files":["x","y"],"scales":{"a":0.5},"pair":[1,2],"other":{"width":800,"height":null}}
+// line 1, column 1: 'pair' is missing
+// line 1, column 18: 'title' is there twice
+// line 1, column 30: the number does not fit in a uint8
+// line 1, column 26: expected 2 items, and there are 1
+// line 1, column 11: 'Blue' is no Theme
+// line 1, column 22: expected a number without a fraction or exponent
+// line 1, column 7: expected a value after ','
+// line 1, column 4: expected ',' or ']'
+// line 2, column 6: expected ':'
+// line 1, column 2: expected nothing more after the value
+// line 1, column 3: the text does not end
+// line 1, column 4: there is no such character after '\'
+// line 1, column 8: half of a character is missing
+// line 1, column 8: expected nothing more after the value
+// line 1, column 1: expected a value
+// line 1, column 1: expected a value
+// line 1, column 130: there are more than 128 arrays and objects inside each other
+// Ada 36 36.0 true
+// {
+//   "user": {
+//     "name": "Ada",
+//     "age": 36
+//   }
+// }
+// [1.0,0.1,null] "tab\t\"\\\u0001" "é"

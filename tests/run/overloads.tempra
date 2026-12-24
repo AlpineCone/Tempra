@@ -1,0 +1,80 @@
+// Which one of several functions with the same name is called.
+import std.console;
+
+// The function that says more about its parameter is called.
+void show<T>(*T value)
+{
+    console.print("{typeInfo<T>().name}; ");
+}
+
+void show<T>(*List<T> value)
+{
+    console.print("list of {value.length}: ");
+    for (item in *value)
+    {
+        show(&item);
+    }
+}
+
+void show<T>(*own *T value)
+{
+    console.print("owned ");
+    show(&**value);
+}
+
+void show<T>(*?T value)
+{
+    console.print("maybe ");
+    showInside(*value);
+}
+
+void showInside<T>(?T value)
+{
+    if (value != null)
+    {
+        show(&value);
+    }
+}
+
+str nameOf<T>(T value)
+{
+    return typeInfo<T>().name;
+}
+
+str nameOf<T : Number>(T value)
+{
+    return "number";
+}
+
+void increase(*var int32 number)
+{
+    *number += 1;
+}
+
+void remove(*var ?int32 number)
+{
+    *number = null;
+}
+
+void main()
+{
+    var numbers = List<own *int32>();
+    numbers.add(new int32(3));
+    for (number in numbers)
+    {
+        console.print("{nameOf(number)} {nameOf(*number)} "); // Reading an owned pointer does not take it.
+    }
+    show(&numbers);
+    var ?int32 maybe = 4;
+    show(&maybe);
+    if (maybe != null)
+    {
+        increase(&var maybe);
+    }
+    console.print("{maybe ?? 0} ");
+    remove(&var maybe);
+    console.printLine("{maybe ?? 0}");
+}
+
+// prints:
+// own *int32 number list of 1: owned int32; maybe int32; 5 0

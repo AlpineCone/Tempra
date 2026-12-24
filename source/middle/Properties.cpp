@@ -13,7 +13,8 @@ namespace
 
 bool promises(const Type* parameter, std::string_view interface)
 {
-    return std::ranges::any_of(parameter->info->interfaces, [&](const TypeInfo* each) { return each->name == interface && each->module->isLibrary; });
+    return std::ranges::any_of(
+        parameter->info->interfaces, [&](const TypeInfo* each) { return each->name == interface && each->module->isLibrary; });
 }
 
 /// Whether something holds for any part of a type. `known` breaks circles: while
@@ -66,7 +67,12 @@ bool Properties::isByAddress(const Type* type, PassMode mode)
     {
         return mode == PassMode::Change;
     }
-    return !isScalar(type) && !type->isReference() && !type->isNullable();
+    if (type->isReference() || type->isNullable())
+    {
+        // An owned pointer that is only read can come from a generic function. It stays with the caller.
+        return (type->isNullable() ? type->element : type)->isOwned();
+    }
+    return !isScalar(type);
 }
 
 bool Properties::isLent(const Type* type)

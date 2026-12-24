@@ -1685,11 +1685,10 @@ private:
     {
         const uint32_t first = position;
         const bool isTry = at(TokenKind::Try);
+        position += isTry ? 1 : 0;
+        const uint32_t afterTry = position;
         const bool isUnsafe = at(TokenKind::Unsafe);
-        if (isTry || isUnsafe)
-        {
-            advance();
-        }
+        position += isUnsafe ? 1 : 0;
         const uint32_t inner = position;
         const bool isDereference = !isTry && !isUnsafe && at(TokenKind::Star);
         Node* value = isDereference ? parseUnary() : parsePostfix();
@@ -1713,12 +1712,15 @@ private:
             explainBadStatement(value, inner);
             return errorNode();
         }
-        if (isTry || isUnsafe)
+        for (const bool isInner : {true, false})
         {
-            auto* node = make<UnaryExpr>();
-            node->op = isTry ? UnaryOperator::Try : UnaryOperator::Unsafe;
-            node->operand = value;
-            value = finish(node, first);
+            if (isInner ? isUnsafe : isTry)
+            {
+                auto* node = make<UnaryExpr>();
+                node->op = isInner ? UnaryOperator::Unsafe : UnaryOperator::Try;
+                node->operand = value;
+                value = finish(node, isInner ? afterTry : first);
+            }
         }
         if (at(TokenKind::Catch) && !isUnsafe)
         {

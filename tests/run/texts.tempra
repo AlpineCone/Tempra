@@ -1,5 +1,6 @@
 // Text: literals, `string`, and values written into it.
 import std.console;
+import std.math;
 
 struct Point : Formattable
 {
@@ -31,6 +32,8 @@ void main()
     val name = "Zoë";
     console.printLine("{name} {name.length} {name[..2]}");
     console.printLine("[{5:4}] [{"x":<4}] [{true}] [{255:x}] [{5:b}] [{-3:6}]");
+    val infinite = math.Infinity;
+    console.printLine("[{7:03}] [{-7:04}] [{10:08x}] [{-1.5:07.2}] [{infinite:05}] [{12345:03}]");
     val point = Point { x = 1, y = -2 };
     string text = "at {point}!";
     console.printLine("{text} {text.length}");
@@ -51,6 +54,7 @@ void main()
 // prints:
 // Zoë 4 Zo
 // [   5] [x   ] [true] [ff] [101] [    -3]
+// [007] [-007] [0000000a] [-001.50] [  inf] [12345]
 // at (1, -2)! 11
 // a, b, c x|-|
 // true false false true true

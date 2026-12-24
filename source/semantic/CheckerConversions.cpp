@@ -264,6 +264,12 @@ Expr* Checker::tryCoerce(Expr* value, const Type* type)
     {
         return value;
     }
+    if (value->kind == ExprKind::Address && from->is(TypeKind::Pointer) && type->is(TypeKind::Pointer) && !type->isOwned() &&
+        type->element != from->element && isNarrowed(value->a) && value->a->a->type == type->element)
+    {
+        // '&x' leads to the value in 'x' after a test, but here the whole optional is wanted.
+        return tryCoerce(make(ExprKind::Address, types.pointer(type->element, from->isMutable), value->range, value->a->a), type);
+    }
     if (type == coreType("Format") && (from == types.text || from == coreType("string") || isCppText(value)))
     {
         // 'printLine(name)' writes the same as 'printLine("{name}")'.

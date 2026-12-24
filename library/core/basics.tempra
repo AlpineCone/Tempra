@@ -121,6 +121,18 @@ public T exchange<T>(var T place, own T value)
     }
 }
 
+/// Puts a value into memory of its own. That works for every type, while 'new' needs a
+/// constructor or a literal.
+public own *T moveToHeap<T>(own T value)
+{
+    unsafe
+    {
+        val place = bitCast<raw *var T>(allocateMemory(sizeOf<T>(), alignOf<T>()));
+        moveInto(place, value);
+        return takeBack(place);
+    }
+}
+
 /// Lets nobody own what the pointer leads to, for example to give it to C. 'takeBack'
 /// turns the result into a pointer that owns it again.
 public unsafe raw *var T giveUp<T>(own *T pointer)
@@ -228,14 +240,16 @@ public ref struct TypeInfo
     public bool isCopyable; // Whether a plain copy of its bytes is a second value.
 }
 
-/// A field of a struct. In a 'comptime for', 'field.Type' is its type, and
-/// 'field.of(pointer)' turns a pointer to the struct into one to the field.
+/// A field of a struct. In a 'comptime for', 'field.Type' is its type,
+/// 'field.of(pointer)' turns a pointer to the struct into one to the field, and
+/// 'field.getDefault()' is the value that it has if a literal leaves it out.
 public ref struct FieldInfo
 {
     public str name;
     public str typeName;
     public usize offset;
     public bool isPublic;
+    public bool hasDefault;
     usize owner; // A number of the compiler for the struct.
     usize index;
 }
@@ -255,6 +269,13 @@ extern "C"
     ?raw *var void realloc(?raw *var void memory, usize size);
     void free(?raw *var void memory);
     ?raw *var void memmove(raw *var void to, raw *void from, usize size);
+}
+
+/// Memory for a value that is not there yet. Whoever puts one in has to take it out again,
+/// because nobody else does.
+public union Space<T>
+{
+    public T value;
 }
 
 /// Copies bytes. The two places may overlap.
@@ -445,6 +466,18 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
     }
 }
 
+/// The text of a 'compileError', which has to outlive the code that made it.
+str keepText(Format text)
+{
+    var result = new string("");
+    text.writeTo(&var *result);
+    unsafe
+    {
+        raw *var string kept = giveUp(result);
+        return bitCast<*string>(kept).view();
+    }
+}
+
 /// A string for a function that only reads it. The text stays where it is.
 string lendText(str text)
 {
@@ -503,6 +536,7 @@ public enum Alignment
     Left,
     Center,
     Right,
+    Zeros, // To the right, with zeros between the sign and the digits.
 }
 
 public enum Notation
@@ -635,6 +669,14 @@ public void writePadded(*var TextWriter writer, str text, FormatOptions options,
         .Center => missingSpaces / 2,
         else => 0,
     };
+    if (alignment == .Zeros)
+    {
+        val signLength = if (text.startsWith("-")) 1 else 0;
+        writer.writeText(text[..signLength]);
+        writeMany(writer, "0000000000000000", missingSpaces);
+        writer.writeText(text[signLength..]);
+        return;
+    }
     writeSpaces(writer, spacesBefore);
     writer.writeText(text);
     writeSpaces(writer, missingSpaces - spacesBefore);
@@ -642,16 +684,21 @@ public void writePadded(*var TextWriter writer, str text, FormatOptions options,
 
 void writeSpaces(*var TextWriter writer, uint32 count)
 {
-    val spaces = "                ";
+    writeMany(writer, "                ", count);
+}
+
+/// Writes the first letters of a text that has only one kind, and more of them if it is too short.
+void writeMany(*var TextWriter writer, str letters, uint32 count)
+{
     var left = cast<usize>(count);
-    while (left > spaces.length)
+    while (left > letters.length)
     {
-        writer.writeText(spaces);
-        left -= spaces.length;
+        writer.writeText(letters);
+        left -= letters.length;
     }
     if (left > 0)
     {
-        writer.writeText(spaces[..left]);
+        writer.writeText(letters[..left]);
     }
 }
 
@@ -1117,9 +1164,11 @@ void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, Form
 {
     var numberText = NumberText {};
     val bits = unsafe bitCast<uint64>(value);
-    if (value != value)
+    if (value - value != 0)
     {
-        writePadded(writer, "nan", options, .Right);
+        var wordOptions = options;
+        wordOptions.alignment = if (options.alignment == .Zeros) .Right else options.alignment;
+        writePadded(writer, if (value != value) "nan" else if (value < 0) "-inf" else "inf", wordOptions, .Right);
         return;
     }
     if (bits >> 63 != 0)
@@ -1127,11 +1176,7 @@ void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, Form
         numberText.addLetter('-');
     }
     val number = BinaryNumber.fromReal(value, mantissaDigits);
-    if (bits >> 52 & 0x7FF == 0x7FF)
-    {
-        numberText.writeText("inf");
-    }
-    else if (options.notation == .Scientific)
+    if (options.notation == .Scientific)
     {
         val decimal = toDecimal(number, if (options.precision < 0) .Shortest else .SignificantDigits(options.precision + 1));
         addWithExponent(var numberText, decimal, options.precision);

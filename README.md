@@ -61,6 +61,26 @@ Three words carry most of the language, and mean the same on variables, paramete
 | `*T`, `*var T`, `own *T` | A borrowed pointer to read, a borrowed pointer to write, and one that owns a value on the heap |
 | `E!T` | A value or an error. There are no exceptions |
 
+The standard library has files, processes, threads, time, math, random numbers and JSON. Structs need nothing extra for that, because code can look at the fields of a type while compiling:
+
+```tempra
+import std.console;
+import std.json;
+
+struct Settings
+{
+    public string title;
+    public int32 width = 800;
+    public List<string> recentFiles = [];
+}
+
+!void main()
+{
+    val settings = try json.read<Settings>("{{\"title\": \"Stock\", \"recentFiles\": [\"a.txt\"]}}");
+    console.printLine(json.write(settings));
+}
+```
+
 ## Using it
 
 ```

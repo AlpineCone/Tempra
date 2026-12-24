@@ -246,6 +246,10 @@ bool Checker::allowsOptions(const Expr* value, const TextPiece& piece)
             ? "a text with values takes no options"
             : nullptr;
     }
+    else if (piece.alignment == 4 && !type->is(TypeKind::Integer) && !type->is(TypeKind::Float))
+    {
+        problem = "only numbers are filled up with zeros";
+    }
     else if (piece.precision >= 0 && !type->is(TypeKind::Float))
     {
         problem = "only a number with a fraction has a precision";

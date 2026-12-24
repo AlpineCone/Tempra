@@ -75,6 +75,7 @@ Expr* Checker::describeType(const Type* type, SourceRange range)
         if (type->is(TypeKind::Struct))
         {
             layoutOf(type);
+            checkFieldDefaults(*type->structure);
             const List<Field> all = type->structure->fields;
             for (size_t i = 0; i < all.size(); ++i)
             {
@@ -82,7 +83,8 @@ Expr* Checker::describeType(const Type* type, SourceRange range)
                     {textExpr(std::string(all[i].name), types.text, {}), textExpr(toString(all[i].type), types.text, {}),
                         numberExpr(all[i].offset, types.usize),
                         booleanExpr(all[i].access == Access::Public || type->structure->isForeign, {}),
-                        numberExpr(reflected.size(), types.usize), numberExpr(i, types.usize)}));
+                        booleanExpr(all[i].defaultValue != nullptr, {}), numberExpr(reflected.size(), types.usize),
+                        numberExpr(i, types.usize)}));
             }
             reflected.push_back(type);
         }
@@ -142,7 +144,7 @@ std::pair<const Type*, size_t> Checker::describedField(const Local* local, Sourc
     {
         return {};
     }
-    return {reflected.at(value->items[4]->integer->getZExtValue()), value->items[5]->integer->getZExtValue()};
+    return {reflected.at(value->items[5]->integer->getZExtValue()), value->items[6]->integer->getZExtValue()};
 }
 
 const Local* Checker::findFieldInfo(std::string_view name)
@@ -170,6 +172,12 @@ Expr* Checker::checkFieldOf(const CallExpr& node, const Local* local)
         return errorExpr(range);
     }
     const Field& field = type->structure->fields[index];
+    const bool isRaw = pointer->type->isRaw();
+    if (isRaw && !body.inUnsafe)
+    {
+        errorWithHint(range, "the field behind a raw pointer is unsafe to use, because nobody knows whether it points to something",
+            "write 'unsafe' before it");
+    }
     if (field.isShared && !body.inUnsafe)
     {
         errorWithHint(range, "a field of a union is unsafe to use", "write 'unsafe' before it");
@@ -180,7 +188,29 @@ Expr* Checker::checkFieldOf(const CallExpr& node, const Local* local)
     {
         return errorExpr(range);
     }
-    return make(ExprKind::Address, types.pointer(field.type, pointer->type->isMutable), range, place);
+    return make(
+        ExprKind::Address, types.pointer(field.type, pointer->type->isMutable, isRaw ? Ownership::Raw : Ownership::Borrowed), range, place);
+}
+
+Expr* Checker::checkFieldDefault(const CallExpr& node, const Local* local)
+{
+    const SourceRange range = rangeOf(&node);
+    const auto [type, index] = describedField(local, range);
+    if (!node.arguments.empty())
+    {
+        error(range, "'getDefault' takes no arguments");
+    }
+    if (type == nullptr || !node.arguments.empty())
+    {
+        return errorExpr(range);
+    }
+    const Field& field = type->structure->fields[index];
+    if (field.defaultValue == nullptr)
+    {
+        errorWithHint(range, std::format("the field '{}' has no default", field.name), "'hasDefault' tells whether there is one");
+        return errorExpr(range);
+    }
+    return field.defaultValue;
 }
 
 } // namespace tempra

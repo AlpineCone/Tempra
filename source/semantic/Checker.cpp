@@ -111,10 +111,11 @@ void Checker::run()
             const bool isOther = function.isAbstract &&
                 ((!function.arguments.empty() && !function.isIdentity) ||
                     (function.owner != nullptr && !function.owner->arguments.empty() && !function.owner->isIdentity));
-            // A method of a type with real arguments is looked at when it is
-            // used. The type itself was checked for all arguments.
-            const bool isUnused = function.owner != nullptr && !function.owner->arguments.empty() && !function.owner->isAbstract &&
-                !function.isUsed && function.kind != FunctionKind::Destructor;
+            // A function with real arguments, or a method of a type with them, is looked at when
+            // it is used. It was checked for all arguments, and may have lost to an overload.
+            const bool isInstance = !function.arguments.empty() ||
+                (function.owner != nullptr && !function.owner->arguments.empty() && !function.owner->isAbstract);
+            const bool isUnused = isInstance && !function.isAbstract && !function.isUsed && function.kind != FunctionKind::Destructor;
             if (!isOther && !isUnused)
             {
                 checkBody(function);

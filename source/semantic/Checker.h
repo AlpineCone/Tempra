@@ -759,8 +759,10 @@ private:
     std::pair<const Type*, size_t> describedField(const Local* local, SourceRange range);
     /// The local constant with this name, if it is a FieldInfo.
     const Local* findFieldInfo(std::string_view name);
-    /// `field.pointerIn(pointer)`
+    /// `field.of(pointer)`
     Expr* checkFieldOf(const CallExpr& node, const Local* local);
+    /// `field.getDefault()`
+    Expr* checkFieldDefault(const CallExpr& node, const Local* local);
     /// Only the branch that is taken is checked, so the other one may use what
     /// does not exist on this system or for this type.
     Stmt* checkComptimeIf(const IfStmt& first);
@@ -833,6 +835,9 @@ private:
 
     // ---- places
     static bool isPlace(const Expr* expr);
+
+    /// Whether this is the value in an optional, after a test showed that there is one.
+    static bool isNarrowed(const Expr* expr);
     /// Whether a place is in a packed struct whose layout is not known yet.
     static bool isInPacked(const Expr* place);
     /// The alignment that a place is sure to have.
@@ -1041,6 +1046,17 @@ private:
             {
                 piece.alignment = 1 + std::string_view("<^>").find(source[at++]);
             }
+            if (isAt("0"))
+            {
+                ++at;
+                if (piece.alignment != 0 || !isAt("123456789"))
+                {
+                    fail({options, at}, piece.alignment != 0 ? "zeros can only be in front of a number" : "a width must follow this '0'",
+                        "write '{value:04}' to fill up with zeros");
+                    return end;
+                }
+                piece.alignment = 4;
+            }
             const uint32_t widthStart = at;
             piece.width = number();
             if (piece.width > maxTextWidth)
@@ -1071,7 +1087,7 @@ private:
             {
                 const size_t close = source.find('}', at);
                 fail({options, close < end ? static_cast<uint32_t>(close) : end}, "these are no options for a value in a text",
-                    "they are '<', '^' or '>', then a width, then '.' and a precision, then 'x', 'b' or 'e'");
+                    "they are '<', '^', '>' or '0', then a width, then '.' and a precision, then 'x', 'b' or 'e'");
                 return end;
             }
             if (at == options)

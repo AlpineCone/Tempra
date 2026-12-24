@@ -1,0 +1,973 @@
+// Reads and writes JSON.
+//
+//     struct Settings
+//     {
+//         public string title;
+//         public int32 width = 800;
+//         public List<string> recentFiles = [];
+//     }
+//
+//     val settings = try json.read<Settings>(text);
+//     val copy = json.write(settings);
+//
+// That works for numbers, 'bool', 'char32', 'string', optionals, arrays, lists, sets, maps with
+// 'string' as the key, owned pointers, enums without data, and structs of all these. A field
+// that is missing in the text gets its default, or null. Fields that the struct does not have
+// are skipped. For JSON of any shape there is 'json.Value'.
+
+/// What is wrong with a text, and where.
+public enum Error
+{
+    Invalid(uint32 line, uint32 column, string message),
+}
+
+/// The error in words, such as "line 2, column 5: expected ','".
+public string describe(this Error error)
+{
+    return switch (error)
+    {
+        .Invalid(line, column, message) => "line {line}, column {column}: {message}",
+    };
+}
+
+/// JSON of any shape.
+///
+///     val value = try json.read<json.Value>(text);
+///     val name = value.get("name") ?? return;
+///     console.printLine(name.asText() ?? "no text");
+public enum Value
+{
+    Null,
+    Bool(bool value),
+    Integer(int64 value), // A number without a fraction or exponent that fits.
+    Number(float64 value),
+    Text(string text),
+    Array(List<Value> items),
+    Object(Map<string, Value> members),
+
+    /// A member of an object. Null if this is no object, or has no such member.
+    public ?*Value get(str name)
+    {
+        return switch (this)
+        {
+            .Object(members) => members.get(name),
+            else => null,
+        };
+    }
+
+    /// An item of an array. Null if this is no array, or has less items.
+    public ?*Value at(usize index)
+    {
+        return switch (this)
+        {
+            .Array(items) => items.at(index),
+            else => null,
+        };
+    }
+
+    public bool isNull()
+    {
+        return switch (this)
+        {
+            .Null => true,
+            else => false,
+        };
+    }
+
+    public ?bool asBool()
+    {
+        return switch (this)
+        {
+            .Bool(value) => value,
+            else => null,
+        };
+    }
+
+    public ?int64 asInteger()
+    {
+        return switch (this)
+        {
+            .Integer(value) => value,
+            else => null,
+        };
+    }
+
+    /// Any number.
+    public ?float64 asNumber()
+    {
+        return switch (this)
+        {
+            .Integer(value) => cast<float64>(value),
+            .Number(value) => value,
+            else => null,
+        };
+    }
+
+    public ?str asText()
+    {
+        return switch (this)
+        {
+            .Text(text) => text.view(),
+            else => null,
+        };
+    }
+}
+
+/// Whether some value of an enum comes with more than its name.
+bool hasData(TypeInfo info)
+{
+    return info.variants.any((variant) => variant.dataCount != 0);
+}
+
+// --------------------------------------------------------------------- writing
+
+/// Writes a value as JSON. With an indent, everything gets a line of its own, with that many
+/// spaces for each level. Numbers that JSON does not have, such as 'math.Infinity', become null.
+public string write<T>(T value, uint32 indent = 0)
+{
+    var writer = Writer { indent = indent };
+    writeValue(var writer, &value);
+    return writer.text;
+}
+
+struct Writer
+{
+    string text = "";
+    uint32 indent;
+    uint32 depth = 0;
+
+    void put(Format text) var
+    {
+        text.writeTo(&var this.text);
+    }
+
+    void startLine() var
+    {
+        if (indent != 0)
+        {
+            text.append("\n");
+            for (_ in 0..depth * indent)
+            {
+                text.append(" ");
+            }
+        }
+    }
+
+    /// Before each item of an array or object.
+    void startItem(var bool isFirst) var
+    {
+        if (!isFirst)
+        {
+            text.append(",");
+        }
+        isFirst = false;
+        startLine();
+    }
+
+    void start(str bracket) var
+    {
+        text.append(bracket);
+        depth += 1;
+    }
+
+    void end(str bracket, bool isEmpty) var
+    {
+        depth -= 1;
+        if (!isEmpty)
+        {
+            startLine();
+        }
+        text.append(bracket);
+    }
+
+    void putName(str name) var
+    {
+        putText(name);
+        text.append(if (indent != 0) ": " else ":");
+    }
+
+    void putText(str value) var
+    {
+        text.append("\"");
+        var usize written = 0;
+        for (i, letter in value)
+        {
+            if (letter != '"' && letter != '\\' && letter >= ' ')
+            {
+                continue;
+            }
+            text.append(value[written..i]);
+            written = i + 1;
+            switch (letter)
+            {
+                '"' => text.append("\\\""),
+                '\\' => text.append("\\\\"),
+                '\n' => text.append("\\n"),
+                '\r' => text.append("\\r"),
+                '\t' => text.append("\\t"),
+                else => put("\\u{cast<uint8>(letter):04x}"),
+            }
+        }
+        text.append(value[written..]);
+        text.append("\"");
+    }
+}
+
+void writeValue<T>(var Writer writer, *T value)
+{
+    comptime val info = typeInfo<T>();
+    comptime if (info.kind == .Bool || info.kind == .Integer)
+    {
+        writer.put("{*value}");
+    }
+    else if (info.kind == .Float)
+    {
+        // The difference is not zero for those that are no real numbers.
+        if (*value - *value == 0)
+        {
+            writer.put("{*value}");
+        }
+        else
+        {
+            writer.put("null");
+        }
+    }
+    else if (info.kind == .Character && info.bits == 32)
+    {
+        writer.putText("{*value}");
+    }
+    else if (info.kind == .Enum && !hasData(info))
+    {
+        writer.putText(enumValueName(*value));
+    }
+    else if (info.kind == .Struct)
+    {
+        writeStruct(var writer, value);
+    }
+    else
+    {
+        compileError("JSON has nothing for the type '{info.name}'");
+    }
+}
+
+void writeStruct<T>(var Writer writer, *T value)
+{
+    var isFirst = true;
+    writer.start("{{");
+    comptime for (field in typeInfo<T>().fields)
+    {
+        comptime if (field.isPublic)
+        {
+            writer.startItem(var isFirst);
+            writer.putName(field.name);
+            writeValue(var writer, field.of(value));
+        }
+    }
+    writer.end("}}", isFirst);
+}
+
+void writeItems<T>(var Writer writer, []T items)
+{
+    var isFirst = true;
+    writer.start("[");
+    for (i in 0..items.length)
+    {
+        writer.startItem(var isFirst);
+        writeValue(var writer, &items[i]);
+    }
+    writer.end("]", isFirst);
+}
+
+void writeValue(var Writer writer, *str value)
+{
+    writer.putText(*value);
+}
+
+void writeValue(var Writer writer, *string value)
+{
+    writer.putText(value.view());
+}
+
+void writeValue<T>(var Writer writer, *[]T value)
+{
+    writeItems(var writer, *value);
+}
+
+void writeValue<T, usize N>(var Writer writer, *[N]T value)
+{
+    writeItems(var writer, value[..]);
+}
+
+void writeValue<T>(var Writer writer, *List<T> value)
+{
+    writeItems(var writer, value.view());
+}
+
+void writeValue<T : Hashable>(var Writer writer, *Set<T> value)
+{
+    writeItems(var writer, value.view());
+}
+
+void writeValue<V>(var Writer writer, *Map<string, V> value)
+{
+    var isFirst = true;
+    writer.start("{{");
+    for (i in 0..value.length)
+    {
+        writer.startItem(var isFirst);
+        writer.putName(value.keys()[i]);
+        writeValue(var writer, &value.values()[i]);
+    }
+    writer.end("}}", isFirst);
+}
+
+void writeValue<T>(var Writer writer, *own *T value)
+{
+    writeValue(var writer, &**value);
+}
+
+void writeValue<T>(var Writer writer, *?T value)
+{
+    writeOptional(var writer, *value);
+}
+
+void writeOptional<T>(var Writer writer, ?T value)
+{
+    if (value == null)
+    {
+        writer.put("null");
+    }
+    else
+    {
+        writeValue(var writer, &value);
+    }
+}
+
+void writeValue(var Writer writer, *Value value)
+{
+    switch (*value)
+    {
+        .Null => writer.put("null"),
+        .Bool(isTrue) => writeValue(var writer, &isTrue),
+        .Integer(number) => writeValue(var writer, &number),
+        .Number(number) => writeValue(var writer, &number),
+        .Text(text) => writeValue(var writer, &text),
+        .Array(items) => writeValue(var writer, &items),
+        .Object(members) => writeValue(var writer, &members),
+    }
+}
+
+// --------------------------------------------------------------------- reading
+
+/// Reads JSON. Everything that is not exactly as the standard says is an error, and so is a
+/// member that is there twice.
+public Error!T read<T>(str text)
+{
+    var reader = Reader { text = text };
+    val result = try readOne<T>(var reader);
+    try reader.finish();
+    return result;
+}
+
+/// How deep arrays and objects can be inside each other. Nobody needs more, and a text that was
+/// made to do harm could use up the stack.
+uint32 MostDepth = 128;
+
+ref struct Reader
+{
+    str text;
+    usize place = 0;
+    uint32 depth = 0;
+
+    Error error(Format message)
+    {
+        var uint32 line = 1;
+        var uint32 column = 1;
+        for (each in text[..place])
+        {
+            // The other bytes of a letter in UTF-8 start with the bits 10.
+            column += if (cast<uint8>(each) & 0xC0 != 0x80) 1 else 0;
+            if (each == '\n')
+            {
+                line += 1;
+                column = 1;
+            }
+        }
+        var string words = "";
+        message.writeTo(&var words);
+        return .Invalid(line, column, words);
+    }
+
+    /// The next letter, or 0 at the end.
+    char8 letter()
+    {
+        return if (place < text.length) text[place] else '\0';
+    }
+
+    /// The same, after skipping spaces.
+    char8 next() var
+    {
+        while (place < text.length && (text[place] == ' ' || text[place] == '\n' || text[place] == '\r' || text[place] == '\t'))
+        {
+            place += 1;
+        }
+        return letter();
+    }
+
+    bool skip(char8 wanted) var
+    {
+        if (next() != wanted || place == text.length)
+        {
+            return false;
+        }
+        place += 1;
+        return true;
+    }
+
+    Error!void require(char8 wanted) var
+    {
+        if (!skip(wanted))
+        {
+            fail error("expected '{wanted}'");
+        }
+    }
+
+    bool skipWord(str word) var
+    {
+        _ = next();
+        if (!text[place..].startsWith(word))
+        {
+            return false;
+        }
+        place += word.length;
+        return true;
+    }
+
+    Error!void finish() var
+    {
+        if (next() != '\0' || place != text.length)
+        {
+            fail error("expected nothing more after the value");
+        }
+    }
+
+    Error!void start(char8 bracket) var
+    {
+        try require(bracket);
+        depth += 1;
+        if (depth > MostDepth)
+        {
+            fail error("there are more than {MostDepth} arrays and objects inside each other");
+        }
+    }
+
+    /// Whether another item follows, up to the bracket at the end.
+    Error!bool hasItem(char8 bracket, bool isFirst) var
+    {
+        if (skip(bracket))
+        {
+            depth -= 1;
+            return false;
+        }
+        if (!isFirst)
+        {
+            if (!skip(','))
+            {
+                fail error("expected ',' or '{bracket}'");
+            }
+            if (next() == bracket)
+            {
+                fail error("expected a value after ','");
+            }
+        }
+        return true;
+    }
+
+    /// The name of a member and the ':' after it.
+    Error!string readName() var
+    {
+        if (next() != '"')
+        {
+            fail error("expected a name in '\"'");
+        }
+        val name = try readText();
+        try require(':');
+        return name;
+    }
+
+    Error!string readText() var
+    {
+        if (next() != '"')
+        {
+            fail error("expected a text");
+        }
+        place += 1;
+        var string result = "";
+        while (true)
+        {
+            val first = place;
+            while (place < text.length && text[place] != '"' && text[place] != '\\' && text[place] >= ' ')
+            {
+                place += 1;
+            }
+            result.append(text[first..place]);
+            if (place == text.length)
+            {
+                fail error("the text does not end");
+            }
+            if (text[place] < ' ')
+            {
+                fail error("a text cannot go on in the next line, or have other control characters");
+            }
+            place += 1;
+            if (text[place - 1] == '"')
+            {
+                return result;
+            }
+            result.appendCharacter(try readEscape());
+        }
+    }
+
+    /// What comes after a '\'.
+    Error!char32 readEscape() var
+    {
+        val kind = letter();
+        place += if (place < text.length) 1 else 0;
+        switch (kind)
+        {
+            '"' => return '"',
+            '\\' => return '\\',
+            '/' => return '/',
+            'b' => return '\u{8}',
+            'f' => return '\u{c}',
+            'n' => return '\n',
+            'r' => return '\r',
+            't' => return '\t',
+            'u' =>
+            {
+            }
+            else => fail error("there is no such character after '\\'"),
+        }
+        var code = try readUnit();
+        if (code >= 0xD800 && code < 0xDC00 && text[place..].startsWith("\\u"))
+        {
+            // Two of them are one character.
+            place += 2;
+            val second = try readUnit();
+            if (second < 0xDC00 || second > 0xDFFF)
+            {
+                fail error("the second half of the character is wrong");
+            }
+            code = 0x1_0000 + (code - 0xD800 << 10) + (second - 0xDC00);
+        }
+        if (code >= 0xD800 && code < 0xE000)
+        {
+            fail error("half of a character is missing");
+        }
+        return cast<char32>(code);
+    }
+
+    /// Four digits.
+    Error!uint32 readUnit() var
+    {
+        var uint32 result = 0;
+        for (_ in 0..4)
+        {
+            val digit = letter();
+            result = result * 16 + (switch (digit)
+            {
+                '0'..='9' => cast<uint32>(digit) - 48,
+                'a'..='f' => cast<uint32>(digit) - 87,
+                'A'..='F' => cast<uint32>(digit) - 55,
+                else => fail error("expected four digits from 0 to F"),
+            });
+            place += 1;
+        }
+        return result;
+    }
+
+    bool skipDigits() var
+    {
+        val first = place;
+        while (letter().isDigit())
+        {
+            place += 1;
+        }
+        return place != first;
+    }
+
+    /// Goes over a number. Returns whether it is without a fraction and an exponent.
+    Error!bool skipNumber() var
+    {
+        val first = place;
+        place += if (letter() == '-') 1 else 0;
+        if (!letter().isDigit())
+        {
+            place = first;
+            fail error("expected a number");
+        }
+        if (letter() == '0')
+        {
+            place += 1;
+        }
+        else
+        {
+            _ = skipDigits();
+        }
+        var isWhole = true;
+        if (letter() == '.')
+        {
+            isWhole = false;
+            place += 1;
+            if (!skipDigits())
+            {
+                fail error("expected a digit after '.'");
+            }
+        }
+        if (letter() == 'e' || letter() == 'E')
+        {
+            isWhole = false;
+            place += 1;
+            place += if (letter() == '+' || letter() == '-') 1 else 0;
+            if (!skipDigits())
+            {
+                fail error("expected a digit in the exponent");
+            }
+        }
+        return isWhole;
+    }
+
+    Error!void skipValue() var
+    {
+        switch (next())
+        {
+            '{' =>
+            {
+                try start('{');
+                var isFirst = true;
+                while (try hasItem('}', isFirst))
+                {
+                    isFirst = false;
+                    _ = try readName();
+                    try skipValue();
+                }
+            }
+            '[' =>
+            {
+                try start('[');
+                var isFirst = true;
+                while (try hasItem(']', isFirst))
+                {
+                    isFirst = false;
+                    try skipValue();
+                }
+            }
+            '"' =>
+            {
+                _ = try readText();
+            }
+            else =>
+            {
+                if (!skipWord("null") && !skipWord("true") && !skipWord("false"))
+                {
+                    _ = try skipNumber();
+                }
+            }
+        }
+    }
+}
+
+// These put a value into a place that has none. After an error, there is still none.
+
+unsafe Error!void readInto<T>(var Reader reader, raw *var T place)
+{
+    comptime val info = typeInfo<T>();
+    comptime if (info.kind == .Bool)
+    {
+        val isTrue = reader.skipWord("true");
+        if (!isTrue && !reader.skipWord("false"))
+        {
+            fail reader.error("expected 'true' or 'false'");
+        }
+        unsafe moveInto(place, isTrue);
+    }
+    else if (info.kind == .Integer || info.kind == .Float)
+    {
+        _ = reader.next();
+        val start = reader.place;
+        val isWhole = try reader.skipNumber();
+        comptime if (info.kind == .Integer)
+        {
+            if (!isWhole)
+            {
+                reader.place = start;
+                fail reader.error("expected a number without a fraction or exponent");
+            }
+        }
+        val number = reader.text[start..reader.place].parse<T>() catch (_)
+        {
+            reader.place = start;
+            fail reader.error("the number does not fit in a {info.name}");
+        };
+        unsafe moveInto(place, number);
+    }
+    else if (info.kind == .Character && info.bits == 32)
+    {
+        _ = reader.next();
+        val start = reader.place;
+        val text = try reader.readText();
+        var letters = text.characters();
+        val letter = letters.next();
+        if (letter == null || letters.next() != null)
+        {
+            reader.place = start;
+            fail reader.error("expected a text with one character");
+        }
+        unsafe moveInto(place, letter);
+    }
+    else if (info.kind == .Enum && !hasData(info))
+    {
+        _ = reader.next();
+        val start = reader.place;
+        val name = try reader.readText();
+        comptime for (variant in info.variants)
+        {
+            if (name == variant.name)
+            {
+                unsafe moveInto(place, cast<T>(variant.number));
+                return;
+            }
+        }
+        reader.place = start;
+        fail reader.error("'{name}' is no {info.name}");
+    }
+    else if (info.kind == .Struct)
+    {
+        try unsafe readStruct(var reader, place);
+    }
+    else
+    {
+        compileError("'{info.name}' cannot be read from JSON");
+    }
+}
+
+unsafe Error!void readStruct<T>(var Reader reader, raw *var T place)
+{
+    comptime val fields = typeInfo<T>().fields;
+    var [fields.length]bool isThere = [false; fields.length];
+    errdefer
+    {
+        comptime for (i, field in fields)
+        {
+            if (isThere[i])
+            {
+                unsafe destroy(field.of(place));
+            }
+        }
+    }
+    _ = reader.next();
+    val start = reader.place;
+    try reader.start('{');
+    var isFirst = true;
+    while (try reader.hasItem('}', isFirst))
+    {
+        isFirst = false;
+        _ = reader.next();
+        val nameStart = reader.place;
+        val name = try reader.readName();
+        var isKnown = false;
+        comptime for (i, field in fields)
+        {
+            comptime if (field.isPublic)
+            {
+                if (!isKnown && name == field.name)
+                {
+                    if (isThere[i])
+                    {
+                        reader.place = nameStart;
+                        fail reader.error("'{name}' is there twice");
+                    }
+                    try unsafe readInto(var reader, field.of(place));
+                    isThere[i] = true;
+                    isKnown = true;
+                }
+            }
+        }
+        if (!isKnown)
+        {
+            try reader.skipValue();
+        }
+    }
+    comptime for (i, field in fields)
+    {
+        if (!isThere[i])
+        {
+            comptime if (field.hasDefault)
+            {
+                unsafe moveInto(field.of(place), field.getDefault());
+            }
+            else if (!field.isPublic)
+            {
+                compileError("'{typeInfo<T>().name}' cannot be read from JSON, because its field '{field.name}' is neither public nor has a default");
+            }
+            else if (typeInfo<field.Type>().kind == .Optional)
+            {
+                unsafe moveInto(field.of(place), null);
+            }
+            else
+            {
+                reader.place = start;
+                fail reader.error("'{field.name}' is missing");
+            }
+            isThere[i] = true;
+        }
+    }
+}
+
+Error!T readOne<T>(var Reader reader)
+{
+    unsafe
+    {
+        var space = uninitialized<Space<T>>();
+        raw *var T place = &var space.value;
+        try readInto(var reader, place);
+        return moveOut(place);
+    }
+}
+
+unsafe Error!void readInto(var Reader reader, raw *var string place)
+{
+    unsafe moveInto(place, try reader.readText());
+}
+
+unsafe Error!void readInto<T>(var Reader reader, raw *var ?T place)
+{
+    if (reader.skipWord("null"))
+    {
+        unsafe moveInto(place, null);
+    }
+    else
+    {
+        unsafe moveInto(place, try readOne<T>(var reader));
+    }
+}
+
+unsafe Error!void readInto<T>(var Reader reader, raw *var own *T place)
+{
+    unsafe moveInto(place, moveToHeap(try readOne<T>(var reader)));
+}
+
+unsafe Error!void readInto<T>(var Reader reader, raw *var List<T> place)
+{
+    var result = List<T>();
+    try reader.start('[');
+    while (try reader.hasItem(']', result.isEmpty))
+    {
+        result.add(try readOne<T>(var reader));
+    }
+    unsafe moveInto(place, result);
+}
+
+unsafe Error!void readInto<T>(var Reader reader, raw *var own []T place)
+{
+    unsafe moveInto(place, (try readOne<List<T>>(var reader)).toItems());
+}
+
+unsafe Error!void readInto<T, usize N>(var Reader reader, raw *var [N]T place)
+{
+    _ = reader.next();
+    val start = reader.place;
+    var items = try readOne<List<T>>(var reader);
+    if (items.length != N)
+    {
+        reader.place = start;
+        fail reader.error("expected {N} items, and there are {items.length}");
+    }
+    raw *var T first = unsafe bitCast<raw *var T>(place);
+    while (items.length != 0)
+    {
+        val item = items.removeLast() ?? break;
+        unsafe moveInto(offset(first, items.length), item);
+    }
+}
+
+unsafe Error!void readInto<T : Hashable>(var Reader reader, raw *var Set<T> place)
+{
+    var result = Set<T>();
+    var isFirst = true;
+    try reader.start('[');
+    while (try reader.hasItem(']', isFirst))
+    {
+        isFirst = false;
+        val start = reader.place;
+        if (!result.add(try readOne<T>(var reader)))
+        {
+            reader.place = start;
+            fail reader.error("this item is there twice");
+        }
+    }
+    unsafe moveInto(place, result);
+}
+
+unsafe Error!void readInto<V>(var Reader reader, raw *var Map<string, V> place)
+{
+    var result = Map<string, V>();
+    try reader.start('{');
+    while (try reader.hasItem('}', result.isEmpty))
+    {
+        _ = reader.next();
+        val start = reader.place;
+        val name = try reader.readName();
+        if (result.contains(name))
+        {
+            reader.place = start;
+            fail reader.error("'{name}' is there twice");
+        }
+        result.set(name, try readOne<V>(var reader));
+    }
+    unsafe moveInto(place, result);
+}
+
+unsafe Error!void readInto(var Reader reader, raw *var Value place)
+{
+    unsafe moveInto(place, try readAny(var reader));
+}
+
+?int64 parseWhole(str text)
+{
+    return text.parse<int64>() catch (_) return null;
+}
+
+Error!Value readAny(var Reader reader)
+{
+    switch (reader.next())
+    {
+        '{' => return .Object(try readOne<Map<string, Value>>(var reader)),
+        '[' => return .Array(try readOne<List<Value>>(var reader)),
+        '"' => return .Text(try reader.readText()),
+        't', 'f' => return .Bool(try readOne<bool>(var reader)),
+        'n' =>
+        {
+            if (!reader.skipWord("null"))
+            {
+                fail reader.error("expected a value");
+            }
+            return .Null;
+        }
+        '-', '0'..='9' =>
+        {
+            val start = reader.place;
+            if (try reader.skipNumber())
+            {
+                val whole = parseWhole(reader.text[start..reader.place]);
+                if (whole != null)
+                {
+                    return .Integer(whole);
+                }
+            }
+            reader.place = start;
+            return .Number(try readOne<float64>(var reader));
+        }
+        else => fail reader.error("expected a value"),
+    }
+}

@@ -107,7 +107,7 @@ local: [VAR] type NAME ["=" expr] | (_VAL | VAR) NAME "=" expr -> local_inferred
 ?simple: assign | call_stmt
 assign: place ASSIGN_OP expr | place "=" expr
 ?place: postfix | "*" unary                         -> deref
-call_stmt: [TRY] call | [TRY] call _CATCH "(" NAME ")" jump | _UNSAFE call
+call_stmt: [TRY] [UNSAFE] call | [TRY] call _CATCH "(" NAME ")" jump
 if_stmt: _IF "(" expr ")" block [_ELSE (block | if_stmt)]
 ?loop: _WHILE "(" expr ")" block                   -> while
      | _FOR "(" [NAME ","] binding _IN (expr | range) ")" block -> for

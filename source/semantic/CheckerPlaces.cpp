@@ -24,6 +24,11 @@ bool Checker::isPlace(const Expr* expr)
     }
 }
 
+bool Checker::isNarrowed(const Expr* expr)
+{
+    return expr->kind == ExprKind::Convert && expr->conversion == Conversion::Unwrap;
+}
+
 bool Checker::isInPacked(const Expr* place)
 {
     for (; place->kind == ExprKind::Field || place->kind == ExprKind::Element; place = place->a)
@@ -324,7 +329,7 @@ Expr* Checker::checkPlace(const Node* node)
         }
         return value;
     }
-    return value->kind == ExprKind::Convert && value->conversion == Conversion::Unwrap ? value->a : value;
+    return isNarrowed(value) ? value->a : value;
 }
 
 } // namespace tempra

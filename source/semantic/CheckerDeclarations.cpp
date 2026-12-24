@@ -613,7 +613,7 @@ void Checker::resolveStruct(StructInfo& info)
 void Checker::checkField(const StructInfo& info, const FieldDecl& declaration, Field& field)
 {
     field.isShared = info.isUnion;
-    if (info.isUnion && !isCopyable(field.type))
+    if (info.isUnion && !isCopyable(field.type) && !info.module->isLibrary)
     {
         // Nobody could tell whether there is something to release.
         errorWithHint(rangeOf(declaration.name),

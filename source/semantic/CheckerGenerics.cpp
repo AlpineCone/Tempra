@@ -836,7 +836,8 @@ const Checker::Template* Checker::findTemplate(const NamedType& named)
         const auto found = names.find(named.path[i].text);
         if (found == names.end())
         {
-            return nullptr;
+            const Symbol* everywhere = named.path.size() == 1 ? coreSymbol(named.path[0].text) : nullptr;
+            return everywhere != nullptr ? everywhere->generic : nullptr;
         }
         if (i + 1 == named.path.size())
         {
