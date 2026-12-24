@@ -141,7 +141,7 @@ void showTitles(this var app.App editor, shapes.Area area)
             editor.ui.writeSmall(shapes.Area { x = numbers.right - editor.ui.of(12) - width, y = numbers.y, width = width + 1, height = numbers.height }, number, colors.faint);
             if (editor.panel.page == .Search)
             {
-                editor.ui.writeMarked(row, item.content, matching.placesOf(editor.panel.search.content, item.content));
+                editor.ui.writeMarked(row, item.content, matching.placesOfWhole(editor.panel.search.content, item.content));
             }
             else
             {

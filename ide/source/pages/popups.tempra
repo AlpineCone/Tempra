@@ -10,7 +10,10 @@ internal void showPopups(this var app.App editor, shapes.Area area, shapes.Area 
 {
     if (editor.current < editor.views.length && editor.dialog == .Nothing)
     {
-        editor.showHover(whole);
+        if (!editor.suggestions.isOpen)
+        {
+            editor.showHover(whole);
+        }
         editor.showSignature(area);
         editor.showSuggestions(area);
         editor.showRenaming(whole);
@@ -32,6 +35,29 @@ void showSuggestions(this var app.App editor, shapes.Area area)
     {
         editor.suggestions.rows.scrollBy(editor.ui.wheelY * editor.ui.of(72));
         editor.ui.drawAgainAt(editor.ui.now);
+    }
+    val about = editor.suggestions.aboutArea;
+    if (about.width > 0)
+    {
+        editor.ui.cover(about);
+        if (editor.ui.isOver(about) && editor.ui.wheelY != 0)
+        {
+            editor.suggestions.scrollAbout(-editor.ui.wheelY * editor.ui.of(60));
+            editor.ui.drawAgainAt(editor.ui.now);
+        }
+        val hasBack = editor.suggestions.backArea.width > 0;
+        val goesBack = hasBack && editor.ui.button(widgets.numberOf("aboutBack"), editor.suggestions.backArea, .Back, "Back", widgets.ButtonLook { isSolid = true });
+        val link = if (editor.ui.isOver(about)) editor.suggestions.linkAt(editor.ui.screen, editor.ui.pointer) else 0;
+        if (goesBack)
+        {
+            editor.suggestions.goBack();
+            editor.ui.drawAgainAt(editor.ui.now);
+        }
+        else if (link != 0 && editor.ui.touchable(widgets.numberOf("aboutText"), about).isClicked && editor.server != null)
+        {
+            editor.aboutLinkQuestion = editor.server.askLink(link);
+            editor.remember(editor.aboutLinkQuestion);
+        }
     }
     var ?usize taken = null;
     for (index in editor.suggestions.rows.first..editor.suggestions.rows.end)
@@ -72,7 +98,9 @@ void showSignature(this var app.App editor, shapes.Area area)
     val width = min(inner + look.of(24), area.width);
     val caret = editor.views[editor.current].areaOf(editor.views[editor.current].file.mainCaret.head);
     val height = look.lineHeight + look.of(10);
-    val isAbove = caret.y - height - look.of(4) >= area.y;
+    // The suggestions are below the line if there is room for them, and otherwise above it.
+    val isFree = !editor.suggestions.isOpen || editor.suggestions.rows.area.y >= caret.y;
+    val isAbove = caret.y - height - look.of(4) >= area.y && isFree;
     val box = shapes.Area
     {
         x = max(min(caret.x - look.of(20), area.right - width), area.x),
@@ -130,6 +158,7 @@ internal void closeHover(this var app.App editor)
     editor.hover = null;
     editor.earlierHovers.clear();
     editor.hoverArea = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
+    editor.hoverEndsAt = 0;
     editor.needsPicture = true;
 }
 
@@ -139,9 +168,12 @@ enum HoverAction
     Nothing,
     Back,
     Declaration,
-    Fixes,
+    Fix(usize index),
     Link(int64 number),
 }
+
+/// So many are shown with an explanation. The command shows all of them.
+usize mostFixes = 5;
 
 void showHover(this var app.App editor, shapes.Area whole)
 {
@@ -153,11 +185,18 @@ void showHover(this var app.App editor, shapes.Area whole)
     val canGoBack = !editor.earlierHovers.isEmpty;
     val letter = editor.views[editor.current].areaOf(editor.hover.place);
     val hasGoal = editor.hover.goal != null;
-    val hasFixes = editor.hover.hasProblem;
-    val headHeight = if (canGoBack || hasFixes) look.of(34) else 0;
+    val fixCount = if (canGoBack) 0 else min(editor.hover.fixes.length, mostFixes);
+    val hasFixes = fixCount > 0;
+    val fixesHeight = if (hasFixes) look.of(30) * cast<float32>(fixCount) + look.of(8) else 0;
+    val headHeight = if (canGoBack) look.of(34) else fixesHeight;
     val textWidth = editor.hover.words.width;
     val textHeight = editor.hover.words.height;
-    val width = max(textWidth + look.of(if (hasGoal) 64 else 34), if (headHeight > 0) look.of(200) else 0).round();
+    var least = if (canGoBack) look.of(200) else 0;
+    for (i in 0..fixCount)
+    {
+        least = max(least, editor.ui.screen.widthOf(editor.hover.fixes[i].title, look.fixed) + look.of(70));
+    }
+    val width = min(max(textWidth + look.of(if (hasGoal) 64 else 34), least), whole.width).round();
     val wanted = textHeight + headHeight + look.of(20);
     // It goes where there is more room, and what does not fit can be scrolled.
     val roomAbove = letter.y - whole.y - look.of(8);
@@ -177,17 +216,27 @@ void showHover(this var app.App editor, shapes.Area whole)
     editor.ui.screen.fillRaised(box, look.of(6), look.theme.raised, if (hasFixes) look.theme.faint else look.theme.line);
     var rest = box.inside(look.of(10));
     var action = HoverAction.Nothing;
-    if (headHeight > 0)
+    if (canGoBack)
     {
         var head = rest.takeTop(headHeight);
         head.height -= look.of(6);
-        if (canGoBack && editor.ui.buttonAtLeft(var head, "Back", .Back, widgets.ButtonLook { isSolid = true }))
+        if (editor.ui.buttonAtLeft(var head, "Back", .Back, widgets.ButtonLook { isSolid = true }))
         {
             action = .Back;
         }
-        if (hasFixes && editor.ui.buttonAtLeft(var head, "Show fixes", .Bulb, widgets.ButtonLook { isSolid = true, iconColor = look.theme.warning }))
+    }
+    if (hasFixes)
+    {
+        var rows = rest.takeTop(fixesHeight);
+        for (i in 0..fixCount)
         {
-            action = .Fixes;
+            val row = rows.takeTop(look.of(26));
+            _ = rows.takeTop(look.of(4));
+            val style = widgets.ButtonLook { isSolid = true, iconColor = look.theme.warning };
+            if (editor.ui.button(widgets.numberOf("hoverFix", i), row, .Bulb, editor.hover.fixes[i].title, style))
+            {
+                action = .Fix(i);
+            }
         }
     }
     if (hasGoal)
@@ -205,6 +254,7 @@ void showHover(this var app.App editor, shapes.Area whole)
     }
     editor.hover.scroll = editor.ui.scrollBar(widgets.numberOf("hoverScroll"), bar, editor.hover.scroll, rest.height, textHeight);
     val start = shapes.Point { x = rest.x + look.of(2), y = rest.y - editor.hover.scroll };
+    editor.hoverStartsAt = start;
     val limit = shapes.Area { x = rest.x, y = rest.y, width = rest.width + look.of(4), height = rest.height };
     editor.ui.screen.clip(limit);
     editor.hover.words.draw(var editor.ui.screen, start);
@@ -227,19 +277,21 @@ void showHover(this var app.App editor, shapes.Area whole)
             editor.closeHover();
             editor.goTo(goal.path, goal.span);
         }
-        .Fixes =>
+        .Fix(index) =>
         {
-            val place = editor.hover.place;
+            val fix = editor.hover.fixes.removeAt(index);
             editor.closeHover();
-            editor.views[editor.current].file.goTo(place);
-            editor.caretMoved();
-            editor.run(.Fix);
+            if (fix.edit != null)
+            {
+                editor.applyEverywhere(fix.edit);
+            }
         }
         .Link(number) =>
         {
             if (editor.server != null)
             {
                 editor.linkQuestion = editor.server.askLink(number);
+                editor.remember(editor.linkQuestion);
             }
         }
     }

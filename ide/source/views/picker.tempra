@@ -57,6 +57,7 @@ usize mostRows = 300;
 public struct Picker
 {
     public Purpose purpose;
+    public ?shapes.Area letter = null; // What it is about, to be shown next to it.
     public field.Field input = field.Field {};
     public List<Item> items = [];
     usize ownCount = 0; // The ones behind that come from the server.
@@ -83,13 +84,22 @@ public struct Picker
     public void search() var
     {
         var fitting = List<Fitting>();
-        for (index, item in items)
+        var matcher = matching.Matcher {};
+        // What has a mistake in it only counts if nothing fits to the letters as they are.
+        for (forgives in [false, true])
         {
-            if (index >= ownCount && input.content.isEmpty && purpose == .Names)
+            for (index, item in items)
             {
-                break; // Without any letters, files are enough.
+                if (index >= ownCount && input.content.isEmpty && purpose == .Names)
+                {
+                    break; // Without any letters, files are enough.
+                }
+                fitting.add(Fitting { index = index, score = scoreOf(item, var matcher, forgives) ?? continue });
             }
-            fitting.add(Fitting { index = index, score = scoreOf(item) ?? continue });
+            if (!fitting.isEmpty)
+            {
+                break;
+            }
         }
         if (input.content.length != 0)
         {
@@ -105,12 +115,29 @@ public struct Picker
         rows.scroll = 0;
     }
 
-    ?int32 scoreOf(Item item)
+    /// How well the typed words fit, each of which can be anywhere: in the name, or in the folder
+    /// or type that it belongs to.
+    ?int32 scoreOf(Item item, var matching.Matcher matcher, bool forgives)
     {
-        val direct = matching.score(input.content, item.name);
-        // A file can also be found by its folder.
-        val whole = if (item.about.length == 0) null else matching.score(input.content, "{item.about}/{item.name}");
-        return if (direct == null) whole else direct + 500;
+        var int32 total = 0;
+        val whole = if (item.about.isEmpty) string("") else "{item.about}/{item.name}";
+        for (word in input.content.words())
+        {
+            val inName = if (forgives) matcher.scoreWithMistake(word, item.name) else matcher.score(word, item.name);
+            if (inName != null)
+            {
+                total += inName + 500;
+                continue;
+            }
+            if (whole == "")
+            {
+                return null;
+            }
+            // The start of a folder is not as good as the start of a name.
+            val inAll = (if (forgives) matcher.scoreWithMistake(word, whole) else matcher.score(word, whole)) ?? return null;
+            total += min(inAll, matching.looseStartScore - 1);
+        }
+        return total;
     }
 
     public ?*Item itemAt(usize row)
@@ -121,19 +148,19 @@ public struct Picker
     /// Draws the list, and returns what the person did with it.
     public Answer show(var widgets.Interface ui, shapes.Area window) var
     {
-        val width = min(ui.of(640), window.width - ui.of(40)).round();
+        val width = min(ui.of(if (letter != null) 460 else 640), window.width - ui.of(40)).round();
         val rowHeight = ui.of(28);
         val most = max(cast<usize>(max(window.height - ui.of(150), 0) / rowHeight), 3);
         val count = min(visible.length, min(most, 14));
         val hasRows = purpose != .Line;
         val listHeight = rowHeight * cast<float32>(max(count, 1));
-        val area = shapes.Area
+        val height = ui.of(46) + (if (hasRows) listHeight + ui.of(8) else 0);
+        var area = shapes.Area { x = (window.x + (window.width - width) / 2).round(), y = window.y + ui.of(48), width = width, height = height };
+        if (letter != null && window.contains(letter.center))
         {
-            x = (window.x + (window.width - width) / 2).round(),
-            y = window.y + ui.of(48),
-            width = width,
-            height = ui.of(46) + (if (hasRows) listHeight + ui.of(8) else 0),
-        };
+            area.x = max(min(letter.x, window.right - width - ui.of(8)), window.x);
+            area.y = if (letter.bottom + height + ui.of(8) <= window.bottom) letter.bottom + ui.of(4) else max(letter.y - height - ui.of(4), window.y);
+        }
         var answer = Answer.Nothing;
         if (ui.takeKey(.Escape) || ui.wasPressed && !area.contains(ui.pointer))
         {

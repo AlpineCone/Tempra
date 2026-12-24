@@ -4,6 +4,7 @@
 
 #include <llvm/Support/JSON.h>
 
+#include <deque>
 #include <string>
 
 namespace tempra
@@ -50,6 +51,8 @@ public:
     static llvm::json::Array colorNames();
 
 private:
+    llvm::json::Array symbolsOfAll(const std::string& query, bool hasMistake);
+
     /// A name in a file, and what it means.
     struct Place
     {
@@ -65,12 +68,12 @@ private:
         std::vector<Definition> items;
     };
 
-    /// What people can go on to from an explanation. Links count from `first`.
+    /// What people can go on to from one explanation. Links count from `first`.
     struct Explained
     {
         std::shared_ptr<const View> view;
         std::vector<Definition> links;
-        int64_t first = 1;
+        int64_t first = 0;
     };
 
     /// Text in Markdown about something, and the names in it that lead further.
@@ -82,7 +85,9 @@ private:
 
     Workspace& workspace;
     SuggestedView suggested;
-    Explained explained;
+    /// The last ones, because an editor can still show them after a question about something else.
+    std::deque<Explained> explained;
+    int64_t nextLink = 1;
 
     Place find(const std::string& path, EditorPosition position);
     llvm::json::Value rangeOf(const Module& module, SourceRange range) const;
@@ -109,7 +114,11 @@ private:
     static std::string codeOf(const View& view, const Definition& definition, Explanation& explanation);
     static std::string documentationOf(const View& view, const Definition& definition, Explanation& explanation);
     static Explanation describe(const View& view, const Definition& definition);
-    llvm::json::Value explainAll(const Definition& definition);
+    llvm::json::Value explainAll(const std::shared_ptr<const View>& view, const Definition& definition);
+    /// Puts the names of an explanation that lead further into an answer.
+    llvm::json::Object rememberLinks(const std::shared_ptr<const View>& view, const Explanation& made);
+    /// What a name in a comment means, such as a type in the documentation of a function.
+    std::optional<std::pair<Definition, SourceRange>> findInComment(const Place& place, uint32_t offset) const;
     llvm::json::Value aboutKeyword(const Module& module, uint32_t offset) const;
     static std::optional<Headers::Description> describeInC(const View& view, const Definition& definition);
 };

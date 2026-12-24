@@ -17,11 +17,11 @@ Everything is in the menus, on buttons, and in the menus of the right mouse butt
 
 - **Projects**: the start page makes a new program or library, opens a folder, and lists what you had open. Several projects can be open next to each other, and one can use another as a package with *Use another project in it…*. What was open the last time is there again: files, places, breakpoints and watched values.
 - **Files**: new, rename, delete to the trash, copy the path, and show in the file manager, all with the right mouse button in the list on the left.
-- **Writing**: suggestions with explanations, parameters of a call, problems with their fixes while you type, inferred types, several carets, folding, moving and copying of lines. Files are put in order when they are saved.
-- **Reading**: rest the mouse on a name to see what it is, with links to everything that it mentions. Go to the declaration, find all uses, rename everywhere, and find or replace in all files. The field at the top finds files and names.
+- **Writing**: suggestions with explanations next to them, parameters of a call, problems with their fixes while you type, inferred types, several carets, folding, moving and copying of lines. A few letters of a name are enough, such as `i3` for `int32`. Enter behind `void draw()`, `if (isOpen)` or `for (each in list)` adds the braces and goes between them. *Edit* and *Code* also have commands to finish a line, to start a new one above or below, and to select more. Pasted lines get the indentation of their new place. Files are put in order when they are saved.
+- **Reading**: rest the mouse on a name to see what it is. Names in explanations, in suggestions and in comments lead further with a click. What mends a problem is a button above its explanation. Go to the declaration, find all uses, rename everywhere, and find or replace in all files. The field at the top finds files and names.
 - **Running**: Run, Debug and Run all tests are at the top right, next to how the program is built. What a program writes appears below, where you can also type something for it. A small arrow next to `main` and next to each test starts just that.
 - **Debugging**: a click next to the number of a line sets a breakpoint. The right mouse button there gives it a condition, or a message to write instead of stopping. The page of the debugger shows the functions that are running, the variables, which can be changed, and values that you watch. This needs GDB 14 or newer, or LLDB with `lldb-dap`, which comes with Xcode and with LLVM.
-- **Settings**: five palettes whose colors can all be changed, fonts and sizes, and what happens while you write.
+- **Settings**: five palettes whose colors can all be changed, fonts, the size of the code and of all other text, and what happens while you write.
 
 ## Tests
 

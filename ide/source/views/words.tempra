@@ -78,6 +78,24 @@ public struct Words
         return 0;
     }
 
+    /// Where a link with this text is, for words that start at 'place'.
+    public ?shapes.Area areaOfLink(canvas.Canvas screen, shapes.Point place, str text)
+    {
+        var y = place.y;
+        for (line in lines)
+        {
+            for (run in line.runs)
+            {
+                if (run.link != 0 && run.content.trim() == text)
+                {
+                    return shapes.Area { x = place.x + run.x, y = y, width = screen.widthOf(run.content, run.style), height = line.height };
+                }
+            }
+            y += line.height;
+        }
+        return null;
+    }
+
     /// Draws everything from this place on.
     public void draw(var canvas.Canvas screen, shapes.Point place)
     {
@@ -101,10 +119,11 @@ public struct Words
 
 public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32 mostWidth, Map<string, int64> links)
 {
+    val joined = withoutLineEnds(markdown);
     var writer = Arranger { mostWidth = mostWidth, words = Words {}, screen = &screen, links = &links };
     var bool isCode = false;
     var state = coloring.State.Code;
-    for (line in markdown.lines())
+    for (line in joined.lines())
     {
         if (line.startsWith("```"))
         {
@@ -125,17 +144,14 @@ public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32
             writer.add(line[done..], look.code, look.theme.text);
             writer.endLine(look.lineHeight);
         }
-        else if (line.trim() == "" || line.startsWith("---"))
-        {
-            if (!writer.words.lines.isEmpty)
-            {
-                writer.endLine(look.of(8));
-            }
-        }
-        else
+        else if (hasText(line))
         {
             addWords(var writer, look, line);
             writer.endLine(look.of(20));
+        }
+        else if (!writer.words.lines.isEmpty && writer.lastEmptyHeight() == null)
+        {
+            writer.endLine(look.of(8));
         }
     }
     // Nothing is needed below the last line.
@@ -148,11 +164,87 @@ public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32
     return writer.words;
 }
 
-/// A line of a paragraph, with 'code' and **strong** words in it.
+/// Puts the lines of each paragraph together, because they ended where the source had no more
+/// room for them.
+string withoutLineEnds(str markdown)
+{
+    var result = string("");
+    var bool isCode = false;
+    var bool isOpen = false; // The next line can go on with what the last one said.
+    var bool isSample = false; // Code can also stand further to the right, without a fence.
+    var bool isAfterSpace = true;
+    var usize sampleIndent = 0;
+    for (line in markdown.lines())
+    {
+        val isFence = line.startsWith("```");
+        val indent = line.length - line.trimStart().length;
+        if (isSample && hasText(line) && indent < 4)
+        {
+            result.append("\n```");
+            isSample = false;
+        }
+        else if (!isSample && !isCode && !isFence && isAfterSpace && indent >= 4 && hasText(line) && !startsParagraph(line))
+        {
+            result.append(if (result.isEmpty) "```" else "\n```");
+            isSample = true;
+            sampleIndent = indent;
+        }
+        isAfterSpace = !hasText(line);
+        if (isSample)
+        {
+            result.append("\n");
+            result.append(line[min(min(sampleIndent, indent), line.length)..]);
+            isOpen = false;
+            continue;
+        }
+        val isText = !isCode && !isFence && hasText(line);
+        val continues = isText && isOpen && !startsParagraph(line);
+        result.append(if (result.isEmpty) "" else if (continues) " " else "\n");
+        val hasBreak = isText && line.endsWith("\\");
+        val shown = if (hasBreak) line[..line.length - 1] else line;
+        result.append(if (isText) (if (continues) shown.trim() else shown.trimEnd()) else line);
+        isOpen = isText && !hasBreak && !line.endsWith("  ") && !line.startsWith("#");
+        isCode = isCode != isFence;
+    }
+    result.append(if (isSample) "\n```" else "");
+    return result;
+}
+
+test "the lines of a paragraph are put together"
+{
+    expect(withoutLineEnds("One\ntwo.\n\nThree\n") == "One two.\n\nThree");
+    expect(withoutLineEnds("- a\n  b\n- c\n1. d") == "- a b\n- c\n1. d");
+    expect(withoutLineEnds("# Title\ntext\n```\na\nb\n```\nend") == "# Title\ntext\n```\na\nb\n```\nend");
+    expect(withoutLineEnds("Like\n\n    a\n      b\n\n    c\nend") == "Like\n\n```\na\n  b\n\nc\n```\nend");
+    expect(withoutLineEnds("one  \ntwo\\\nthree") == "one\ntwo\nthree");
+}
+
+bool hasText(str line)
+{
+    return line.trim() != "" && !line.startsWith("---");
+}
+
+/// Whether a line is a title, a point of a list, or a row of a table.
+bool startsParagraph(str line)
+{
+    val text = line.trimStart();
+    if (line.startsWith("#") || text.startsWith("- ") || text.startsWith("* ") || text.startsWith("|"))
+    {
+        return true;
+    }
+    var usize digits = 0;
+    while (digits < text.length && text[digits] >= '0' && text[digits] <= '9')
+    {
+        digits += 1;
+    }
+    return digits > 0 && digits < 3 && text[digits..].startsWith(". ");
+}
+
+/// A paragraph with 'code' and **strong** words in it.
 void addWords(var Arranger writer, look.Look look, str whole)
 {
     val isTitle = whole.startsWith("#");
-    val isPoint = whole.trimStart().startsWith("- ");
+    val isPoint = whole.trimStart().startsWith("- ") || whole.trimStart().startsWith("* ");
     val line = if (isTitle) withoutSigns(whole) else if (isPoint) whole.trimStart()[2..] else whole;
     if (isPoint)
     {
@@ -206,6 +298,7 @@ ref struct Arranger
     float32 x = 0;
     float32 indent = 0; // Of the next lines of a point in a list.
     bool needsSpace = false;
+    bool isAfterSpace = false; // Which was added already.
 
     void add(str content, canvas.Style style, shapes.Color color) var
     {
@@ -223,7 +316,10 @@ ref struct Arranger
     void addWord(str word, canvas.Style style, shapes.Color color, float32 height) var
     {
         val space = if (needsSpace) screen.widthOfCharacter(' ', style) else 0;
-        if (x + space + screen.widthOf(word, style) > mostWidth && x > indent)
+        // A sign right after a name does not go to the next line without it.
+        val room = if (needsSpace || isAfterSpace) mostWidth else mostWidth + 3 * screen.widthOfCharacter(' ', style);
+        isAfterSpace = word == "";
+        if (x + space + screen.widthOf(word, style) > room && x > indent)
         {
             val before = indent;
             endLine(height);

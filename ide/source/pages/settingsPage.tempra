@@ -5,6 +5,7 @@ import drawing.installedFonts;
 import drawing.shapes;
 import remembered.settings;
 import std.math;
+import text.matching;
 import theme;
 import views.field;
 import views.rows;
@@ -38,6 +39,8 @@ internal struct State
     rows.Rows roleRows = rows.Rows {};
     rows.Rows codeRows = rows.Rows {};
     rows.Rows wordsRows = rows.Rows {};
+    field.Field codeSearch = field.Field {}; // For the name of a font.
+    field.Field wordsSearch = field.Field {};
     rows.Rows optionRows = rows.Rows {};
     field.Field number = field.Field {};
     // Where the color is in the picker. The hue of gray is the one that was there before.
@@ -322,6 +325,8 @@ void showFonts(this var app.App editor, shapes.Area area)
     _ = rest.takeTop(editor.ui.of(7));
     val spacing = editor.ui.stepper(rest.takeTop(editor.ui.of(28)), "Height of a line of code", "{editor.settings.lineSpacing:.1}");
     _ = rest.takeTop(editor.ui.of(7));
+    val words = editor.ui.stepper(rest.takeTop(editor.ui.of(28)), "Size of all other text", "{editor.settings.wordsSize:.0}");
+    _ = rest.takeTop(editor.ui.of(7));
     val scale = editor.ui.stepper(rest.takeTop(editor.ui.of(28)), "Size of the whole window", "{editor.settings.scale * 100:.0} %");
     _ = rest.takeTop(editor.ui.of(14));
     editor.showPreview(rest.takeBottom(editor.ui.of(190)));
@@ -330,9 +335,10 @@ void showFonts(this var app.App editor, shapes.Area area)
     _ = rest.takeLeft(editor.ui.of(16));
     editor.showFontList(left, true);
     editor.showFontList(rest, false);
-    if (size != 0 || spacing != 0 || scale != 0)
+    if (size != 0 || spacing != 0 || words != 0 || scale != 0)
     {
         editor.settings.fontSize = (editor.settings.fontSize + size).clamp(8, 40);
+        editor.settings.wordsSize = (editor.settings.wordsSize + words).clamp(9, 26);
         editor.settings.lineSpacing = ((editor.settings.lineSpacing * 10 + spacing).round() / 10).clamp(1, 2.5);
         editor.settings.scale = ((editor.settings.scale * 10 + scale).round() / 10).clamp(0.7, 2);
         editor.setLook();
@@ -367,14 +373,19 @@ void showFontList(this var app.App editor, shapes.Area area, bool isForCode)
     var rest = area;
     val title = if (isForCode) "Font for code" else "Font for everything else";
     editor.ui.writeTitle(rest.takeTop(editor.ui.of(24)), title, colors.text);
+    val search = if (isForCode) &var editor.settingsState.codeSearch else &var editor.settingsState.wordsSearch;
+    _ = editor.ui.textField(widgets.numberOf(title), rest.takeTop(editor.ui.of(28)), var *search, "Search for a font");
+    _ = rest.takeTop(editor.ui.of(6));
+    val wanted = string(search.content.trim());
     editor.ui.screen.fillOutlined(rest, editor.ui.of(6), colors.line, colors.background);
+    var matcher = matching.Matcher {};
     var List<string> names = [string(if (isForCode) "JetBrains Mono (usual)" else "Inter (usual)")];
     var List<string> paths = [string("")];
     if (editor.settingsState.fonts != null)
     {
         for (font in editor.settingsState.fonts)
         {
-            if (font.isForCode || !isForCode)
+            if ((font.isForCode || !isForCode) && (wanted == "" || matcher.score(wanted.replace(" ", ""), font.name.replace(" ", "")) != null))
             {
                 names.add(font.name.clone());
                 paths.add(font.path.clone());
@@ -389,7 +400,7 @@ void showFontList(this var app.App editor, shapes.Area area, bool isForCode)
     val chosen = if (isForCode) editor.settings.codeFont.clone() else editor.settings.wordsFont.clone();
     var ?usize clicked = null;
     val rowsOfList = if (isForCode) &var editor.settingsState.codeRows else &var editor.settingsState.wordsRows;
-    val list = editor.ui.startList(widgets.numberOf(title), var *rowsOfList, rest.inside(editor.ui.of(4)), editor.ui.of(25), names.length);
+    val list = editor.ui.startList(widgets.numberOf(title, 100000), var *rowsOfList, rest.inside(editor.ui.of(4)), editor.ui.of(25), names.length);
     for (index in rowsOfList.first..rowsOfList.end)
     {
         val place = rowsOfList.areaOf(index);

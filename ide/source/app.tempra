@@ -9,6 +9,7 @@ import language.addresses;
 import language.client;
 import language.messages;
 import pages.dialogs;
+import pages.popups;
 import pages.settingsPage;
 import programs;
 import projectFiles;
@@ -47,7 +48,8 @@ internal struct Hover
     internal words.Words words;
     internal places.Place place;
     internal ?panel.Goal goal = null; // Where it is declared.
-    internal bool hasProblem = false; // Which there may be fixes for.
+    internal places.Span span; // The pointer can move here without closing it.
+    internal List<messages.Action> fixes = []; // For the problem that is here.
     internal float32 scroll = 0;
 }
 
@@ -192,8 +194,11 @@ public struct App
     internal ?Signature signature = null;
     internal ?Hover hover = null;
     internal List<Hover> earlierHovers = []; // Where a way back from a link leads.
+    internal shapes.Point hoverStartsAt = shapes.Point { x = 0, y = 0 }; // The first word of it.
     internal shapes.Area hoverArea = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
     internal int64 linkQuestion = 0;
+    internal int64 aboutLinkQuestion = 0; // The same for the documentation of a suggestion.
+    internal int64 hoverFixQuestion = 0;
     /// Where an explanation is about to be shown, and what stands above the words of the server.
     internal places.Place hoverPlace = places.Place { line = 0, column = 0 };
     internal string hoverStart = "";
@@ -228,6 +233,7 @@ public struct App
     internal uint64 refreshAt = 0; // Colors and hints.
     internal uint64 highlightAt = 0;
     internal uint64 hoverAt = 0;
+    internal uint64 hoverEndsAt = 0; // The pointer left what is explained, and may be on the way to the explanation.
     internal uint64 explainAt = 0;
     internal uint64 caretMovedAt = 0;
     internal int64 formatThenSave = 0; // The question that the file waits for before it is saved.
@@ -243,7 +249,7 @@ public struct App
         compiler = compilers.findCompiler(settings.compiler) ?? string("");
         frame = window.Window("Tempra", settings.windowWidth, settings.windowHeight) catch (error) fail .Window(error);
         val screen = canvas.Canvas(frame.makeRenderer() catch (error) fail .Window(error)) catch (_) fail .Font;
-        ui = widgets.Interface(screen, look.Look(theme.Theme(settings.palette, settings.colors), 1, 14, 1.5));
+        ui = widgets.Interface(screen, look.Look(theme.Theme(settings.palette, settings.colors), 1, 14, 1.5, look.usualWordsSize));
         // A font that is gone is like none.
         _ = ui.screen.useFont(.Code, settings.codeFont);
         _ = ui.screen.useFont(.Words, settings.wordsFont);
@@ -299,7 +305,7 @@ public struct App
     internal void setLook() var
     {
         val colors = theme.Theme(settings.palette, settings.colors);
-        ui.look = look.Look(colors, frame.scale() * settings.scale, settings.fontSize, settings.lineSpacing);
+        ui.look = look.Look(colors, frame.scale() * settings.scale, settings.fontSize, settings.lineSpacing, settings.wordsSize);
         needsPicture = true;
     }
 
@@ -749,8 +755,8 @@ public struct App
             .Redo => isWritable && views[current].file.document.canRedo,
             .Save => isWritable && views[current].file.document.isChanged,
             .SaveAll => views.any((each) => each.file.document.isChanged),
-            .Cut, .Paste, .ToggleComment, .CopyLines, .RemoveLines, .MoveLinesUp, .MoveLinesDown, .Indent, .Unindent, .Replace => isWritable,
-            .Copy, .SelectAll, .SelectNext, .CloseFile, .Find, .FindNext, .FindPrevious, .GoToLine, .FoldHere, .FoldFunctions, .UnfoldAll, .ToggleBreakpoint,
+            .Cut, .Paste, .ToggleComment, .FinishLine, .LineBelow, .LineAbove, .CopyLines, .RemoveLines, .MoveLinesUp, .MoveLinesDown, .Indent, .Unindent, .Replace => isWritable,
+            .Copy, .SelectAll, .SelectNext, .SelectMore, .CloseFile, .Find, .FindNext, .FindPrevious, .GoToLine, .FoldHere, .FoldFunctions, .UnfoldAll, .ToggleBreakpoint,
             .BreakpointCondition, .BreakpointMessage => hasFile,
             .CloseOthers => views.length > 1,
             .NextProblem => hasFile && !views[current].file.marks.isEmpty,
@@ -822,7 +828,20 @@ public struct App
     void showNames() var
     {
         var items = List<picker.Item>();
+        var found = List<string>();
+        // The open files come first, because people go back to them most.
+        for (each in views)
+        {
+            found.add(each.path.clone());
+        }
         for (path in projectFiles.listAll(folders))
+        {
+            if (!found.contains(path))
+            {
+                found.add(path.clone());
+            }
+        }
+        for (path in found)
         {
             items.add(picker.Item
             {
@@ -1306,8 +1325,6 @@ public struct App
     /// the program waits, and what the server knows about the name.
     internal void askHover(places.Place place) var
     {
-        hover = null;
-        earlierHovers.clear();
         if (current >= views.length)
         {
             return;
@@ -1409,10 +1426,15 @@ public struct App
         {
             hoverAt = 0;
             val place = if (current < views.length) views[current].letterAt(ui.pointer) else null;
-            if (place != null)
+            val isShown = hover != null && place != null && hover.span.contains(place);
+            if (place != null && !isShown && !hoverArea.contains(ui.pointer))
             {
                 askHover(place);
             }
+        }
+        if (hoverEndsAt != 0 && time >= hoverEndsAt)
+        {
+            this.closeHover();
         }
         if (messageUntil != 0 && time >= messageUntil)
         {
@@ -1427,7 +1449,7 @@ public struct App
     {
         val time = window.now();
         var uint64 next = if (isFocused && settings.options.blinks) caretMovedAt + (time - caretMovedAt) / blinkTime * blinkTime + blinkTime else time + 60000;
-        for (due in [ui.nextPicture, refreshAt, highlightAt, hoverAt, explainAt, messageUntil])
+        for (due in [ui.nextPicture, refreshAt, highlightAt, hoverAt, hoverEndsAt, explainAt, messageUntil])
         {
             next = if (due != 0) min(next, due) else next;
         }
@@ -1515,6 +1537,10 @@ void edit(var editing.Editing file, commands.Command command)
         .SelectAll => file.selectAll(),
         .SelectNext => file.selectNext(),
         .ToggleComment => file.toggleComment(),
+        .SelectMore => file.selectMore(),
+        .FinishLine => file.finishLine(),
+        .LineBelow => file.lineBelow(),
+        .LineAbove => file.lineAbove(),
         .CopyLines => file.copyLines(),
         .RemoveLines => file.removeLines(),
         .MoveLinesUp => file.moveLines(true),

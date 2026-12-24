@@ -2,6 +2,8 @@
 import drawing.canvas;
 import drawing.shapes;
 import language.messages;
+import std.math;
+import text.documents;
 import text.matching;
 import text.places;
 import views.look;
@@ -14,16 +16,33 @@ struct Fitting
     int32 score;
 }
 
+/// What the documentation was before.
+struct Page
+{
+    string markdown;
+    Map<string, int64> links;
+}
+
 public struct Suggestions
 {
     public List<messages.Suggestion> items = [];
     List<usize> visible = [];
+    string letters = ""; // What was typed.
     public rows.Rows rows = rows.Rows {};
     /// Where the word starts that gets replaced.
     public places.Place start = places.Place { line = 0, column = 0 };
     /// The documentation of the chosen one, once the server has said it.
-    ?words.Words about = null;
+    string documentation = "";
+    Map<string, int64> links = Map<string, int64>(); // What the names in it lead to.
+    List<Page> earlier = []; // What was shown before a click on such a name.
+    ?words.Words about = null; // The same, arranged for the width that there is.
+    float32 aboutWidth = 0;
+    float32 aboutScroll = 0;
     ?usize aboutIndex = null;
+    /// Where the documentation was drawn. Without any, nothing is in it.
+    public shapes.Area aboutArea = noArea;
+    public shapes.Area backArea = noArea; // For the button that leads back.
+    public shapes.Point aboutStart = shapes.Point { x = 0, y = 0 }; // Of its first word.
 
     public bool isOpen => !visible.isEmpty;
 
@@ -31,8 +50,7 @@ public struct Suggestions
     {
         items.clear();
         visible.clear();
-        about = null;
-        aboutIndex = null;
+        forgetAbout();
     }
 
     public void show(own List<messages.Suggestion> newItems, places.Place newStart, str typed) var
@@ -46,16 +64,29 @@ public struct Suggestions
     public void search(str typed) var
     {
         var fitting = List<Fitting>();
+        var matcher = matching.Matcher {};
         for (index, item in items)
         {
-            val name = if (item.label.startsWith(".")) item.label[1..] else item.label[..];
-            fitting.add(Fitting { index = index, score = matching.score(typed, name) ?? continue });
+            fitting.add(Fitting { index = index, score = matcher.score(typed, nameOf(item)) ?? continue });
         }
+        if (fitting.isEmpty)
+        {
+            // Only what is nearly the start of a name, so that new names do not turn into others.
+            for (index, item in items)
+            {
+                val score = matcher.scoreWithMistake(typed, nameOf(item)) ?? continue;
+                if (score >= matching.looseStartScore)
+                {
+                    fitting.add(Fitting { index = index, score = score });
+                }
+            }
+        }
+        letters = string(typed);
         fitting.sortBy((a, b) =>
         {
             // Names that start with the letters are all as good, so what the server thinks counts.
-            val aScore = min(a.score, matching.startScore);
-            val bScore = min(b.score, matching.startScore);
+            val aScore = groupOf(a.score);
+            val bScore = groupOf(b.score);
             return if (aScore != bScore) aScore > bScore else items[a.index].sortText < items[b.index].sortText;
         });
         visible.clear();
@@ -65,8 +96,7 @@ public struct Suggestions
         }
         rows.chosen = 0;
         rows.scroll = 0;
-        about = null;
-        aboutIndex = null;
+        forgetAbout();
         // It is of no use to suggest what is there already.
         if (visible.length == 1 && items[visible[0]].label == typed)
         {
@@ -84,13 +114,66 @@ public struct Suggestions
 
     public void askedAbout() var
     {
+        forgetAbout();
         aboutIndex = visible[rows.chosen];
+    }
+
+    public void setAbout(own string markdown, own Map<string, int64> newLinks) var
+    {
+        documentation = markdown;
+        links = newLinks;
         about = null;
     }
 
-    public void setAbout(own words.Words explanation) var
+    /// Shows what a name in the documentation leads to.
+    public void followTo(own string markdown, own Map<string, int64> newLinks) var
     {
-        about = if (explanation.height > 0) explanation else null;
+        if (!isOpen || documentation == "")
+        {
+            return;
+        }
+        earlier.add(Page { markdown = exchange(var documentation, string("")), links = exchange(var links, Map<string, int64>()) });
+        setAbout(markdown, newLinks);
+        aboutScroll = 0;
+    }
+
+    public void goBack() var
+    {
+        val page = earlier.removeLast() ?? return;
+        setAbout(page.markdown, page.links);
+        aboutScroll = 0;
+    }
+
+    /// The link in the documentation at a point, or 0.
+    public int64 linkAt(canvas.Canvas screen, shapes.Point point)
+    {
+        return if (about != null && aboutArea.contains(point)) about.linkAt(screen, aboutStart, point) else 0;
+    }
+
+    public bool aboutContains(str text)
+    {
+        return about != null && about.contains(text);
+    }
+
+    public ?shapes.Area areaOfLink(canvas.Canvas screen, str text)
+    {
+        return if (about != null && aboutArea.width > 0) about.areaOfLink(screen, aboutStart, text) else null;
+    }
+
+    void forgetAbout() var
+    {
+        documentation = "";
+        links.clear();
+        earlier.clear();
+        about = null;
+        aboutIndex = null;
+        aboutScroll = 0;
+        aboutArea = noArea;
+    }
+
+    public void scrollAbout(float32 distance) var
+    {
+        aboutScroll = max(aboutScroll + distance, 0);
     }
 
     /// Draws the list under a line, or above it if there is no room.
@@ -133,7 +216,7 @@ public struct Suggestions
             _ = screen.write(sign.letter, signArea.center.x - signWidth / 2, screen.lineIn(signArea, look.codeBold), look.codeBold, sign.color);
             _ = rest.takeLeft(look.of(4));
             _ = rest.takeRight(look.of(8));
-            val end = screen.writeIn(rest, item.label, look.code, look.theme.text);
+            val end = writeLabel(var screen, look, rest, *item);
             val left = end + look.of(14);
             if (rest.right - left > look.of(30))
             {
@@ -144,26 +227,106 @@ public struct Suggestions
         }
         rows.drawBar(var screen, look);
         screen.clip(null);
-        if (about != null)
-        {
-            val aboutWidth = about.width + look.of(24);
-            val fitsRight = area.right + aboutWidth + look.of(6) <= window.right;
-            val place = shapes.Area
-            {
-                x = if (fitsRight) area.right + look.of(4) else max(area.x - aboutWidth - look.of(4), window.x),
-                y = area.y,
-                width = aboutWidth,
-                height = min(about.height + look.of(20), window.bottom - area.y),
-            };
-            screen.fillRaised(place, look.of(6), look.theme.raised, look.theme.line);
-            screen.clip(place.inside(1));
-            about.draw(var screen, shapes.Point { x = place.x + look.of(12), y = place.y + look.of(10) });
-            screen.clip(null);
-        }
+        drawAbout(var screen, look, window, area, !fitsBelow);
         return area;
+    }
+
+    /// Writes a name, with the letters that were typed in another color. Returns where it ends.
+    float32 writeLabel(var canvas.Canvas screen, look.Look look, shapes.Area area, messages.Suggestion item)
+    {
+        val label = item.label.view();
+        if (screen.widthOf(label, look.code) > area.width)
+        {
+            return screen.writeIn(area, label, look.code, look.theme.text);
+        }
+        val skipped = label.length - nameOf(item).length;
+        val places = matching.placesOf(letters, nameOf(item));
+        val foot = screen.lineIn(area, look.code);
+        var x = area.x;
+        var usize index = 0;
+        for (character in label.characters())
+        {
+            val isTyped = index >= skipped && places.contains(index - skipped);
+            screen.writeLetter(character, x, foot, look.code, if (isTyped) look.theme.accent else look.theme.text);
+            x += screen.widthOfCharacter(character, look.code);
+            index += documents.bytesOf(character);
+        }
+        return x;
+    }
+
+    /// Draws the documentation where it covers neither the list nor the line with the caret: at
+    /// the side with enough room, or else at the free end of the list.
+    void drawAbout(var canvas.Canvas screen, look.Look look, shapes.Area window, shapes.Area list, bool isListAbove) var
+    {
+        aboutArea = noArea;
+        backArea = noArea;
+        if (documentation == "")
+        {
+            return;
+        }
+        val space = look.of(4);
+        val margin = look.of(12);
+        val wanted = look.of(444);
+        val atRight = window.right - list.right - 2 * space;
+        val atLeft = list.x - window.x - 2 * space;
+        val isBeside = max(atLeft, atRight) >= look.of(220);
+        val isRight = atRight >= min(wanted, atLeft) || atRight >= wanted;
+        val room = if (!isBeside) window.width - 2 * space else if (isRight) atRight else atLeft;
+        val width = min(room, wanted).floor();
+        if (about == null || aboutWidth != width)
+        {
+            about = words.arrange(screen, look, documentation, width - 2 * margin, links);
+            aboutWidth = width;
+        }
+        val textWidth = about.width;
+        val textHeight = about.height;
+        if (textHeight <= 0)
+        {
+            return;
+        }
+        val boxWidth = min(max(textWidth, if (earlier.isEmpty) 0 else look.of(120)) + 2 * margin, width);
+        val headHeight = if (earlier.isEmpty) 0 else look.of(34);
+        val full = textHeight + look.of(20) + headHeight;
+        val most = if (isBeside) window.height - 2 * space else if (isListAbove) list.y - window.y - 2 * space else window.bottom - list.bottom - 2 * space;
+        val height = min(min(full, most), look.of(440));
+        if (height < look.of(40))
+        {
+            return; // The names are more important.
+        }
+        val besideY = if (isListAbove) max(list.bottom - height, window.y + space) else max(min(list.y, window.bottom - height - space), window.y + space);
+        val place = shapes.Area
+        {
+            x = (if (!isBeside) max(min(list.x, window.right - boxWidth - space), window.x + space) else if (isRight) list.right + space else list.x - boxWidth - space).round(),
+            y = (if (isBeside) besideY else if (isListAbove) list.y - height - space else list.bottom + space).round(),
+            width = boxWidth.round(),
+            height = height.round(),
+        };
+        aboutArea = place;
+        aboutScroll = aboutScroll.clamp(0, max(full - height, 0));
+        screen.fillRaised(place, look.of(6), look.theme.raised, look.theme.line);
+        if (headHeight > 0)
+        {
+            backArea = shapes.Area { x = place.x + look.of(8), y = place.y + look.of(8), width = look.of(80), height = look.of(26) };
+        }
+        aboutStart = shapes.Point { x = place.x + margin, y = place.y + look.of(10) + headHeight - aboutScroll };
+        screen.clip(shapes.Area { x = place.x + 1, y = place.y + 1 + headHeight, width = place.width - 2, height = place.height - 2 - headHeight });
+        about.draw(var screen, aboutStart);
+        screen.clip(null);
     }
 }
 
+shapes.Area noArea = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
+
+/// The name of a suggestion without the '.' of an enum value.
+str nameOf(messages.Suggestion item)
+{
+    return if (item.label.startsWith(".")) item.label[1..] else item.label[..];
+}
+
+int32 groupOf(int32 score)
+{
+    return if (score >= matching.startScore) matching.startScore else min(score, matching.looseStartScore);
+}
 ref struct Sign
 {
     str letter;

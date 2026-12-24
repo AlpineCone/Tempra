@@ -22,21 +22,24 @@ public struct Look
     /// The height of a row in a list.
     public float32 rowHeight;
 
-    public this(own theme.Theme theme, float32 scale, float32 fontSize, float32 lineSpacing)
+    /// 'wordsSize' is that of everything but the code. The distances grow with it, so that the
+    /// words always fit into their rows and buttons.
+    public this(own theme.Theme theme, float32 scale, float32 fontSize, float32 lineSpacing, float32 wordsSize)
     {
         this.theme = theme;
-        this.scale = scale;
+        val room = scale * wordsSize / usualWordsSize;
+        this.scale = room;
         val size = (fontSize * scale).round();
         code = canvas.Style { face = .Code, size = size };
         codeBold = canvas.Style { face = .CodeBold, size = size };
-        words = canvas.Style { face = .Words, size = (13 * scale).round() };
-        title = canvas.Style { face = .Title, size = (13 * scale).round() };
-        heading = canvas.Style { face = .Title, size = (16 * scale).round() };
-        large = canvas.Style { face = .Title, size = (28 * scale).round() };
-        fixed = canvas.Style { face = .Code, size = (13 * scale).round() };
-        small = canvas.Style { face = .Words, size = (12 * scale).round() };
+        words = canvas.Style { face = .Words, size = (13 * room).round() };
+        title = canvas.Style { face = .Title, size = (13 * room).round() };
+        heading = canvas.Style { face = .Title, size = (16 * room).round() };
+        large = canvas.Style { face = .Title, size = (28 * room).round() };
+        fixed = canvas.Style { face = .Code, size = (13 * room).round() };
+        small = canvas.Style { face = .Words, size = (12 * room).round() };
         lineHeight = (size * lineSpacing).round();
-        rowHeight = (26 * scale).round();
+        rowHeight = (26 * room).round();
     }
 
     /// A distance in pixels.
@@ -45,3 +48,5 @@ public struct Look
         return (distance * scale).round();
     }
 }
+
+public float32 usualWordsSize = 13;

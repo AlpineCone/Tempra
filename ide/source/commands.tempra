@@ -45,6 +45,10 @@ public enum Command
     NextProblem,
     ToggleComment,
     Format,
+    FinishLine,
+    LineBelow,
+    LineAbove,
+    SelectMore,
     CopyLines,
     RemoveLines,
     MoveLinesUp,
@@ -150,6 +154,10 @@ public []Entry entries = [
     Entry { command = .NextProblem, title = "Next problem", icon = .Warning, key = .Function(8), modifiers = none },
     Entry { command = .ToggleComment, title = "Turn into comment, or back", key = .Letter('/'), modifiers = control },
     Entry { command = .Format, title = "Put this file in order", icon = .Clean, key = .Letter('f'), modifiers = altShift },
+    Entry { command = .SelectMore, title = "Select more around it", key = .Right, modifiers = altShift },
+    Entry { command = .FinishLine, title = "Finish this line", key = .Enter, modifiers = shift },
+    Entry { command = .LineBelow, title = "New line below", key = .Enter, modifiers = control },
+    Entry { command = .LineAbove, title = "New line above", key = .Enter, modifiers = controlShift },
     Entry { command = .CopyLines, title = "Copy lines below", key = .Down, modifiers = altShift },
     Entry { command = .RemoveLines, title = "Remove lines", key = .Letter('k'), modifiers = controlShift },
     Entry { command = .MoveLinesUp, title = "Move lines up", icon = .Up, key = .Up, modifiers = alt },
@@ -253,12 +261,12 @@ public []?Command commandsOf(Menu menu)
 
 []?Command inFile = [.NewProject, .OpenFolder, null, .NewFile, .NewFolder, null, .Save, .SaveAll, .CloseFile, null, .Settings, null, .CloseProject, .Leave];
 []?Command inEdit = [
-    .Undo, .Redo, null, .Cut, .Copy, .Paste, .SelectAll, .SelectNext, null, .Find, .Replace, .FindInFiles, null, .GoTo, .ListSymbols, .GoToLine, null,
+    .Undo, .Redo, null, .Cut, .Copy, .Paste, .SelectAll, .SelectNext, .SelectMore, null, .Find, .Replace, .FindInFiles, null, .GoTo, .ListSymbols, .GoToLine, null,
     .GoBack, .GoForward,
 ];
 []?Command inCode = [
     .GoToDefinition, .ListReferences, .Rename, .ShowInformation, null, .Fix, .NextProblem, .Suggest, .ShowParameters, null, .ToggleComment, .Format,
-    null, .CopyLines, .RemoveLines, .MoveLinesUp, .MoveLinesDown, .Indent, .Unindent,
+    null, .FinishLine, .LineBelow, .LineAbove, null, .CopyLines, .RemoveLines, .MoveLinesUp, .MoveLinesDown, .Indent, .Unindent,
 ];
 []?Command inView = [
     .ToggleFiles, .TogglePanel, null, .FoldHere, .FoldFunctions, .UnfoldAll, null, .ToggleTheme, .Larger, .Smaller, .NormalSize, null, .NextFile,

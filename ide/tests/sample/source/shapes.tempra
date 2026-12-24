@@ -11,6 +11,8 @@ public struct Shape
     }
 }
 
+/// So many of them, each a `Shape` that is larger
+/// than the one before.
 public List<Shape> makeShapes(int32 count)
 {
     var result = List<Shape>();

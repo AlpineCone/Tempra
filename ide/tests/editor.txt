@@ -8,9 +8,6 @@ expectProblems 0
 key end
 key enter
 type if(total>3
-key end
-key enter
-type {
 key enter
 type list.le
 expectSuggestion length
@@ -43,9 +40,71 @@ press Undo
 expectProblems 0
 press Close this part
 
+# The explanation stays for a while, and has what mends the mistake.
+key end
+key enter
+type paths.nameOf("a/b");
+key escape
+expectProblems 1
+rest paths.nameOf
+expectHover paths
+expectSeen Import 'std.paths'
+hold 5 5
+wait 300
+expectSeen Import 'std.paths'
+press Import 'std.paths'
+expect import std.paths;
+wait 300
+key ctrl+z
+rest paths.nameOf
+expectSeen Import 'std.paths'
+wait 100
+picture fixes.png
+key escape
+click paths.nameOf
+key end
+key shift+home
+key backspace
+expectProblems 0
+
+# Two letters are enough for a name, and what is said about it leads to other names.
+type i3
+expectSuggestion int32
+key escape
+key ctrl+z
+type lis
+expectSuggestion list
+expectAbout List<Shape> list
+follow Shape
+expectAbout public struct Shape
+press Back
+expectAbout List<Shape> list
+key escape
+key end
+key shift+home
+key backspace
+
+# A ';' stays in the block of a function value, and a second one goes on behind it.
+type val sorter = foo(() => {total += 1
+type ;
+expect {total += 1;})
+type ;
+expect {total += 1;});
+key end
+key shift+home
+key backspace
+expectProblems 0
+
 # Names explain themselves, and lead to each other.
 rest makeShapes
 expectHover makeShapes(int32 count)
+# The lines of the source do not end those of the explanation.
+expectHover each a Shape that is larger than the one before.
+follow Shape
+expectHover public struct Shape
+press Back
+expectHover makeShapes(int32 count)
+key escape
 click makeShapes
 press Code
 press Go to declaration

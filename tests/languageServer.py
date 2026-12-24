@@ -277,6 +277,8 @@ def test_names(folder):
     expect("symbols in a type", [each["name"] for each in symbols[1]["children"]] == ["radius", "area"], symbols)
     symbols = editor.ask("workspace/symbol", {"query": "Ad"})
     expect("symbols from some letters", {each["name"] for each in editor.ask("workspace/symbol", {"query": "AD"})} >= {each["name"] for each in editor.ask("workspace/symbol", {"query": "ADD"})}, symbols)
+    symbols = editor.ask("workspace/symbol", {"query": "Cricle"})
+    expect("symbols with two letters in the wrong order", symbols[0]["name"] == "Circle", symbols)
     symbols = editor.ask("workspace/symbol", {"query": "ADD"})
     expect("all symbols", [each["name"] for each in symbols] == ["add"], symbols)
     foldings = editor.ask("textDocument/foldingRange", {"textDocument": {"uri": address(path)}})
@@ -498,10 +500,43 @@ def test_c(folder):
     expect("sizes in a struct", "// 1 byte at 0. Whether it is." in text and "// 8 bytes at 8" in text and "**Size:** 24 bytes. **Alignment:** 8 bytes. **Unused:** 14 bytes." in text, text)
     kind = editor.ask("tempra/explain", {"link": found["links"]["Kind"]})
     expect("a link to a type", "Large" in kind["contents"]["value"], kind)
-    expect("a link from before", editor.ask("tempra/explain", {"link": row["links"]["Table"]}) is None)
+    expect("a link from before", "int rows;" in editor.ask("tempra/explain", {"link": row["links"]["Table"]})["contents"]["value"])
     found = {each["label"]: each for each in editor.at("completion", path, places["3"])["items"]}
     details = editor.ask("completionItem/resolve", found["int32"])
     expect("details of a built-in type", "from -2,147,483,648 to 2,147,483,647" in details["documentation"]["value"], details)
+    details = editor.ask("completionItem/resolve", found["Table"] if "Table" in found else found["List"])
+    expect("links of a suggestion", details["links"], details)
+    expect("a link of a suggestion", editor.ask("tempra/explain", {"link": next(iter(details["links"].values()))})["contents"]["value"], details["links"])
+    expect("the server ends", editor.close() == 0)
+
+
+def test_comments(folder):
+    editor = Editor()
+    path = folder / "comments.tempra"
+    text = """// About the module, with a `Bo<1>x` in it.
+import std.console;
+
+/// Something with a `wi<2>dth`, like a B<3>ox and not like a wid<4>th.
+public struct Box
+{
+    /// How wide it is, see `Box.ar<5>ea` and `con<6>sole.printLine`.
+    public float64 width = 1;
+    /// The same as `wi<7>dth`, a List<8> of nothing, `no<9>thing`.
+    public float64 area() { return width; }
+}
+
+void main()
+{
+    console.printLine("{Box {}.area()}");
+}
+"""
+    places = editor.open(path, text)
+    wanted = {"1": "struct Box", "2": "float64 width", "3": "struct Box", "4": None, "5": "float64 area()", "6": "std.console", "7": "float64 width", "8": "List", "9": None}
+    for place, name in wanted.items():
+        found = editor.at("hover", path, places[place])
+        expect(f"hover over name {place} in a comment", (found is not None and name in found["contents"]["value"]) if name else found is None, found)
+    found = editor.at("definition", path, places["5"])
+    expect("the definition of a name in a comment", found["range"]["start"]["line"] == 9, found)
     expect("the server ends", editor.close() == 0)
 
 
@@ -763,7 +798,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(2**31)
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name).resolve()
-        for test in (test_names, test_suggestions, test_problems, test_c, test_cpp, test_keywords, test_project, test_projects, lambda each: test_broken(each, rounds, seed)):
+        for test in (test_names, test_suggestions, test_problems, test_c, test_comments, test_cpp, test_keywords, test_project, test_projects, lambda each: test_broken(each, rounds, seed)):
             try:
                 test(folder)
             except (Failure, queue.Empty) as problem:

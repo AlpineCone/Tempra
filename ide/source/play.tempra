@@ -3,12 +3,14 @@
 //     type some letters
 //     key ctrl+shift+p
 //     press Run                a button, menu, row or field with this name
+//     follow List              a name in an explanation that leads further
 //     menu main.tempra         a file or project, with the right mouse button
 //     click some text          the first letter of this text in the visible file
 //     menuOf some text         the same with the right mouse button
 //     rest some text           moves the mouse there
 //     line 7                   next to the number of this line, for a breakpoint
 //     hold 100 200             moves the mouse to a point
+//     pressAt 100 200          the same with a click
 //     drag 230 300 400 300     presses at the first point and lets go at the second one
 //     wait 500                 milliseconds
 //     picture /tmp/name.png
@@ -23,6 +25,7 @@
 //     expectMessage some text  at the bottom
 //     expectFile some.tempra   is the visible one
 //     expectHover some text    in the explanation
+//     expectAbout some text    in what is said about the chosen suggestion
 //     close
 //
 // What is expected may take a while. If it never comes, the editor ends with 1.
@@ -100,6 +103,7 @@ public struct Player
             "key" => _ = editor.handle(keyFrom(rest)),
             "wait" => waitsUntil = window.now() + (rest.trim().parse<uint64>() catch (_) 0),
             "press" => click(var editor, areaOf(rest, editor) ?? return stop(step), .Left),
+            "follow" => click(var editor, areaOfLink(rest, editor) ?? return stop(step), .Left),
             "menu" => click(var editor, areaOf(rest, editor, true) ?? return stop(step), .Right),
             "click" => click(var editor, placeOfText(rest, editor) ?? return stop(step), .Left),
             "menuOf" => click(var editor, placeOfText(rest, editor) ?? return stop(step), .Right),
@@ -115,6 +119,11 @@ public struct Player
                 }
             }
             "hold" => _ = editor.handle(.Move(pointFrom(rest))),
+            "pressAt" =>
+            {
+                val place = pointFrom(rest);
+                click(var editor, shapes.Area { x = place.x, y = place.y, width = 0, height = 0 }, .Left);
+            }
             "drag" =>
             {
                 val start = pointFrom(rest);
@@ -170,6 +179,16 @@ void click(var app.App editor, shapes.Area area, window.MouseButton button)
         }
     }
     return null;
+}
+
+/// Where a name that leads further is, in the explanation or in what is said about a suggestion.
+?shapes.Area areaOfLink(str text, app.App editor)
+{
+    if (editor.hover != null)
+    {
+        return editor.hover.words.areaOfLink(editor.ui.screen, editor.hoverStartsAt, text);
+    }
+    return editor.suggestions.areaOfLink(editor.ui.screen, text);
 }
 
 /// Where the first letter of a text is in the visible file.
@@ -231,6 +250,7 @@ bool isTrue(str what, str wanted, app.App editor)
         "expectMessage" => return editor.message.contains(wanted),
         "expectFile" => return editor.current < editor.views.length && editor.views[editor.current].path.endsWith(wanted),
         "expectHover" => return editor.hover != null && editor.hover.words.contains(wanted),
+        "expectAbout" => return editor.suggestions.aboutContains(wanted),
         "expectProblems" => return "{editor.panel.problems.items.length}" == wanted,
         else => return true,
     }

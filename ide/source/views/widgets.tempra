@@ -6,6 +6,7 @@ import drawing.canvas;
 import drawing.icons;
 import drawing.shapes;
 import std.math;
+import text.documents;
 import views.field;
 import views.look;
 import views.rows;
@@ -294,12 +295,12 @@ public struct Interface
         val before = screen.limit;
         screen.clip(if (before == null) area else area.common(before));
         var x = area.x;
-        var usize index = 0;
+        var usize index = 0; // In bytes, as in 'letters'.
         for (character in label.characters())
         {
             screen.writeLetter(character, x, foot, look.fixed, if (letters.contains(index)) look.theme.accent else look.theme.text);
             x += cell;
-            index += 1;
+            index += documents.bytesOf(character);
         }
         screen.clip(before);
     }

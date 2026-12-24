@@ -192,6 +192,11 @@ std::optional<Definition> meaningOf(const View& view, const Module* module, cons
     const std::string_view rest = first.size() < path.size() ? path.substr(first.size() + 1) : std::string_view();
     const Definition* found = memberNamed(view, module, owner, first);
     found = found != nullptr ? found : itemNamed(view, module, first);
+    if (found == nullptr)
+    { // What needs no import.
+        const Definition* core = itemNamed(view, &view.analysis.set.core, first);
+        found = core != nullptr && core->kind == NameKind::Type ? core : nullptr;
+    }
     const Module* imported = nullptr;
     if (found == nullptr)
     {
@@ -566,6 +571,7 @@ static std::string functionsIn(const View& view, const Definition& definition, s
     const auto list = [&](const auto& items, bool wantsFunctions)
     {
         std::string result;
+        std::set<std::string> names;
         size_t count = 0;
         for (const Node* item : items)
         {
@@ -577,7 +583,8 @@ static std::string functionsIn(const View& view, const Definition& definition, s
                                                  : item->kind == NodeKind::StructDecl || item->kind == NodeKind::EnumDecl ||
                     item->kind == NodeKind::InterfaceDecl || item->kind == NodeKind::AliasDecl;
             const std::string name(nameOf(item).text);
-            if (!isVisible || !isWanted || name.empty() || ++count > 40)
+            const bool isKnown = !name.empty() && !names.insert(name).second; // The same name with other parameters.
+            if (!isVisible || !isWanted || name.empty() || isKnown || ++count > 40)
             {
                 continue;
             }
@@ -685,19 +692,83 @@ Answers::Explanation Answers::describe(const View& view, const Definition& defin
     return result;
 }
 
-/// Needs the view of what is explained.
-json::Value Answers::explainAll(const Definition& definition)
+json::Object Answers::rememberLinks(const std::shared_ptr<const View>& view, const Explanation& made)
 {
-    const std::shared_ptr<const View> view = explained.view;
-    const Explanation made = describe(*view, definition);
+    // Every view keeps a whole program, so only a few of them stay.
+    std::set<const View*> views{view.get()};
+    for (size_t i = explained.size(); i-- > 0;)
+    {
+        views.insert(explained[i].view.get());
+        if (views.size() > 3 || explained.size() - i > 100)
+        {
+            explained.erase(explained.begin(), explained.begin() + static_cast<ptrdiff_t>(i) + 1);
+            break;
+        }
+    }
+    Explained& kept = explained.emplace_back(Explained{.view = view, .links = {}, .first = nextLink});
     json::Object links;
     for (const auto& [name, target] : made.links)
     {
-        links[json::fixUTF8(name)] = explained.first + static_cast<int64_t>(explained.links.size());
-        explained.links.push_back(target);
+        links[json::fixUTF8(name)] = nextLink++;
+        kept.links.push_back(target);
     }
-    return json::Object{{"contents", markdown(made.text)}, {"name", json::fixUTF8(definition.name)}, {"links", std::move(links)},
+    return links;
+}
+
+json::Value Answers::explainAll(const std::shared_ptr<const View>& view, const Definition& definition)
+{
+    const Explanation made = describe(*view, definition);
+    return json::Object{{"contents", markdown(made.text)}, {"name", json::fixUTF8(definition.name)}, {"links", rememberLinks(view, made)},
         {"location", locationOf(*view, definition)}};
+}
+
+std::optional<std::pair<Definition, SourceRange>> Answers::findInComment(const Place& place, uint32_t offset) const
+{
+    if (place.module == nullptr || place.module->isHeader)
+    {
+        return std::nullopt;
+    }
+    const auto& source = place.module->tree.source;
+    const auto isHere = [&](SourceRange range) { return range.begin <= offset && offset <= range.end; };
+    const auto comment = std::ranges::find_if(source.comments, isHere);
+    if (comment == source.comments.end())
+    {
+        return std::nullopt;
+    }
+    const std::string_view text = place.module->file->text(*comment);
+    size_t begin = offset - comment->begin;
+    size_t end = begin;
+    while (begin > 0 && (isNameCharacter(text[begin - 1]) || text[begin - 1] == '.'))
+    {
+        --begin;
+    }
+    while (end < text.size() && isNameCharacter(text[end]))
+    {
+        ++end;
+    }
+    while (begin < end && text[begin] == '.')
+    {
+        ++begin;
+    }
+    const std::string_view name = text.substr(begin, end - begin);
+    if (name.empty() || (name[0] >= '0' && name[0] <= '9'))
+    {
+        return std::nullopt;
+    }
+    // A comment can speak about the members of the type that it is in front of, or in.
+    const auto& items = place.module->tree.items;
+    const auto next = std::ranges::find_if(items, [&](const Node* item)
+        { return item->firstToken < item->endToken && offset < source.tokens[item->endToken - 1].range.end; });
+    const Node* owner = next != items.end() ? *next : nullptr;
+    std::optional<Definition> meaning = meaningOf(*place.view, place.module, owner, name);
+    // Usual words can be names as well, so those have to look like code.
+    const bool isCode = std::ranges::count(text.substr(0, begin), '`') % 2 == 1 || name.contains('.');
+    if (!meaning || (!isCode && meaning->kind != NameKind::Type))
+    {
+        return std::nullopt;
+    }
+    const auto start = static_cast<uint32_t>(comment->begin + begin);
+    return std::pair(std::move(*meaning), SourceRange{start, static_cast<uint32_t>(start + name.size())});
 }
 
 /// What the keyword at a place means.
@@ -721,27 +792,42 @@ json::Value Answers::aboutKeyword(const Module& module, uint32_t offset) const
 json::Value Answers::hover(const std::string& path, EditorPosition position)
 {
     const Place place = find(path, position);
-    if (place.definition == nullptr)
+    if (place.module == nullptr)
     {
-        return place.module != nullptr ? aboutKeyword(*place.module, workspace.offsetOf(*place.module->file, position)) : nullptr;
+        return nullptr;
     }
-    // Links that an editor still has from before lead nowhere now.
-    explained.first += static_cast<int64_t>(explained.links.size());
-    explained.links.clear();
-    explained.view = place.view;
-    json::Value result = explainAll(*place.definition);
-    (*result.getAsObject())["range"] = rangeOf(*place.module, place.use->range);
+    const uint32_t offset = workspace.offsetOf(*place.module->file, position);
+    std::optional<std::pair<Definition, SourceRange>> found;
+    if (place.definition != nullptr)
+    {
+        found.emplace(*place.definition, place.use->range);
+    }
+    else
+    {
+        found = findInComment(place, offset);
+    }
+    if (!found)
+    {
+        return aboutKeyword(*place.module, offset);
+    }
+    json::Value result = explainAll(place.view, found->first);
+    (*result.getAsObject())["range"] = rangeOf(*place.module, found->second);
     return result;
 }
 
 json::Value Answers::explain(int64_t link)
 {
-    const int64_t index = link - explained.first;
-    if (explained.view == nullptr || index < 0 || static_cast<size_t>(index) >= explained.links.size())
+    for (const Explained& each : explained)
     {
-        return nullptr;
+        const int64_t index = link - each.first;
+        if (index >= 0 && static_cast<size_t>(index) < each.links.size())
+        {
+            // The next answer can remove this one.
+            const std::shared_ptr<const View> view = each.view;
+            return explainAll(view, Definition(each.links[static_cast<size_t>(index)]));
+        }
     }
-    return explainAll(Definition(explained.links[static_cast<size_t>(index)]));
+    return nullptr;
 }
 
 } // namespace tempra

@@ -1,82 +1,252 @@
-// Finds names of which somebody types only some letters.
+// Finds names of which somebody types only some letters: 'i3' finds 'int32', and 'tv' finds
+// 'textView'.
+//
+// The letters have to be in the name in the same order. Of all ways to find them there, the best
+// one counts: letters next to each other and those at the start of a word are worth more, and
+// what lies between them costs something.
 
-/// Names that start with the wanted letters have at least this score, all others less.
+/// Names that start with the wanted letters have at least this score, and all others less.
 public int32 startScore = 10000;
+/// The same for names that start with them if capital letters do not matter.
+public int32 looseStartScore = 9000;
 
-/// How well a name fits, or null if the letters are not in it in this order. Letters at the
-/// start of a word and next to each other count more.
-public ?int32 score(str wanted, str name)
+int32 none = -100000;
+int32 letterScore = 16;
+int32 neighborScore = 6;
+int32 gapStart = 4;
+int32 gapMore = 1;
+
+/// Finds the best way to match letters. It keeps its memory for the next name.
+public struct Matcher
 {
-    if (wanted.length == 0)
+    // For each wanted letter a row with a cell for each letter of the name.
+    List<int32> best = []; // The score if this wanted letter is that one.
+    List<int32> worth = []; // What the start of the letters next to each other is worth.
+    List<bool> isNext = []; // Whether the wanted letter before is the one before.
+
+    /// How well a name fits, or null if the letters are not in it in this order.
+    public ?int32 score(str wanted, str name) var
     {
-        return 0;
-    }
-    if (name.startsWith(wanted))
-    {
-        return startScore + cast<int32>(200 - min(name.length, 200));
-    }
-    var int32 best = -1;
-    for (start in 0..name.length)
-    {
-        if (name[start].toLower() == wanted[0].toLower())
+        if (wanted.length == 0)
         {
-            best = max(best, scoreFrom(wanted, name, start) ?? break);
+            return 0;
         }
-    }
-    return if (best >= 0) min(best, startScore - 1) else null;
-}
-
-?int32 scoreFrom(str wanted, str name, usize start)
-{
-    var int32 total = 0;
-    var usize next = 0;
-    var usize previous = 0;
-    for (i in start..name.length)
-    {
-        if (next < wanted.length && name[i].toLower() == wanted[next].toLower())
+        val shorter = cast<int32>(200 - min(name.length, 200));
+        if (name.startsWith(wanted))
         {
-            total += if (next > 0 && previous + 1 == i) 25 else 2;
-            total += if (startsWord(name, i)) 10 else 0;
-            total += if (i == 0) 20 else 0;
-            total += if (name[i] == wanted[next]) 1 else 0;
-            previous = i;
-            next += 1;
+            return startScore + shorter;
         }
-    }
-    return if (next == wanted.length) max(total * 8 - cast<int32>(min(name.length, 100)) / 4, 0) else null;
-}
-
-/// Which letters of a name fit to the wanted ones: those next to each other if there are some.
-public List<usize> placesOf(str wanted, str name)
-{
-    var result = List<usize>();
-    val whole = name.toLower().find(wanted.toLower());
-    if (whole != null)
-    {
-        for (i in 0..wanted.length)
+        if (!hasLetters(wanted, name))
         {
-            result.add(whole + i);
+            return null;
+        }
+        if (startsLoosely(wanted, name))
+        {
+            return looseStartScore + shorter;
+        }
+        val last = fill(wanted, name);
+        val total = best[(wanted.length - 1) * name.length + last];
+        return (total * 4 - cast<int32>(min(name.length, 100)) / 4).clamp(1, looseStartScore - 1);
+    }
+
+    /// Which letters of a name are the wanted ones, or an empty list.
+    public List<usize> places(str wanted, str name) var
+    {
+        var result = List<usize>();
+        if (wanted.length == 0 || !hasLetters(wanted, name))
+        {
+            return result;
+        }
+        var column = fill(wanted, name);
+        var row = wanted.length - 1;
+        while (true)
+        {
+            result.add(column);
+            if (row == 0)
+            {
+                break;
+            }
+            val isNeighbor = isNext[row * name.length + column];
+            row -= 1;
+            column = if (isNeighbor) column - 1 else bestBefore(row, column - 1, name.length);
+        }
+        result.reverse();
+        return result;
+    }
+
+    /// Fills the table, and returns where the last wanted letter is.
+    usize fill(str wanted, str name) var
+    {
+        val width = name.length;
+        best.clear();
+        worth.clear();
+        isNext.clear();
+        for (row in 0..wanted.length)
+        {
+            var gap = none; // The best score of the row above that is not right before this cell.
+            for (column in 0..width)
+            {
+                val above = if (row > 0) (row - 1) * width else 0;
+                if (row > 0 && column > 1)
+                {
+                    gap = max(gap - gapMore, best[above + column - 2] - gapStart);
+                }
+                if (name[column].toLower() != wanted[row].toLower())
+                {
+                    best.add(none);
+                    worth.add(0);
+                    isNext.add(false);
+                    continue;
+                }
+                val place = placeScore(name, column);
+                val letter = letterScore + (if (name[column] == wanted[row]) 1 else 0);
+                if (row == 0)
+                {
+                    best.add(letter + place * 2 - cast<int32>(min(column, 12)) / 3);
+                    worth.add(place);
+                    isNext.add(false);
+                    continue;
+                }
+                val started = if (column > 0) max(max(worth[above + column - 1], place), neighborScore) else 0;
+                val near = if (column > 0) best[above + column - 1] + letter + started else none;
+                val far = gap + letter + place;
+                val isNeighbor = near >= far;
+                best.add(max(if (isNeighbor) near else far, none));
+                worth.add(if (isNeighbor) started else place);
+                isNext.add(isNeighbor);
+            }
+        }
+        return bestBefore(wanted.length - 1, width, width);
+    }
+
+    /// The best cell of a row in front of a column. What lies between them costs something.
+    usize bestBefore(usize row, usize end, usize width)
+    {
+        val isLast = end == width;
+        var usize result = 0;
+        var total = none * 2;
+        for (column in 0..end)
+        {
+            val cost = if (isLast) 0 else cast<int32>(end - column) * gapMore;
+            val here = best[row * width + column] - cost;
+            if (here > total)
+            {
+                total = here;
+                result = column;
+            }
         }
         return result;
     }
-    for (i in 0..name.length)
+
+    /// For letters with a mistake, when nothing fits to them as they are: one letter too many or a
+    /// wrong one, or two in the wrong order.
+    public ?int32 scoreWithMistake(str wanted, str name) var
     {
-        if (result.length < wanted.length && name[i].toLower() == wanted[result.length].toLower())
+        if (wanted.length < 4 || wanted.bytes().any((each) => each >= 0x80))
         {
-            result.add(i);
+            return null;
+        }
+        var ?int32 result = null;
+        for (i in 0..wanted.length)
+        {
+            result = better(result, score("{wanted[..i]}{wanted[i + 1..]}", name));
+            if (i + 1 < wanted.length)
+            {
+                result = better(result, score("{wanted[..i]}{wanted[i + 1..i + 2]}{wanted[i..i + 1]}{wanted[i + 2..]}", name));
+            }
+        }
+        return result;
+    }
+}
+
+?int32 better(?int32 first, ?int32 second)
+{
+    return if (first == null) second else if (second == null) first else max(first, second);
+}
+
+public ?int32 score(str wanted, str name)
+{
+    var matcher = Matcher {};
+    return matcher.score(wanted, name);
+}
+
+/// Which letters of a name fit to some words, each of which was looked for alone.
+public List<usize> placesOf(str wanted, str name)
+{
+    var matcher = Matcher {};
+    var result = List<usize>();
+    for (word in wanted.words())
+    {
+        for (place in matcher.places(word, name))
+        {
+            if (!result.contains(place))
+            {
+                result.add(place);
+            }
         }
     }
     return result;
 }
 
-bool startsWord(str name, usize place)
+/// Where a text is as a whole, without caring about capital letters.
+public List<usize> placesOfWhole(str wanted, str text)
+{
+    var result = List<usize>();
+    val start = text.toLower().find(wanted.toLower()) ?? return result;
+    for (i in 0..wanted.length)
+    {
+        result.add(start + i);
+    }
+    return result;
+}
+
+bool hasLetters(str wanted, str name)
+{
+    var usize found = 0;
+    for (letter in name.bytes())
+    {
+        if (found < wanted.length && cast<char8>(letter).toLower() == wanted[found].toLower())
+        {
+            found += 1;
+        }
+    }
+    return found == wanted.length;
+}
+
+bool startsLoosely(str wanted, str name)
+{
+    if (name.length < wanted.length)
+    {
+        return false;
+    }
+    for (i in 0..wanted.length)
+    {
+        if (name[i].toLower() != wanted[i].toLower())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// What it is worth that a letter is the first one of a word or number.
+int32 placeScore(str name, usize place)
 {
     if (place == 0)
     {
-        return true;
+        return 10;
     }
     val before = name[place - 1];
-    return !before.isLetter() && !before.isDigit() || name[place].isUpper() && !before.isUpper();
+    val here = name[place];
+    if (!before.isLetter() && !before.isDigit())
+    {
+        return 9;
+    }
+    if (here.isUpper() && (!before.isUpper() || place + 1 < name.length && name[place + 1].isLower()))
+    {
+        return 8;
+    }
+    return if (here.isDigit() && !before.isDigit()) 7 else 0;
 }
 
 test "names from some letters"
@@ -86,8 +256,29 @@ test "names from some letters"
     val inner = score("list", "fileList") ?? 0;
     val spread = score("list", "lazyInputStream") ?? 0;
     expect(exact > start && start > inner && inner > spread);
-    expect((score("printL", "printLine") ?? 0) >= startScore && (score("printL", "printErrorLine") ?? 0) < startScore);
+    expect((score("printL", "printLine") ?? 0) >= startScore && (score("printL", "printErrorLine") ?? 0) < looseStartScore);
+    expect((score("printl", "printLine") ?? 0) >= looseStartScore);
     expect(score("fv", "views/fileView.tempra") != null && score("vf", "file") == null);
-    expect(placesOf("vi", "textView")[..] == [cast<usize>(4), 5] && placesOf("tw", "textView").length == 2);
     expect((score("tv", "textView") ?? 0) > (score("tv", "activity") ?? 0));
+    expect((score("i3", "int32") ?? 0) > (score("i3", "uint32") ?? 0) && (score("i3", "uint32") ?? 0) > (score("i3", "mix13") ?? 0));
+    expect((score("u8", "uint8") ?? 0) > (score("u8", "uint128") ?? 0) && (score("f64", "float64") ?? 0) > 0);
+}
+
+test "the letters that fit"
+{
+    expect(placesOf("vi", "textView")[..] == [cast<usize>(4), 5]);
+    expect(placesOf("tw", "textView")[..] == [cast<usize>(0), 7]);
+    expect(placesOf("i3", "int32")[..] == [cast<usize>(0), 3]);
+    // The word at the end is better than the letters that come first.
+    expect(placesOf("list", "lazyInputStreamList")[..] == [cast<usize>(15), 16, 17, 18]);
+    expect(placesOf("up lines", "Move lines up")[..] == [cast<usize>(11), 12, 5, 6, 7, 8, 9]);
+    expect(placesOfWhole("oo", "a Foo")[..] == [cast<usize>(3), 4]);
+}
+
+test "letters with a mistake"
+{
+    var matcher = Matcher {};
+    expect(matcher.score("prinltine", "printLine") == null && (matcher.scoreWithMistake("prinltine", "printLine") ?? 0) >= looseStartScore);
+    expect(matcher.scoreWithMistake("lenght", "length") != null && matcher.scoreWithMistake("lenxgth", "length") != null);
+    expect(matcher.scoreWithMistake("lenght", "height") == null && matcher.scoreWithMistake("abc", "ab") == null);
 }

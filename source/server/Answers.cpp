@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <format>
+#include <ranges>
 #include <set>
 
 namespace tempra
@@ -234,6 +235,11 @@ json::Value Answers::locationOf(const View& view, const Definition& definition)
 json::Value Answers::definition(const std::string& path, EditorPosition position)
 {
     const Place place = find(path, position);
+    if (place.definition == nullptr && place.module != nullptr)
+    {
+        const auto found = findInComment(place, workspace.offsetOf(*place.module->file, position));
+        return found ? locationOf(*place.view, found->first) : json::Value(nullptr);
+    }
     return place.definition != nullptr ? locationOf(*place.view, *place.definition) : json::Value(nullptr);
 }
 
@@ -831,18 +837,41 @@ json::Value Answers::symbols(const std::string& path)
 }
 
 /// Whether a name has all of these letters in the same order. The editor knows which names fit best.
-static bool hasLetters(std::string_view name, std::string_view wanted)
+static bool hasLetters(std::string_view name, std::string_view wanted, size_t ignored = std::string_view::npos)
 {
-    size_t found = 0;
+    size_t found = ignored == 0 ? 1 : 0;
     for (const char letter : name)
     {
-        found += found < wanted.size() && llvm::toLower(letter) == llvm::toLower(wanted[found]) ? 1 : 0;
+        if (found < wanted.size() && llvm::toLower(letter) == llvm::toLower(wanted[found]))
+        {
+            found += found + 1 == ignored ? 2 : 1;
+        }
     }
-    return found == wanted.size();
+    return found >= wanted.size();
+}
+
+/// Whether each word has its letters in a name. With a mistake, one letter of each may be missing,
+/// which is also what two letters in the wrong order look like.
+static bool hasWords(std::string_view name, const llvm::SmallVectorImpl<llvm::StringRef>& words, bool hasMistake)
+{
+    return std::ranges::all_of(words,
+        [&](std::string_view word)
+        {
+            const auto fits = [&](size_t ignored) { return hasLetters(name, word, ignored); };
+            return hasLetters(name, word) || (hasMistake && word.size() >= 4 && std::ranges::any_of(std::views::iota(size_t(0), word.size()), fits));
+        });
 }
 
 json::Value Answers::symbolsOfAll(const std::string& query)
 {
+    json::Array found = symbolsOfAll(query, false);
+    return found.empty() ? symbolsOfAll(query, true) : std::move(found);
+}
+
+json::Array Answers::symbolsOfAll(const std::string& query, bool hasMistake)
+{
+    llvm::SmallVector<llvm::StringRef> words;
+    llvm::StringRef(query).split(words, ' ', -1, false);
     json::Array result;
     std::set<std::string> seen;
     for (const std::shared_ptr<const View>& view : workspace.allViews())
@@ -857,7 +886,7 @@ json::Value Answers::symbolsOfAll(const std::string& query)
             const auto add = [&](const Node* node, bool isMember, const std::string& container)
             {
                 const Name name = nameOf(node);
-                if (name && hasLetters(name.text, query) && result.size() < 5000)
+                if (name && result.size() < 5000 && hasWords(container + "/" + std::string(name.text), words, hasMistake))
                 {
                     result.push_back(json::Object{{"name", std::string(name.text)}, {"kind", symbolKind(node, isMember)},
                         {"containerName", container}, {"location", locationOf(module, tokens[name.token].range)}});

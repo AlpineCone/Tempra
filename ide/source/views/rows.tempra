@@ -9,7 +9,7 @@ public struct Rows
     public float32 scroll = 0;
     public usize chosen = 0;
     public ?usize hovered = null;
-    shapes.Area area = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
+    public shapes.Area area = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
     float32 height = 1;
     usize count = 0;
 

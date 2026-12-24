@@ -20,6 +20,7 @@ public struct Options
     public bool closesBrackets = true;
     public bool endsStatements = true;
     public bool formatsOnSave = true;
+    public bool opensBlocks = true;
     public int32 explainDelay = 400; // In milliseconds.
 }
 
@@ -41,6 +42,7 @@ public []Option options = [
     Option { title = "Close brackets and quotes", about = "The closing one comes with the opening one" },
     Option { title = "Put ';' at the end of the statement", about = "Behind the closing brackets that follow the caret" },
     Option { title = "Put files in order when they are saved", about = "Spaces, braces and empty lines, in the usual style" },
+    Option { title = "Add braces with Enter", about = "Behind 'void main()', 'for (x in list)' and so on. Pasted lines get the right indentation, too" },
 ];
 
 /// The option with a number, in the order of the list above.
@@ -58,7 +60,8 @@ public *var bool optionAt(var Options all, usize index)
         7 => &var all.explains,
         8 => &var all.closesBrackets,
         9 => &var all.endsStatements,
-        else => &var all.formatsOnSave,
+        10 => &var all.formatsOnSave,
+        else => &var all.opensBlocks,
     };
 }
 
@@ -79,6 +82,7 @@ public struct Settings
     public Map<string, string> colors = Map<string, string>();
     public float32 fontSize = 14;
     public float32 lineSpacing = 1.5;
+    public float32 wordsSize = 13; // Of everything that is not code.
     public float32 scale = 1;
     /// The files of the chosen fonts. Empty for the ones that the editor brings along.
     public string codeFont = "";

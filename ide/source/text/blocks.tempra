@@ -1,0 +1,340 @@
+// Knows which lines have a body behind them, such as 'void main()' and 'for (x in list)', so that
+// Enter can add its braces.
+import text.coloring;
+
+/// Words in front of a function or type.
+[]str modifiers = ["public", "protected", "internal", "private", "static", "open", "abstract", "override", "extern", "ref", "comptime", "unsafe", "inline", "const",
+    "constexpr", "virtual", "explicit", "typedef"];
+
+/// Words that start a statement and not the type of a function.
+[]str statements = ["return", "val", "var", "new", "throw", "fail", "try", "defer", "errdefer", "import", "await", "yield", "break", "continue", "case", "goto", "delete", "using",
+    "own", "expect"];
+
+[]str types = ["struct", "class", "enum", "interface", "union", "namespace"];
+
+/// What belongs behind the closing brace of the block that this text opens: an empty text or ';'.
+/// Null if no block follows it.
+public ?str endOfBlock(str text, coloring.Language language) from text
+{
+    val line = withoutComment(text).trim();
+    if (line == "" || language == .None)
+    {
+        return null;
+    }
+    val last = line[line.length - 1];
+    if (last == ';' || last == ',' || last == '{' || last == '}' || line.startsWith("#") || line.startsWith("//") || line.startsWith("/*"))
+    {
+        return null;
+    }
+    val isTempra = language == .Tempra;
+    if (line == "else" || line == "unsafe" || line == "do" || line == "try" && !isTempra || line == "comptime" && isTempra)
+    {
+        return "";
+    }
+    if (isTempra && line.endsWith("=>"))
+    {
+        return "";
+    }
+    val rest = withoutModifiers(line);
+    val first = firstWord(rest);
+    if (isAmong(types, first) && rest.length > first.length)
+    {
+        return if (isTempra || first == "namespace") "" else ";";
+    }
+    if (rest.startsWith("\"") && line.startsWith("extern") || isTempra && first == "test" && last == '"')
+    {
+        return "";
+    }
+    if (last != ')' && !endsLikeFunction(rest, isTempra))
+    {
+        return null;
+    }
+    // The bracket that closes last has to belong to one of these words, or to a function.
+    val end = rest.findLast(")") ?? return null;
+    val start = openingOf(rest, end) ?? return null;
+    val before = rest[..start].trimEnd();
+    val word = lastWord(before);
+    val isStatement = before.length == word.length || before == "else if";
+    if (word == "if" || word == "for" || word == "while" || word == "switch" || word == "catch")
+    {
+        if (last != ')')
+        {
+            return null;
+        }
+        if (word == "while" && before.startsWith("}}"))
+        {
+            return null; // The end of 'do'.
+        }
+        // In the middle of a statement, such as 'val x = switch (y)', that goes on behind it.
+        val isWhole = isStatement || word == "catch" && !isValueNeeded(before) || before.endsWith("=> {word}");
+        return if (isWhole) "" else ";";
+    }
+    return if (isFunction(before, word)) "" else null;
+}
+
+/// Whether a text looks like 'int32 name' or 'this' in front of the brackets of a function.
+bool isFunction(str before, str word)
+{
+    if (word == "this" || before == "~{word}" && word != "")
+    {
+        return !before.contains("=") && !before.contains(".") && !before.contains("(");
+    }
+    if (before.contains("operator "))
+    {
+        return !before.contains(" = ");
+    }
+    var name = before;
+    if (name.endsWith(">"))
+    {
+        // The parameters of a template.
+        val start = name.findLast("<") ?? return false;
+        name = name[..start];
+    }
+    val called = lastWord(name);
+    if (called == "" || called[0].isDigit() || called.length + 1 >= name.length)
+    {
+        return false;
+    }
+    val kind = name[..name.length - called.length];
+    if (!kind.endsWith(" ") && !kind.endsWith("*") && !kind.endsWith("&") && !kind.endsWith("::"))
+    {
+        return false;
+    }
+    if (isAmong(statements, firstWord(kind)))
+    {
+        return false;
+    }
+    for (i in 0..kind.length)
+    {
+        if (!kind[i].isLetter() && !kind[i].isDigit() && !"_ .<>?*&![],:".contains(kind[i..i + 1]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Whether the brackets of a function are followed by what may stand there: 'var' and 'from x'.
+bool endsLikeFunction(str line, bool isTempra)
+{
+    val end = line.findLast(")") ?? return false;
+    val rest = line[end + 1..].trim();
+    return if (isTempra) rest == "var" || rest.startsWith("from ") || rest.startsWith("var from ") else rest == "const" || rest == "noexcept" || rest == "override" || rest == "const override";
+}
+
+/// Whether what comes in front of 'catch' gives its value to something.
+bool isValueNeeded(str before)
+{
+    return before.contains(" = ") || before.startsWith("return ");
+}
+
+str withoutModifiers(str line)
+{
+    var rest = line;
+    while (true)
+    {
+        val word = firstWord(rest);
+        if (!isAmong(modifiers, word) || rest.length <= word.length)
+        {
+            return rest;
+        }
+        rest = rest[word.length..].trimStart();
+    }
+}
+
+bool isAmong([]str words, str wanted)
+{
+    return words.any((each) => each == wanted);
+}
+
+/// What stands in front of the first space.
+str firstWord(str text)
+{
+    val end = text.find(" ") ?? return text;
+    return text[..end];
+}
+
+/// The name or keyword at the end of a text.
+str lastWord(str text)
+{
+    var start = text.length;
+    while (start > 0 && (text[start - 1].isLetter() || text[start - 1].isDigit() || text[start - 1] == '_'))
+    {
+        start -= 1;
+    }
+    return text[start..];
+}
+
+/// The bracket that the one at 'end' closes.
+?usize openingOf(str line, usize end)
+{
+    var int32 depth = 0;
+    var ?usize result = null;
+    for (place, step in bracketsOf(line))
+    {
+        if (place > end)
+        {
+            break;
+        }
+        if (step > 0 && depth == 0)
+        {
+            result = place;
+        }
+        depth += step;
+        if (depth < 0)
+        {
+            return null;
+        }
+    }
+    return if (depth == 0) result else null;
+}
+
+/// How many more round and square brackets a line opens than it closes.
+public int32 openedBy(str line)
+{
+    var int32 depth = 0;
+    for (_, step in bracketsOf(withoutComment(line)))
+    {
+        depth += step;
+    }
+    return depth;
+}
+
+/// Where the brackets outside of texts are, and whether they open or close something.
+Map<usize, int32> bracketsOf(str line)
+{
+    var result = Map<usize, int32>();
+    var char8 quote = '\0';
+    var usize i = 0;
+    while (i < line.length)
+    {
+        val letter = line[i];
+        if (quote != '\0')
+        {
+            i += if (letter == '\\') 1 else 0;
+            quote = if (letter == quote) '\0' else quote;
+        }
+        else if (letter == '"' || letter == '\'')
+        {
+            quote = letter;
+        }
+        else if (letter == '(' || letter == '[')
+        {
+            result.set(i, 1);
+        }
+        else if (letter == ')' || letter == ']')
+        {
+            result.set(i, -1);
+        }
+        i += 1;
+    }
+    return result;
+}
+
+/// The part of a line in front of '//'.
+public str withoutComment(str line)
+{
+    var char8 quote = '\0';
+    var usize i = 0;
+    while (i < line.length)
+    {
+        val letter = line[i];
+        if (quote != '\0')
+        {
+            i += if (letter == '\\') 1 else 0;
+            quote = if (letter == quote) '\0' else quote;
+        }
+        else if (letter == '"' || letter == '\'')
+        {
+            quote = letter;
+        }
+        else if (line[i..].startsWith("//"))
+        {
+            return line[..i].trimEnd();
+        }
+        i += 1;
+    }
+    return line.trimEnd();
+}
+
+/// Whether a line is a statement that only lacks its ';'.
+public bool needsSemicolon(str text)
+{
+    val line = withoutComment(text).trim();
+    if (line == "" || line.startsWith("//") || line.startsWith("#"))
+    {
+        return false;
+    }
+    return !";{{}},:(\\".contains(line[line.length - 1..]) && !line.endsWith("=>") && !line.endsWith("&&") && !line.endsWith("||") && !line.endsWith(" =") && !line.endsWith(" +") && !line.startsWith("@");
+}
+
+/// Moves lines to the left or right together, so that the first one gets this indentation. The
+/// first one can lack its own, because people often start to copy behind it.
+public string indented(str content, usize width)
+{
+    var lines = List<str>();
+    var ?usize least = null;
+    for (line in content.lines())
+    {
+        val isFirst = lines.isEmpty;
+        lines.add(line);
+        val count = line.length - line.trimStart().length;
+        if (line.trim() != "" && (!isFirst || count > 0))
+        {
+            least = min(least ?? count, count);
+        }
+    }
+    val common = least ?? 0;
+    var result = string("");
+    for (i, line in lines)
+    {
+        if (i > 0)
+        {
+            result.append("\n");
+        }
+        val trimmed = line.trimStart();
+        if (trimmed != "")
+        {
+            val count = line.length - trimmed.length;
+            result.append("{" ".repeat(width + (if (count > common) count - common else 0))}{trimmed}");
+        }
+    }
+    if (content.endsWith("\n"))
+    {
+        result.append("\n");
+    }
+    return result;
+}
+
+test "lines with a block"
+{
+    for (line in ["void main()", "public !void write(str text) var", "if (a == (b + 1))", "else if (a)", "else", "for (x in list) // All.", "while (true)", "switch (x)",
+        "public struct Shape", "enum Color : uint8", "class Circle : Shape", "test \"it works\"", "extern \"C\"", "public this(int32 x)", "~this()", "comptime if (a)", "unsafe",
+        ".Red =>", "Map<string, int32> count<T>([]T items)", "?*Node find(str name) from this", "Error!this(str path)", "files.write(path) catch (error)",
+        "public Vector operator +(Vector other)", "sdl.Window open()"])
+    {
+        expect((endOfBlock(line, .Tempra) ?? "none") == "");
+    }
+    for (line in ["val x = switch (y)", "val file = open(path) catch (error)", "return switch (x)"])
+    {
+        expect((endOfBlock(line, .Tempra) ?? "none") == ";");
+    }
+    for (line in ["", "print()", "console.printLine(\"a\")", "return add(1)", "val x = add(1)", "x += add(1)", "int32 a;", "import std.console", "a, b", "// void main()", "struct", "{{", "foo(a,",
+        "if (a) return b"])
+    {
+        expect(endOfBlock(line, .Tempra) == null);
+    }
+    expect((endOfBlock("struct Shape", .C) ?? "") == ";" && (endOfBlock("static int add(int a, int b)", .C) ?? "none") == "" && endOfBlock("puts(\"a\")", .C) == null);
+}
+
+test "lines that lack their end"
+{
+    expect(needsSemicolon("val x = 3") && needsSemicolon("return a // b") && !needsSemicolon("a();") && !needsSemicolon("// a") && !needsSemicolon("}}"));
+    expect(openedBy("f(a, (b)") == 1 && openedBy("\")\" + c)") == -1);
+}
+
+test "moving pasted lines"
+{
+    expect(indented("if (a)\n        {{\n            b;\n        }}", 4) == "    if (a)\n    {{\n        b;\n    }}");
+    expect(indented("    a;\n\n      b;\n", 0) == "a;\n\n  b;\n");
+}

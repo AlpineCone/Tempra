@@ -70,6 +70,7 @@ public struct Suggestion
     public List<TextEdit> additionalTextEdits = [];
     public int32 data = 0;
     public ?Markup documentation = null;
+    public Map<string, int64> links = Map<string, int64>(); // The same as in 'Hover'.
 
     public Suggestion clone()
     {

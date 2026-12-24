@@ -293,6 +293,7 @@ void typeText(this var app.App editor, own string typed)
     val shown = &var editor.views[editor.current];
     shown.file.typeText(typed);
     shown.showCaret();
+    val isNumber = shown.file.isInNumber();
     editor.closeHover();
     editor.textChanged();
     editor.followCaret();
@@ -310,9 +311,10 @@ void typeText(this var app.App editor, own string typed)
             editor.askSuggestions();
         }
     }
-    else if (last.isLetter() || last == '_')
+    else if (last.isLetter() || last.isDigit() || last == '_')
     {
-        if (!editor.suggestions.isOpen && suggests)
+        // A digit belongs to a name as in 'i32', but it does not start one.
+        if (!editor.suggestions.isOpen && suggests && !isNumber)
         {
             editor.askSuggestions();
         }

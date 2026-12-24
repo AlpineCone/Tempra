@@ -361,6 +361,13 @@ places.Place at(usize line, usize column)
     return places.Place { line = line, column = column };
 }
 
+/// How many bytes a character has in UTF-8.
+public usize bytesOf(char32 character)
+{
+    val code = cast<uint32>(character);
+    return if (code < 0x80) 1 else if (code < 0x800) 2 else if (code < 0x10000) 3 else 4;
+}
+
 test "changes and undo"
 {
     var document = Document("one\ntwo\nthree");

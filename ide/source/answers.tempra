@@ -3,6 +3,7 @@ import app;
 import language.addresses;
 import language.client;
 import language.messages;
+import pages.popups;
 import text.coloring;
 import text.editing;
 import text.places;
@@ -72,14 +73,17 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
         }
         .Explained(item) =>
         {
-            if (item.documentation != null)
-            {
-                editor.suggestions.setAbout(words.arrange(editor.ui.screen, editor.ui.look, item.documentation.value, editor.ui.of(420), noLinks));
-            }
+            val documentation = item.documentation ?? return;
+            editor.suggestions.setAbout(documentation.value, item.links);
         }
         .Hover(found) =>
         {
-            if (isShown)
+            if (received.id == editor.aboutLinkQuestion)
+            {
+                val next = found ?? return;
+                editor.suggestions.followTo(next.contents.value, next.links);
+            }
+            else if (isShown && !editor.suggestions.isOpen)
             {
                 editor.showExplanation(if (found != null) &found else null, received.id == editor.linkQuestion);
             }
@@ -153,6 +157,7 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
                     val text = string(hint.label.trim());
                     file.hints.add(editing.Hint { place = hint.position.place, text = text });
                 }
+                editor.views[index].measureHints(editor.ui.screen, editor.ui.look);
             }
         }
         .Tokens(data) =>
@@ -188,6 +193,14 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
         }
         .Actions(actions) =>
         {
+            if (received.id == editor.hoverFixQuestion)
+            {
+                if (isShown && editor.hover != null)
+                {
+                    editor.hover.fixes = actions;
+                }
+                return;
+            }
             var items = List<picker.Item>();
             for (i, action in actions)
             {
@@ -199,7 +212,10 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
                 return;
             }
             editor.fixes = actions;
-            editor.picker = picker.Picker(.Fixes, items);
+            editor.closeHover();
+            var list = picker.Picker(.Fixes, items);
+            list.letter = if (isShown) editor.views[index].areaOf(editor.views[index].file.mainCaret.head) else null;
+            editor.picker = list;
         }
         .Failed(message) => editor.say(message),
     }
@@ -225,12 +241,31 @@ void showExplanation(this var app.App editor, ?*messages.Hover found, bool isLin
         text.append(if (text.isEmpty || found.contents.value.isEmpty) "" else "\n---\n");
         text.append(found.contents.value);
     }
-    if (isLink && editor.hover == null || text.isEmpty)
+    if (isLink && editor.hover == null)
     {
         return;
     }
+    if (text.isEmpty)
+    {
+        if (!isLink)
+        {
+            editor.closeHover();
+        }
+        return;
+    }
     val arranged = words.arrange(editor.ui.screen, editor.ui.look, text, editor.ui.of(560), *(if (found != null) &found.links else &noLinks));
-    var next = app.Hover { words = arranged, place = place };
+    val file = &editor.views[editor.current].file;
+    var span = file.document.wordAt(place);
+    var hasProblem = false;
+    for (mark in file.marks)
+    {
+        if (mark.span.contains(place) || mark.span.start == place)
+        {
+            span = places.Span { start = min(span.start, mark.span.start), end = max(span.end, mark.span.end) };
+            hasProblem = true;
+        }
+    }
+    var next = app.Hover { words = arranged, place = place, span = span };
     if (found != null && found.location != null)
     {
         next.goal = panel.Goal { path = addresses.pathOf(found.location.uri), span = found.location.range.span };
@@ -241,10 +276,17 @@ void showExplanation(this var app.App editor, ?*messages.Hover found, bool isLin
     }
     else
     {
-        next.hasProblem = editor.views[editor.current].file.marks.any((mark) => mark.span.contains(place) || mark.span.start == place);
         editor.earlierHovers.clear();
+        editor.hoverFixQuestion = 0;
+        if (hasProblem && editor.server != null)
+        {
+            val path = editor.views[editor.current].path.clone();
+            editor.hoverFixQuestion = editor.server.askActions(path, places.Span { start = place, end = place });
+            editor.remember(editor.hoverFixQuestion);
+        }
     }
     editor.hover = next;
+    editor.hoverEndsAt = 0;
 }
 
 Map<string, int64> noLinks = Map<string, int64>();
@@ -260,6 +302,12 @@ void showSuggestions(this var app.App editor, own List<messages.Suggestion> item
     }
     val typed = file.document.textOf(places.Span { start = start, end = head });
     editor.suggestions.show(items, start, typed);
+    if (editor.suggestions.isOpen)
+    {
+        // Only one thing at a time explains something here.
+        editor.closeHover();
+        editor.hoverAt = 0;
+    }
     editor.explainAt = window.now() + 60;
 }
 

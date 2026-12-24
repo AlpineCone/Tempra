@@ -3,7 +3,6 @@ import app;
 import commands;
 import drawing.shapes;
 import pages.bars;
-import pages.popups;
 import programs;
 import std.math;
 import std.paths;
@@ -243,6 +242,7 @@ internal void showText(this var app.App editor, shapes.Area area)
     shown.wanted = if (editor.finder.isOpen) editor.finder.wanted.content.clone() else string("");
     shown.distinguishesCase = editor.finder.distinguishesCase;
     shown.file.closesBrackets = editor.settings.options.closesBrackets;
+    shown.file.opensBlocks = editor.settings.options.opensBlocks;
     shown.file.endsStatements = editor.settings.options.endsStatements;
     shown.draw(var editor.ui.screen, editor.ui.look, editor.settings.options, rest, hasFocus && editor.ui.isBlinkOn);
     if (hasFocus)
@@ -370,10 +370,7 @@ void rest(this var app.App editor, ?shapes.Point pointer)
     {
         editor.hoverAt = 0;
         editor.restsAt = null;
-        if (editor.hover != null && !editor.isOnHover())
-        {
-            editor.closeHover();
-        }
+        editor.leaveHover(editor.isOnHover());
         return;
     }
     if (editor.restsAt != null && editor.restsAt == pointer)
@@ -383,9 +380,23 @@ void rest(this var app.App editor, ?shapes.Point pointer)
     editor.restsAt = pointer;
     val canExplain = editor.settings.options.explains && !editor.suggestions.isOpen && editor.renaming == null && editor.popup == .Nothing;
     editor.hoverAt = if (canExplain) window.now() + cast<uint64>(editor.settings.options.explainDelay) else 0;
-    if (editor.hover != null && !editor.isNearHover() && !editor.isOnHover())
+    editor.leaveHover(editor.isNearHover() || editor.isOnHover());
+}
+
+/// How long an explanation stays when the pointer is somewhere else, in milliseconds.
+uint64 timeToReturn = 700;
+
+/// Closes the explanation a while after the pointer has left it, so that there is enough time to
+/// reach what is in it.
+void leaveHover(this var app.App editor, bool isStaying)
+{
+    if (editor.hover == null || isStaying)
     {
-        editor.closeHover();
+        editor.hoverEndsAt = 0;
+    }
+    else if (editor.hoverEndsAt == 0)
+    {
+        editor.hoverEndsAt = window.now() + timeToReturn;
     }
 }
 
@@ -403,8 +414,7 @@ bool isNearHover(this app.App editor)
     }
     val shown = &editor.views[editor.current];
     val under = shown.letterAt(editor.ui.pointer) ?? return false;
-    val word = shown.file.document.wordAt(under);
-    return word.contains(editor.hover.place) || under == editor.hover.place;
+    return editor.hover.span.contains(under) || under == editor.hover.place;
 }
 
 void useMargin(this var app.App editor, textView.Margin margin, widgets.Touch touch)

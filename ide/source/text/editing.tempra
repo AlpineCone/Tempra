@@ -1,5 +1,6 @@
 // What happens to an open text while somebody types: carets, colors, and everything that has
 // a place in the text and moves along with it.
+import text.blocks;
 import text.coloring;
 import text.documents;
 import text.folding;
@@ -19,6 +20,7 @@ public struct Hint
 {
     public places.Place place;
     public string text;
+    public float32 width = 0; // On the screen, with the space around it. 0 until it was measured.
 }
 
 /// A line where a debugger stops.
@@ -78,6 +80,8 @@ public struct Editing
     /// Whether an opening bracket brings the closing one along, and whether ';' goes behind
     /// those that are there.
     public bool closesBrackets = true;
+    /// Whether Enter adds the braces of a block, and pasted lines get the indentation around them.
+    public bool opensBlocks = true;
     public bool endsStatements = true;
     public List<places.Span> highlights = [];
     LastAction lastAction = .None;
@@ -214,6 +218,14 @@ public struct Editing
         val head = mainCaret.head;
         val word = document.wordAt(head);
         return if (word.start < head && word.end >= head) word.start else head;
+    }
+
+    /// Whether the caret is behind the letters of a number, as in '0x1F'.
+    public bool isInNumber()
+    {
+        val start = startOfTyped();
+        val line = document.lineAt(start.line);
+        return start < mainCaret.head && line[start.column].isDigit();
     }
 
     public void setCaret(documents.Caret caret) var
@@ -502,12 +514,29 @@ public struct Editing
     /// Puts brackets or quotes around what is selected.
     void surround(str start, str end) var
     {
+        if (start == "{{" && language != .None && carets.length == 1 && mainCaret.span.start.line != mainCaret.span.end.line)
+        {
+            surroundLines();
+            return;
+        }
         var changes = List<documents.Change>();
         for (caret in carets)
         {
             changes.add(documents.Change { span = caret.span, text = "{start}{document.textOf(caret.span)}{end}" });
         }
         applyAtCarets(changes, .None, 1);
+    }
+
+    /// Makes a block out of the selected lines.
+    void surroundLines() var
+    {
+        val span = mainCaret.span;
+        val last = if (span.end.column == 0) span.end.line - 1 else span.end.line;
+        val whole = places.Span { start = places.Place { line = span.start.line, column = 0 }, end = places.Place { line = last, column = document.lineAt(last).length } };
+        val width = indentOf(document.lineAt(span.start.line));
+        val outer = " ".repeat(width);
+        carets[0] = documents.Caret { anchor = whole.start, head = whole.end };
+        applyAtCarets(changesTo("{outer}{{\n{blocks.indented(document.textOf(whole), width + indentWidth)}\n{outer}}}"), .None);
     }
 
     /// Replaces what is selected at each caret by the same text.
@@ -524,6 +553,11 @@ public struct Editing
     /// Puts a text in at each caret. If it has as many lines as there are carets, each gets one.
     public void paste(str content) var
     {
+        if (opensBlocks && carets.length == 1 && language != .None && content.contains("\n") && content.trim() != "")
+        {
+            pasteLines(content);
+            return;
+        }
         var changes = changesTo(content);
         if (carets.length > 1)
         {
@@ -541,6 +575,40 @@ public struct Editing
             }
         }
         applyAtCarets(changes, .None);
+    }
+
+    /// Puts lines in with the indentation that belongs there.
+    void pasteLines(str content) var
+    {
+        val span = mainCaret.span;
+        val line = document.lineAt(span.start.line);
+        val before = line[..span.start.column];
+        val after = document.lineAt(span.end.line)[span.end.column..];
+        val isStart = before.trim() == "";
+        val width = if (!isStart) indentOf(line) else if (after.trim() == "") max(before.length, usualIndent(span.start.line)) else if (content.endsWith("\n")) before.length + indentOf(after) else before.length;
+        val text = blocks.indented(content, width);
+        if (!isStart)
+        {
+            applyAtCarets(changesTo(text[min(indentOf(text), width)..]), .None);
+            return;
+        }
+        carets[0] = documents.Caret { anchor = places.Place { line = span.start.line, column = 0 }, head = span.end };
+        val isAtOnce = before.length > 0 && content.endsWith("\n") && after.trim() != "";
+        applyAtCarets(changesTo(if (isAtOnce) "{text}{before}" else text.clone()), .None);
+    }
+
+    /// The indentation of a new line behind the ones above it.
+    usize usualIndent(usize line)
+    {
+        for (i in 1..=line)
+        {
+            val above = blocks.withoutComment(document.lineAt(line - i));
+            if (above.trim() != "")
+            {
+                return indentOf(above) + (if (above.endsWith("{{") || above.endsWith("(") || above.endsWith("[")) indentWidth else 0);
+            }
+        }
+        return 0;
     }
 
     /// Replaces a span by a text with places to fill in, and selects the first of them.
@@ -611,6 +679,10 @@ public struct Editing
     /// Begins a new line that starts under the one before it.
     public void newLine() var
     {
+        if (openBlock())
+        {
+            return;
+        }
         var changes = List<documents.Change>();
         var usize back = 0;
         for (caret in carets)
@@ -657,6 +729,197 @@ public struct Editing
         applyAtCarets(changes, .None);
         val line = mainCaret.head.line - 1;
         carets[0] = documents.caretAt(places.Place { line = line, column = document.lineAt(line).length });
+    }
+
+    /// Behind a line such as 'void main()' or 'for (x in list)', adds the braces and goes between
+    /// them. Returns whether there was such a line.
+    bool openBlock() var
+    {
+        if (!opensBlocks || carets.length != 1 || !mainCaret.isEmpty)
+        {
+            return false;
+        }
+        val head = mainCaret.head;
+        val line = document.lineAt(head.line);
+        val before = line[..head.column].trimEnd();
+        val after = line[head.column..].trim();
+        val hasBraces = before.endsWith("{{") && after.startsWith("}}");
+        if (!hasBraces && after != "" && !(after == ")" && addedEnds.view().contains(head)))
+        {
+            return false;
+        }
+        var text = string(if (hasBraces) before[..before.length - 1].trimEnd() else line);
+        val end = if (hasBraces) text.length else line.length;
+        // The brackets of a function can have started some lines above.
+        var first = head.line;
+        while (first > 0 && head.line - first < 40 && blocks.openedBy(text) < 0)
+        {
+            first -= 1;
+            text = "{blocks.withoutComment(document.lineAt(first))} {text}";
+        }
+        val ending = blocks.endOfBlock(text, language) ?? return false;
+        val width = indentOf(document.lineAt(first));
+        if (!hasBraces && hasBody(head.line, width))
+        {
+            return false;
+        }
+        val rest = if (!hasBraces || after == "}}") "}}{ending}" else string(after);
+        val outer = " ".repeat(width);
+        val span = places.Span { start = places.Place { line = head.line, column = end }, end = places.Place { line = head.line, column = line.length } };
+        var changes = List<documents.Change>();
+        changes.add(documents.Change { span = span, text = "\n{outer}{{\n{outer}{" ".repeat(indentWidth)}\n{outer}{rest}" });
+        applyAtCarets(changes, .None);
+        addedEnds.clear();
+        carets[0] = documents.caretAt(places.Place { line = head.line + 2, column = width + indentWidth });
+        return true;
+    }
+
+    /// Whether the lines behind a line belong to it already.
+    bool hasBody(usize line, usize width)
+    {
+        for (index in line + 1..document.lineCount)
+        {
+            val next = document.lineAt(index);
+            if (next.trim() != "")
+            {
+                return next.trimStart().startsWith("{{") && indentOf(next) >= width || indentOf(next) > width;
+            }
+        }
+        return false;
+    }
+
+    /// Adds the ';' or the braces that a line lacks, and goes on behind it.
+    public void finishLine() var
+    {
+        val line = mainCaret.head.line;
+        val content = string(document.lineAt(line));
+        goTo(places.Place { line = line, column = content.length });
+        if (openBlock())
+        {
+            return;
+        }
+        if (language != .None && blocks.needsSemicolon(content) && blocks.openedBy(content) <= 0)
+        {
+            val end = places.Place { line = line, column = blocks.withoutComment(content).length };
+            applyAtCarets(changesAt(end, ";"), .None);
+        }
+        lineBelow();
+    }
+
+    /// Starts a new line below the one with the caret, wherever the caret is in it.
+    public void lineBelow() var
+    {
+        val line = mainCaret.head.line;
+        goTo(places.Place { line = line, column = document.lineAt(line).length });
+        val opens = opensBlocks;
+        opensBlocks = false;
+        newLine();
+        opensBlocks = opens;
+    }
+
+    public void lineAbove() var
+    {
+        val line = mainCaret.head.line;
+        val width = indentOf(document.lineAt(line));
+        val start = places.Place { line = line, column = 0 };
+        goTo(start);
+        applyAtCarets(changesAt(start, "{" ".repeat(width)}\n"), .None);
+        goTo(places.Place { line = line, column = width });
+    }
+
+    // --------------------------------------------------------- selecting more
+
+    /// Selects the next larger thing around what is selected: a name, a text, what is between
+    /// brackets, whole lines, and so on.
+    public void selectMore() var
+    {
+        val span = mainCaret.span;
+        var candidates = List<places.Span>();
+        candidates.add(document.wordAt(mainCaret.head));
+        val first = document.lineAt(span.start.line);
+        candidates.add(places.Span
+        {
+            start = places.Place { line = span.start.line, column = min(indentOf(first), span.start.column) },
+            end = places.Place { line = span.end.line, column = document.lineAt(span.end.line).length },
+        });
+        if (span.start.line == span.end.line)
+        {
+            // The quotes around it are the last one in front of it and the next one.
+            val start = first[..span.start.column].findLast("\"");
+            val end = first[span.end.column..].find("\"");
+            if (start != null && end != null && placeInText(first[..span.start.column]) != .Code)
+            {
+                addAround(places.Place { line = span.start.line, column = start }, places.Place { line = span.start.line, column = span.end.column + end }, var candidates);
+            }
+        }
+        val opening = openingBefore(span.start);
+        if (opening != null)
+        {
+            val closing = closingBehind(opening);
+            if (closing != null && closing >= span.end)
+            {
+                addAround(opening, closing, var candidates);
+            }
+        }
+        var best = places.Span { start = places.Place { line = 0, column = 0 }, end = document.lastPlace };
+        for (each in candidates)
+        {
+            val isLarger = each.start <= span.start && each.end >= span.end && (each.start < span.start || each.end > span.end);
+            if (isLarger && each.start >= best.start && each.end <= best.end)
+            {
+                best = each;
+            }
+        }
+        select(best);
+    }
+
+    /// What is between two characters, and the same with them.
+    void addAround(places.Place start, places.Place end, var List<places.Span> candidates)
+    {
+        candidates.add(places.Span { start = places.Place { line = start.line, column = start.column + 1 }, end = end });
+        candidates.add(places.Span { start = start, end = places.Place { line = end.line, column = end.column + 1 } });
+    }
+
+    /// The bracket in front of a place that is not closed before it.
+    ?places.Place openingBefore(places.Place place)
+    {
+        var int32 depth = 0;
+        for (i in 0..=place.line)
+        {
+            val index = place.line - i;
+            val whole = document.lineAt(index);
+            val line = if (i == 0) whole[..place.column] else whole;
+            for (j in 0..line.length)
+            {
+                val column = line.length - 1 - j;
+                val letter = line[column];
+                depth += if (letter == ')' || letter == ']' || letter == '}') 1 else if (letter == '(' || letter == '[' || letter == '{') -1 else 0;
+                if (depth < 0)
+                {
+                    return places.Place { line = index, column = column };
+                }
+            }
+        }
+        return null;
+    }
+
+    ?places.Place closingBehind(places.Place opening)
+    {
+        var int32 depth = 0;
+        for (index in opening.line..document.lineCount)
+        {
+            val line = document.lineAt(index);
+            for (column in (if (index == opening.line) opening.column else 0)..line.length)
+            {
+                val letter = line[column];
+                depth += if (letter == '(' || letter == '[' || letter == '{') 1 else if (letter == ')' || letter == ']' || letter == '}') -1 else 0;
+                if (depth == 0)
+                {
+                    return places.Place { line = index, column = column };
+                }
+            }
+        }
+        return null;
     }
 
     /// Removes what is selected, or else what is on one side of each caret.
@@ -1185,6 +1448,13 @@ places.Place placeIn(str content, usize offset, places.Place start)
     return if (words.startsWith("///")) "/// " else if (words.startsWith("//")) "// " else null;
 }
 
+List<documents.Change> changesAt(places.Place place, str text)
+{
+    var changes = List<documents.Change>();
+    changes.add(documents.Change { span = places.Span { start = place, end = place }, text = string(text) });
+    return changes;
+}
+
 enum TextPart
 {
     Code,
@@ -1229,7 +1499,8 @@ TextPart placeInText(str before)
 }
 
 /// Where the ';' of a statement belongs if only closing brackets follow a place in its line.
-/// Null if something else follows, or if this is a text or a comment.
+/// Null if something else follows, or if this is a text or a comment. In the block of a function
+/// value it belongs into the block, unless its last statement has one already.
 ?usize endOfStatement(str line, usize place)
 {
     var char8 quote = '\0';
@@ -1256,6 +1527,11 @@ TextPart placeInText(str before)
     {
         return null;
     }
+    if (line.trimStart().startsWith("for ") && line[place..].contains(")"))
+    {
+        return null; // The parts of a loop in C.
+    }
+    val isDone = line[..place].trimEnd().endsWith(";");
     var end = place;
     for (column in place..line.length)
     {
@@ -1271,6 +1547,10 @@ TextPart placeInText(str before)
         else if (letter == ';')
         {
             return column;
+        }
+        else if (letter == '}' && isDone && closesFunctionValue(line, column))
+        {
+            // Only a bracket behind it says that the statement goes on around the block.
         }
         else if (letter == '}' || line[column..].startsWith("//"))
         {
@@ -1315,7 +1595,14 @@ bool closesValue(str line, usize place)
 {
     val start = openingOf(line, place) ?? return false;
     val before = line[..start].trimEnd();
-    return before != "" && (documents.isWordLetter(before[before.length - 1]) || before.endsWith(">")) && !before.endsWith("else") && !before.trimStart().startsWith("struct ");
+    return before != "" && (documents.isWordLetter(before[before.length - 1]) || before.endsWith(">")) && !before.endsWith("=>") && !before.endsWith("else") && !before.trimStart().startsWith("struct ");
+}
+
+/// Whether a brace ends the block of a function value, as in '() => { a(); }'.
+bool closesFunctionValue(str line, usize place)
+{
+    val start = openingOf(line, place) ?? return false;
+    return line[..start].trimEnd().endsWith("=>");
 }
 
 /// How many spaces a line starts with.
@@ -1408,6 +1695,99 @@ test "typing texts with values"
     expect(placeInText("'\"', \"") == .Text);
 }
 
+test "Enter opens blocks"
+{
+    var editing = editingWith("void main()", 0, 11);
+    editing.newLine();
+    expect(editing.document.wholeText() == "void main()\n{{\n    \n}}");
+    expect(editing.mainCaret.head == places.Place { line = 2, column = 4 });
+    editing.typeText("for (x in list");
+    editing.paste(")");
+    editing.newLine();
+    expect(editing.document.wholeText() == "void main()\n{{\n    for (x in list)\n    {{\n        \n    }}\n}}");
+    editing.undo();
+    expect(editing.document.wholeText() == "void main()\n{{\n    for (x in list)\n}}");
+    // The bracket that came by itself counts as typed.
+    editing = editingWith("void f", 0, 6);
+    editing.typeText("(");
+    editing.newLine();
+    expect(editing.document.wholeText() == "void f()\n{{\n    \n}}");
+    // Braces at the end of the line go to lines of their own.
+    editing = editingWith("if (a) ", 0, 7);
+    editing.typeText("{{");
+    editing.newLine();
+    expect(editing.document.wholeText() == "if (a)\n{{\n    \n}}");
+    editing = editingWith("    val x = switch (y)", 0, 22);
+    editing.newLine();
+    expect(editing.document.wholeText() == "    val x = switch (y)\n    {{\n        \n    }};");
+    // The first line of several counts for the indentation.
+    editing = editingWith("void f(int32 a,\n    int32 b)", 1, 12);
+    editing.newLine();
+    expect(editing.document.wholeText() == "void f(int32 a,\n    int32 b)\n{{\n    \n}}");
+}
+
+test "Enter leaves other lines alone"
+{
+    var editing = editingWith("void main()\n{{\n}}", 0, 11);
+    editing.newLine();
+    expect(editing.document.wholeText() == "void main()\n\n{{\n}}");
+    editing = editingWith("    print()", 0, 11);
+    editing.newLine();
+    expect(editing.document.wholeText() == "    print()\n    ");
+}
+
+test "finishing lines"
+{
+    var editing = editingWith("    val x = add(1, 2) // Three.\n}}", 0, 14);
+    editing.finishLine();
+    expect(editing.document.wholeText() == "    val x = add(1, 2); // Three.\n    \n}}");
+    expect(editing.mainCaret.head == places.Place { line = 1, column = 4 });
+    editing = editingWith("if (abc)", 0, 5);
+    editing.finishLine();
+    expect(editing.document.wholeText() == "if (abc)\n{{\n    \n}}");
+    editing = editingWith("  a;", 0, 3);
+    editing.lineAbove();
+    expect(editing.document.wholeText() == "  \n  a;" && editing.mainCaret.head == places.Place { line = 0, column = 2 });
+}
+
+test "pasting lines"
+{
+    var editing = editingWith("{{\n    \n}}", 1, 4);
+    editing.paste("if (a)\n{{\n    b;\n}}");
+    expect(editing.document.wholeText() == "{{\n    if (a)\n    {{\n        b;\n    }}\n}}");
+    editing = editingWith("{{\n    a;\n}}", 1, 0);
+    editing.paste("        b;\n        c;\n");
+    expect(editing.document.wholeText() == "{{\n    b;\n    c;\n    a;\n}}");
+    editing = editingWith("{{\n    a;\n}}", 1, 4);
+    editing.paste("b;\nc;\n");
+    expect(editing.document.wholeText() == "{{\n    b;\n    c;\n    a;\n}}");
+}
+
+test "blocks around lines"
+{
+    var editing = editingWith("    a;\n    b;\n", 0, 0);
+    editing.select(places.Span { start = places.Place { line = 0, column = 4 }, end = places.Place { line = 2, column = 0 } });
+    editing.typeText("{{");
+    expect(editing.document.wholeText() == "    {{\n        a;\n        b;\n    }}\n");
+}
+
+test "selecting more"
+{
+    var editing = editingWith("f(a, \"one two\");\ng();", 0, 7);
+    editing.selectMore();
+    expect(editing.selectedText() == "one");
+    editing.selectMore();
+    expect(editing.selectedText() == "one two");
+    editing.selectMore();
+    expect(editing.selectedText() == "\"one two\"");
+    editing.selectMore();
+    expect(editing.selectedText() == "a, \"one two\"");
+    editing.selectMore();
+    expect(editing.selectedText() == "(a, \"one two\")");
+    editing.selectMore();
+    expect(editing.selectedText() == "f(a, \"one two\");");
+}
+
 test "closing a block"
 {
     var editing = editingWith("void f()\n{{\n    a;\n", 3, 0);
@@ -1467,13 +1847,14 @@ test "searching"
 test "the end of a statement"
 {
     for (each in ["f(a|);=f(a);|", "f(a|)=f(a);|", "x = [0|]=x = [0;|]", "x = a[0|]=x = a[0];|", "f(\"a|\")=f(\"a;|\")", "p = P {{ x = 1| }}=p = P {{ x = 1 }};|",
-        "if (a) {{ b| }}=if (a) {{ b;| }}", "a| + b=a;| + b"])
+        "if (a) {{ b| }}=if (a) {{ b;| }}", "g(() => {{b(a|)}})=g(() => {{b(a);|}})", "g(() => {{b(a);|}})=g(() => {{b(a);}});|",
+        "g(() => {{b;|}});=g(() => {{b;}});|", "for (i = 0|)=for (i = 0;|)", "a| + b=a;| + b"])
     {
         // In front of the last '=' that follows a bracket, a quote or a letter.
         val cut = each.findLast("=") ?? 0;
         var start = each[..cut];
         var wanted = string(each[cut + 1..]);
-        for (known in ["=f(", "=x = [", "=x = a", "=p = P", "=if ", "=a;"])
+        for (known in ["=f(", "=x = [", "=x = a", "=p = P", "=if ", "=g(", "=for ", "=a;"])
         {
             val place = each.find(known);
             if (place != null)

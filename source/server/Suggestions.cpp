@@ -548,8 +548,9 @@ json::Value Answers::details(json::Object item)
         const Definition& definition = suggested.items[static_cast<size_t>(*index)];
         if (item.getString("label") == llvm::StringRef(definition.name))
         {
-            item["documentation"] =
-                json::Object{{"kind", "markdown"}, {"value", json::fixUTF8(describe(*suggested.view, definition).text)}};
+            const Explanation made = describe(*suggested.view, definition);
+            item["documentation"] = markdown(made.text);
+            item["links"] = rememberLinks(suggested.view, made);
         }
     }
     return item;
