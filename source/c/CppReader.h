@@ -42,7 +42,7 @@ public:
     /// Whether a header declares a function, or includes one that does.
     bool declares(const Module& header, const Function& function);
 
-    /// Finds a type of the core.
+    /// Finds a type of the core. Only works while the program is checked.
     std::function<const Type*(std::string_view)> coreType;
 
 protected:
@@ -182,6 +182,9 @@ private:
     bool throws(const clang::FunctionDecl& function);
     std::string write(const Bridge& bridge);
     std::string writeCatch();
+
+    /// `CppError`, once a function gives one.
+    const Type* errorType = nullptr;
 };
 
 } // namespace tempra

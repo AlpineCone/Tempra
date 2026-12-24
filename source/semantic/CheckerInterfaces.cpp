@@ -560,6 +560,10 @@ std::string Checker::signatureOf(const Function& function)
     text += ")";
     const PassMode receiver = function.self != nullptr ? function.self->mode : PassMode::Read;
     text += receiver == PassMode::Change ? " var" : receiver == PassMode::Take ? " own" : "";
+    if (function.declaration == nullptr)
+    { // It comes from C++.
+        return text;
+    }
     for (const Name& source : function.declaration->sources)
     {
         text += (&source == function.declaration->sources.data() ? " from " : ", ") + std::string(source.text);

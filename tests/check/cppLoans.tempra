@@ -1,0 +1,35 @@
+// Objects of C++ are borrowed and given away like others.
+import std.console as c;
+import cpp "../run/cpp/shapes.hpp" as x;
+import cpp "vector" as v;
+import cpp "string" as s;
+
+str escaping()
+{
+    val text = new s.std.string("abc");
+    return text; //! the result would point to 'text', which ends with the function
+}
+
+void take(own *x.shapes.Square square) {}
+
+void main()
+{
+    val q = new x.shapes.Square(3);
+    var numbers = new v.std.vector<int32>();
+    numbers.push_back(1);
+    []int32 part = numbers[0..];
+    numbers.push_back(2); //! 'numbers' cannot be borrowed again here, because it is borrowed in line 20
+    c.printLine("{part.length}");
+    take(q);
+    c.printLine("{q.area()}"); //! 'q' was given away in line 23
+    val w = new v.std.vector<int32>();
+    for (n in numbers)
+    {
+        numbers.push_back(n); //! 'numbers' cannot be borrowed again here, because it is borrowed in line 26
+    }
+    var names = new v.std.vector<s.std.string>();
+    names.push_back("a");
+    val name = names[0]; //! an element cannot be taken out of its list like this
+    names.clear();
+    c.printLine(name);
+}

@@ -140,9 +140,9 @@ public:
     {
         const std::string method = message.getString("method").value_or("").str();
         const json::Value* id = message.get("id");
-        const json::Object none;
+        const json::Object nothing;
         const json::Object* given = message.getObject("params");
-        const json::Object& parameters = given != nullptr ? *given : none;
+        const json::Object& parameters = given != nullptr ? *given : nothing;
         if (method.empty())
         {
             return true; // An answer, and nothing was asked.

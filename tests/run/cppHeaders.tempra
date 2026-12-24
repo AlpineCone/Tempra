@@ -1,0 +1,136 @@
+// Headers of C++: functions, classes, operators and templates, with no bindings.
+// with: cpp/shapes.cpp
+import std.console as c;
+import cpp "cpp/shapes.hpp" as x;
+import cpp "map" as m;
+import cpp "string" as s;
+import cpp "vector" as v;
+
+type Square = x.shapes.Square;
+type Numbers = v.std.vector<int32>;
+
+void values()
+{
+    var v = x.Vec2(1.0, 2.0);
+    v.scale(2.0);
+    c.printLine("{v.x} {v.y} {v.dot(x.Vec2(1.0, 1.0))}");
+    val w = v + x.Vec2.unit() * 3.0;
+    c.printLine("{w.x} {w.y} {w == v} {(-w).x} {(w - v).x} {x.Vec2.dimensions}");
+    c.printLine("{x.shapes.pi} {x.shapes.add(1)} {x.shapes.add(1, 2)} {x.shapes.add(1, 2, 3)} {x.shapes.add(1.5, 2.0)}");
+    var n = 21;
+    x.shapes.change(var n);
+    c.printLine("{n} {x.shapes.inner.deep(x.shapes.Color.Green)} {x.shapes.Thick}");
+}
+
+float64 sizes(*x.shapes.Shape a)
+{
+    return a.area();
+}
+
+void objects()
+{
+    {
+        var s = new Square(3);
+        c.printLine("{s.area()} {x.shapes.count} {s.tagOf()}");
+        s.grow(2);
+        s.grow(1, 2);
+        _ = s.tag(4).tag(5);
+        c.printLine("{s.area()} {s.tagOf()} {s.width()}");
+        s.rename("big one");
+        str name = unsafe s.name();
+        c.printLine(name);
+        c.printLine(unsafe s.shortName());
+        val t = s.twice();
+        c.printLine("{t.area()} {sizes(t)} {x.shapes.total(s, t)} {x.shapes.count}");
+        str other = unsafe t.name();
+        c.printLine(other);
+        val copied = new Square(s);
+        c.printLine("{copied.area()} {x.shapes.count} {s.color}");
+        own *x.shapes.Shape any = s.clone();
+        c.printLine("{any.area()} {x.shapes.count}");
+        unsafe { s.width() = 100; }
+        c.printLine("{s.area()}");
+    }
+    c.printLine("{x.shapes.count}");
+    val g = x.shapes.greet("Ada");
+    c.printLine("{g.size()} {unsafe x.shapes.lengthOf("four")}");
+    str text = g;
+    c.printLine(text);
+}
+
+void library()
+{
+    var numbers = new Numbers();
+    numbers.push_back(3);
+    numbers.push_back(4);
+    c.printLine("{numbers.size()} {numbers[1]} {numbers.at(0)} {x.shapes.sum(numbers)}");
+    numbers[1] = 40;
+    for (n in numbers)
+    {
+        c.printLine("item {n}");
+    }
+    for (var n in numbers)
+    {
+        n += 1;
+    }
+    c.printLine("{x.shapes.sum(numbers)}");
+    val listed = new Numbers([1, 2, 3]);
+    c.printLine("{listed.size()} {listed == numbers} {listed < numbers} {numbers < listed} {listed.front()} {listed[1..].length}");
+    val words = x.shapes.words();
+    for (word in words)
+    {
+        c.printLine(word);
+    }
+    c.printLine("{words[1]} {words[2].size()}");
+    var lone = x.shapes.make(4);
+    c.printLine("{unsafe lone.value().area()} {unsafe lone.value().name()}");
+    unsafe { lone.value().grow(1); }
+    c.printLine("{unsafe lone.value().area()}");
+    var ages = new m.std.map<s.std.string, int32>();
+    unsafe { ages["Ada"] = 36; }
+    c.printLine("{ages.size()} {unsafe ages.at("Ada")} {ages.count("Bob")}");
+    val box = x.shapes.Box<int32, 3> { items = [7, 8, 9] };
+    c.printLine("{box.count()} {box.first()} {x.shapes.largest<int32>(3, 9)}");
+    var text = new s.std.string("abc");
+    _ = text.append("def");
+    c.printLine("{text} {text.size()} {text == text} {text.substr(1, 2)}");
+}
+
+void main()
+{
+    values();
+    objects();
+    library();
+}
+
+// prints:
+// 2.0 4.0 6.0
+// 5.0 4.0 false -5.0 3.0 2
+// 3.25 111 103 6 3.5
+// 42 5 1
+// 9.0 1 0
+// 49.0 5 7
+// big one
+// big
+// 196.0 196.0 245.0 2
+// big one!
+// 49.0 3 0
+// 49.0 4
+// 10000.0
+// 0
+// 9 4
+// hello Ada
+// 2 4 3 7
+// item 3
+// item 40
+// 45
+// 3 false true false 1 2
+// one
+// two
+// a much longer word than fits into a small string
+// two 48
+// 16.0 square
+// 25.0
+// 1 36 0
+// 3 7 9
+// abcdef 6 true bc

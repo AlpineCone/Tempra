@@ -312,7 +312,8 @@ Expr* Checker::checkPlace(const Node* node)
         }
     }
     Expr* value = checkValue(node, nullptr);
-    if (Function* changer = changerFor(value); changer != nullptr && changer->result->is(TypeKind::Pointer) && !value->type->is(TypeKind::Pointer))
+    if (Function* changer = changerFor(value);
+        changer != nullptr && changer->result->is(TypeKind::Pointer) && !value->type->is(TypeKind::Pointer))
     {
         // C++ has the same method twice. The one that only reads gave a copy.
         if (requireMutable(value->b, "change"))

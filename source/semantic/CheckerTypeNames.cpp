@@ -511,7 +511,10 @@ const Type* Checker::resolvePath(const NamedType& named)
         }
         if (symbol->import == nullptr && symbol->scope == nullptr)
         {
-            error(rangeOf(name), "'{}' is not a module", name.text);
+            if (symbol->type == nullptr || !symbol->type->isError())
+            {
+                error(rangeOf(name), "'{}' is not a module", name.text);
+            }
             return types.error;
         }
         if (symbol->scope != nullptr)

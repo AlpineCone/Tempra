@@ -905,7 +905,8 @@ void CppReader::setResult(Function& function, Bridge& bridge, Result result, boo
     if (canThrow)
     {
         function.isFallible = true;
-        function.result = types.result(success, coreType("CppError"));
+        errorType = coreType("CppError");
+        function.result = types.result(success, errorType);
         bridge.fallible = function.result;
     }
     else
@@ -1722,7 +1723,7 @@ std::string CppReader::write(const Bridge& bridge)
 /// Turns the exception that is being caught into a `CppError` with its message.
 std::string CppReader::writeCatch()
 {
-    const Type* error = coreType("CppError");
+    const Type* error = errorType;
     const Type* text = error->enumeration->variants[0].payload[0];
     Layouts layouts;
     layouts.of(text);

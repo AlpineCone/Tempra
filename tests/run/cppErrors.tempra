@@ -1,0 +1,50 @@
+// Exceptions of C++, which become errors where the import says so.
+// with: cpp/shapes.cpp
+import std.console as c;
+unsafe import cpp "cpp/shapes.hpp" as x throws;
+
+void show(str text)
+{
+    val number = x.shapes.parse(text) catch (e)
+    {
+        switch (e)
+        {
+            .Exception(message) => c.printLine("error: {message}"),
+        }
+        return;
+    };
+    c.printLine("{number}");
+}
+
+CppError!int32 twice(str text)
+{
+    return try x.shapes.parse(text) * 2;
+}
+
+!void main()
+{
+    show("12");
+    show("");
+    show("7");
+    show("abc");
+    c.printLine("{twice("21") catch (_) 0} {twice("") catch (_) 0}");
+    val made = try new x.shapes.Square("s", 4);
+    c.printLine("{try made.area()}");
+    val other = try made.twice();
+    c.printLine("{try other.area()} {x.shapes.count}");
+    val hello = try x.shapes.greet("Bob");
+    c.printLine(hello);
+    val words = try x.shapes.words();
+    c.printLine("{words.size()} {words[2]}");
+}
+
+// prints:
+// 12
+// error: nothing to parse
+// error: something that is no std::exception
+// error: stoi
+// 42 0
+// 16.0
+// 64.0 2
+// hello Bob
+// 3 a much longer word than fits into a small string
