@@ -52,7 +52,10 @@ jobs:
           - { package: macos-x64, runner: macos-15-intel }
           - { package: macos-arm64, runner: macos-15 }
           - { package: windows-x64, runner: windows-2025 }
-          - { package: windows-arm64, runner: windows-11-arm }
+          # MSVC generates code for ARM64 that breaks Clang, so clang-cl builds it there.
+          - package: windows-arm64
+            runner: windows-11-arm
+            options: -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
     defaults:
       run:
         shell: bash
@@ -67,6 +70,17 @@ jobs:
           7z x -y -ollvm llvm.zip > /dev/null || unzip -q llvm.zip -d llvm
           echo "CMAKE_PREFIX_PATH=$PWD/llvm/$name" >> "$GITHUB_ENV"
           ls llvm/*
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Developer environment
+        if: matrix.package == 'windows-arm64'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Clang
+        if: matrix.package == 'windows-arm64'
+        run: |
+          for folder in "/c/Program Files/LLVM/bin" "$VCINSTALLDIR/Tools/Llvm/ARM64/bin"; do
+            if [ -e "$folder/clang-cl.exe" ]; then cygpath -w "$folder" >> "$GITHUB_PATH"; "$folder/clang-cl.exe" --version; break; fi
+          done
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure

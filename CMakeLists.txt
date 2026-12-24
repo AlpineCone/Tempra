@@ -58,6 +58,9 @@ if(LLVMClangStatic_FOUND)
     string(TOLOWER "${name}" file)
     embed_archive("${CMAKE_CURRENT_SOURCE_DIR}/runtime/${file}.tar.zst" packed${name} ${size} "${CMAKE_CURRENT_BINARY_DIR}/${name}.cpp")
   endforeach()
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "ARM64")
+    message(FATAL_ERROR "MSVC generates code for ARM64 that breaks Clang. Use '-G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl'.")
+  endif()
   # The headers of Clang do not compile as C++23 with MSVC.
   add_library(tempraClang OBJECT
     source/backend/Linker.cpp
@@ -129,7 +132,10 @@ if(LLVMClangStatic_FOUND)
     target_link_libraries(${library} PUBLIC tempraSyntax LLVMClangStatic::LLVMClangStatic)
     # As LLVM itself is built.
     if(MSVC)
-      target_compile_options(${library} PRIVATE /GR- /Zc:preprocessor /external:W0 /wd4244 /wd4702) # Those two are about LLVM.
+      target_compile_options(${library} PRIVATE /GR-)
+      if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        target_compile_options(${library} PRIVATE /Zc:preprocessor /external:W0 /wd4244 /wd4702) # Those two are about LLVM.
+      endif()
       target_compile_definitions(${library} PRIVATE _CRT_SECURE_NO_WARNINGS CLANG_BUILD_STATIC)
     else()
       target_compile_options(${library} PRIVATE -fno-rtti)
