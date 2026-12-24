@@ -1,9 +1,0 @@
-void type(int32 x) //! 'type' is a keyword and cannot be the name of a function
-{
-}
-
-int32 new = 5; //! 'new' is a keyword and cannot be the name of a variable
-
-void main()
-{
-}

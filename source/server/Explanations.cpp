@@ -708,8 +708,11 @@ json::Value Answers::aboutKeyword(const Module& module, uint32_t offset) const
         if (token.range.begin <= offset && offset < token.range.end && (isKeyword(token.kind) || token.kind == TokenKind::Name))
         {
             const std::string_view text = explainKeyword(module.file->text(token.range));
-            return text.empty() ? json::Value(nullptr)
-                                : json::Object{{"contents", markdown(std::string(text))}, {"range", rangeOf(module, token.range)}};
+            if (text.empty())
+            {
+                return nullptr;
+            }
+            return json::Object{{"contents", markdown(std::string(text))}, {"range", rangeOf(module, token.range)}};
         }
     }
     return nullptr;

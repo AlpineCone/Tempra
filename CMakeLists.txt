@@ -28,9 +28,9 @@ add_library(tempraSyntax STATIC
   source/text/SourceFile.cpp)
 target_include_directories(tempraSyntax PUBLIC source)
 if(MSVC)
-  target_compile_options(tempraSyntax PUBLIC /W4 /WX /utf-8 /permissive-)
+  target_compile_options(tempraSyntax PUBLIC /W4 /utf-8 /permissive-)
 else()
-  target_compile_options(tempraSyntax PUBLIC -Wall -Wextra -Wpedantic -Werror)
+  target_compile_options(tempraSyntax PUBLIC -Wall -Wextra -Wpedantic)
 endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   target_compile_options(tempraSyntax PUBLIC -Wshadow=local) # MSVC warns about this too.

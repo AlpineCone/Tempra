@@ -70,7 +70,7 @@ const uint8_t* Machine::look(const Spot& spot, std::vector<uint8_t>& scratch)
     if (spot.bits == nullptr)
     {
         const uint64_t size = sizeOf(spot.type);
-        scratch.resize(1);
+        scratch.assign(1, 0);
         return size == 0 ? scratch.data() : at(spot.address, size, false);
     }
     const Field& field = *spot.bits;

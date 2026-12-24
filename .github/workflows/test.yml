@@ -29,7 +29,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.options }}
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON ${{ matrix.options }}
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
       - name: Parser against the formal grammar
@@ -85,7 +85,7 @@ jobs:
           for folder in "/c/Program Files/LLVM/bin" "$VCINSTALLDIR/Tools/Llvm/ARM64/bin"; do
             if [ -e "$folder/clang-cl.exe" ]; then cygpath -w "$folder" >> "$GITHUB_PATH"; "$folder/clang-cl.exe" --version; break; fi
           done
-      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_REQUIRE_FIND_PACKAGE_LLVMClangStatic=ON ${{ matrix.options }}
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_REQUIRE_FIND_PACKAGE_LLVMClangStatic=ON ${{ matrix.options }}
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
       - run: |

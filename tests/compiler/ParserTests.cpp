@@ -225,6 +225,8 @@ void testMessages()
         {"val x = \xC3\x28;", statements, {"not valid UTF-8"}},
         {"/* a", statements, {"comment is never closed"}},
         {"val val = 1;", statements, {"'val' is a keyword"}},
+        {"void type(int32 x) { }", file, {"'type' is a keyword and cannot be the name of a function"}},
+        {"int32 new = 5;", file, {"'new' is a keyword and cannot be the name of a variable"}},
         // One mistake gives one error, and what follows is still checked.
         {"val x = ;\nval y = ;\nf();", statements, {"1:9", "2:9"}, 2},
         {"void f() { x y z }\nvoid g() { val = 1; }", file, {"1:", "2:"}, 2},
