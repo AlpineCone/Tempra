@@ -1,4 +1,4 @@
-// What 'tempra test' and 'expect' use. Programs do not need this module.
+// What `tempra test` and `expect` use. Programs do not need this module.
 
 import std.atomics;
 import std.console;
@@ -8,7 +8,7 @@ import std.processes;
 atomics.Atomic<usize> startedTest = atomics.Atomic<usize>(0);
 atomics.Atomic<usize> failedChecks = atomics.Atomic<usize>(0); // Of the test that runs.
 
-/// 'expect' calls this. The two sides are those of a comparison, or empty.
+/// `expect` calls this. The two sides are those of a comparison, or empty.
 public void checkExpectation(bool isGood, str place, str code, bool isComparison, Format left, Format right)
 {
     if (isGood)
@@ -44,6 +44,7 @@ public bool startTest(usize index, str name)
     return true;
 }
 
+/// The start of the program calls this after each test.
 public void endTest(str name, bool hasFailed)
 {
     val isGood = failedChecks.load() == 0 && !hasFailed;

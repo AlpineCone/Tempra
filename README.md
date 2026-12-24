@@ -49,8 +49,33 @@ public struct Inventory
 }
 ```
 
+## Documentation
+
+- [Learn Tempra](docs/guide.md) teaches the language from the start, and shows what is different from C++.
+- The [reference](docs/reference.md) has every rule of the language.
+- The [standard library](docs/library/README.md) lists every type and function.
+
+All examples in there are compiled and run with each change.
+
+## A few more examples
+
 Loops go over lists, ranges and maps, and a `switch` knows every case of an enum:
 
+<!-- with
+struct Point
+{
+    int32 x;
+    int32 y;
+}
+enum Event
+{
+    Typed(string letters),
+    Moved(int32 x, int32 y),
+    Closed,
+}
+void handle(Event event, var Map<string, int32> counts, var string text, var Point place)
+{
+-->
 ```tempra
 for (name, var count in counts)
 {
@@ -108,6 +133,7 @@ tempra build main.tempra shapes.c -lm               Together with C and C++ file
 
 Larger programs have a project file. `tempra new stock` makes a folder with one, and then `tempra build`, `tempra run` and `tempra test` need no file. The project file is Tempra as well, and runs while compiling:
 
+<!-- not checked -->
 ```tempra
 Project project = Project
 {
@@ -127,10 +153,11 @@ tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
 
 `tempra debug` builds a program and runs it in GDB or LLDB, whichever the system has, and shows them how to print lists, maps, texts and enums. `tempra debug-adapter` does the same for editors that know the Debug Adapter Protocol.
 
-`tempra help` lists the rest. The library has modules for files, paths, programs, time, threads, atomic values, random numbers and mathematics so far; see [library/std](library/std). Text, lists, maps and sets are always there.
+`tempra help` lists the rest. `tempra docs` makes pages like those about the [standard library](docs/library/README.md) from the comments in your own code.
 
 A header of C needs no bindings:
 
+<!-- not checked -->
 ```tempra
 import c "sqlite3.h" as sqlite;
 import std.console;

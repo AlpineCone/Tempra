@@ -1,4 +1,17 @@
 // Text for the user of the program, and from the user.
+//
+// ```tempra
+// import std.console;
+//
+// void main()
+// {
+//     console.print("What is your name? ");
+//     val name = console.readLine() ?? return;
+//     console.printLine("Hello, {name}!");
+// }
+// ```
+//
+// Braces put any value into a text, and a format can follow after a `:`, as in `{price:.2}`.
 
 import std.system;
 
@@ -19,6 +32,7 @@ struct BufferedOutput : TextWriter
     [1024]char8 buffer = ['\0'; 1024];
     usize usedLength = 0;
 
+    /// Writes a text as it is.
     public void writeText(str text) var
     {
         if (text.length > buffer.length - usedLength)
@@ -53,7 +67,7 @@ void writeFormatted(int32 file, Format text, str ending)
 }
 
 /// Writes a line to the output of the program, such as
-/// 'console.printLine("Hello, {name}! 2 + 2 is {2 + 2}.");'.
+/// `console.printLine("Hello, {name}! 2 + 2 is {2 + 2}.");`.
 public void printLine(Format text)
 {
     writeFormatted(system.standardOutput, text, "\n");

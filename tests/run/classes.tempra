@@ -99,6 +99,31 @@ struct Stone : Named
     }
 }
 
+/// Needs no constructor, because all fields have a value.
+open class Job
+{
+    int32 size = 3;
+
+    public virtual int32 run()
+    {
+        return size;
+    }
+}
+
+class Double : Job
+{
+    public override int32 run()
+    {
+        return size * 2;
+    }
+}
+
+int32 runDouble()
+{
+    own *Job job = new Double();
+    return job.run();
+}
+
 void present(*Named named)
 {
     named.introduce();
@@ -119,6 +144,9 @@ void main()
     present(boxed);
     own *Named object = new Dog("boxed");
     present(object);
+    own *Job job = new Double();
+    comptime val known = runDouble();
+    console.printLine("{new Job().run()} {job.run()} {known}");
 }
 
 // prints:
@@ -131,6 +159,7 @@ void main()
 // I am rock
 // I am pebble
 // I am boxed
+// 3 6 6
 // dog leaves
 // bye boxed
 // dog leaves

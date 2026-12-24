@@ -1,8 +1,38 @@
 // Doing several things at the same time.
 //
+// ```tempra
+// import std.console;
+// import std.threads;
+//
+// int64 sumOf([]int64 numbers)
+// {
+//     return numbers.sum();
+// }
+//
+// !void main()
+// {
+//     // One thread that computes something while this one goes on.
+//     List<int64> numbers = [1, 2, 3];
+//     val task = try threads.compute(own () => sumOf(numbers));
+//     console.printLine("{task.result()}");
+//
+//     // Many at once, which add to the same value.
+//     val total = threads.Locked<int64>(0);
+//     threads.forEachIndex(1000, (index) =>
+//     {
+//         total.use((sum) => { sum += cast<int64>(index); });
+//     });
+//     console.printLine("{total.copy()}");
+// }
+// ```
+// ```text
+// 6
+// 499500
+// ```
+//
 // The compiler refuses what would let two threads change the same thing at once. What
-// several threads have to change belongs into a 'Locked' or an 'atomics.Atomic', and a
-// 'Queue' brings values from one thread to another.
+// several threads have to change belongs into a `Locked` or an `atomics.Atomic`, and a
+// `Queue` brings values from one thread to another.
 
 import std.atomics;
 import std.system;
@@ -52,7 +82,7 @@ public struct Thread
     {
     }
 
-    /// Lets the thread go on alone. The program does not wait for it when 'main' ends.
+    /// Lets the thread go on alone. The program does not wait for it when `main` ends.
     public void detach() own
     {
         comptime if (target.system == .Windows)
@@ -131,7 +161,7 @@ uint32 runOnWindows(?raw *var void argument)
     return 0;
 }
 
-/// A value that another thread computes. See 'compute'.
+/// A value that another thread computes. See `compute`.
 public struct Task<R : Sendable>
 {
     own *TaskResult<R> place;
@@ -194,8 +224,8 @@ public usize processorCount()
 
 // ------------------------------------------------------------- many at once
 
-/// What the threads of 'forEachIndex' use together. It is safe because 'forEachIndex' waits
-/// for all of them, and because 'work' changes nothing that it shares.
+/// What the threads of `forEachIndex` use together. It is safe because `forEachIndex` waits
+/// for all of them, and because `work` changes nothing that it shares.
 struct SharedWork
 {
     raw *var (void(usize)) work;
@@ -478,6 +508,7 @@ public struct Locked<T : Sendable> : unsafe ThreadSafe
     atomics.Atomic<uint32> waitingCount;
     T value;
 
+    /// A value to start with.
     public this(own T value)
     {
         lock = Lock {};
@@ -569,6 +600,7 @@ public struct Queue<T : Sendable>
 {
     Locked<QueueState<T>> state = Locked<QueueState<T>>(QueueState<T> {});
 
+    /// Puts a value behind those that wait. Somebody who waits in `take` gets it.
     public void add(own T value)
     {
         var ?T place = value;

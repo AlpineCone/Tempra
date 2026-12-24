@@ -1,5 +1,6 @@
 #include "driver/Build.h"
 #include "driver/Debug.h"
+#include "driver/Docs.h"
 #include "driver/Format.h"
 #include "driver/Project.h"
 #include "server/LanguageServer.h"
@@ -29,6 +30,8 @@ and libraries:
 Other commands:
   format   Put files into the usual style; without any, those in this folder. With --check, only
            name them. With -, read one and print the result
+  docs     Write a page about each module from its comments: tempra docs [folder] [-o <folder>].
+           Without a folder, it reads 'source' and writes to 'docs'
   new      Make the folder of a new project: tempra new [--library] <folder>
   vendor   Copy a library into the project: tempra vendor <git address> <version> [folder in it]
   language-server
@@ -87,6 +90,10 @@ int main(int count, char** values)
     if (command == "format")
     {
         return formatFiles(arguments);
+    }
+    if (command == "docs")
+    {
+        return writeDocs(arguments);
     }
     if (command == "vendor")
     {

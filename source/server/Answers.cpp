@@ -67,48 +67,6 @@ json::Object positionToJson(EditorPosition position)
     return json::Object{{"line", position.line}, {"character", position.column}};
 }
 
-std::string textOf(const SyntaxTree& tree, uint32_t firstToken, uint32_t endToken)
-{
-    if (endToken <= firstToken)
-    {
-        return {};
-    }
-    const auto& tokens = tree.source.tokens;
-    return std::string(tree.file->text({tokens[firstToken].range.begin, tokens[endToken - 1].range.end}));
-}
-
-std::string textOf(const SyntaxTree& tree, const Parameter& parameter)
-{
-    if (parameter.isVariadic)
-    {
-        return "...";
-    }
-    const std::string_view mode = parameter.mode == PassMode::Change ? "var " : parameter.mode == PassMode::Take ? "own " : "";
-    if (parameter.type == nullptr)
-    {
-        return std::string(mode) + std::string(parameter.name.text);
-    }
-    return std::string(mode) +
-        textOf(tree, parameter.type->firstToken, parameter.name ? parameter.name.token + 1 : parameter.type->endToken);
-}
-
-std::string withoutIndentation(const std::string& text, uint32_t columns)
-{
-    std::string result;
-    for (size_t i = 0; i < text.size(); ++i)
-    {
-        result += text[i];
-        if (text[i] == '\n')
-        {
-            for (uint32_t skipped = 0; skipped < columns && i + 1 < text.size() && text[i + 1] == ' '; ++skipped)
-            {
-                ++i;
-            }
-        }
-    }
-    return result;
-}
-
 const TypeInfo* infoOf(const Type* type)
 {
     while (type != nullptr)

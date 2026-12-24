@@ -1,4 +1,23 @@
 // Calculations with numbers, beyond the operators.
+//
+// ```tempra
+// import std.console;
+// import std.math;
+//
+// void main()
+// {
+//     val angle = (30.0).radians();
+//     console.printLine("{angle.sin():.3} {(2.0).sqrt():.4} {(2.5).round()}");
+//     console.printLine("{(3).power(4)} {math.greatestCommonDivisor(12, 18)} {math.divideDown(-7, 2)}");
+// }
+// ```
+// ```text
+// 0.500 1.4142 3.0
+// 81 6 -4
+// ```
+//
+// Most of these are called on a number, as if they were its methods. They work for every type
+// with a fraction, and give the same type.
 
 extern "C"
 {
@@ -48,6 +67,7 @@ extern "C"
     float64 hypotInC(float64 first, float64 second);
 }
 
+/// How many times longer the way around a circle is than the way across.
 public float64 pi = 3.14159265358979323846264338327950288;
 
 /// The base of the natural logarithm.
@@ -60,7 +80,7 @@ public float64 infinity = unsafe bitCast<float64>(0x7FF0_0000_0000_0000);
 /// itself.
 public float64 notANumber = unsafe bitCast<float64>(0x7FF8_0000_0000_0000);
 
-/// Whether the value is not equal to itself, as only 'notANumber' is.
+/// Whether the value is not equal to itself, as only `notANumber` is.
 public bool isNotANumber<R : Real>(this R value)
 {
     return value != value;
@@ -86,7 +106,7 @@ public R cbrt<R : Real>(this R value)
     return cast<R>(unsafe cbrtInC(cast<float64>(value)));
 }
 
-/// 'e' to the power of the value.
+/// `e` to the power of the value.
 public R exp<R : Real>(this R value)
 {
     return cast<R>(unsafe expInC(cast<float64>(value)));
@@ -146,16 +166,19 @@ public R atan<R : Real>(this R value)
     return cast<R>(unsafe atanInC(cast<float64>(value)));
 }
 
+/// The hyperbolic sine.
 public R sinh<R : Real>(this R value)
 {
     return cast<R>(unsafe sinhInC(cast<float64>(value)));
 }
 
+/// The hyperbolic cosine.
 public R cosh<R : Real>(this R value)
 {
     return cast<R>(unsafe coshInC(cast<float64>(value)));
 }
 
+/// The hyperbolic tangent.
 public R tanh<R : Real>(this R value)
 {
     return cast<R>(unsafe tanhInC(cast<float64>(value)));
@@ -185,7 +208,7 @@ public R round<R : Real>(this R value)
     return cast<R>(unsafe roundInC(cast<float64>(value)));
 }
 
-/// 'x' to the power of 'exponent'.
+/// `x` to the power of `exponent`.
 public R pow<R : Real>(this R x, R exponent)
 {
     return cast<R>(unsafe powInC(cast<float64>(x), cast<float64>(exponent)));
@@ -203,17 +226,19 @@ public R hypot<R : Real>(R x, R y)
     return cast<R>(unsafe hypotInC(cast<float64>(x), cast<float64>(y)));
 }
 
-/// The value between 'start' and 'end', where 0 is at the start and 1 at the end.
+/// The value between `start` and `end`, where 0 is at the start and 1 at the end.
 public R mix<R : Real>(R start, R end, R share)
 {
     return start + (end - start) * share;
 }
 
+/// Turns an angle in degrees into radians.
 public R radians<R : Real>(this R degrees)
 {
     return degrees * cast<R>(pi / 180.0);
 }
 
+/// Turns an angle in radians into degrees.
 public R degrees<R : Real>(this R radians)
 {
     return radians * cast<R>(180.0 / pi);
@@ -221,7 +246,7 @@ public R degrees<R : Real>(this R radians)
 
 // ------------------------------------------------------------ whole numbers
 
-/// The quotient, rounded down. '/' rounds toward zero.
+/// The quotient, rounded down. `/` rounds toward zero.
 ///
 ///     math.divideDown(-7, 2) == -4
 public I divideDown<I : Integer>(I dividend, I divisor)
@@ -230,14 +255,14 @@ public I divideDown<I : Integer>(I dividend, I divisor)
     return if (dividend % divisor != 0 && (dividend < 0) != (divisor < 0)) quotient - 1 else quotient;
 }
 
-/// What is left after 'divideDown'. It has the sign of the divisor.
+/// What is left after `divideDown`. It has the sign of the divisor.
 public I remainderDown<I : Integer>(I dividend, I divisor)
 {
     val remainder = dividend % divisor;
     return if (remainder != 0 && (remainder < 0) != (divisor < 0)) remainder + divisor else remainder;
 }
 
-/// 'x' multiplied with itself this often. This is exact, and an overflow like any other if
+/// `x` multiplied with itself this often. This is exact, and an overflow like any other if
 /// it does not fit.
 public I power<I : Integer>(this I x, uint32 exponent)
 {

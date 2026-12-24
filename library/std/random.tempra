@@ -1,5 +1,25 @@
 // Numbers that nobody can guess easily. They are good for games, tests and simulations, and
 // not for passwords or keys.
+//
+// ```tempra
+// import std.console;
+// import std.random;
+//
+// void main()
+// {
+//     var random = random.Random(7);
+//     var cards = ["ace", "king", "queen"];
+//     random.shuffle(var cards);
+//     val dice = random.between(1, 6);
+//     console.printLine("{dice >= 1 && dice <= 6} {cards.contains("king")}");
+// }
+// ```
+// ```text
+// true true
+// ```
+//
+// With a number in the parentheses, as here, every run of the program gets the same values.
+// Without one, every run gets others.
 
 extern "C"
 {
@@ -54,7 +74,7 @@ public struct Random
         return result;
     }
 
-    /// Any whole number from 'lowest' to 'highest', both included.
+    /// Any whole number from `lowest` to `highest`, both included.
     public I between<I : Integer>(I lowest, I highest) var
     {
         if (highest < lowest)

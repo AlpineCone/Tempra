@@ -1,4 +1,23 @@
 // The clock, waiting, and dates.
+//
+// ```tempra
+// import std.console;
+// import std.time;
+//
+// void main()
+// {
+//     val watch = time.Stopwatch();
+//     time.sleep(time.milliseconds(20));
+//     console.printLine("{watch.elapsed() >= time.milliseconds(20)}");
+//
+//     val landing = time.DateTime { year = 1969, month = 7, day = 20, hour = 20, minute = 17 };
+//     console.printLine("{landing} was a {landing.weekday()}.");
+// }
+// ```
+// ```text
+// true
+// 1969-07-20 20:17:00 was a Sunday.
+// ```
 
 extern "C"
 {
@@ -30,43 +49,52 @@ int64 nanosecondsPerDay = 86_400 * nanosecondsPerSecond;
 ///     time.sleep(time.milliseconds(20));
 public struct Duration : Ordered, Formattable
 {
+    /// The whole duration as one number.
     public int64 nanoseconds;
 
+    /// The same with a fraction, such as 1.5.
     public float64 inSeconds()
     {
         return cast<float64>(nanoseconds) / 1e9;
     }
 
+    /// The same with a fraction, such as 1500.0.
     public float64 inMilliseconds()
     {
         return cast<float64>(nanoseconds) / 1e6;
     }
 
+    /// Both together.
     public Duration operator +(Duration other)
     {
         return Duration { nanoseconds = nanoseconds + other.nanoseconds };
     }
 
+    /// What is left. It can be below zero.
     public Duration operator -(Duration other)
     {
         return Duration { nanoseconds = nanoseconds - other.nanoseconds };
     }
 
+    /// Several times as long.
     public Duration operator *(int64 factor)
     {
         return Duration { nanoseconds = nanoseconds * factor };
     }
 
+    /// Split into equal parts.
     public Duration operator /(int64 divisor)
     {
         return Duration { nanoseconds = nanoseconds / divisor };
     }
 
+    /// The shorter one comes first.
     public Order operator <=>(Duration other)
     {
         return compare(nanoseconds, other.nanoseconds);
     }
 
+    /// Chooses the unit that fits. A precision such as `{duration:.1}` limits the digits.
     public void format(*var TextWriter writer, FormatOptions options)
     {
         val size = nanoseconds.abs();
@@ -104,36 +132,43 @@ string shortened(float64 value, FormatOptions options)
     return text;
 }
 
+/// A thousand of these are a microsecond.
 public Duration nanoseconds(int64 count)
 {
     return Duration { nanoseconds = count };
 }
 
+/// A thousand of these are a millisecond.
 public Duration microseconds(int64 count)
 {
     return Duration { nanoseconds = count * 1000 };
 }
 
+/// A thousand of these are a second.
 public Duration milliseconds(int64 count)
 {
     return Duration { nanoseconds = count * 1_000_000 };
 }
 
+/// As in `time.seconds(5)`.
 public Duration seconds(int64 count)
 {
     return Duration { nanoseconds = count * nanosecondsPerSecond };
 }
 
+/// Each has 60 seconds.
 public Duration minutes(int64 count)
 {
     return seconds(count * 60);
 }
 
+/// Each has 60 minutes.
 public Duration hours(int64 count)
 {
     return seconds(count * 3600);
 }
 
+/// Each has 24 hours, also when the clocks change.
 public Duration days(int64 count)
 {
     return seconds(count * 86_400);
@@ -172,12 +207,13 @@ public struct Stopwatch
 {
     int64 start;
 
+    /// Starts now.
     public this()
     {
         start = steadyTime();
     }
 
-    /// The time since this was made, or since the last 'restart'.
+    /// The time since this was made, or since the last `restart`.
     public Duration elapsed()
     {
         return Duration { nanoseconds = steadyTime() - start };
@@ -220,22 +256,25 @@ int64 readClock(int32 clock)
 
 // -------------------------------------------------------------------- times
 
-/// A moment, from the year 1677 to 2262. The difference of two is a 'Duration'.
+/// A moment, from the year 1677 to 2262. The difference of two is a `Duration`.
 public struct Time : Ordered
 {
     /// Since the start of 1970 in UTC, without leap seconds.
     public int64 nanoseconds;
 
+    /// How long it is from the other moment to this one.
     public Duration operator -(Time other)
     {
         return Duration { nanoseconds = nanoseconds - other.nanoseconds };
     }
 
+    /// The moment that is so much later.
     public Time operator +(Duration duration)
     {
         return Time { nanoseconds = nanoseconds + duration.nanoseconds };
     }
 
+    /// The earlier one comes first.
     public Order operator <=>(Time other)
     {
         return compare(nanoseconds, other.nanoseconds);
@@ -255,7 +294,7 @@ public struct Time : Ordered
 }
 
 /// What the clock of the computer shows. Somebody may set it, so this can jump. A
-/// 'Stopwatch' measures how long something takes.
+/// `Stopwatch` measures how long something takes.
 public Time now()
 {
     comptime if (target.system == .Windows)
@@ -274,18 +313,23 @@ public Time now()
 // -------------------------------------------------------------------- dates
 
 /// A date and a time of day. In a text it looks like "2026-12-22 23:33:21", and with a
-/// precision such as '{date:.3}' there are that many digits after the seconds.
+/// precision such as `{date:.3}` there are that many digits after the seconds.
 ///
 ///     val date = time.now().toLocal();
 ///     console.printLine("{date.year}, on a {date.weekday()}");
 public struct DateTime : Ordered, Formattable
 {
+    /// As in 2026.
     public int32 year;
     public int32 month; // From 1 to 12.
     public int32 day; // From 1 to 31.
+    /// From 0 to 23.
     public int32 hour = 0;
+    /// From 0 to 59.
     public int32 minute = 0;
+    /// From 0 to 59.
     public int32 second = 0;
+    /// The part of a second that is over.
     public int32 nanosecond = 0;
 
     static DateTime fromNanoseconds(int64 time)
@@ -342,6 +386,7 @@ public struct DateTime : Ordered, Formattable
         return Time { nanoseconds = asUtc.nanoseconds - differenceToUtc(first).nanoseconds };
     }
 
+    /// Which day of the week it is.
     public Weekday weekday()
     {
         val midnight = DateTime { year = year, month = month, day = day };
@@ -350,11 +395,13 @@ public struct DateTime : Ordered, Formattable
         return cast<Weekday>(((days + 3) % 7 + 7) % 7);
     }
 
+    /// The earlier one comes first.
     public Order operator <=>(DateTime other)
     {
         return compare(utcTime().nanoseconds, other.utcTime().nanoseconds);
     }
 
+    /// Writes the date and the time of day, with digits of the second for a precision.
     public void format(*var TextWriter writer, FormatOptions options)
     {
         writeDigits(writer, year, 4);
@@ -381,6 +428,7 @@ public struct DateTime : Ordered, Formattable
     }
 }
 
+/// A day of the week.
 public enum Weekday
 {
     Monday,
@@ -408,7 +456,7 @@ void writeDigits(*var TextWriter writer, int32 number, int32 digitCount)
     writer.write("{number}");
 }
 
-/// What the C library calls 'struct tm', which has more fields on some systems.
+/// What the C library calls `struct tm`, which has more fields on some systems.
 extern struct DateFields
 {
     int32 second = 0;

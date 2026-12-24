@@ -105,6 +105,7 @@ if(LLVMClangStatic_FOUND)
     source/comptime/Memory.cpp
     source/driver/Build.cpp
     source/driver/Debug.cpp
+    source/driver/Docs.cpp
     source/driver/Format.cpp
     source/driver/Options.cpp
     source/driver/Project.cpp
@@ -183,6 +184,7 @@ if(LLVMClangStatic_FOUND)
   add_test(NAME projects COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/projects.py" $<TARGET_FILE:tempra>)
   add_test(NAME debugger COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/debugger.py" $<TARGET_FILE:tempra>)
   add_test(NAME format COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/format.py" $<TARGET_FILE:tempra>)
+  add_test(NAME docs COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/docs.py" $<TARGET_FILE:tempra>)
   add_test(NAME languageServer COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/languageServer.py" $<TARGET_FILE:tempra> 25 1)
   add_test(NAME memory COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/memory.py" $<TARGET_FILE:tempra> 5 1)
 endif()

@@ -116,6 +116,16 @@ T largest<T : Ordered + Copyable>([]T items)
     return best;
 }
 
+T total<T : Number>([]T items, T start)
+{
+    var sum = start;
+    for (item in items)
+    {
+        sum += item;
+    }
+    return sum;
+}
+
 str describe<T>()
 {
     comptime if (typeInfo<T>().kind == .Integer)
@@ -157,9 +167,10 @@ void main()
     }
     val c = a.times(b);
     console.printLine("{c.get(0, 0)} {c.get(1, 0)}");
-    val word = largest(["b", "abc"][..]);
-    val best = largest([Version { major = 1, minor = 2 }, Version { major = 1, minor = 10 }, Version { major = 0, minor = 99 }][..]);
-    console.printLine("{best.major}.{best.minor} {largest([3, 9, 4][..])} {word}");
+    val word = largest(["b", "abc"]);
+    val best = largest([Version { major = 1, minor = 2 }, Version { major = 1, minor = 10 }, Version { major = 0, minor = 99 }]);
+    console.printLine("{best.major}.{best.minor} {largest([3, 9, 4])} {word}");
+    console.printLine("{largest([0.5, 2])} {max(1, 2.5)} {total([1, 2], 0.5)}");
     console.printLine("{describe<int32>()} {describe<str>()}");
 }
 
@@ -168,4 +179,5 @@ void main()
 // 3 2 1 go
 // 6.0 6.0
 // 1.10 9 b
+// 2.0 2.5 3.5
 // a whole number something else

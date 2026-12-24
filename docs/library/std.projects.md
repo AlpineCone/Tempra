@@ -1,0 +1,163 @@
+# std.projects
+
+What can stand in `project.tempra`. That file knows these names without an import, and has
+a value `project`:
+
+    Project project = Project
+    {
+        name = "stock",
+        outputs = [Output { name = "stock" }, Output { name = "stockTool" }],
+    };
+
+It is ordinary Tempra that runs while compiling, so a function can make the value as well.
+It can ask for `target.system`, and cannot do anything outside of its own files.
+
+| Name | What it is |
+|---|---|
+| [`OutputKind`](#outputkind) | What a build makes. |
+| [`Output`](#output) | A program or library that a project builds. |
+| [`Package`](#package) | Another project whose modules this one uses. |
+| [`Project`](#project) | The file `project.tempra` has one value of this type, called `project`. |
+
+### OutputKind
+
+```tempra declaration
+enum OutputKind
+{
+    Executable,
+    StaticLibrary,
+    SharedLibrary,
+    Object,
+}
+```
+
+What a build makes.
+
+### Output
+
+```tempra declaration
+struct Output
+```
+
+A program or library that a project builds.
+
+- `string name`
+
+  The name of the file, without what each system adds to it.
+
+- `OutputKind kind = .Executable`
+
+  A program, unless this says something else.
+
+- `string source = ""`
+
+  The file that the program starts with. Without it, that is `main.tempra` for a
+  program and a file with the name of the output for everything else.
+
+- `List<string> files = []`
+
+  C, C++ and Objective-C files, object files and libraries that only this output needs.
+  `c/*.c` means all of these files in a folder.
+
+- `List<string> libraries = []`
+
+  Names of libraries of the system that only this output needs, such as `m`.
+
+- `List<string> frameworks = []`
+
+  Frameworks of macOS that only this output needs, such as `Cocoa`. Other systems skip
+  them.
+
+- `bool hasConsole = true`
+
+  Whether Windows opens a console for the program. Those with windows of their own do
+  not need one.
+
+- `string linkerScript = ""`
+
+  Where everything goes in memory. Only for programs that need it.
+
+### Package
+
+```tempra declaration
+struct Package
+```
+
+Another project whose modules this one uses. They are imported with this name in front:
+`import json.parser;`, or `import json;` for the file `json.tempra`.
+
+- `string name`
+
+  The first word in imports from this package.
+
+- `string path`
+
+  Its folder, which belongs to this project. Nothing is downloaded during a build.
+
+- `string hash = ""`
+
+  If this is given, the compiler makes sure that nobody changed the files. This is
+  what `tempra vendor` prints.
+
+### Project
+
+```tempra declaration
+struct Project
+```
+
+The file `project.tempra` has one value of this type, called `project`. All paths start at
+the folder of that file.
+
+- `string name`
+
+  The name of the program, unless `outputs` says something else.
+
+- `string version = "0.1.0"`
+
+  Any text that tells versions apart.
+
+- `string sourceFolder = "source"`
+
+  Where the Tempra files are.
+
+- `List<Output> outputs = []`
+
+  Without any, the project builds one program that has its name.
+
+- `List<Package> packages = []`
+
+  Everything that this project uses, with what those packages use themselves. So nothing
+  comes in unnoticed.
+
+- `List<string> targets = []`
+
+  The systems to build for, such as `arm64-linux`. Without any, that is the one that the
+  compiler runs on.
+
+- `List<string> files = []`
+
+  C, C++ and Objective-C files, object files and libraries that belong to the Tempra
+  code. `c/*.c` means all of these files in a folder. Projects that use this one get
+  them as well.
+
+- `List<string> libraries = []`
+
+  Names of libraries of the system, for this project and those that use it.
+
+- `List<string> frameworks = []`
+
+  Frameworks of macOS, for this project and those that use it. Other systems skip them.
+
+- `List<string> includeFolders = []`
+
+  Folders with C headers.
+
+- `List<string> definitions = []`
+
+  Macros for C, such as "NDEBUG" or "LIMIT=8".
+
+- `bool loadsLibraries = false`
+
+  Whether the code loads libraries of the system while it runs, as SDL does for windows
+  and sound. Programs for Linux then use the C library of the system where they run. They
+  can still be built on every system.

@@ -127,6 +127,11 @@ void Machine::writeConstant(const Expr& expr, uint8_t* to)
     case ExprKind::Struct:
     {
         sizeOf(type); // This places the fields.
+        if (Layouts::hasHeader(*type->structure))
+        {
+            const uint64_t object = memory.handle(Handle::Kind::Class, type->structure);
+            std::memcpy(to, &object, sizeof(object));
+        }
         for (size_t i = 0; i < expr.items.size(); ++i)
         {
             const Field& field = type->structure->fields[i];

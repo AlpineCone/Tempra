@@ -1,9 +1,39 @@
-// Files and folders. For parts of paths, there is 'std.paths'.
+// Files and folders. For parts of paths, there is `std.paths`.
+//
+// ```tempra
+// import std.console;
+// import std.files;
+//
+// !void main()
+// {
+//     try files.writeText("notes.txt", "first\nsecond\n");
+//     try files.appendText("notes.txt", "third\n");
+//     val text = try files.readText("notes.txt");
+//     for (i, line in text.lines())
+//     {
+//         console.printLine("{i + 1}: {line}");
+//     }
+//     try files.delete("notes.txt");
+//
+//     val missing = files.readText("notes.txt") catch (error)
+//     {
+//         console.printLine("Cannot read it, because {error}.");
+//         return;
+//     };
+// }
+// ```
+// ```text
+// 1: first
+// 2: second
+// 3: third
+// Cannot read it, because it does not exist.
+// ```
 
 import std.paths;
 import std.system;
 import std.time;
 
+/// Why something with a file failed. The cases are those of `system.SystemError`.
 public type FileError = system.SystemError;
 
 extern "C"
@@ -105,6 +135,7 @@ public FileError!void appendText(str path, str text)
 
 // --------------------------------------------------------------- open files
 
+/// What a file is opened for.
 public enum OpenMode
 {
     Read, // The file must exist.
@@ -319,6 +350,7 @@ public struct File
         return try move(0, .Here);
     }
 
+    /// Goes to a byte of the file, counted from the start. The next `read` or `write` begins there.
     public FileError!void moveTo(uint64 newPosition) var
     {
         _ = try move(newPosition.tryCast<int64>() ?? fail .WrongName, .Start);
@@ -386,7 +418,7 @@ enum Origin
 /// No system reads or writes more than this at once.
 usize largestChunk = 1 << 30;
 
-/// Writes many small texts to a file, and collects them so that this is fast. 'finish' has
+/// Writes many small texts to a file, and collects them so that this is fast. `finish` has
 /// to be called at the end, and tells whether something failed.
 ///
 ///     var writer = files.FileWriter(try files.open("list.txt", .Write));
@@ -399,6 +431,7 @@ public struct FileWriter : TextWriter
     usize usedLength;
     ?FileError firstError;
 
+    /// Takes over a file that is open for writing.
     public this(own File file)
     {
         this.file = file;
@@ -407,6 +440,7 @@ public struct FileWriter : TextWriter
         firstError = null;
     }
 
+    /// Adds a text to what is waiting. A problem shows up in `finish`.
     public void writeText(str text) var
     {
         if (text.length > buffer.length - usedLength)
@@ -457,6 +491,7 @@ public struct FileWriter : TextWriter
 
 // ------------------------------------------------------------- what is there
 
+/// What a path leads to.
 public enum FileKind
 {
     File,
@@ -464,10 +499,13 @@ public enum FileKind
     Other,
 }
 
+/// What `information` knows about a file or folder.
 public struct FileInformation
 {
+    /// Whether it is a file or a folder.
     public FileKind kind;
     public uint64 size; // In bytes.
+    /// When something in it changed for the last time.
     public time.Time changedAt;
 }
 
@@ -531,12 +569,14 @@ public bool exists(str path)
     return true;
 }
 
+/// Whether there is a file with this path.
 public bool isFile(str path)
 {
     val found = information(path) catch (_) return false;
     return found.kind == .File;
 }
 
+/// Whether there is a folder with this path.
 public bool isFolder(str path)
 {
     val found = information(path) catch (_) return false;
@@ -713,9 +753,11 @@ public FileError!string currentFolder()
 
 // ------------------------------------------------------- what is in a folder
 
+/// A file or folder in another folder.
 public struct FolderEntry
 {
     public string name; // Without the path of the folder.
+    /// Whether it is a file or a folder.
     public FileKind kind;
 }
 

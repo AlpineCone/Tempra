@@ -1,6 +1,21 @@
 // Parts of paths.
 //
-// Paths are UTF-8, and '/' separates their parts on every system. Windows takes '\' as well.
+// ```tempra
+// import std.console;
+// import std.paths;
+//
+// void main()
+// {
+//     val path = paths.join("photos/2026", "sea.jpg");
+//     console.printLine("{path}: {paths.fileName(path)} in {paths.folder(path)}, a {paths.extension(path)}");
+// }
+// ```
+// ```text
+// photos/2026/sea.jpg: sea.jpg in photos/2026, a jpg
+// ```
+//
+// Paths are UTF-8, and `/` separates their parts on every system. Windows takes `\` as well.
+// Nothing here asks the system whether a path exists. `std.files` does.
 
 /// Whether this separates two parts of a path.
 public bool isSeparator(char8 letter)

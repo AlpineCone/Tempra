@@ -132,6 +132,10 @@ llvm::Constant* Generator::structBytes(const Expr& expr)
     const List<Field> fields = expr.type->structure->fields;
     std::vector<Part> parts;
     std::map<uint64_t, uint8_t> bytes;
+    if (Layouts::hasHeader(*expr.type->structure))
+    {
+        parts.push_back({0, tableOf(*expr.type->structure)});
+    }
     for (size_t i = 0; i < expr.items.size(); ++i)
     {
         const Field& field = fields[i];

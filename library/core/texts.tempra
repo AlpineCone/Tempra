@@ -1,12 +1,40 @@
+// Functions for text. They need no import, and work on `string` and `str`. Those that return a
+// `str` copy nothing: the result is a part of the text that they were called on.
+//
+// ```tempra
+// import std.console;
+//
+// void main()
+// {
+//     val line = "  name = Ada Lovelace  ";
+//     val parts = line.cut("=") ?? return;
+//     console.printLine("[{parts.before.trim()}] [{parts.after.trim()}]");
+//     for (word in "one two".words())
+//     {
+//         console.print("{word.toUpper()} ");
+//     }
+//     val count = "12".parse<int32>() catch (_) 0;
+//     console.printLine("{count + 1}");
+// }
+// ```
+// ```text
+// [name] [Ada Lovelace]
+// ONE TWO 13
+// ```
+//
+// Text is UTF-8. Positions and lengths count bytes, and `characters` goes over whole letters.
+
 // --------------------------------------------------------------------- texts
 
 // A text is UTF-8. Positions and lengths count bytes.
 
+/// Whether the text begins with this one.
 public bool startsWith(this str text, str start)
 {
     return text.length >= start.length && text[..start.length] == start;
 }
 
+/// Whether the text ends with this one.
 public bool endsWith(this str text, str ending)
 {
     return text.length >= ending.length && text[text.length - ending.length..] == ending;
@@ -53,6 +81,7 @@ public ?usize findLast(this str text, str wanted)
     }
 }
 
+/// Whether the wanted text is somewhere in this one.
 public bool contains(this str text, str wanted)
 {
     return text.find(wanted) != null;
@@ -140,6 +169,7 @@ public string join(this []str texts, str separator)
     return result;
 }
 
+/// The same for texts that own their memory, such as a `List<string>`.
 public string join(this []string texts, str separator)
 {
     var string result = "";
@@ -204,6 +234,7 @@ public str trim(this str text)
     return text.trimEnd().trimStart();
 }
 
+/// The text without the spaces and ends of lines in front of it.
 public str trimStart(this str text)
 {
     var usize start = 0;
@@ -214,6 +245,7 @@ public str trimStart(this str text)
     return text[start..];
 }
 
+/// The text without the spaces and ends of lines behind it.
 public str trimEnd(this str text)
 {
     var end = text.length;
@@ -253,7 +285,9 @@ public void appendWide(this var string text, []char16 units)
 /// The two sides of a separator.
 public ref struct CutText
 {
+    /// What is in front of the separator.
     public str before;
+    /// What is behind the separator.
     public str after;
 }
 
@@ -287,11 +321,13 @@ public TextParts split(this str text, str separator) from text, separator
     return TextParts { rest = text, separator = separator };
 }
 
+/// What `split` gives. A `for` loop goes over the parts.
 public ref struct TextParts : Iterable<str>
 {
     ?str rest;
     str separator;
 
+    /// The next part, or null after the last one.
     public ?str next() var
     {
         val text = rest ?? return null;
@@ -313,10 +349,12 @@ public TextLines lines(this str text)
     return TextLines { rest = text };
 }
 
+/// What `lines` gives. A `for` loop goes over the lines.
 public ref struct TextLines : Iterable<str>
 {
     str rest;
 
+    /// The next line, or null after the last one.
     public ?str next() var
     {
         if (rest.length == 0)
@@ -336,10 +374,12 @@ public TextWords words(this str text)
     return TextWords { rest = text };
 }
 
+/// What `words` gives. A `for` loop goes over the words.
 public ref struct TextWords : Iterable<str>
 {
     str rest;
 
+    /// The next word, or null after the last one.
     public ?str next() var
     {
         val text = rest.trimStart();
@@ -355,10 +395,12 @@ public TextCharacters characters(this str text)
     return TextCharacters { rest = text };
 }
 
+/// What `characters` gives. A `for` loop goes over the characters.
 public ref struct TextCharacters : Iterable<char32>
 {
     str rest;
 
+    /// The next character, or null after the last one.
     public ?char32 next() var
     {
         val text = rest;
@@ -448,7 +490,7 @@ public []uint8 bytes(this str text)
     return unsafe sliceFrom(bitCast<raw *uint8>(text.pointer), text.length);
 }
 
-/// Uses bytes as a text. 'isUtf8' tells whether they are one.
+/// Uses bytes as a text. `isUtf8` tells whether they are one.
 public str asText(this []uint8 bytes)
 {
     return unsafe sliceFrom(bitCast<raw *char8>(bytes.pointer), bytes.length);
@@ -456,6 +498,7 @@ public str asText(this []uint8 bytes)
 
 // ----------------------------------------------------------- reading numbers
 
+/// Why a text is no number.
 public enum NumberError
 {
     Empty,
@@ -654,7 +697,7 @@ NumberError!DecimalDigits readDecimal(str text, usize start)
     return result;
 }
 
-/// The number of a type whose mantissa has 'mantissaDigits' binary digits, and which is
+/// The number of a type whose mantissa has `mantissaDigits` binary digits, and which is
 /// that mantissa * 2^exponent for exponents in the range. A half goes to the even mantissa.
 float64 nearestReal(DecimalDigits decimal, int32 mantissaDigits, int32 lowestExponent, int32 highestExponent)
 {
@@ -841,7 +884,7 @@ struct LongInteger
         return false;
     }
 
-    /// 'other' must not be larger.
+    /// `other` must not be larger.
     void subtract(LongInteger other) var
     {
         var uint64 borrow = 0;

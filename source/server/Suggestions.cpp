@@ -167,7 +167,7 @@ constexpr std::pair<std::string_view, std::string_view> Builtins[] = {
 };
 
 constexpr std::pair<std::string_view, std::string_view> Attributes[] = {
-    {"align", "@align(16): what the address of a struct or a variable is a multiple of"},
+    {"align", "@align(16): what the address of a struct is a multiple of"},
     {"escapes", "@escapes: a borrowed parameter that is kept after the call"},
     {"naked", "@naked: a function with only assembly"},
     {"name", "@name(\"text\"): how the linker knows it"},

@@ -1,20 +1,36 @@
 // Reads and writes JSON.
 //
-//     struct Settings
-//     {
-//         public string title;
-//         public int32 width = 800;
-//         public List<string> recentFiles = [];
-//     }
+// ```tempra
+// import std.console;
+// import std.json;
 //
+// struct Settings
+// {
+//     public string title;
+//     public int32 width = 800;
+//     public List<string> recentFiles = [];
+// }
+//
+// !void main()
+// {
+//     val text = """
+//         {{ "title": "Stock", "recentFiles": ["a.txt"] }}
+//         """;
 //     val settings = try json.read<Settings>(text);
-//     val copy = json.write(settings);
+//     console.printLine("{settings.title} is {settings.width} wide.");
+//     console.printLine(json.write(settings));
+// }
+// ```
+// ```text
+// Stock is 800 wide.
+// {"title":"Stock","width":800,"recentFiles":["a.txt"]}
+// ```
 //
-// That works for numbers, 'bool', 'char32', 'string', optionals, arrays, lists, sets, maps with
-// 'string' as the key, owned pointers, enums without data, and structs of all these. A field
+// That works for numbers, `bool`, `char32`, `string`, optionals, arrays, lists, sets, maps with
+// `string` as the key, owned pointers, enums without data, and structs of all these. A field
 // that is missing in the text gets its default, or null. Fields that the struct does not have
-// are skipped. A name that Tempra needs for itself gets an '_' at its end: 'type_' is written as
-// 'type'. For JSON of any shape there is 'json.Value'.
+// are skipped. A name that Tempra needs for itself gets an `_` at its end: `type_` is written as
+// `type`. For JSON of any shape there is `json.Value`.
 
 /// What is wrong with a text, and where.
 public enum Error
@@ -22,7 +38,7 @@ public enum Error
     Invalid(uint32 line, uint32 column, string message),
 }
 
-/// The error in words, such as "line 2, column 5: expected ','".
+/// The error in words, such as "line 2, column 5: expected `,`".
 public string describe(this Error error)
 {
     return switch (error)
@@ -66,6 +82,7 @@ public enum Value
         };
     }
 
+    /// Whether this is `null`, and not something else.
     public bool isNull()
     {
         return switch (this)
@@ -75,6 +92,7 @@ public enum Value
         };
     }
 
+    /// True or false. Null if this is something else.
     public ?bool asBool()
     {
         return switch (this)
@@ -84,6 +102,7 @@ public enum Value
         };
     }
 
+    /// A number without a fraction. Null if this is something else.
     public ?int64 asInteger()
     {
         return switch (this)
@@ -104,6 +123,7 @@ public enum Value
         };
     }
 
+    /// A text. Null if this is something else.
     public ?str asText()
     {
         return switch (this)
@@ -123,7 +143,7 @@ bool hasData(TypeInfo info)
 // --------------------------------------------------------------------- writing
 
 /// Writes a value as JSON. With an indent, everything gets a line of its own, with that many
-/// spaces for each level. Numbers that JSON does not have, such as 'math.infinity', become null.
+/// spaces for each level. Numbers that JSON does not have, such as `math.infinity`, become null.
 public string write<T>(T value, uint32 indent = 0)
 {
     var writer = Writer { indent = indent };
@@ -251,7 +271,7 @@ void writeValue<T>(var Writer writer, *T value)
     }
 }
 
-/// A name such as 'type' cannot be used for a field, so an '_' at its end is not written.
+/// A name such as `type` cannot be used for a field, so an `_` at its end is not written.
 str nameOf(str fieldName)
 {
     return if (fieldName.length > 1 && fieldName.endsWith("_")) fieldName[..fieldName.length - 1] else fieldName;
@@ -490,7 +510,7 @@ ref struct Reader
         return true;
     }
 
-    /// The name of a member and the ':' after it.
+    /// The name of a member and the `:` after it.
     Error!string readName() var
     {
         if (next() != '"')
@@ -535,7 +555,7 @@ ref struct Reader
         }
     }
 
-    /// What comes after a '\'.
+    /// What comes after a `\`.
     Error!char32 readEscape() var
     {
         val kind = letter();

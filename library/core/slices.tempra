@@ -1,5 +1,33 @@
+// Functions for slices. They need no import, and work on everything that has its items next to
+// each other: arrays, slices, lists, and strings for their bytes.
+//
+// ```tempra
+// import std.console;
+//
+// struct Person
+// {
+//     string name;
+//     int32 age;
+// }
+//
+// void main()
+// {
+//     var people = [Person { name = "Ada", age = 36 }, Person { name = "Bob", age = 7 }];
+//     people.sortBy((a, b) => a.age < b.age);
+//     console.printLine("{people[0].name} {people.any((person) => person.age > 30)}");
+//
+//     val numbers = [4, 1, 3];
+//     console.printLine("{numbers.sum()} {numbers.largest() ?? 0} {numbers.contains(9)}");
+// }
+// ```
+// ```text
+// Bob true
+// 8 4 false
+// ```
+
 // -------------------------------------------------------------------- slices
 
+/// Lets two items change places.
 public void swap<T>(this []var T items, usize first, usize second)
 {
     if (first >= items.length || second >= items.length)
@@ -201,6 +229,7 @@ public ?T largest<T : Ordered + Copyable>(this []T items)
     return result;
 }
 
+/// All items added up. It is 0 if there are none.
 public T sum<T : Number>(this []T items)
 {
     var T result = 0;

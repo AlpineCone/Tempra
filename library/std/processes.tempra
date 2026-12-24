@@ -1,9 +1,25 @@
 // This program, and others that it starts. What stands behind the name of this program
-// where it was started comes to 'main([]string arguments)'.
+// where it was started comes to `main([]string arguments)`.
+//
+// ```tempra
+// import std.console;
+// import std.processes;
+//
+// !void main([]string arguments)
+// {
+//     val result = try processes.runForOutput(["git", "--version"]);
+//     if (result.exitCode != 0)
+//     {
+//         processes.exit(1);
+//     }
+//     console.print(result.output);
+// }
+// ```
 
 import std.files;
 import std.system;
 
+/// Why a program could not be started. The cases are those of `system.SystemError`.
 public type ProcessError = system.SystemError;
 
 extern "C"
@@ -49,13 +65,13 @@ extern "C"
 
 // ------------------------------------------------------------ this program
 
-/// What was written behind the name of the program, as 'main([]string arguments)' gets it.
+/// What was written behind the name of the program, as `main([]string arguments)` gets it.
 public own []string arguments()
 {
     return startArguments();
 }
 
-/// Ends the program now. Nothing after this runs, not even what 'defer' says. The code is
+/// Ends the program now. Nothing after this runs, not even what `defer` says. The code is
 /// 0 if all went well.
 public never exit(int32 code)
 {
@@ -144,7 +160,7 @@ public struct StartOptions
     public bool connectsOutput = false;
     /// Whether errors go to the same place as the output.
     public bool joinsErrors = false;
-    /// Whether 'stop' also ends what the program has started. Ctrl+C in a console does not
+    /// Whether `stop` also ends what the program has started. Ctrl+C in a console does not
     /// reach the program then.
     public bool isSeparate = false;
 }
@@ -155,11 +171,11 @@ isize noHandle = -1;
 /// program has ended.
 public struct Process
 {
-    /// What the program reads, with 'connectsInput'. It must be closed with 'closeInput' if
+    /// What the program reads, with `connectsInput`. It must be closed with `closeInput` if
     /// the program reads to the end.
     public ?files.File input;
-    /// What the program writes, with 'connectsOutput'. This should be read to the end before
-    /// 'wait', because a program that can write nothing more may stop early.
+    /// What the program writes, with `connectsOutput`. This should be read to the end before
+    /// `wait`, because a program that can write nothing more may stop early.
     public ?files.File output;
     isize handle;
     isize group; // On Windows, the job of a program that is separate.
@@ -284,11 +300,13 @@ public ProcessError!int32 run([]str command)
 /// What a program did.
 public struct Outcome
 {
+    /// Usually 0 if all went well.
     public int32 exitCode;
+    /// What the program wrote.
     public string output;
 }
 
-/// Runs a program like 'run', and keeps what it writes to its output. What it reports as an
+/// Runs a program like `run`, and keeps what it writes to its output. What it reports as an
 /// error still goes where that of this program goes.
 public ProcessError!Outcome runForOutput([]str command)
 {

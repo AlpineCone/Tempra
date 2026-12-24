@@ -212,8 +212,18 @@ const Type* HeaderReader::map(QualType type, std::string& problem)
 
 const Type* HeaderReader::sizeType(QualType type)
 {
-    while (const auto* alias = type->getAs<clang::TypedefType>())
+    while (true)
     {
+        // Clang has names of its own in functions that it knows, such as `strlen`.
+        if (const auto* sugar = type->getAs<clang::PredefinedSugarType>())
+        {
+            return sugar->getKind() == clang::PredefinedSugarType::Kind::SizeT ? types.usize : types.isize;
+        }
+        const auto* alias = type->getAs<clang::TypedefType>();
+        if (alias == nullptr)
+        {
+            return nullptr;
+        }
         const llvm::StringRef name = alias->getDecl()->getName();
         if (name == "size_t" || name == "uintptr_t")
         {
@@ -225,7 +235,6 @@ const Type* HeaderReader::sizeType(QualType type)
         }
         type = alias->getDecl()->getUnderlyingType();
     }
-    return nullptr;
 }
 
 const Type* HeaderReader::mapBuiltin(const clang::BuiltinType& type, std::string& problem)

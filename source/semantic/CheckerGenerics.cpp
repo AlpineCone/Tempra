@@ -580,16 +580,24 @@ void Checker::learnFromArguments(
         const Visit visit(*this, generic.module, generic.owner);
         unify(pattern, actual, arguments);
     };
+    const auto learnFrom = [&](size_t i, const Expr* value)
+    {
+        const auto* slice = as<SliceType>(patternOf(i));
+        const Type* item = value->type->is(TypeKind::Array) ? value->type->element : itemOf(value->type);
+        if (slice != nullptr && item != nullptr)
+        {
+            learn(slice->element, item);
+        }
+        else
+        {
+            learn(patternOf(i), value->type);
+        }
+    };
     for (size_t i = 0; i < given.size(); ++i)
     {
-        const Expr* value = given[i];
-        if (value != nullptr && !value->isUntyped && value->kind != ExprKind::Null && patternOf(i) != nullptr)
+        if (given[i] != nullptr && !given[i]->isUntyped && given[i]->kind != ExprKind::Null && patternOf(i) != nullptr)
         {
-            const bool isList = value->kind == ExprKind::Array || value->kind == ExprKind::Fill;
-            const auto* slice = as<SliceType>(patternOf(i));
-            const bool isLent = value->type->is(TypeKind::Array) && as<VarArgument>(node.arguments[i]) != nullptr;
-            const Type* item = isList || isLent ? value->type->element : slice != nullptr ? itemOf(value->type) : nullptr;
-            slice != nullptr&& item != nullptr ? learn(slice->element, item) : learn(patternOf(i), value->type);
+            learnFrom(i, given[i]);
         }
     }
     learnFromBounds(generic, arguments);
@@ -620,17 +628,36 @@ void Checker::learnFromArguments(
             }
         }
     }
-    for (size_t i = 0; i < given.size(); ++i)
+    // A whole number can stand for one with a fraction, but not the other way round.
+    const auto learnFromNumbers = [&](bool isWhole)
     {
-        if (given[i] != nullptr && given[i]->isUntyped && patternOf(i) != nullptr)
+        for (size_t i = 0; i < given.size(); ++i)
         {
-            const Expr* settled = settle(program.arena.create<Expr>(*given[i]));
-            if (settled->kind != ExprKind::Error)
+            if (given[i] != nullptr && given[i]->isUntyped && patternOf(i) != nullptr)
             {
-                learn(patternOf(i), settled->type);
+                const Expr* settled = settle(program.arena.create<Expr>(*given[i]));
+                if (settled->kind != ExprKind::Error && settled->type->is(TypeKind::Integer) == isWhole)
+                {
+                    learnFrom(i, settled);
+                }
             }
         }
+    };
+    learnFromNumbers(false);
+    // The items of a list say what it is, if nothing else does.
+    for (size_t i = 0; i < given.size(); ++i)
+    {
+        const auto* list = given[i] == nullptr ? as<ArrayLiteral>(node.arguments[i]) : nullptr;
+        const auto* slice = as<SliceType>(patternOf(i));
+        const auto isPlain = [&](const Node* item) { return !needsType(item) && as<LambdaExpr>(item) == nullptr; };
+        if (list != nullptr && !list->elements.empty() && slice != nullptr && !isSettled(slice, arguments) &&
+            std::ranges::all_of(list->elements, isPlain))
+        {
+            given[i] = checkValue(list, nullptr);
+            learnFrom(i, given[i]);
+        }
     }
+    learnFromNumbers(true);
     // A short function gets the types of its parameters from what is known by
     // now, and its result can tell the rest.
     for (size_t i = 0; i < given.size(); ++i)

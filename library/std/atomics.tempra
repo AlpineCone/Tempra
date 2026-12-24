@@ -1,12 +1,31 @@
 // Single values that several threads can use and change at the same time.
+//
+// ```tempra
+// import std.atomics;
+// import std.console;
+// import std.threads;
+//
+// atomics.Atomic<int32> visitors = atomics.Atomic<int32>(0);
+//
+// void main()
+// {
+//     threads.forEachIndex(100, (index) => { visitors.add(1); });
+//     console.printLine("{visitors.load()} visitors");
+// }
+// ```
+// ```text
+// 100 visitors
+// ```
+//
+// Several values that belong together need `threads.Locked` instead.
 
-/// A value that threads read and change without a lock. It can be an integer, a 'bool', a
+/// A value that threads read and change without a lock. It can be an integer, a `bool`, a
 /// character, a pointer, or an enum without data.
 ///
 /// All threads see the changes to all such values in one order. The functions with
-/// 'Unordered' in their name are faster and promise that only for each value on its own,
-/// which is enough for counting. After 'loadAcquired' gave what another thread stored with
-/// 'storeReleased', everything that thread wrote before can be seen as well.
+/// `Unordered` in their name are faster and promise that only for each value on its own,
+/// which is enough for counting. After `loadAcquired` gave what another thread stored with
+/// `storeReleased`, everything that thread wrote before can be seen as well.
 ///
 ///     Atomic<int32> visitors = Atomic<int32>(0);
 ///     visitors.add(1);
@@ -14,6 +33,7 @@ public struct Atomic<T : Copyable + Equatable> : unsafe ThreadSafe
 {
     T value;
 
+    /// A value to start with.
     public this(T value)
     {
         comptime if (!isSuitable(typeInfo<T>()))
@@ -28,31 +48,37 @@ public struct Atomic<T : Copyable + Equatable> : unsafe ThreadSafe
         return unsafe bitCast<raw *var T>(bitCast<usize>(&value));
     }
 
+    /// The value that is there now.
     public T load()
     {
         return unsafe loadInOrder<T, 2>(place());
     }
 
+    /// The same without an order, which is enough for a counter.
     public T loadUnordered()
     {
         return unsafe loadInOrder<T, 0>(place());
     }
 
+    /// The same, and what the thread that stored the value wrote before can be seen as well.
     public T loadAcquired()
     {
         return unsafe loadInOrder<T, 1>(place());
     }
 
+    /// Puts another value there.
     public void store(T newValue)
     {
         unsafe storeInOrder<T, 2>(place(), newValue);
     }
 
+    /// The same without an order.
     public void storeUnordered(T newValue)
     {
         unsafe storeInOrder<T, 0>(place(), newValue);
     }
 
+    /// The same, and lets a thread that reads it with `loadAcquired` see everything from before.
     public void storeReleased(T newValue)
     {
         unsafe storeInOrder<T, 1>(place(), newValue);
@@ -82,7 +108,7 @@ public I add<I : Integer>(this Atomic<I> number, I summand)
     return unsafe addInOrder<I, 2>(number.place(), summand);
 }
 
-/// The same, but without an order. See 'Atomic'.
+/// The same, but without an order. See `Atomic`.
 @optionalResult
 public I addUnordered<I : Integer>(this Atomic<I> number, I summand)
 {

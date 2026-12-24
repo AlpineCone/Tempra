@@ -98,4 +98,29 @@ const Node* findDeclaration(const SyntaxTree& tree, uint32_t offset)
     return found;
 }
 
+std::string textOf(const SyntaxTree& tree, uint32_t firstToken, uint32_t endToken)
+{
+    if (endToken <= firstToken)
+    {
+        return {};
+    }
+    const auto& tokens = tree.source.tokens;
+    return std::string(tree.file->text({tokens[firstToken].range.begin, tokens[endToken - 1].range.end}));
+}
+
+std::string textOf(const SyntaxTree& tree, const Parameter& parameter)
+{
+    if (parameter.isVariadic)
+    {
+        return "...";
+    }
+    const std::string_view mode = parameter.mode == PassMode::Change ? "var " : parameter.mode == PassMode::Take ? "own " : "";
+    if (parameter.type == nullptr)
+    {
+        return std::string(mode) + std::string(parameter.name.text);
+    }
+    return std::string(mode) +
+        textOf(tree, parameter.type->firstToken, parameter.name ? parameter.name.token + 1 : parameter.type->endToken);
+}
+
 } // namespace tempra

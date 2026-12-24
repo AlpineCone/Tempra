@@ -879,11 +879,25 @@ Expr* Checker::construct(TypeInfo& info, const CallExpr& node, SourceRange name)
     {
         headers.addConstructors(structure);
     }
+    else
+    {
+        checkSlots(structure); // Code that runs while compiling may call its methods soon.
+    }
     if (info.constructors.empty())
     {
         // Without a constructor, the defaults of the fields can be enough.
-        checkFieldDefaults(structure);
-        const bool hasAll = std::ranges::none_of(structure.fields, [](const Field& field) { return field.defaultValue == nullptr; });
+        std::vector<Expr*> items(structure.fields.size());
+        bool hasAll = true;
+        for (StructInfo* each = &structure; each != nullptr; each = each->base)
+        {
+            checkFieldDefaults(*each);
+            for (size_t i = each->inheritedFields; i < each->fields.size(); ++i)
+            {
+                items[i] = each->fields[i].defaultValue;
+            }
+            hasAll &= each == &structure || each->constructors.empty();
+        }
+        hasAll &= std::ranges::find(items, nullptr) == items.end();
         if (!node.arguments.empty() || !hasAll || structure.isUnion)
         {
             std::string fields;
@@ -896,11 +910,6 @@ Expr* Checker::construct(TypeInfo& info, const CallExpr& node, SourceRange name)
                     : structure.isClass                                              ? "write one, as in 'public this() { ... }'"
                                         : std::format("write '{} {{{} }}'", info.name, fields));
             return errorExpr(range);
-        }
-        std::vector<Expr*> items;
-        for (const Field& field : structure.fields)
-        {
-            items.push_back(field.defaultValue);
         }
         Expr* value = structExpr(info.type, items);
         value->range = range;

@@ -139,15 +139,6 @@ std::string textForImport(const Module& module, const std::string& name);
 
 llvm::json::Object positionToJson(EditorPosition position);
 
-/// The code from one token up to another.
-std::string textOf(const SyntaxTree& tree, uint32_t firstToken, uint32_t endToken);
-
-/// Moves the lines after the first one as far to the left as the declaration is not.
-std::string withoutIndentation(const std::string& text, uint32_t columns);
-
-/// The parameter as it is written, without its default value.
-std::string textOf(const SyntaxTree& tree, const Parameter& parameter);
-
 /// What a value can be asked for: the struct behind a pointer, an optional or a list.
 const TypeInfo* infoOf(const Type* type);
 

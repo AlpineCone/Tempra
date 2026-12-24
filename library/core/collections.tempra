@@ -1,3 +1,37 @@
+// Lists, maps and sets. They are always there, without an import.
+//
+// ```tempra
+// import std.console;
+//
+// void main()
+// {
+//     var List<string> names = ["Cleo", "Ada"];
+//     names.add("Bob");
+//     names.sort();
+//     console.printLine(names.join(", "));
+//
+//     var ages = Map<string, int32>();
+//     ages.set("Ada", 36);
+//     *ages.getOrAdd("Ada", 0) += 1;
+//     for (name, age in ages)
+//     {
+//         console.printLine("{name} is {age}.");
+//     }
+//
+//     var Set<int32> seen = [3, 5];
+//     console.printLine("{seen.add(3)} {seen.add(8)} {seen.length}");
+// }
+// ```
+// ```text
+// Ada, Bob, Cleo
+// Ada is 37.
+// false true 3
+// ```
+//
+// An item that is read with `list[2]` stays in the list. The program stops if there is no such
+// item, and `at` gives null instead. While something points into a list, the compiler does not
+// let anybody change that list.
+
 // --------------------------------------------------------------------- lists
 
 /// Values in a row, which can grow. It works wherever a slice does.
@@ -12,6 +46,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     usize usedLength;
     usize capacity; // 0 if there is no memory yet.
 
+    /// An empty list, which needs no memory yet.
     public this()
     {
         start = unsafe bitCast<raw *var T>(alignOf<T>()); // Nothing is read there.
@@ -64,15 +99,19 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
         }
     }
 
+    /// How many items there are.
     public usize length => usedLength;
 
+    /// Whether there are none.
     public bool isEmpty => usedLength == 0;
 
+    /// All items, borrowed. That happens by itself where a slice is wanted.
     public []T view()
     {
         return unsafe sliceFrom(start, usedLength);
     }
 
+    /// The same for items that can be changed.
     public []var T varView() var
     {
         return unsafe sliceFrom(start, usedLength);
@@ -296,6 +335,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
         }
     }
 
+    /// Removes all items. The memory stays, for what comes next.
     public void clear() var
     {
         shorten(0);
@@ -315,7 +355,7 @@ unsafe void forgetItems<T>(own []T items)
     }
 }
 
-/// What '[1, 2, 3]' calls where a list is wanted.
+/// What `[1, 2, 3]` calls where a list is wanted.
 List<T> listOf<T>(own []T items)
 {
     return List<T>(items);
@@ -344,13 +384,18 @@ public List<T> toList<T : Copyable>(this []T items)
 /// The keys and values of a map, in the same order.
 public ref struct MapEntries<K, V>
 {
+    /// All keys.
     public []K keys;
+    /// The value for each key, at the same index.
     public []V values;
 }
 
+/// The same for values that can be changed.
 public ref struct VarMapEntries<K, V>
 {
+    /// All keys, which cannot change.
     public []K keys;
+    /// The value for each key, at the same index.
     public []var V values;
 }
 
@@ -369,6 +414,7 @@ public struct Map<K : Hashable, V>
     List<uint32> slots; // The position of a key and 1, or 0. As many as a power of 2.
     [0]own void() notEquatable = [];
 
+    /// An empty map, which needs no memory yet.
     public this()
     {
         keyList = List<K>();
@@ -377,33 +423,37 @@ public struct Map<K : Hashable, V>
         slots = List<uint32>();
     }
 
+    /// How many keys there are.
     public usize length => keyList.length;
 
+    /// Whether there are none.
     public bool isEmpty => keyList.length == 0;
 
-    /// All keys. The value of 'keys()[i]' is 'values()[i]'.
+    /// All keys. The value of `keys()[i]` is `values()[i]`.
     public []K keys()
     {
         return keyList[..];
     }
 
+    /// All values, in the order of `keys`.
     public []V values()
     {
         return valueList[..];
     }
 
+    /// The same for values that can be changed.
     public []var V varValues() var
     {
         return &var valueList[..];
     }
 
-    /// What 'for (key, value in map)' goes over.
+    /// What `for (key, value in map)` goes over.
     public MapEntries<K, V> entries()
     {
         return MapEntries<K, V> { keys = keyList[..], values = valueList[..] };
     }
 
-    /// The same for values that can be changed, as in 'for (key, var value in map)'.
+    /// The same for values that can be changed, as in `for (key, var value in map)`.
     public VarMapEntries<K, V> varEntries() var
     {
         return VarMapEntries<K, V> { keys = keyList[..], values = &var valueList[..] };
@@ -423,6 +473,7 @@ public struct Map<K : Hashable, V>
         return &var valueList[position];
     }
 
+    /// Whether there is a value for this key.
     public bool contains(K key)
     {
         return find(key, hashOf(key)) != null;
@@ -485,6 +536,7 @@ public struct Map<K : Hashable, V>
         return valueList.swapRemoveAt(position);
     }
 
+    /// Removes everything.
     public void clear() var
     {
         keyList.clear();
@@ -597,20 +649,25 @@ public struct Set<T : Hashable> : Sequence<T>
 {
     Map<T, Nothing> map;
 
+    /// An empty set.
     public this()
     {
         map = Map<T, Nothing>();
     }
 
+    /// How many values there are.
     public usize length => map.length;
 
+    /// Whether there are none.
     public bool isEmpty => map.isEmpty;
 
+    /// All values, borrowed.
     public []T view()
     {
         return map.keys();
     }
 
+    /// Whether the value is there.
     public bool contains(T value)
     {
         return map.contains(value);
@@ -630,6 +687,7 @@ public struct Set<T : Hashable> : Sequence<T>
         return map.remove(value) != null;
     }
 
+    /// Removes everything.
     public void clear() var
     {
         map.clear();
@@ -653,7 +711,7 @@ public struct Set<T : Hashable> : Sequence<T>
     }
 }
 
-/// What '[1, 2, 3]' calls where a set is wanted.
+/// What `[1, 2, 3]` calls where a set is wanted.
 Set<T> setOf<T : Hashable>(own []T items)
 {
     var list = List<T>(items);

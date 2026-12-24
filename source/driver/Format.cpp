@@ -53,7 +53,8 @@ std::optional<std::string> formatText(const std::string& path, const std::string
     return made;
 }
 
-/// Adds the Tempra files in a folder, without those that builds made or that are hidden.
+} // namespace
+
 void addFiles(const fs::path& folder, std::vector<std::string>& paths)
 {
     std::vector<fs::path> entries;
@@ -80,8 +81,6 @@ void addFiles(const fs::path& folder, std::vector<std::string>& paths)
         }
     }
 }
-
-} // namespace
 
 int formatFiles(const std::vector<std::string>& arguments)
 {

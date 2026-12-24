@@ -1,5 +1,27 @@
 // What the systems do in different ways. Most programs need only the modules that are
-// built on this one, such as 'std.files'.
+// built on this one, such as `std.files`.
+//
+// `SystemError` is the error that those modules give. In a text, it says in words what went
+// wrong:
+//
+// ```tempra
+// import std.console;
+// import std.files;
+// import std.system;
+//
+// void main()
+// {
+//     val text = files.readText("missing.txt") catch (error)
+//     {
+//         val isExpected = error == system.SystemError.NotFound;
+//         console.printLine("{isExpected}: {error}");
+//         return;
+//     };
+// }
+// ```
+// ```text
+// true: it does not exist
+// ```
 
 extern "C"
 {
@@ -14,8 +36,11 @@ extern "C"
     isize GetStdHandle(uint32 number);
 }
 
+/// The number of the input, as `readInC` and others want it.
 public int32 standardInput = 0;
+/// The number of the output, for `writeAll`.
 public int32 standardOutput = 1;
+/// The number of the error output, for `writeAll`.
 public int32 standardErrorOutput = 2;
 
 /// The handle of the input, the output or the error output on Windows.
@@ -94,6 +119,7 @@ public enum SystemError : Formattable
     WrongName,
     Other(int32 code), // The number that the system gives this.
 
+    /// Writes the few words.
     public void format(*var TextWriter writer, FormatOptions options)
     {
         val words = switch (this)
@@ -142,7 +168,7 @@ public SystemError lastError()
     }
 }
 
-/// What a value of 'errno' means on Linux or macOS.
+/// What a value of `errno` means on Linux or macOS.
 public SystemError errorFromNumber(int32 code)
 {
     val isLinux = target.system == .Linux;
@@ -167,7 +193,7 @@ public SystemError errorFromNumber(int32 code)
     };
 }
 
-/// 'errno' of C on Linux and macOS, and the last error of Windows.
+/// `errno` of C on Linux and macOS, and the last error of Windows.
 public int32 lastErrorNumber()
 {
     comptime if (target.system == .Linux)
@@ -188,7 +214,7 @@ public int32 lastErrorNumber()
     }
 }
 
-/// Sets 'errno' to 0, for the functions of C that report errors only there.
+/// Sets `errno` to 0, for the functions of C that report errors only there.
 public void clearLastError()
 {
     unsafe
@@ -217,7 +243,7 @@ public struct CText
 {
     string letters;
 
-    /// Fails with 'WrongName' if the text has a zero in it.
+    /// Fails with `WrongName` if the text has a zero in it.
     public SystemError!this(str text)
     {
         if (text.contains('\0'))
@@ -248,7 +274,7 @@ public struct WideText
 {
     List<char16> units;
 
-    /// Fails with 'WrongName' if the text has a zero in it.
+    /// Fails with `WrongName` if the text has a zero in it.
     public SystemError!this(str text)
     {
         if (text.contains('\0'))
@@ -289,9 +315,10 @@ public struct WideText
 /// Memory for a structure of the system, which is read by the positions of its fields.
 public struct SystemBuffer : unsafe Sendable
 {
+    /// The bytes. The first one is at position 0.
     public [80]uint64 words = [0; 80];
 
-    /// The number with 'size' bytes that starts at a position. All systems here store the
+    /// The number with `size` bytes that starts at a position. All systems here store the
     /// lowest byte first.
     public uint64 numberAt(usize position, uint32 size)
     {

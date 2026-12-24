@@ -90,7 +90,8 @@ void main()
     val handle = unsafe shapes.handle_open("handle");
     if (handle != null)
     {
-        console.printLine("{strings.strlen(unsafe shapes.handle_name(handle))}");
+        usize length = strings.strlen("abc"); // Clang knows this function, and has a type of its own for it.
+        console.printLine("{length} {strings.strlen(unsafe shapes.handle_name(handle))}");
         unsafe shapes.handle_close(handle);
     }
     console.printLine("{unsafe shapes.handle_open("a name that is too long") == null}");
@@ -125,7 +126,7 @@ void main()
 // 21 42
 // -1 1 5
 // true
-// 6
+// 3 6
 // true
 // 2 77
 // 9 9

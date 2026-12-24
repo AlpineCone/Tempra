@@ -23,4 +23,7 @@ std::string linesWithComments(const std::vector<std::pair<std::string, std::stri
 /// Doxygen, as `\param`. `isName` tells which words are names that the headers declare.
 std::string markdownFromC(const std::string& comment, const std::function<bool(std::string_view)>& isName);
 
+/// Moves the lines after the first one as far to the left as the declaration is not.
+std::string withoutIndentation(const std::string& text, uint32_t columns);
+
 } // namespace tempra

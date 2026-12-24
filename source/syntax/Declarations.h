@@ -2,6 +2,8 @@
 
 #include "syntax/Parser.h"
 
+#include <string>
+
 namespace tempra
 {
 
@@ -22,5 +24,11 @@ uint32_t endOfHead(const SyntaxTree& tree, const Node* node);
 
 /// The declaration, also one inside of another, whose name begins at `offset`. Null if there is none.
 const Node* findDeclaration(const SyntaxTree& tree, uint32_t offset);
+
+/// The code from one token up to another.
+std::string textOf(const SyntaxTree& tree, uint32_t firstToken, uint32_t endToken);
+
+/// The parameter as it is written, without its default value.
+std::string textOf(const SyntaxTree& tree, const Parameter& parameter);
 
 } // namespace tempra

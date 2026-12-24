@@ -1,4 +1,32 @@
-// The declarations that every module can use without an import.
+// Interfaces, comparisons, text, and what can be asked about types. This is always there, without
+// an import.
+//
+// The interfaces say what generic code may do with a type. Most types have the first few by
+// themselves:
+//
+// ```tempra
+// import std.console;
+//
+// struct Point
+// {
+//     int32 x;
+//     int32 y;
+// }
+//
+// T largerOf<T : Ordered + Copyable>(T first, T second)
+// {
+//     return if (first > second) first else second;
+// }
+//
+// void main()
+// {
+//     val point = Point { x = 1, y = 2 };
+//     console.printLine("{point == Point { x = 1, y = 2 }} {largerOf(3, 7)} {largerOf('a', 'b')}");
+// }
+// ```
+// ```text
+// true 7 b
+// ```
 
 /// Values that a plain copy of their bytes copies. Numbers have this, and
 /// structs of such values that have no destructor.
@@ -6,13 +34,13 @@ public interface Copyable
 {
 }
 
-/// Values that '==' works on. All types have this whose parts have it.
+/// Values that `==` works on. All types have this whose parts have it.
 public interface Equatable
 {
 }
 
-/// Values that can be keys in a map. All types have this that have 'Equatable' and
-/// whose parts have it, apart from numbers with a fraction. A type with its own '=='
+/// Values that can be keys in a map. All types have this that have `Equatable` and
+/// whose parts have it, apart from numbers with a fraction. A type with its own `==`
 /// has to declare it, with a method that gives equal values the same number.
 public interface Hashable : Equatable
 {
@@ -25,6 +53,7 @@ public interface Ordered
     Order operator <=>(Self other);
 }
 
+/// Which of two values comes first. This is what `compare` and `operator <=>` give.
 public enum Order
 {
     Less,
@@ -32,79 +61,84 @@ public enum Order
     Greater,
     Unordered, // As a number that is not a number. No comparison is true then.
 
+    /// Whether the first value is smaller.
     public bool isLess()
     {
         return this == .Less;
     }
 
+    /// Whether the first value is smaller, or both are equal.
     public bool isAtMost()
     {
         return this == .Less || this == .Equal;
     }
 
+    /// Whether the first value is larger.
     public bool isGreater()
     {
         return this == .Greater;
     }
 
+    /// Whether the first value is larger, or both are equal.
     public bool isAtLeast()
     {
         return this == .Greater || this == .Equal;
     }
 }
 
+/// Compares two values once, where `<` and `==` would do it twice.
 public Order compare<T : Ordered>(T left, T right)
 {
     return if (left < right) .Less else if (left > right) .Greater else if (left <= right) .Equal else .Unordered;
 }
 
-/// Numbers. In generic code this allows '+', '-', '*', '/', '%', '<' and the
-/// like, 'cast', and literals from 0 to 127.
+/// Numbers. In generic code this allows `+`, `-`, `*`, `/`, `%`, `<` and the
+/// like, `cast`, and literals from 0 to 127.
 public interface Number : Ordered, Equatable, Copyable
 {
 }
 
-/// Numbers without a fraction. This also allows '&', '|', '^', '~', shifts,
-/// '+%', '-%', '*%' and 'truncate'.
+/// Numbers without a fraction. This also allows `&`, `|`, `^`, `~`, shifts,
+/// `+%`, `-%`, `*%` and `truncate`.
 public interface Integer : Number
 {
 }
 
-/// Numbers with a fraction. This also allows literals such as '0.5'.
+/// Numbers with a fraction. This also allows literals such as `0.5`.
 public interface Real : Number
 {
 }
 
-/// Gives one item after the other. A 'for' loop works on types with this.
+/// Gives one item after the other. A `for` loop works on types with this.
 public interface Iterable<Item>
 {
     /// Returns null when there are no more.
     ?Item next() var;
 }
 
-/// Values that have their items next to each other in memory, such as 'List'. They can be
-/// used wherever a slice can: 'list[2]', 'list[1..]', 'for (x in list)', and as an
-/// argument for a '[]Item'.
+/// Values that have their items next to each other in memory, such as `List`. They can be
+/// used wherever a slice can: `list[2]`, `list[1..]`, `for (x in list)`, and as an
+/// argument for a `[]Item`.
 public interface Sequence<Item>
 {
     []Item view();
 }
 
-/// The same for items that can be changed, as in 'list[2] = x' and 'for (var x in list)'.
+/// The same for items that can be changed, as in `list[2] = x` and `for (var x in list)`.
 public interface VarSequence<Item> : Sequence<Item>
 {
     []var Item varView() var;
 }
 
 /// Values that other threads can use. The compiler knows this for most types: it is so if
-/// all fields are 'Sendable', and raw pointers are not. A type that takes care of its raw
-/// pointers itself can say 'unsafe Sendable'. The types in its '<...>' still count.
+/// all fields are `Sendable`, and raw pointers are not. A type that takes care of its raw
+/// pointers itself can say `unsafe Sendable`. The types in its `<...>` still count.
 public interface Sendable
 {
 }
 
-/// Values that several threads can use and change at once, such as 'Atomic' and 'Locked'.
-/// The compiler cannot check that, so a type has to say 'unsafe ThreadSafe'.
+/// Values that several threads can use and change at once, such as `Atomic` and `Locked`.
+/// The compiler cannot check that, so a type has to say `unsafe ThreadSafe`.
 public interface ThreadSafe : Sendable
 {
 }
@@ -121,7 +155,7 @@ public T exchange<T>(var T place, own T value)
     }
 }
 
-/// Puts a value into memory of its own. That works for every type, while 'new' needs a
+/// Puts a value into memory of its own. That works for every type, while `new` needs a
 /// constructor or a literal.
 public own *T moveToHeap<T>(own T value)
 {
@@ -133,7 +167,7 @@ public own *T moveToHeap<T>(own T value)
     }
 }
 
-/// Lets nobody own what the pointer leads to, for example to give it to C. 'takeBack'
+/// Lets nobody own what the pointer leads to, for example to give it to C. `takeBack`
 /// turns the result into a pointer that owns it again.
 public unsafe raw *var T giveUp<T>(own *T pointer)
 {
@@ -146,6 +180,8 @@ public unsafe raw *var T giveUp<T>(own *T pointer)
     }
 }
 
+/// Makes a pointer own again what `giveUp` handed out. This is unsafe, because nobody checks
+/// that it came from there and happens only once.
 public unsafe own *T takeBack<T>(raw *var T pointer)
 {
     unsafe
@@ -157,12 +193,13 @@ public unsafe own *T takeBack<T>(raw *var T pointer)
 }
 
 /// What a function of C++ gives instead of a value when it throws, if its header is imported
-/// with 'throws'.
+/// with `throws`.
 public enum CppError
 {
     Exception(string message),
 }
 
+/// The system that a program runs on. It is `.None` for a machine without one.
 public enum System
 {
     Linux,
@@ -171,12 +208,14 @@ public enum System
     None,
 }
 
+/// The kind of processor.
 public enum Architecture
 {
     X64,
     Arm64,
 }
 
+/// How much the compiler works on speed or size. Without an option, this is `.None`.
 public enum Optimization
 {
     None,
@@ -190,8 +229,11 @@ public enum Optimization
 /// What the program is built for.
 public struct Target
 {
+    /// Which one it runs on.
     public System system;
+    /// Which processor it runs on.
     public Architecture architecture;
+    /// What was asked for on the command line.
     public Optimization optimization;
     /// Whether the program stops when a number gets too large for its type.
     public bool checksOverflow;
@@ -199,15 +241,20 @@ public struct Target
     public bool isAndroid = false;
 }
 
-/// What a function with '@trapHandler' gets when a check fails.
+/// What a function with `@trapHandler` gets when a check fails.
 public ref struct TrapInfo
 {
+    /// What went wrong, in words.
     public str message;
+    /// The file with the check that failed.
     public str fileName;
+    /// The line in the file, counted from 1.
     public uint32 line;
+    /// The place in the line, counted from 1.
     public uint32 column;
 }
 
+/// What kind of type `TypeInfo` is about.
 public enum TypeKind
 {
     Bool,
@@ -227,12 +274,16 @@ public enum TypeKind
     Other,
 }
 
-/// What 'typeInfo<T>()' gives.
+/// What `typeInfo<T>()` gives.
 public ref struct TypeInfo
 {
+    /// What the other fields mean depends on this.
     public TypeKind kind;
+    /// As it is written in code.
     public str name;
+    /// How many bytes a value takes.
     public usize size;
+    /// What the address of a value is a multiple of.
     public usize alignment;
     public uint32 bits; // Of a number or character.
     public []FieldInfo fields; // Of a struct or union.
@@ -240,23 +291,31 @@ public ref struct TypeInfo
     public bool isCopyable; // Whether a plain copy of its bytes is a second value.
 }
 
-/// A field of a struct. In a 'comptime for', 'field.Type' is its type,
-/// 'field.of(pointer)' turns a pointer to the struct into one to the field, and
-/// 'field.getDefault()' is the value that it has if a literal leaves it out.
+/// A field of a struct. In a `comptime for`, `field.Type` is its type,
+/// `field.of(pointer)` turns a pointer to the struct into one to the field, and
+/// `field.getDefault()` is the value that it has if a literal leaves it out.
 public ref struct FieldInfo
 {
+    /// As it is written in the struct.
     public str name;
+    /// The name of its type.
     public str typeName;
+    /// How many bytes of the struct come before it.
     public usize offset;
+    /// Whether everyone can use it.
     public bool isPublic;
+    /// Whether a literal can leave it out.
     public bool hasDefault;
     usize owner; // A number of the compiler for the struct.
     usize index;
 }
 
+/// One of the values that an enum can have.
 public ref struct VariantInfo
 {
+    /// As it is written in the enum.
     public str name;
+    /// The number that stands for it.
     public int128 number;
     public usize dataCount; // How many values come with it.
 }
@@ -275,6 +334,7 @@ extern "C"
 /// because nobody else does.
 public union Space<T>
 {
+    /// What is in the memory, once somebody put it there.
     public T value;
 }
 
@@ -284,7 +344,7 @@ public unsafe void copyMemory(raw *var void to, raw *void from, usize size)
     _ = unsafe memmove(to, from, size);
 }
 
-/// Memory for 'new'. Null if there is none.
+/// Memory for `new`. Null if there is none.
 unsafe ?raw *var void tryAllocateMemory(usize size, usize alignment)
 {
     // The memory of C fits every type with an alignment up to 16. For others,
@@ -329,7 +389,7 @@ public uint64 mixHash(uint64 first, uint64 second)
     return truncate<uint64>(product) ^ truncate<uint64>(product >> 64);
 }
 
-/// What 'hashOf' gives for a slice of numbers or characters.
+/// What `hashOf` gives for a slice of numbers or characters.
 uint64 hashBytes(raw *void start, usize size)
 {
     var hash = mixHash(size, 0);
@@ -357,6 +417,7 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
     usize usedLength;
     usize capacity; // 0 for a literal, which nobody has to free.
 
+    /// A copy of a text.
     public this(str text)
     {
         val memory = unsafe allocateMemory(text.length, 1);
@@ -374,6 +435,7 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
         }
     }
 
+    /// A second text with the same letters.
     public string clone()
     {
         return string(view());
@@ -382,13 +444,16 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
     /// How many bytes the text has.
     public usize length => usedLength;
 
+    /// Whether there is nothing in it.
     public bool isEmpty => usedLength == 0;
 
+    /// The whole text, borrowed. That happens by itself where a `str` is wanted.
     public str view()
     {
         return unsafe sliceFrom(data, usedLength);
     }
 
+    /// The bytes of the text, which can be changed.
     public []var char8 varView() var
     {
         if (capacity == 0)
@@ -416,6 +481,7 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
         capacity = size;
     }
 
+    /// Adds a text at the end.
     public void append(str text) var
     {
         reserve(usedLength + text.length);
@@ -437,38 +503,44 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
         usedLength = min(usedLength, length);
     }
 
+    /// Removes everything. The memory stays, for what comes next.
     public void clear() var
     {
         usedLength = 0;
     }
 
+    /// The same as `append`, so that everything that writes to a `TextWriter` can write here.
     public void writeText(str text) var
     {
         append(text);
     }
 
+    /// Lets a `string` stand in braces.
     public void format(*var TextWriter writer, FormatOptions options)
     {
         writePadded(writer, view(), options, .Left);
     }
 
+    /// Whether both have the same bytes.
     public bool operator ==(string other)
     {
         return view() == other.view();
     }
 
+    /// Lets a `string` be a key in a map.
     public uint64 hash()
     {
         return hashOf(view());
     }
 
+    /// Compares like `compareTexts`.
     public Order operator <=>(string other)
     {
         return compareTexts(view(), other.view());
     }
 }
 
-/// The text of a 'compileError', which has to outlive the code that made it.
+/// The text of a `compileError`, which has to outlive the code that made it.
 str keepText(Format text)
 {
     var result = new string("");
@@ -519,7 +591,7 @@ public interface TextWriter
 {
     void writeText(str text) var;
 
-    /// Writes a text with values in it, such as 'writer.write("({x}, {y})")'.
+    /// Writes a text with values in it, such as `writer.write("({x}, {y})")`.
     void write(Format text) var
     {
         text.writeTo(&var this);
@@ -532,6 +604,7 @@ public interface Formattable
     void format(*var TextWriter writer, FormatOptions options);
 }
 
+/// Where a text stands in the space that is reserved for it.
 public enum Alignment
 {
     Default,
@@ -541,6 +614,7 @@ public enum Alignment
     Zeros, // To the right, with zeros between the sign and the digits.
 }
 
+/// How a number is written.
 public enum Notation
 {
     Default,
@@ -549,11 +623,14 @@ public enum Notation
     Scientific,
 }
 
-/// What follows the ':' in braces.
+/// What follows the `:` in braces.
 public struct FormatOptions
 {
+    /// `<`, `^` and `>`, or a 0 in front of the width.
     public Alignment alignment = .Default;
+    /// `x`, `b` or `e` at the end.
     public Notation notation = .Default;
+    /// The text takes at least this many letters.
     public uint32 width = 0;
     public int32 precision = -1; // Below zero if there is none.
 }
@@ -571,6 +648,7 @@ public enum FormatPart
     Value(*Formattable value, FormatOptions options),
     Nested(Format format),
 
+    /// Writes this piece.
     public void writeTo(*var TextWriter writer)
     {
         switch (this)
@@ -620,11 +698,12 @@ public enum FormatPart
 }
 
 /// A text with values in it, such as "{name} is {age}". It is written when
-/// 'writeTo' is called, without a copy of the whole text.
+/// `writeTo` is called, without a copy of the whole text.
 public ref struct Format
 {
     []FormatPart parts;
 
+    /// Writes the whole text to anything that takes text.
     public void writeTo(*var TextWriter writer)
     {
         for (part in parts)
@@ -711,6 +790,7 @@ struct NumberText : TextWriter
     [1120]char8 letters = ['\0'; 1120];
     usize usedLength = 0;
 
+    /// Keeps a text for the end, when its width is known.
     public void writeText(str text) var
     {
         for (c in text)
@@ -906,7 +986,7 @@ struct LargeInteger
         }
     }
 
-    /// 'other' must not be larger.
+    /// `other` must not be larger.
     void subtract(LargeInteger other) var
     {
         var uint64 borrow = 0;
@@ -920,7 +1000,7 @@ struct LargeInteger
         removeLeadingZeros();
     }
 
-    /// Below zero if this is less than 'other', and above if it is more.
+    /// Below zero if this is less than `other`, and above if it is more.
     int32 compareWith(LargeInteger other)
     {
         if (digitCount != other.digitCount)
@@ -946,7 +1026,7 @@ struct LargeInteger
         return sum.compareWith(other);
     }
 
-    /// Divides by 'other', which leaves the rest. The result must be below 10.
+    /// Divides by `other`, which leaves the rest. The result must be below 10.
     uint8 divideBy(LargeInteger other) var
     {
         var uint8 result = 0;
@@ -1000,7 +1080,7 @@ struct DecimalNumber
     }
 }
 
-/// A real number as mantissa * 2^exponent. 'mantissaDigits' is what its type has.
+/// A real number as mantissa * 2^exponent. `mantissaDigits` is what its type has.
 struct BinaryNumber
 {
     uint64 mantissa;

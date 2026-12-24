@@ -340,4 +340,21 @@ std::string markdownFromC(const std::string& comment, const std::function<bool(s
     return CommentReader(isName).read(comment);
 }
 
+std::string withoutIndentation(const std::string& text, uint32_t columns)
+{
+    std::string result;
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        result += text[i];
+        if (text[i] == '\n')
+        {
+            for (uint32_t skipped = 0; skipped < columns && i + 1 < text.size() && text[i + 1] == ' '; ++skipped)
+            {
+                ++i;
+            }
+        }
+    }
+    return result;
+}
+
 } // namespace tempra
