@@ -12,6 +12,7 @@
 //     hold 100 200             moves the mouse to a point
 //     pressAt 100 200          the same with a click
 //     drag 230 300 400 300     presses at the first point and lets go at the second one
+//     grab 230 300             presses there, and holds until there is 'letGo'
 //     wait 500                 milliseconds
 //     picture /tmp/name.png
 //     expect some text         in the visible file
@@ -73,7 +74,8 @@ public struct Player
             givesUpAt = end;
             if (window.now() > end)
             {
-                console.printErrorLine("this did not happen: {step}");
+                val before = if (next > 0) steps[next - 1].view() else "the start";
+                console.printErrorLine("this did not happen: {step}, after: {before}");
                 val chosen = editor.suggestions.chosen();
                 if (chosen != null)
                 {
@@ -136,6 +138,15 @@ public struct Player
                 editor.draw();
                 _ = editor.handle(.Release(end, .Left));
             }
+            "grab" =>
+            {
+                val place = pointFrom(rest);
+                _ = editor.handle(.Move(place));
+                editor.draw();
+                _ = editor.handle(.Press(place, .Left, 1, window.Modifiers {}));
+                editor.draw();
+            }
+            "letGo" => _ = editor.handle(.Release(editor.ui.pointer, .Left)),
             "picture" => editor.savePicture(rest),
             "close" => editor.isClosing = true,
             else =>

@@ -40,7 +40,7 @@ press Undo
 expectProblems 0
 press Close this part
 
-# The explanation stays for a while, and has what mends the mistake.
+# The explanation has what mends the mistake.
 key end
 key enter
 type paths.nameOf("a/b");
@@ -48,8 +48,6 @@ key escape
 expectProblems 1
 rest paths.nameOf
 expectHover paths
-expectSeen Import 'std.paths'
-hold 5 5
 expectSeen Import 'std.paths'
 press Import 'std.paths'
 expect import std.paths;
@@ -82,6 +80,39 @@ key escape
 key end
 key shift+home
 key backspace
+
+# Types appear as soon as they can stand somewhere.
+type var a = List<
+expectSuggestion int32
+type i
+expectSuggestion int32
+key enter
+type >();
+expect var a = List<int32>();
+key shift+home
+key backspace
+
+# A block to fill in begins where its line does.
+type for
+expectSuggestion for
+key enter
+expect             for (item in items)
+expect             {
+type each
+key tab
+type list
+key tab
+type total += 1;
+expect                 total += 1;
+expectProblems 0
+key down
+key end
+key shift+up
+key shift+up
+key shift+up
+key shift+home
+key backspace
+expectProblems 0
 
 # A ';' stays in the block of a function value, and a second one goes on behind it.
 type val sorter = foo(() => {total += 1

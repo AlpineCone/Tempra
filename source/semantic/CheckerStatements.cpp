@@ -619,6 +619,12 @@ Stmt* Checker::checkComptime(const ComptimeStmt& node)
             errorWithHint(range, "a compile-time variable cannot change", "use 'comptime val'");
         }
         const Type* wanted = local->type != nullptr ? resolveValueType(local->type, "a variable is") : nullptr;
+        if (local->value == nullptr)
+        {
+            errorWithHint(range, "a compile-time value has to be given here", std::format("write 'comptime val {} = ...;'", local->name.text));
+            declareLocal(local->name, types.error, false);
+            return nullptr;
+        }
         Expr* value = checkConstant(local->value, wanted, "this value", true);
         if (value->type->is(TypeKind::Void) || value->type->is(TypeKind::Never))
         {

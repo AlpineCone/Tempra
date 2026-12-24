@@ -752,6 +752,13 @@ private:
             result.wantsTypes = true; // As in 'List<'.
             return;
         }
+        if (last == TokenKind::RightBracket && isSlice(count - 1))
+        {
+            result.wantsTypes = true; // As in '[]' or '[4]'.
+            result.keywords.push_back({"var", {}, "a slice that can change its items"});
+            result.keywords.push_back({"own", {}, "a pointer that frees what it points to"});
+            return;
+        }
         if (isValue(last))
         {
             addValues();
@@ -785,6 +792,23 @@ private:
                 result.keywords.push_back({"else", {}, "the other value"});
             }
         }
+    }
+
+    /// Whether the brackets that end with this token begin a type, and do not pick an item.
+    bool isSlice(size_t end) const
+    {
+        size_t depth = 0;
+        for (size_t i = end + 1; i-- > 0;)
+        {
+            depth += tokens[i].kind == TokenKind::RightBracket ? 1 : 0;
+            depth -= tokens[i].kind == TokenKind::LeftBracket ? 1 : 0;
+            if (depth == 0)
+            {
+                return !is(before(i), {TokenKind::Name, TokenKind::RightParen, TokenKind::RightBracket, TokenKind::RightBrace,
+                                          TokenKind::Greater, TokenKind::String, TokenKind::This});
+            }
+        }
+        return false;
     }
 
     /// The words for the value of a method, if this is in one.

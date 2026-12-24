@@ -489,14 +489,14 @@ void clickText(this var app.App editor)
     {
         val anchor = shown.file.mainCaret.anchor;
         shown.file.select(places.Span { start = anchor, end = place });
-        editor.selecting = app.Selecting { start = places.Span { start = anchor, end = anchor }, clicks = 1 };
+        editor.selecting = app.Selecting { start = places.Span { start = anchor, end = anchor }, clicks = 1, scrolledAt = window.now() };
         editor.caretMoved();
         return;
     }
     val clicks = editor.ui.clicks;
     val span = spanFor(shown.file, place, clicks);
     shown.file.select(span);
-    editor.selecting = app.Selecting { start = span, clicks = clicks };
+    editor.selecting = app.Selecting { start = span, clicks = clicks, scrolledAt = window.now() };
     editor.caretMoved();
 }
 
@@ -518,8 +518,16 @@ places.Span spanFor(editing.Editing file, places.Place place, uint32 clicks)
 /// Selects from where the mouse was pressed to where it is now.
 void selectTo(this var app.App editor, app.Selecting selecting)
 {
+    val time = window.now();
     val shown = &var editor.views[editor.current];
-    val now = spanFor(shown.file, shown.placeAt(editor.ui.pointer), selecting.clicks);
+    if (shown.scrollTowards(editor.ui.pointer, time - selecting.scrolledAt))
+    {
+        editor.ui.drawAgainAt(time + 16);
+    }
+    editor.selecting = app.Selecting { start = selecting.start, clicks = selecting.clicks, scrolledAt = time };
+    val seen = shown.shownArea;
+    val nearest = shapes.Point { x = editor.ui.pointer.x, y = editor.ui.pointer.y.clamp(seen.y, max(seen.bottom - 1, seen.y)) };
+    val now = spanFor(shown.file, shown.placeAt(nearest), selecting.clicks);
     val first = selecting.start;
     val isBefore = now.start < first.start;
     val span = if (isBefore) places.Span { start = first.end, end = now.start } else places.Span { start = first.start, end = now.end };
@@ -528,6 +536,5 @@ void selectTo(this var app.App editor, app.Selecting selecting)
         return;
     }
     shown.file.select(span);
-    shown.showCaret();
     editor.caretMoved();
 }

@@ -144,6 +144,7 @@ internal struct Selecting
 {
     internal places.Span start;
     internal uint32 clicks;
+    internal uint64 scrolledAt; // The last time that the text was moved because of it.
 }
 
 public struct App

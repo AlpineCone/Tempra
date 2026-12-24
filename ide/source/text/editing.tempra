@@ -441,9 +441,10 @@ public struct Editing
     /// Puts letters in that were typed.
     public void typeText(str typed) var
     {
-        val opening = if (typed.length == 1) endFor(typed[0]) else null;
         val caret = mainCaret;
         val line = document.lineAt(caret.head.line);
+        val opensTypes = typed == "<" && language == .Tempra && hasTypeArguments(line[..caret.span.start.column]);
+        val opening = if (opensTypes) ">" else if (typed.length == 1) endFor(typed[0]) else null;
         val next = if (caret.head.column < line.length) line[caret.head.column] else '\0';
         val isQuote = typed == "\"" || typed == "'";
         val isInText = language == .Tempra && placeInText(line[..caret.head.column]) == .Text;
@@ -610,8 +611,9 @@ public struct Editing
     }
 
     /// Replaces a span by a text with places to fill in, and selects the first of them.
-    public void fillIn(places.Span span, snippets.Snippet snippet) var
+    public void fillIn(places.Span span, snippets.Snippet source) var
     {
+        val snippet = source.indentedBy(indentOf(document.lineAt(span.start.line)));
         carets = [documents.Caret { anchor = span.start, head = span.end }].toList();
         applyAtCarets(changesTo(snippet.text), .None);
         stops.clear();
@@ -944,7 +946,9 @@ public struct Editing
         val line = document.lineAt(head.line);
         if (movement == .Left && head.column > 0)
         {
-            if (head.column < line.length && endFor(line[head.column - 1]) == line[head.column..head.column + 1] && addedEnds.view().contains(head))
+            val first = line[head.column - 1];
+            val end = if (first == '<') ">" else endFor(first);
+            if (head.column < line.length && end == line[head.column..head.column + 1] && addedEnds.view().contains(head))
             {
                 // Both brackets go away if there is nothing in them.
                 return places.Span { start = document.before(head), end = document.after(head) };
@@ -1614,6 +1618,23 @@ public usize indentOf(str line)
     return count;
 }
 
+/// Whether the name at the end of these letters is followed by types when there is a '<', as in
+/// 'List', and is not compared.
+public bool hasTypeArguments(str before)
+{
+    var start = before.length;
+    while (start > 0 && documents.isWordLetter(before[start - 1]))
+    {
+        start -= 1;
+    }
+    val name = before[start..];
+    if (name == "" || before.contains("//") || placeInText(before) == .Text)
+    {
+        return false;
+    }
+    return name[0].isUpper() || ["cast", "truncate", "bitCast", "sizeOf", "alignOf", "typeInfo", "typeName", "uninitialized", "vector"].contains(name);
+}
+
 /// What closes a bracket or quote.
 ?str endFor(char8 letter)
 {
@@ -1677,6 +1698,23 @@ test "typing brackets"
     editing.undo();
     editing.undo();
     expect(editing.document.wholeText() == "f(a){{}}");
+}
+
+test "typing types"
+{
+    var file = editingWith("var a = List", 0, 12);
+    file.typeText("<");
+    file.typeText("i");
+    file.typeText(">");
+    expect(file.document.wholeText() == "var a = List<i>" && file.mainCaret.head.column == 15);
+    file = editingWith("var a = List", 0, 12);
+    file.typeText("<");
+    file.remove(.Left);
+    expect(file.document.wholeText() == "var a = List");
+    file = editingWith("if (a )", 0, 6);
+    file.typeText("<");
+    expect(file.document.wholeText() == "if (a <)");
+    expect(hasTypeArguments("cast") && !hasTypeArguments("count") && !hasTypeArguments("// List") && !hasTypeArguments("\"List"));
 }
 
 test "typing texts with values"
@@ -1941,4 +1979,14 @@ test "places to fill in"
     file.typeText(")");
     expect(file.document.wholeText() == "x = add<int8>(5);");
     expect(!file.nextStop());
+}
+
+test "a block to fill in goes where its line begins"
+{
+    var file = Editing("{{\n    fo\n}}", .Tempra);
+    val word = places.Span { start = places.Place { line = 1, column = 4 }, end = places.Place { line = 1, column = 6 } };
+    file.fillIn(word, snippets.read("for (${{1:item}} in ${{2:list}})\n{{\n    $0\n}}"));
+    expect(file.document.wholeText() == "{{\n    for (item in list)\n    {{\n        \n    }}\n}}");
+    expect(file.nextStop() && file.selectedText() == "list" && file.nextStop());
+    expect(file.mainCaret.head == places.Place { line = 3, column = 8 });
 }

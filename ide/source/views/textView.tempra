@@ -33,6 +33,8 @@ public struct TextView
     float32 widestCell = 0;
     /// Whether the caret should come into view when it is drawn the next time.
     bool followsCaret = false;
+    float32 restX = 0; // What is still to be scrolled.
+    float32 restY = 0;
     /// What the person is looking for in this file.
     public string wanted = string("");
     public bool distinguishesCase = false;
@@ -306,6 +308,24 @@ public struct TextView
         scrollX = max(scrollX - x, 0);
         scrollY -= y;
         limitScroll();
+    }
+
+    /// Scrolls while something is selected and the pointer is outside of the text, for so many
+    /// milliseconds. Returns whether that is so.
+    public bool scrollTowards(shapes.Point pointer, uint64 time) var
+    {
+        val seconds = cast<float32>(min(time, 100)) / 1000;
+        val down = distanceOutside(pointer.y, area.y, area.bottom) / lineHeight;
+        val right = distanceOutside(pointer.x, area.x, area.right) / cellWidth;
+        // Less than a pixel would get lost.
+        restY += linesPerSecond(down) * lineHeight * seconds;
+        restX += linesPerSecond(right) * 2 * cellWidth * seconds;
+        val wholeY = (if (restY < 0) restY.ceil() else restY.floor());
+        val wholeX = (if (restX < 0) restX.ceil() else restX.floor());
+        restY = if (down == 0) 0 else restY - wholeY;
+        restX = if (right == 0) 0 else restX - wholeX;
+        scroll(-wholeX, -wholeY);
+        return down != 0 || right != 0;
     }
 
     void limitScroll() var
@@ -645,6 +665,31 @@ float32 widthInCells(char32 character, float32 cells)
     val isWide = code >= 0x1100 && code <= 0x115F || code >= 0x2E80 && code <= 0xA4CF || code >= 0xAC00 && code <= 0xD7A3 ||
         code >= 0xF900 && code <= 0xFAFF || code >= 0xFE30 && code <= 0xFE6F || code >= 0xFF00 && code <= 0xFF60 || code >= 0x1F300 && code <= 0x1FAFF;
     return if (isWide) 2 else 1;
+}
+
+/// How far a place is in front of a range or behind it.
+float32 distanceOutside(float32 place, float32 start, float32 end)
+{
+    return if (place < start) place - start else if (place > end) place - end else 0;
+}
+
+/// How fast the text moves if the pointer is so many lines away from it: slowly near the edge, so
+/// that people can stop where they want.
+float32 linesPerSecond(float32 distance)
+{
+    if (distance == 0)
+    {
+        return 0;
+    }
+    val speed = min(4 + 5 * abs(distance), 60);
+    return if (distance < 0) -speed else speed;
+}
+
+test "the text moves slowly near its edge"
+{
+    expect(linesPerSecond(0) == 0 && distanceOutside(5, 0, 10) == 0);
+    expect(linesPerSecond(distanceOutside(11, 0, 10)) == 9 && linesPerSecond(-2) == -14);
+    expect(linesPerSecond(1000) == 60);
 }
 
 /// Beside the words of a hint, and between it and the next letter.

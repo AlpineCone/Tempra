@@ -213,6 +213,20 @@ void Checker::suggestNames(Suggestions::Place place, const Type* wanted)
                 .type = argument.value != nullptr ? argument.value->type : argument.type});
         }
     };
+    if (place == Suggestions::Place::Value && currentType != nullptr && !currentType->type->is(TypeKind::Parameter))
+    { // What works without 'this'.
+        const Type* type = currentType->type;
+        const bool hasThis = findLocal("this") != nullptr;
+        if (hasThis && type->is(TypeKind::Struct))
+        {
+            suggestFields(*type->structure, place);
+        }
+        if (hasThis)
+        {
+            suggestMethods(*currentType, true);
+        }
+        suggestMethods(*currentType, false);
+    }
     if (currentArguments != nullptr)
     {
         addArguments(*currentArguments);

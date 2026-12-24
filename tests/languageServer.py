@@ -371,6 +371,20 @@ void paint(Kind kind, int32 times) {}
     inside("val y = pl<1>", "plant")
     inside("for (each in pl<1>) {}", "plant")
     inside("List<<1>> list;", "Plant", "int32")
+    for code_ in ("List<own i<1>", "var a = List<own i<1>>();", "f(own () => {List<i<1>});", "Map<string, i<1>", "var a = Map<string, List<i<1>", "List<[]i<1>",
+        "[]i<1>", "val a = new i<1>", "val a = new? i<1>", "val a = new List<i<1>", "List<?i<1>"):
+        inside(code_, "int32", "string", "List", "Plant", without=("if", "global"))
+    for code_ in ("*pl<1>", "*pl<1>;", "**pl<1>", "f(*pl<1>)", "f(*pl<1>", "val y = 3 * pl<1>", "switch (own pl<1>)"):
+        inside(code_, "plant", "global")
+    inside("f(pl<1>)", "plant")
+    found = suggestions(editor, path, "struct A { int32 height; void grow() var { } static int32 most() { return 1; } int32 f() { return <1> } static int32 g() { return 2; } }\n")
+    expect("members without 'this'", {"height", "grow", "most", "this"} <= set(found), sorted(found))
+    found = suggestions(editor, path, "struct A { int32 height; void grow() var { } static int32 g() { return <1>; } }\n")
+    expect("no object in a static method", "g" in found and not {"height", "grow"} & set(found), sorted(found))
+    found = inside("*pl<1>", "plant", "int32")
+    expect("values before types", found["plant"]["sortText"] < found["int32"]["sortText"], found["plant"])
+    found = inside("var a = List<i<1>", "int32", "console")
+    expect("types come first where a type stands", found["int32"]["sortText"] < found["int128"]["sortText"] < found["console"]["sortText"], found["console"])
     found = inside('val s = "text";\n    s.<1>', "length", "pointer", "find", "trim", "split", without=("sort", "sqrt", "append"))
     expect("a function that is called like a method", code(found, "trim") == "trim()" and code(found, "find") == "find($0)", found)
     inside('string s = "text";\n    s.<1>', "length", "append", "find", without=("sort", "sqrt"))
@@ -624,6 +638,32 @@ KEYWORDS = [  # A program with a '|', names that must be suggested there, and na
 ]
 
 
+def test_ahead(folder):
+    """Snippets only bring what is not there already."""
+    editor = Editor()
+    path = folder / "ahead.tempra"
+    for text, name, wanted in (
+        ("<1>\n", "packed struct", "packed struct ${1:Name}\n{\n    $0\n}"),
+        ("pa<1> struct A { int32 x; }\n", "packed struct", "packed"),
+        ("pa<1>\nstruct A { int32 x; }\n", "packed struct", "packed"),
+        ("public o<1> class A { }\n", "open class", "open"),
+        ("st<1> A { int32 x; }\n", "struct", "struct"),
+        ("st<1> A\n{\n    int32 x;\n}\n", "struct", "struct"),
+        ("void f()\n{\n    i<1> (true) { }\n}\n", "if", "if"),
+        ("void f()\n{\n    fo<1> (i in 0..3) { }\n}\n", "for range", None),
+        ("void f()\n{\n    i<1>\n    {\n    }\n}\n", "if", "if (${1:condition})$0"),
+        ("void f()\n{\n    i<1>\n}\n", "if", "if (${1:condition})\n{\n    $0\n}"),
+        ("void f()\n{\n    while (true) { br<1>; }\n}\n", "break", "break$0"),
+        ("void f()\n{\n    while (true) { br<1> }\n}\n", "break", "break;$0"),
+        ("void f()\n{\n    va<1> x = 3;\n}\n", "val", "val"),
+        ("enum E { A, B(int32 b) }\nvoid f(E e)\n{\n    switch (e)\n    {\n        <1> => {},\n    }\n}\n", ".B", ".B(${1:value})$0"),
+        ("struct P { int32 x; }\nvoid f()\n{\n    val p = P { <1> = 3 };\n}\n", "x", "x"),
+    ):
+        found = suggestions(editor, path, text).get(name)
+        expect(f"{name!r} in {text!r}", (found and found.get("insertText")) == wanted, found)
+    expect("the server ends", editor.close() == 0)
+
+
 def test_keywords(folder):
     editor = Editor()
     for i, (text, wanted, unwanted) in enumerate(KEYWORDS):
@@ -798,7 +838,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(2**31)
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name).resolve()
-        for test in (test_names, test_suggestions, test_problems, test_c, test_comments, test_cpp, test_keywords, test_project, test_projects, lambda each: test_broken(each, rounds, seed)):
+        for test in (test_names, test_suggestions, test_problems, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_project, test_projects, lambda each: test_broken(each, rounds, seed)):
             try:
                 test(folder)
             except (Failure, queue.Empty) as problem:

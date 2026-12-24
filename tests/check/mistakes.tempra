@@ -46,6 +46,7 @@ void main()
     val t = "a{a}b";
     t = "c"; //! 't' is immutable
     str bad = 5; //! expected a str, found a whole number
+    comptime int32 missing; //! a compile-time value has to be given here
 }
 
 void shortFunctions()

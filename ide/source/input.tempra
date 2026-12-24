@@ -162,6 +162,12 @@ bool pressInSuggestions(this var app.App editor, window.Key key, window.Modifier
             {
                 return false;
             }
+            if (editor.isSuggestionWritten())
+            {
+                // The key means what it does without a list.
+                editor.closeSuggestions();
+                return false;
+            }
             editor.takeSuggestion();
         }
         else => return false,
@@ -294,6 +300,8 @@ void typeText(this var app.App editor, own string typed)
     shown.file.typeText(typed);
     shown.showCaret();
     val isNumber = shown.file.isInNumber();
+    val head = shown.file.mainCaret.head;
+    val opensTypes = typed == "<" && shown.file.language == .Tempra && editing.hasTypeArguments(shown.file.document.lineAt(head.line)[..max(head.column, 1) - 1]);
     editor.closeHover();
     editor.textChanged();
     editor.followCaret();
@@ -303,7 +311,7 @@ void typeText(this var app.App editor, own string typed)
         editor.askSignature();
     }
     val suggests = editor.settings.options.suggests;
-    if (last == '.' || last == '@')
+    if (last == '.' || last == '@' || opensTypes)
     {
         editor.closeSuggestions();
         if (suggests)
@@ -352,6 +360,17 @@ void followCaret(this var app.App editor)
     val typed = file.document.textOf(places.Span { start = start, end = head });
     editor.suggestions.search(typed);
     editor.explainAt = window.now() + 60;
+}
+
+/// Whether the letters of the chosen suggestion are there already, and nothing else would come
+/// with it.
+bool isSuggestionWritten(this app.App editor)
+{
+    val chosen = editor.suggestions.chosen() ?? return false;
+    val file = &editor.views[editor.current].file;
+    val written = if (chosen.insertText != null) chosen.insertText.view() else chosen.label.view();
+    val typed = file.document.textOf(places.Span { start = editor.suggestions.start, end = file.mainCaret.head });
+    return written == typed && chosen.additionalTextEdits.isEmpty;
 }
 
 /// Puts the chosen suggestion in.

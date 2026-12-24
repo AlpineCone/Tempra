@@ -38,33 +38,108 @@ int suggestionKind(const Definition& item)
     }
 }
 
+/// The most usual ones first, because an editor shows them in this order.
 constexpr std::string_view TypeNames[] = {
-    "bfloat16",
-    "bool",
-    "char8",
-    "char16",
-    "char32",
-    "float16",
-    "float32",
-    "float64",
-    "float128",
-    "int8",
-    "int16",
     "int32",
     "int64",
+    "int16",
+    "int8",
     "int128",
     "isize",
-    "never",
-    "str",
     "uint8",
-    "uint16",
     "uint32",
     "uint64",
+    "uint16",
     "uint128",
     "usize",
-    "vector",
+    "float32",
+    "float64",
+    "float16",
+    "float128",
+    "bfloat16",
+    "bool",
+    "str",
+    "char8",
+    "char32",
+    "char16",
     "void",
+    "never",
+    "vector",
 };
+
+/// The type arguments around a place, such as those of `Map<string, List<`.
+struct OpenArguments
+{
+    size_t depth = 0; ///< How many of them still need a '>'.
+    bool isAfterOwn = false; ///< Only a type of functions can follow, if this is a type.
+    bool isAfterNew = false;
+    bool isAmbiguous = false; ///< Behind a '*' for example, which begins a type as well as a value.
+};
+
+/// Built-in functions that have type arguments. Other names of functions could also be compared.
+constexpr std::string_view WithTypeArguments[] = {
+    "cast", "truncate", "bitCast", "sizeOf", "alignOf", "typeInfo", "typeName", "uninitialized", "vector"};
+
+OpenArguments argumentsAround(std::string_view text, const TokenList& tokens, uint32_t place)
+{
+    OpenArguments result;
+    const auto& all = tokens.tokens;
+    size_t next = 0;
+    while (next < all.size() && all[next].range.end <= place && all[next].kind != TokenKind::EndOfFile)
+    {
+        ++next;
+    }
+    result.isAfterOwn = next > 0 && all[next - 1].kind == TokenKind::Own;
+    const size_t last = next > 0 && all[next - 1].kind == TokenKind::Question ? next - 1 : next;
+    result.isAfterNew = last > 0 && all[last - 1].kind == TokenKind::New;
+    size_t path = next; // Of modules, as in 'time.'.
+    while (path > 1 && all[path - 1].kind == TokenKind::Dot && all[path - 2].kind == TokenKind::Name)
+    {
+        path -= 2;
+    }
+    constexpr TokenKind Starts[] = {TokenKind::Star, TokenKind::Bang, TokenKind::Var, TokenKind::LeftParen, TokenKind::Comma};
+    result.isAmbiguous = path > 0 && std::ranges::contains(Starts, all[path - 1].kind);
+    size_t closed = 0;
+    while (next-- > 0)
+    {
+        switch (all[next].kind)
+        {
+        case TokenKind::Greater: ++closed; break;
+        case TokenKind::Less:
+        {
+            if (closed > 0)
+            {
+                --closed;
+                break;
+            }
+            if (next == 0 || all[next - 1].kind != TokenKind::Name)
+            {
+                return result;
+            }
+            const std::string_view name = text.substr(all[next - 1].range.begin, all[next - 1].range.end - all[next - 1].range.begin);
+            if (!llvm::isUpper(name[0]) && !std::ranges::contains(WithTypeArguments, name))
+            {
+                return result;
+            }
+            ++result.depth;
+            break;
+        }
+        case TokenKind::Name:
+        case TokenKind::Dot:
+        case TokenKind::Comma:
+        case TokenKind::Question:
+        case TokenKind::Star:
+        case TokenKind::LeftBracket:
+        case TokenKind::RightBracket:
+        case TokenKind::Var:
+        case TokenKind::Own:
+        case TokenKind::Raw:
+        case TokenKind::Integer: break;
+        default: return result;
+        }
+    }
+    return result;
+}
 
 /// What the compiler brings along, and what follows the name. `Type` becomes the
 /// type that is wanted where it is written, if that is known.
@@ -206,6 +281,70 @@ std::string textForImport(const Module& module, const std::string& name)
     return (place > 0 ? before + "\n" : "") + "import " + name + ";\n" + (text.substr(place).starts_with("\n") ? "" : "\n");
 }
 
+/// What is behind the cursor, which decides how much of a keyword's code is still wanted.
+struct Ahead
+{
+    std::string_view line; ///< The rest of the line, without spaces around it.
+    std::string_view next; ///< The next line, without the spaces in front of it.
+
+    /// Whether nothing but closing brackets and the like follows.
+    bool isFree() const { return line.find_first_not_of(")];,} ") == std::string_view::npos; }
+};
+
+Ahead aheadOf(std::string_view text, size_t place)
+{
+    const auto withoutSpaces = [](std::string_view part)
+    {
+        const size_t first = part.find_first_not_of(" \t\r");
+        return first == std::string_view::npos ? std::string_view() : part.substr(first, part.find_last_not_of(" \t\r") + 1 - first);
+    };
+    const size_t end = std::min(text.find('\n', place), text.size());
+    std::string_view line = text.substr(place, end - place);
+    line = withoutSpaces(line.substr(0, line.find("//")));
+    const std::string_view below = end < text.size() ? text.substr(end + 1) : std::string_view();
+    return {.line = line, .next = withoutSpaces(below.substr(0, below.find('\n')))};
+}
+
+/// What a keyword puts in: its code if there is nothing ahead that would be doubled, or else
+/// only its own letters. Nothing if it is no use here.
+std::optional<std::string> codeBefore(const Keyword& keyword, const Ahead& ahead)
+{
+    std::string code(keyword.code);
+    // As in 'packed struct' in front of a struct.
+    const size_t space = keyword.name.find(' ');
+    const std::string_view second = space != std::string_view::npos ? keyword.name.substr(space + 1) : std::string_view();
+    const auto begins = [&](std::string_view rest)
+    { return !second.empty() && rest.starts_with(second) && (rest.size() == second.size() || !isPartOfName(rest[second.size()])); };
+    if (code.starts_with(keyword.name) && (begins(ahead.line) || (ahead.line.empty() && begins(ahead.next))))
+    {
+        return std::string(keyword.name.substr(0, space));
+    }
+    if (code.empty())
+    {
+        return code;
+    }
+    if (!ahead.isFree())
+    {
+        return code.starts_with(keyword.name) ? std::optional(std::string(keyword.name)) : std::nullopt;
+    }
+    if (const size_t block = code.find("\n{"); block != std::string::npos && ahead.line.empty() && ahead.next.starts_with('{'))
+    {
+        code = code.substr(0, block) + "$0"; // It gets the block that is there.
+    }
+    if (ahead.line.starts_with(';'))
+    {
+        for (const std::string_view ending : {std::string_view("$0;"), std::string_view(";$0"), std::string_view(";")})
+        {
+            if (code.ends_with(ending))
+            {
+                code = code.substr(0, code.size() - ending.size()) + "$0";
+                break;
+            }
+        }
+    }
+    return code;
+}
+
 json::Value Answers::suggestions(const std::string& path, EditorPosition position)
 {
     const std::optional<std::string> text = workspace.textOf(path);
@@ -282,7 +421,14 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     // Values can stand inside of a text, such as "{name}".
     const bool isInText =
         std::ranges::any_of(tokens.tokens, [&](const Token& token) { return token.range.begin < begin && begin < token.range.end; });
-    const KeywordsHere here = isInText ? KeywordsHere{} : keywordsAt(*text, tokens, begin);
+    KeywordsHere here = isInText ? KeywordsHere{} : keywordsAt(*text, tokens, begin);
+    const OpenArguments around = isInText ? OpenArguments{} : argumentsAround(*text, tokens, begin);
+    if (around.isAfterNew || (around.depth > 0 && !here.wantsTypes))
+    {
+        here = {};
+        here.wantsTypes = true;
+    }
+    const Ahead ahead = aheadOf(*text, end);
     const auto addKeywords = [&]
     {
         for (size_t i = 0; i < here.keywords.size(); ++i)
@@ -292,16 +438,21 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
             {
                 continue;
             }
+            const std::optional<std::string> code = codeBefore(keyword, ahead);
+            if (!code)
+            {
+                continue;
+            }
             json::Object made{
                 {"label", std::string(keyword.name)}, {"kind", 14}, {"sortText", std::format("{}{:02}", here.prefersKeywords ? 1 : 3, i)}};
             if (!keyword.about.empty())
             {
                 made["detail"] = std::string(keyword.about);
             }
-            if (!keyword.code.empty())
+            if (!code->empty())
             {
                 made["insertTextFormat"] = 2;
-                made["insertText"] = std::string(keyword.code);
+                made["insertText"] = *code;
             }
             items.push_back(std::move(made));
         }
@@ -318,27 +469,82 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     const size_t lineEnd = std::min(text->find('\n', end), text->size());
     const bool isLast = std::string_view(*text).substr(end, lineEnd - end).find_first_not_of(" \r") == std::string_view::npos;
     std::shared_ptr<const View> view;
-    std::vector<std::string_view> endings =
-        isLast ? std::vector<std::string_view>{"();", " tempraOther;", "", " = 0"} : std::vector<std::string_view>{"", " = 0"};
-    if (isLast && before.ends_with('<'))
+    struct Ending
     {
-        endings = {">(0);", "> tempraOther;"};
+        std::string text;
+        bool endsLine = false; ///< With another ';'.
+    };
+    std::vector<Ending> endings;
+    if (around.depth > 0)
+    {
+        // What is behind the cursor may close them already.
+        size_t closed = 0;
+        for (size_t i = end; i < lineEnd && ((*text)[i] == '>' || (*text)[i] == ' '); ++i)
+        {
+            closed += (*text)[i] == '>' ? 1 : 0;
+        }
+        const std::string closing =
+            (around.isAfterOwn ? "()" : "") + std::string(around.depth > closed ? around.depth - closed : 0, '>');
+        for (const std::string_view rest : {" tempraOther;", "();", "(0);", ""})
+        {
+            if (isLast || (closed == 0 && rest.ends_with(';')) || rest.empty())
+            {
+                endings.push_back({closing + std::string(rest)});
+            }
+        }
     }
-    for (const std::string_view rest : endings)
+    const size_t certain = endings.size();
+    for (const std::string_view rest : {"();", " tempraOther;", "", " = 0"})
     {
-        const std::string changed = text->substr(0, begin) + std::string(placeholder) + std::string(rest) + text->substr(end);
-        view = workspace.tryText(path, changed, begin);
-        if (view != nullptr && view->index.suggestions.place != Suggestions::Place::Nowhere)
+        if (isLast || rest.empty() || rest == " = 0")
+        {
+            endings.push_back({std::string(rest)});
+        }
+    }
+    if (around.isAfterOwn)
+    {
+        endings.push_back({"()"});
+        endings.push_back({"() tempraOther;"});
+    }
+    const bool isAmbiguous = around.isAmbiguous && around.depth == 0;
+    const size_t usual = endings.size();
+    endings.push_back({"", true});
+    endings.push_back({" + 0", true});
+    endings.push_back({" = 0", true});
+    bool wasType = false;
+    for (size_t i = 0; i < endings.size(); ++i)
+    {
+        if (wasType && i < usual)
+        {
+            continue; // Those that make a value are what is left to try.
+        }
+        const Ending& ending = endings[i];
+        const std::string changed = text->substr(0, begin) + std::string(placeholder) + ending.text + text->substr(end, lineEnd - end) +
+            (ending.endsLine ? ";" : "") + text->substr(lineEnd);
+        const std::shared_ptr<const View> tried = workspace.tryText(path, changed, begin);
+        const Suggestions::Place place = tried != nullptr ? tried->index.suggestions.place : Suggestions::Place::Nowhere;
+        const bool isFound = place != Suggestions::Place::Nowhere;
+        // A value can have a type in it, but a type has no values.
+        if (view == nullptr || (isFound && !(wasType && place == Suggestions::Place::Type)))
+        {
+            view = tried;
+        }
+        wasType = wasType || place == Suggestions::Place::Type;
+        const bool isEnough = i >= certain && !(isAmbiguous && place == Suggestions::Place::Type);
+        if (isFound && (isEnough || (around.depth > 0 && place == Suggestions::Place::Type)))
         {
             break;
         }
     }
+    here.wantsTypes = here.wantsTypes || (isAmbiguous && wasType);
     if (view == nullptr)
     {
         addKeywords();
         return answer();
     }
     const Suggestions& found = view->index.suggestions;
+    const bool isValue = found.place == Suggestions::Place::Value;
+    const Suggestions::Place wantedPlace = around.isAfterNew && isValue ? Suggestions::Place::Type : found.place;
     const Module* const module = workspace.moduleAt(*view, path);
     suggested = {view, found.items};
     if (found.header != nullptr)
@@ -362,14 +568,15 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     }
     // The values of an enum that is wanted here.
     const Type* wanted = found.wanted != nullptr && found.wanted->is(TypeKind::Optional) ? found.wanted->element : found.wanted;
-    const bool wantsVariant = found.place == Suggestions::Place::Value && wanted != nullptr && wanted->is(TypeKind::Enum);
+    const bool wantsVariant = wantedPlace == Suggestions::Place::Value && wanted != nullptr && wanted->is(TypeKind::Enum);
     for (size_t i = 0; wantsVariant && i < wanted->enumeration->variants.size(); ++i)
     {
         const Variant& variant = wanted->enumeration->variants[i];
         json::Object made{{"label", std::format(".{}", variant.name)}, {"kind", 20}, {"sortText", std::format("0{:04}", i)}};
-        const char* const ending = here.isPattern ? " => $0," : "$0";
+        const char* const ending = here.isPattern && ahead.isFree() ? " => $0," : "$0";
+        const bool needsPayload = !variant.payload.empty() && !ahead.line.starts_with('(');
         made["insertTextFormat"] = 2;
-        made["insertText"] = std::format(".{}{}{}", variant.name, variant.payload.empty() ? "" : "(${1:value})", ending);
+        made["insertText"] = std::format(".{}{}{}", variant.name, needsPayload ? "(${1:value})" : "", ending);
         items.push_back(std::move(made));
     }
     if (here.isPattern && wantsVariant)
@@ -385,7 +592,7 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     const NameUse* const owner = isAfterDot && module != nullptr && begin > 1 ? view->index.find(module, begin - 2) : nullptr;
     const bool isOfModule = owner != nullptr && owner->definition->kind == NameKind::Module;
     // Fields that have their value already.
-    if (found.place == Suggestions::Place::Field)
+    if (wantedPlace == Suggestions::Place::Field)
     {
         int depth = 0;
         for (size_t i = tokens.tokens.size(); i-- > 0;)
@@ -418,14 +625,14 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
             continue;
         }
         const bool isType = item.kind == NameKind::Type || item.kind == NameKind::TypeParameter || item.kind == NameKind::Module;
-        if (found.place == Suggestions::Place::Type && !isType)
+        if (wantedPlace == Suggestions::Place::Type && !isType)
         {
             continue;
         }
         json::Object made{{"label", item.name}, {"kind", suggestionKind(item)}, {"data", static_cast<int64_t>(i)}};
-        const bool isValue = item.kind != NameKind::Type && item.kind != NameKind::Module && item.kind != NameKind::Function &&
+        const bool hasValue = item.kind != NameKind::Type && item.kind != NameKind::Module && item.kind != NameKind::Function &&
             item.kind != NameKind::Method;
-        if (item.type != nullptr && isValue && !item.type->isError())
+        if (item.type != nullptr && hasValue && !item.type->isError())
         {
             made["detail"] = json::fixUTF8(toString(item.type));
         }
@@ -459,9 +666,9 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
             made["insertTextFormat"] = 2;
             made["insertText"] = item.name + placesFor(names) + "$0";
         }
-        if (found.place == Suggestions::Place::Field)
+        if (wantedPlace == Suggestions::Place::Field)
         {
-            made["insertText"] = item.name + " = ";
+            made["insertText"] = item.name + (ahead.line.starts_with('=') ? "" : " = ");
         }
         // What is close to the cursor, and what fits, comes first.
         const bool fits = found.wanted != nullptr && item.type != nullptr &&
@@ -470,20 +677,21 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
         const bool isOwn = item.module == module;
         const bool isImported =
             item.kind == NameKind::Module || item.kind == NameKind::TypeParameter; // The rest is always there, and rarely meant.
-        made["sortText"] = std::format("{}{}", fits ? 0 : isLocal ? 1 : isOwn ? 2 : isImported ? 4 : 7, item.name);
+        const bool isInModule = item.kind == NameKind::Module && wantedPlace == Suggestions::Place::Type; // Types come first there.
+        made["sortText"] = std::format("{}{}", fits ? 0 : isLocal ? 1 : isInModule ? 8 : isOwn ? 2 : isImported ? 4 : 7, item.name);
         items.push_back(std::move(made));
     }
-    if (isAfterDot || found.place == Suggestions::Place::Member || found.place == Suggestions::Place::Field)
+    if (isAfterDot || wantedPlace == Suggestions::Place::Member || wantedPlace == Suggestions::Place::Field)
     {
         return answer();
     }
 
-    if (isInText && found.place == Suggestions::Place::Nowhere)
+    if (isInText && wantedPlace == Suggestions::Place::Nowhere)
     {
         return answer();
     }
     addKeywords();
-    if (found.place == Suggestions::Place::Value && !here.isPattern)
+    if (wantedPlace == Suggestions::Place::Value && !here.isPattern)
     {
         for (const auto& [name, code] : Builtins)
         {
@@ -505,12 +713,13 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
             items.push_back(std::move(made));
         }
     }
-    if (found.place == Suggestions::Place::Type || here.wantsTypes || start.ends_with('<'))
+    if (wantedPlace == Suggestions::Place::Type || here.wantsTypes || start.ends_with('<'))
     {
-        for (const std::string_view name : TypeNames)
+        for (size_t i = 0; i < std::size(TypeNames); ++i)
         {
+            const std::string_view name = TypeNames[i];
             suggested.items.push_back({.kind = NameKind::Type, .name = std::string(name), .type = view->analysis.program.types.find(name)});
-            json::Object made{{"label", std::string(name)}, {"kind", 22}, {"sortText", std::format("5{}", name)},
+            json::Object made{{"label", std::string(name)}, {"kind", 22}, {"sortText", std::format("5{:02}", i)},
                 {"data", static_cast<int64_t>(suggested.items.size() - 1)}};
             if (name == "vector" && !hasArguments)
             {
@@ -521,7 +730,7 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
         }
     }
     // Modules that are not imported yet.
-    if (module != nullptr && found.place != Suggestions::Place::Nowhere)
+    if (module != nullptr && wantedPlace != Suggestions::Place::Nowhere)
     {
         const uint32_t place = placeForImport(*module);
         for (const std::string& name : place <= begin ? workspace.importableModules(path) : std::vector<std::string>())

@@ -10,6 +10,36 @@ public struct Snippet
 {
     public string text;
     public List<Stop> stops; // In the order in which they are filled in.
+
+    /// The same for a line that begins with so many spaces, which all lines behind the first one
+    /// get as well.
+    public Snippet indentedBy(usize width)
+    {
+        var content = string("");
+        var moved = List<Stop>();
+        for (stop in stops)
+        {
+            moved.add(Stop { start = stop.start + width * lineEndsBefore(stop.start), end = stop.end + width * lineEndsBefore(stop.end) });
+        }
+        val spaces = " ".repeat(width);
+        for (i, line in text.split("\n"))
+        {
+            content.append(if (i == 0) "" else "\n");
+            content.append(if (i == 0) "" else spaces.view());
+            content.append(line);
+        }
+        return Snippet { text = content, stops = moved };
+    }
+
+    usize lineEndsBefore(usize place)
+    {
+        var usize count = 0;
+        for (i in 0..place)
+        {
+            count += if (text[i] == '\n') 1 else 0;
+        }
+        return count;
+    }
 }
 
 struct NumberedStop
@@ -67,5 +97,8 @@ test "snippets"
 {
     val snippet = read("f($0, ${{1:name}})");
     expect(snippet.text == "f(, name)");
+    val block = read("if (${{1:a}})\n{{\n    $0\n}}").indentedBy(4);
+    expect(block.text == "if (a)\n    {{\n        \n    }}");
+    expect(block.stops[0].start == 4 && block.text[block.stops[1].start..] == "\n    }}");
     expect(snippet.stops.length == 2 && snippet.stops[0].start == 4 && snippet.stops[0].end == 8 && snippet.stops[1].start == 2);
 }
