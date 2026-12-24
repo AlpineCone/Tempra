@@ -3,7 +3,7 @@ import std.console;
 import std.atomics;
 import std.threads;
 
-atomics.Atomic<int32> Visitors = atomics.Atomic<int32>(0);
+atomics.Atomic<int32> visitors = atomics.Atomic<int32>(0);
 
 int64 sumOf([]int64 numbers)
 {
@@ -18,9 +18,9 @@ int64 sumOf([]int64 numbers)
 !void main()
 {
     val name = string("worker");
-    val thread = try threads.start(own () => { Visitors.add(cast<int32>(name.length)); });
+    val thread = try threads.start(own () => { visitors.add(cast<int32>(name.length)); });
     thread.wait();
-    console.printLine("{Visitors.load()}");
+    console.printLine("{visitors.load()}");
     var numbers = List<int64>();
     for (i in 0..1000)
     {

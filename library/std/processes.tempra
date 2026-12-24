@@ -251,7 +251,10 @@ public struct Process
 /// others are its arguments. No shell reads them, so they can have any character but zero.
 ///
 ///     var program = try processes.start(["sort"], processes.StartOptions { connectsInput = true });
-///     try program.input!.writeText("b\na\n");
+///     if (program.input != null)
+///     {
+///         try program.input.writeText("b\na\n");
+///     }
 ///     program.closeInput();
 ///     val code = try program.wait();
 public ProcessError!Process start([]str command, StartOptions options = StartOptions {})
