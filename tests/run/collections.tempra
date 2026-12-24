@@ -130,10 +130,27 @@ void main()
         console.print("{x} ");
     }
     console.printLine("{numbers == numbers.toList()} {numbers == [1]}");
+    var noisy = makeNoisy("ab");
+    noisy.insertAll(1, makeNoisy("cde"));
+    noisy.insertAll(5, List<Noisy>());
+    noisy.removeRange(2, 4);
+    noisy.removeRange(1, 1);
+    console.printLine("| {noisy.length} {noisy[1].name}");
 }
+
 Set<int32> setTwo()
 {
     return [4, 3, 1];
+}
+
+List<Noisy> makeNoisy(str names)
+{
+    var made = List<Noisy>();
+    for (i in 0..names.length)
+    {
+        made.add(Noisy(names[i..i + 1]));
+    }
+    return made;
 }
 
 // prints:
@@ -153,3 +170,5 @@ Set<int32> setTwo()
 // true 667
 // 3 true false true false true
 // 1 4 3 true false
+// -d -e | 3 c
+// -b -c -a

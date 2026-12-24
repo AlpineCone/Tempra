@@ -167,6 +167,26 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
         usedLength += 1;
     }
 
+    /// Puts all items of another list in front of the one at a position.
+    public void insertAll(usize index, own List<T> items) var
+    {
+        if (index > usedLength)
+        {
+            panic("the index is outside of the list");
+        }
+        var added = items;
+        val count = added.usedLength;
+        reserve(usedLength + count);
+        unsafe
+        {
+            val place = offset(start, index);
+            copyMemory(offset(place, count), place, (usedLength - index) * sizeOf<T>());
+            copyMemory(place, added.start, count * sizeOf<T>());
+        }
+        added.usedLength = 0; // They belong to this list now.
+        usedLength += count;
+    }
+
     /// Takes an item out, and moves those behind it.
     @optionalResult
     public T removeAt(usize index) var
@@ -183,6 +203,23 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
             copyMemory(place, offset(place, 1), (usedLength - index) * sizeOf<T>());
             return item;
         }
+    }
+
+    /// Removes the items from one position up to another one, without that one.
+    public void removeRange(usize first, usize end) var
+    {
+        if (first > end || end > usedLength)
+        {
+            panic("the range is outside of the list");
+        }
+        val rest = usedLength - end;
+        usedLength = first; // Were a destructor to stop the program, no item would be there twice.
+        for (i in first..end)
+        {
+            unsafe destroy(offset(start, i));
+        }
+        unsafe copyMemory(offset(start, first), offset(start, end), rest * sizeOf<T>());
+        usedLength = first + rest;
     }
 
     /// Takes an item out, and puts the last one in its place. That is fast, but
