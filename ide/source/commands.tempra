@@ -365,7 +365,15 @@ public string describeKeys(Entry entry)
         .Down => result.append("Down"),
         .Left => result.append("Left"),
         .Right => result.append("Right"),
-        else =>
+        .Enter => result.append("Enter"),
+        .Escape => result.append("Escape"),
+        .Backspace => result.append("Backspace"),
+        .Delete => result.append("Delete"),
+        .Home => result.append("Home"),
+        .End => result.append("End"),
+        .PageUp => result.append("Page up"),
+        .PageDown => result.append("Page down"),
+        .Other =>
         {
         }
     }

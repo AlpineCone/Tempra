@@ -182,8 +182,19 @@ bool showChoice(this var app.App editor, var shapes.Area bar, str title, str hin
 void showGoToBox(this var app.App editor, shapes.Area bar)
 {
     val width = min(bar.width - editor.ui.of(40), editor.ui.of(320)).round();
-    if (width < editor.ui.of(120) || editor.folders.isEmpty)
+    if (editor.folders.isEmpty)
     {
+        return;
+    }
+    if (width < editor.ui.of(120))
+    {
+        // There is still room for its icon.
+        var rest = bar;
+        val area = widgets.inMiddle(rest.takeRight(editor.ui.of(30)), editor.ui.of(28));
+        if (area.x > bar.x && editor.ui.iconButton(widgets.numberOf("goToIcon"), area, .Search, "Go to file or name"))
+        {
+            editor.runHere(.GoTo);
+        }
         return;
     }
     val colors = editor.ui.look.theme;
@@ -210,6 +221,8 @@ internal void openPopup(this var app.App editor, app.Popup popup, shapes.Point p
     editor.closePopups();
     editor.popup = popup;
     editor.popupPlace = place;
+    editor.isPopupNew = true;
+    editor.popupScroll = 0;
 }
 
 /// Opens a menu about something at the pointer.
@@ -237,8 +250,9 @@ internal void showPopup(this var app.App editor, shapes.Area whole)
 
 /// Draws the box of a popup with this size, and returns the area inside. A click anywhere else
 /// closes it.
-shapes.Area startPopup(this var app.App editor, shapes.Area whole, float32 width, float32 height)
+shapes.Area startPopup(this var app.App editor, shapes.Area whole, float32 width, float32 wantedHeight)
 {
+    val height = min(wantedHeight, whole.height);
     val colors = editor.ui.look.theme;
     val place = editor.popupPlace;
     val area = shapes.Area
@@ -251,7 +265,8 @@ shapes.Area startPopup(this var app.App editor, shapes.Area whole, float32 width
     editor.ui.cover(area);
     editor.ui.screen.fillRaised(area, editor.ui.of(7), colors.raised, colors.line);
     val isOutside = !area.contains(editor.ui.pointer) && editor.ui.pointer.y > editor.ui.of(topHeight);
-    if (isOutside && (editor.ui.wasPressed || editor.ui.wasRightPressed) || editor.ui.takeKey(.Escape))
+    val isOpening = exchange(var editor.isPopupNew, false);
+    if (isOutside && !isOpening && (editor.ui.wasPressed || editor.ui.wasRightPressed) || editor.ui.takeKey(.Escape))
     {
         editor.popup = .Nothing;
     }
@@ -278,7 +293,15 @@ void showMenu(this var app.App editor, commands.Menu menu, shapes.Area whole)
         }
     }
     val colors = editor.ui.look.theme;
-    var rest = editor.startPopup(whole, width, height);
+    val inner = editor.startPopup(whole, width, height);
+    val hidden = max(height - editor.ui.of(10) - inner.height, 0);
+    if (hidden > 0 && editor.ui.isOver(inner))
+    {
+        editor.popupScroll -= editor.ui.wheelY * editor.ui.of(52);
+    }
+    editor.popupScroll = editor.popupScroll.clamp(0, hidden);
+    var rest = shapes.Area { x = inner.x, y = inner.y - editor.popupScroll, width = inner.width, height = inner.height + hidden };
+    editor.ui.screen.clip(inner);
     var ?commands.Command chosen = null;
     for (each in entries)
     {
@@ -292,8 +315,9 @@ void showMenu(this var app.App editor, commands.Menu menu, shapes.Area whole)
         val place = rest.takeTop(editor.ui.of(26));
         val isEnabled = editor.canDo(each);
         val number = widgets.numberOf("menu", cast<usize>(cast<uint8>(each)));
-        val touch = if (isEnabled) editor.ui.row(number, place, place, false) else editor.ui.touch(number, place);
-        editor.ui.name(entry.title, place);
+        val seen = place.common(inner);
+        val touch = if (isEnabled) editor.ui.row(number, place, inner, false) else editor.ui.touch(number, seen);
+        editor.ui.name(entry.title, seen);
         var row = place;
         val mark = row.takeLeft(editor.ui.of(30));
         val icon = if (editor.isOn(each)) icons.Icon.Check else entry.icon;
@@ -308,6 +332,7 @@ void showMenu(this var app.App editor, commands.Menu menu, shapes.Area whole)
         editor.ui.write(row, entry.title, if (isEnabled) colors.text else faint);
         chosen = if (touch.isClicked && isEnabled) each else chosen;
     }
+    editor.ui.screen.clip(null);
     if (chosen != null)
     {
         editor.popup = .Nothing;

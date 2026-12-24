@@ -178,6 +178,8 @@ public struct App
     internal Map<string, List<messages.Problem>> problems = Map<string, List<messages.Problem>>();
 
     internal Popup popup = .Nothing;
+    internal bool isPopupNew = false; // The click that opened it does not close it.
+    internal float32 popupScroll = 0; // If the window is too small for all of it.
     internal shapes.Point popupPlace = shapes.Point { x = 0, y = 0 };
     internal dialogs.Dialog dialog = .Nothing;
     internal dialogs.State asked = dialogs.State {};

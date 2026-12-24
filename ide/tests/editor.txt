@@ -50,7 +50,6 @@ rest paths.nameOf
 expectHover paths
 expectSeen Import 'std.paths'
 hold 5 5
-wait 300
 expectSeen Import 'std.paths'
 press Import 'std.paths'
 expect import std.paths;
