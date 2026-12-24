@@ -35,6 +35,12 @@ void Generator::finishFunction()
 {
     allocations->eraseFromParent();
     llvm::EliminateUnreachableBlocks(*code);
+    // Without a jump at the start, debuggers know where the parameters are stored and stop behind that.
+    llvm::BasicBlock* first = code->getEntryBlock().getSingleSuccessor();
+    if (first != nullptr)
+    {
+        llvm::MergeBlockIntoPredecessor(first); // Only if nothing else jumps to it.
+    }
 }
 
 void Generator::define(const Graph& made, llvm::Function& function)
@@ -47,12 +53,9 @@ void Generator::define(const Graph& made, llvm::Function& function)
         startDebugScope(*made.function);
     }
     makeVariables(); // Without a place in the text, so that debuggers stop behind it.
-    if (made.function != nullptr)
-    {
-        setLocation(made.function->body->range);
-    }
     if (made.function != nullptr && defineAtomic(*made.function))
     {
+        setLocation(made.function->body->range);
         Exit exit;
         exit.kind = ExitKind::Return;
         leave(exit);
