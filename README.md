@@ -119,10 +119,10 @@ Project project = Project
 
 Nothing is ever downloaded during a build. `tempra vendor <git address> <version> [folder in it]` copies a library into the project, and a library cannot bring in others silently: the project has to list each one.
 
-[TempraPackages](https://github.com/AlpineJoyrider/TempraPackages) has libraries by others that are ready to use. SDL is there, for windows, input and drawing:
+[TempraPackages](https://github.com/AlpineCone/TempraPackages) has libraries by others that are ready to use. SDL is there, for windows, input and drawing:
 
 ```
-tempra vendor https://github.com/AlpineJoyrider/TempraPackages main sdl
+tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
 ```
 
 `tempra help` lists the rest. The library has modules for files, paths, programs, time, threads, atomic values, random numbers and mathematics so far; see [library/std](library/std). Text, lists, maps and sets are always there.
@@ -168,7 +168,7 @@ Objects of C++ are owned, borrowed and destroyed like all others, so a pointer i
 
 ## Building the compiler
 
-It needs CMake 3.25, a compiler for C++23, and LLVM with Clang and LLD as static libraries from [LlvmClangLldPackage](https://github.com/AlpineJoyrider/LlvmClangLldPackage/releases). Unpack one of those and name its folder in `CMAKE_PREFIX_PATH`. On Windows with ARM64, use clang-cl.
+It needs CMake 3.25, a compiler for C++23, and LLVM with Clang and LLD as static libraries from [LlvmClangLldPackage](https://github.com/AlpineCone/LlvmClangLldPackage/releases). Unpack one of those and name its folder in `CMAKE_PREFIX_PATH`. On Windows with ARM64, use clang-cl.
 
 ```
 cmake -S . -B build -DCMAKE_PREFIX_PATH=<folder of the package>

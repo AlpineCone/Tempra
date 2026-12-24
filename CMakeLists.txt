@@ -49,7 +49,7 @@ if(WIN32)
 endif()
 
 # Without LLVM, only the parser is built. Set CMAKE_PREFIX_PATH to an unpacked
-# package from github.com/AlpineJoyrider/LlvmClangLldPackage to get the compiler.
+# package from github.com/AlpineCone/LlvmClangLldPackage to get the compiler.
 find_package(LLVMClangStatic CONFIG)
 if(LLVMClangStatic_FOUND)
   include(cmake/EmbedLibrary.cmake)

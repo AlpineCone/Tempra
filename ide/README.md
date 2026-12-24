@@ -1,10 +1,10 @@
 # The Tempra editor
 
-An editor for Tempra, written in Tempra. Windows, input and drawing go through [SDL](https://github.com/AlpineJoyrider/TempraPackages/tree/main/sdl), which `tempra` compiles together with the editor. Letters, icons and shapes are drawn by the editor itself, and everything that it knows about code comes from `tempra language-server`.
+An editor for Tempra, written in Tempra. Windows, input and drawing go through [SDL](https://github.com/AlpineCone/TempraPackages/tree/main/sdl), which `tempra` compiles together with the editor. Letters, icons and shapes are drawn by the editor itself, and everything that it knows about code comes from `tempra language-server`.
 
 ```
 cd ide
-tempra vendor https://github.com/AlpineJoyrider/TempraPackages main sdl
+tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
 tempra build -O2
 build/O2/tempraEditor <folder or file>
 ```

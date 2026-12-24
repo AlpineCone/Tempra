@@ -66,7 +66,7 @@ jobs:
       - name: Get LLVM, Clang and LLD
         run: |
           name=llvm-clang-static-$LLVM_VERSION-${{ matrix.package }}
-          curl -fsSL --retry 5 -o llvm.zip "https://github.com/AlpineJoyrider/LlvmClangLldPackage/releases/download/llvm-static-$LLVM_VERSION/$name.zip"
+          curl -fsSL --retry 5 -o llvm.zip "https://github.com/AlpineCone/LlvmClangLldPackage/releases/download/llvm-static-$LLVM_VERSION/$name.zip"
           7z x -y -ollvm llvm.zip > /dev/null || unzip -q llvm.zip -d llvm
           # The packages for Linux and macOS have an archive inside.
           for archive in llvm/*.tar.xz; do
@@ -98,7 +98,7 @@ jobs:
       - name: Build the editor
         run: |
           cd ide
-          ../compiler/tempra vendor https://github.com/AlpineJoyrider/TempraPackages main sdl
+          ../compiler/tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
           ../compiler/tempra test
           ../compiler/tempra build -O2
       - name: Screen
