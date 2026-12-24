@@ -3,6 +3,7 @@
 #include "comptime/Interpreter.h"
 #include "semantic/Index.h"
 #include "semantic/Ir.h"
+#include "semantic/Layout.h"
 #include "semantic/Module.h"
 
 #include <bit>
@@ -1142,22 +1143,9 @@ private:
     Expr* checkVolatile(const CallExpr& node, std::string_view name);
     static Expr* place(Expr* expr, SourceRange range);
 
-    struct Layout
-    {
-        uint64_t size;
-        uint64_t alignment;
-    };
-
-    static uint64_t padded(uint64_t size, uint64_t alignment);
-    static constexpr uint64_t hugeSize = uint64_t{1} << 60;
-    /// Set when a layout was asked for before all fields were known.
-    bool sawUnfinished = false;
-    /// Size and alignment on 64-bit targets. The test program
-    /// layout.tempra checks that LLVM agrees.
+    Layouts layouts;
+    /// Size and alignment on 64-bit targets.
     Layout layoutOf(const Type* type);
-    Layout layoutOf(StructInfo& info);
-    /// The layout of a struct with these fields.
-    Layout layoutOf(std::span<const Type* const> fields);
 
     // ---- operators
     static bool isShift(BinaryOperator op);

@@ -50,6 +50,12 @@ if(LLVMClangStatic_FOUND)
     "${CMAKE_CURRENT_BINARY_DIR}/Library.cpp"
     source/c/Calls.cpp
     source/comptime/Interpreter.cpp
+    source/middle/Analyze.cpp
+    source/middle/Builder.cpp
+    source/middle/Glue.cpp
+    source/middle/Graph.cpp
+    source/middle/Properties.cpp
+    source/middle/Writer.cpp
     source/semantic/Checker.cpp
     source/semantic/CheckerCalls.cpp
     source/semantic/CheckerConstants.cpp
@@ -70,6 +76,7 @@ if(LLVMClangStatic_FOUND)
     source/semantic/CheckerTypeNames.cpp
     source/semantic/Floats.cpp
     source/semantic/Index.cpp
+    source/semantic/Layout.cpp
     source/semantic/Module.cpp
     source/semantic/Registers.cpp
     source/semantic/Types.cpp)

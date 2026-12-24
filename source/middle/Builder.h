@@ -1,0 +1,143 @@
+#pragma once
+
+#include "middle/Writer.h"
+#include "semantic/Layout.h"
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace tempra
+{
+
+/// Turns the checked body of a function into a graph.
+class Builder : Writer
+{
+public:
+    /// Takes the graphs of the short functions that are found on the way.
+    using Graphs = std::map<const Function*, std::unique_ptr<Graph>>;
+
+    Builder(Program& program, Properties& properties, Graphs& graphs) : Writer(program, properties), graphs(graphs) {}
+
+    std::unique_ptr<Graph> build(const Function& function);
+
+private:
+    Graphs& graphs;
+    const Function* function = nullptr;
+
+    /// Something that has to happen when a scope ends.
+    struct Entry
+    {
+        enum class Kind : uint8_t
+        {
+            Variable,
+            Defer,
+            ErrorDefer,
+            /// The parts of `this` that a constructor has made when it fails.
+            Unfinished,
+        };
+        Kind kind = Kind::Variable;
+        uint32_t variable = none;
+        const Stmt* body = nullptr;
+    };
+
+    struct Loop
+    {
+        const Stmt* stmt;
+        uint32_t next; ///< Where `continue` goes.
+        uint32_t end; ///< Where `break` goes.
+        size_t depth; ///< How many scopes are around it.
+    };
+
+    std::vector<std::vector<Entry>> scopes;
+    std::vector<Loop> loops;
+    std::map<const Local*, uint32_t> variables;
+    std::map<const Local*, uint32_t> captured; ///< Numbers of what a short function uses.
+    std::vector<bool> isCaptureChanged;
+    uint32_t environment = none;
+    /// Places that were computed before, and must not be computed twice.
+    std::map<const Expr*, Place> knownPlaces;
+    bool isBaseMade = false; ///< Whether `this` of a constructor has the parts of its base class.
+
+    // ---- variables and scopes
+    /// A variable without a name that ends with the scope.
+    Place temporary(const Type* type);
+    void begin(uint32_t variable);
+    void endLater(uint32_t variable);
+    uint32_t declareLocal(const Local& local);
+    void push() { scopes.emplace_back(); }
+    void pop();
+    /// Writes what happens when the scopes from `depth` on are left.
+    void leave(size_t depth, bool isError);
+    void end(const Entry& entry, bool isError);
+
+    template <typename Body>
+    void inScope(const Body& body)
+    {
+        push();
+        body();
+        pop();
+    }
+
+    // ---- places and values
+    static bool isPlace(const Expr& expr);
+    static bool isCalm(const Expr& expr);
+    /// The place that an expression names, or a new one with its value.
+    Place place(const Expr& expr);
+    Place placeOf(const Local& local);
+    Place element(Place base, const Expr& index, const Type* type);
+    /// Notes that a place is changed, or lent to someone who may change it.
+    void noteChange(const Place& place);
+    /// Computes a value and puts it into a place that has none yet.
+    void into(const Place& target, const Expr& expr);
+    void compute(const Place& target, const Expr& expr);
+    /// A value as an operand.
+    Operand operand(const Expr& expr);
+    /// Several values, computed from left to right.
+    std::vector<Operand> operands(const std::vector<const Expr*>& exprs);
+    std::vector<Operand> operands(List<Expr*> exprs);
+    Operand read(const Place& place);
+    Operand keep(Operand value);
+    /// A borrowed reference made from one that may be owned.
+    Operand lend(const Expr& expr, bool isMutable, const Type* type);
+    Operand lend(const Place& place, bool isMutable, const Type* type);
+    Operand addressOf(const Place& place, bool isMutable, const Type* type = nullptr);
+
+    // ---- expressions
+    void condition(const Expr& expr, uint32_t whenTrue, uint32_t whenFalse);
+    void convert(const Place& target, const Expr& expr);
+    void binary(const Place& target, const Expr& expr);
+    void compare(const Place& target, const Expr& expr);
+    void callFunction(const Place& target, const Expr& expr);
+    void construct(const Place& target, const Expr& expr);
+    /// Calls the constructor for memory whose address is known, and checks
+    /// whether it failed. Then `whenFailed` gets the error.
+    template <typename Failed>
+    void constructAt(const Place& object, const Expr& expr, const Failed& whenFailed);
+    std::vector<Operand> arguments(const Function* target, const Type* type, List<Expr*> items, Operand* self);
+    void makeNew(const Place& target, const Expr& expr);
+    void closure(const Place& target, const Expr& expr);
+    void switchOver(const Place& target, const Expr& expr);
+    void bind(const SwitchBranch& branch, const Place& subject, bool isKept);
+    void attempt(const Place& target, const Expr& expr);
+    void handle(const Place& target, const Expr& expr);
+    /// Leaves the function with an error.
+    void failWith(Operand error);
+
+    // ---- statements
+    void statement(const Stmt& stmt);
+    void localStatement(const Stmt& stmt);
+    void assignStatement(const Stmt& stmt);
+    void ifStatement(const Stmt& stmt);
+    void whileStatement(const Stmt& stmt);
+    void rangeLoop(const Stmt& stmt);
+    void elementLoop(const Stmt& stmt);
+    void returnStatement(const Stmt& stmt);
+    void assembly(const Stmt& stmt);
+    void startConstructor();
+    void finishFunction();
+};
+
+} // namespace tempra

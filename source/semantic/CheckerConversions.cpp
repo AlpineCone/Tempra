@@ -316,6 +316,10 @@ Expr* Checker::tryCoerce(Expr* value, const Type* type)
         return make(ExprKind::ArraySlice, type, value->range,
             isFixed ? globalValue(*makeGlobal("list", value), value->range) : temporary(value, "a list that is written here"));
     }
+    if (from->is(TypeKind::Array) && type == types.slice(from->element, false) && isPlace(value))
+    {
+        return requireAligned(value) ? make(ExprKind::ArraySlice, type, value->range, value) : errorExpr(value->range);
+    }
     // A string literal ends with a zero byte, so C can read it.
     if (value->kind == ExprKind::String && type->is(TypeKind::Pointer) && !type->isMutable && !type->isOwned() &&
         type->element == types.char8)
@@ -397,7 +401,7 @@ Expr* Checker::coerce(Expr* value, const Type* type)
     }
     else if (from->is(TypeKind::Array) && type->is(TypeKind::Slice) && from->element == type->element)
     {
-        hint = type->isMutable ? "write '&var name[..]'" : "write 'name[..]'";
+        hint = type->isMutable ? "write '&var name[..]'" : "store it in a variable first";
     }
     else if (from->is(TypeKind::Pointer) && from->element->is(TypeKind::Array) && type->is(TypeKind::Slice) &&
         from->element->element == type->element)

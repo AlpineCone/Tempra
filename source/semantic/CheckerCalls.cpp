@@ -928,9 +928,9 @@ Expr* Checker::checkBuiltinCall(const CallExpr& node, const NameExpr& callee)
         {
             return make(ExprKind::Unknown, types.usize, range);
         }
-        sawUnfinished = false;
+        layouts.sawUnfinished = false;
         const Layout layout = layoutOf(type);
-        if (sawUnfinished)
+        if (layouts.sawUnfinished)
         {
             error(range, "the size of {} depends on itself", quoted(type));
             return errorExpr(range);

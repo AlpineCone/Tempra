@@ -1,0 +1,137 @@
+#include "middle/Properties.h"
+
+#include "semantic/Layout.h"
+#include "semantic/Module.h"
+
+#include <algorithm>
+
+namespace tempra
+{
+
+namespace
+{
+
+bool promises(const Type* parameter, std::string_view interface)
+{
+    return std::ranges::any_of(parameter->info->interfaces, [&](const TypeInfo* each) { return each->name == interface && each->module->isLibrary; });
+}
+
+/// Whether something holds for any part of a type. `known` breaks circles: while
+/// a type is looked at, it counts as one without the property.
+template <typename Test>
+bool anyPart(const Type* type, std::map<const Type*, bool>& known, const Test& test)
+{
+    const auto [found, isNew] = known.try_emplace(type, false);
+    if (!isNew)
+    {
+        return found->second;
+    }
+    bool result = false;
+    switch (type->kind)
+    {
+    case TypeKind::Array: result = type->length != 0 && test(type->element); break;
+    case TypeKind::Optional: result = test(type->element); break;
+    case TypeKind::Result: result = test(type->element) || test(type->failure); break;
+    case TypeKind::Struct:
+        result = std::ranges::any_of(type->structure->fields, [&](const Field& field) { return !field.isShared && test(field.type); });
+        break;
+    case TypeKind::Enum:
+        result = std::ranges::any_of(
+            type->enumeration->variants, [&](const Variant& variant) { return std::ranges::any_of(variant.payload, test); });
+        break;
+    default: break;
+    }
+    known[type] = result;
+    return result;
+}
+
+} // namespace
+
+bool Properties::isScalar(const Type* type)
+{
+    return type->isNumber() || type->is(TypeKind::Character) || type->is(TypeKind::Bool);
+}
+
+bool Properties::isByAddress(const Type* type, PassMode mode)
+{
+    if (mode != PassMode::Read)
+    {
+        return mode == PassMode::Change;
+    }
+    return !isScalar(type) && !type->isReference() && !type->isNullable();
+}
+
+bool Properties::isLent(const Type* type)
+{
+    if (type->isNullable())
+    {
+        type = type->element;
+    }
+    return type->isReference() && type->ownership == Ownership::Borrowed && (type->isMutable || type->is(TypeKind::Function));
+}
+
+bool Properties::isView(const Type* type)
+{
+    return (type->is(TypeKind::Struct) && type->structure->isRef) || (type->is(TypeKind::Enum) && holdsBorrow(type));
+}
+
+bool Properties::isCopyable(const Type* type)
+{
+    switch (type->kind)
+    {
+    case TypeKind::Parameter: return promises(type, "Copyable");
+    case TypeKind::Pointer:
+    case TypeKind::Slice:
+    case TypeKind::InterfacePointer: return type->isRaw() || (!type->isOwned() && !type->isMutable);
+    case TypeKind::Function: return type->isRaw();
+    case TypeKind::Interface: return false;
+    case TypeKind::Struct:
+        if (type->structure->isClass || type->structure->destructor != nullptr)
+        {
+            return false;
+        }
+        break;
+    default: break;
+    }
+    return !anyPart(type, copyable, [this](const Type* part) { return !isCopyable(part); });
+}
+
+bool Properties::needsDrop(const Type* type)
+{
+    switch (type->kind)
+    {
+    case TypeKind::Parameter: return !promises(type, "Copyable");
+    case TypeKind::Pointer:
+    case TypeKind::Slice:
+    case TypeKind::InterfacePointer:
+    case TypeKind::Function: return type->isOwned();
+    case TypeKind::Interface: return true;
+    case TypeKind::Struct:
+        if (type->structure->destructor != nullptr || Layouts::hasHeader(*type->structure))
+        {
+            return true;
+        }
+        break;
+    default: break;
+    }
+    return anyPart(type, dropped, [this](const Type* part) { return needsDrop(part); });
+}
+
+bool Properties::holdsBorrow(const Type* type)
+{
+    switch (type->kind)
+    {
+    case TypeKind::Pointer:
+    case TypeKind::Slice:
+    case TypeKind::InterfacePointer:
+    case TypeKind::Function:
+        return type->ownership == Ownership::Borrowed || (type->isOwned() && !type->is(TypeKind::Function) && holdsBorrow(type->element));
+    case TypeKind::Struct:
+        return type->structure->isRef ||
+            std::ranges::any_of(type->structure->arguments,
+                [this](const GenericArgument& argument) { return argument.type != nullptr && holdsBorrow(argument.type); });
+    default: return anyPart(type, borrowing, [this](const Type* part) { return holdsBorrow(part); });
+    }
+}
+
+} // namespace tempra

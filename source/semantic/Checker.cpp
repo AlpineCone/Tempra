@@ -114,7 +114,7 @@ void Checker::run()
     {
         if (!info.isAbstract)
         {
-            layoutOf(info); // The rest of the compiler needs it.
+            layoutOf(info.type); // The rest of the compiler needs it.
         }
     }
     for (StructInfo& info : program.structs)

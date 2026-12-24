@@ -946,7 +946,8 @@ const Type* Checker::asTypeName(const Node* node)
         return builtin;
     }
     const auto found = symbols().find(name->name.text);
-    if (found == symbols().end() || (found->second.type == nullptr && found->second.alias == nullptr && found->second.generic == nullptr))
+    const Symbol* symbol = found != symbols().end() ? &found->second : coreSymbol(name->name.text);
+    if (symbol == nullptr || (symbol->type == nullptr && symbol->alias == nullptr && symbol->generic == nullptr))
     {
         return nullptr;
     }
