@@ -4,6 +4,7 @@ import commands;
 import debugging.messages;
 import debugging.session;
 import jobs;
+import pages.dialogs;
 import std.files;
 import std.paths;
 import text.editing;
@@ -42,6 +43,7 @@ internal void start(this var app.App editor, str what, str about, str title = ""
     editor.job = jobs.Job(command, folder) catch (error)
     {
         editor.say("{compiler}: {error}");
+        editor.askForCompiler();
         return;
     };
 }

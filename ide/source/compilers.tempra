@@ -1,0 +1,64 @@
+// Where the Tempra compiler is, which knows everything about the code and builds it.
+import language.addresses;
+import std.files;
+import std.paths;
+import std.processes;
+
+internal str compilerName = if (target.system == .Windows) "tempra.exe" else "tempra";
+
+/// The folders in which a compiler ends up when people build it themselves.
+[]str usualFolders = ["", "build", "build/Release", "build/Debug", "compiler"];
+
+/// The compiler in a folder, or in one of those in it where it usually is.
+internal ?string compilerIn(str folder)
+{
+    for (inner in usualFolders)
+    {
+        val path = paths.join(if (inner == "") string(folder) else paths.join(folder, inner), compilerName);
+        if (files.isFile(path))
+        {
+            return addresses.unified(path);
+        }
+    }
+    return null;
+}
+
+/// Looks for the compiler: the one that 'TEMPRA' names, the one that was used the last time,
+/// one next to the editor or in a folder around it, and one in 'PATH'.
+internal ?string findCompiler(str remembered)
+{
+    val named = processes.environment("TEMPRA") ?? string("");
+    for (path in [named.view(), remembered])
+    {
+        if (path != "" && files.isFile(path))
+        {
+            return string(path);
+        }
+    }
+    val program = processes.programPath();
+    if (program != null)
+    {
+        val path = addresses.unified(program);
+        var folder = paths.folder(path);
+        while (folder != "")
+        {
+            val found = compilerIn(folder);
+            if (found != null)
+            {
+                return found;
+            }
+            val outer = paths.folder(folder);
+            folder = if (outer.length < folder.length) outer else "";
+        }
+    }
+    val searched = processes.environment("PATH") ?? string("");
+    for (folder in searched.split(if (target.system == .Windows) ";" else ":"))
+    {
+        val path = paths.join(folder, compilerName);
+        if (folder != "" && files.isFile(path))
+        {
+            return addresses.unified(path);
+        }
+    }
+    return null;
+}

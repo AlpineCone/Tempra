@@ -83,6 +83,8 @@ public struct Settings
     /// The files of the chosen fonts. Empty for the ones that the editor brings along.
     public string codeFont = "";
     public string wordsFont = "";
+    /// Where the compiler is, if somebody had to show that.
+    public string compiler = "";
     public Options options = Options {};
     public float32 treeWidth = 230;
     public float32 panelHeight = 200;

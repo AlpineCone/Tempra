@@ -1,5 +1,6 @@
 // The editor as a whole: what is open, and what each command does.
 import commands;
+import compilers;
 import debugging.session;
 import drawing.canvas;
 import drawing.shapes;
@@ -149,8 +150,9 @@ public struct App
     internal widgets.Interface ui;
     internal settings.Settings settings;
     internal string settingsFolder; // Empty if nothing should be remembered.
-    internal string compiler;
+    internal string compiler = ""; // Its path, or an empty text if nobody knows it.
     internal ?client.Client server = null;
+    internal uint64 serverStartedAt = 0;
     internal Map<int64, Question> questions = Map<int64, Question>();
 
     /// The open projects, and which one of them is built and runs.
@@ -234,11 +236,11 @@ public struct App
     internal bool isClosing = false;
     internal string pictureName = ""; // Where the next picture is saved, for tests.
 
-    public Error!this(str compiler, str settingsFolder)
+    public Error!this(str settingsFolder)
     {
-        this.compiler = string(compiler);
         this.settingsFolder = string(settingsFolder);
         settings = loadSettings(settingsFolder);
+        compiler = compilers.findCompiler(settings.compiler) ?? string("");
         frame = window.Window("Tempra", settings.windowWidth, settings.windowHeight) catch (error) fail .Window(error);
         val screen = canvas.Canvas(frame.makeRenderer() catch (error) fail .Window(error)) catch (_) fail .Font;
         ui = widgets.Interface(screen, look.Look(theme.Theme(settings.palette, settings.colors), 1, 14, 1.5));
@@ -250,13 +252,48 @@ public struct App
         setTitle();
     }
 
-    void startServer() var
+    /// Starts the compiler as the server that knows the code, and tells it what is open.
+    internal void startServer() var
     {
+        server = null;
+        questions.clear();
+        formatThenSave = 0;
+        if (compiler == "")
+        {
+            return;
+        }
+        serverStartedAt = window.now();
         server = client.Client(compiler) catch (_) null;
         if (server == null)
         {
             say("'{compiler}' did not start, so there is no help with the code");
+            return;
         }
+        for (project in folders)
+        {
+            if (server != null)
+            {
+                server.changeProject(project, true);
+            }
+        }
+        for (each in views)
+        {
+            if (server != null && each.file.language == .Tempra)
+            {
+                server.open(each.path, each.file.document);
+            }
+        }
+        refreshAt = window.now();
+    }
+
+    /// Works with another compiler from now on.
+    internal void useCompiler(str path) var
+    {
+        compiler = string(path);
+        settings.compiler = string(path);
+        this.saveSettings();
+        startServer();
+        say("Tempra is in {paths.folder(path)}");
     }
 
     internal void setLook() var
@@ -560,9 +597,14 @@ public struct App
         {
             return;
         }
+        if (compiler == "" && commands.needsCompiler(command))
+        {
+            this.askForCompiler();
+            return;
+        }
         switch (command)
         {
-            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .UseProject, .BreakpointCondition, .BreakpointMessage, .About =>
+            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .UseProject, .BreakpointCondition, .BreakpointMessage, .About, .FindCompiler =>
                 this.openDialogFor(command),
             .Settings =>
             {

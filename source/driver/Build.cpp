@@ -15,6 +15,7 @@
 #include <llvm/TargetParser/Host.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -53,6 +54,18 @@ bool makeTemporaryFile(const char* ending, std::string& path)
     }
     path = std::string(made);
     return true;
+}
+
+/// Puts the path of this program into the environment of those that it starts.
+void showThisCompiler()
+{
+    static int anchor = 0;
+    const std::string self = llvm::sys::fs::getMainExecutable("tempra", &anchor);
+#ifdef _WIN32
+    _putenv_s("TEMPRA", self.c_str());
+#else
+    setenv("TEMPRA", self.c_str(), 1);
+#endif
 }
 
 /// Compiles the C files and puts everything together.
@@ -574,6 +587,8 @@ int buildAndRun(Options& options, bool isDebugged)
     {
         return 1;
     }
+    // Programs that work with the compiler, such as the editor, use the one that runs them.
+    showThisCompiler();
     if (isDebugged)
     {
         return debugProgram(program, options.programArguments);

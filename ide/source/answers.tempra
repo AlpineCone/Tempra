@@ -53,8 +53,14 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
         .Started => editor.refreshAt = window.now(),
         .Ended =>
         {
+            // It gets another chance, but not if it stops again and again.
+            if (window.now() > editor.serverStartedAt + 10000)
+            {
+                editor.startServer();
+                return;
+            }
             editor.server = null;
-            editor.say("The language server has stopped");
+            editor.say("There is no help with the code, because the compiler has stopped");
         }
         .Suggestions(items) =>
         {

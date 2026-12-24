@@ -9,7 +9,7 @@ tempra build -O2
 build/O2/tempraEditor <folder or file>
 ```
 
-It uses the `tempra` that stands beside it, or the one that `TEMPRA` names, or the one in `PATH`.
+It finds the compiler by itself if that is in the folder of this repository, in `build` for example, or next to the editor, or in `PATH`. `TEMPRA` can name another one. If there is none, the editor asks where it is and remembers that; *Help > Choose the compiler…* changes it.
 
 ## What it does
 

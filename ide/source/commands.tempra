@@ -87,6 +87,7 @@ public enum Command
     TestProject,
     UseProject,
     CloseThisProject,
+    FindCompiler,
     About,
 }
 
@@ -189,6 +190,7 @@ public []Entry entries = [
     Entry { command = .TestProject, title = "Run its tests", icon = .Test },
     Entry { command = .UseProject, title = "Use another project in it…", icon = .Project },
     Entry { command = .CloseThisProject, title = "Close this project", icon = .Close },
+    Entry { command = .FindCompiler, title = "Choose the compiler…", icon = .Folder },
     Entry { command = .About, title = "About Tempra", icon = .Hint },
 ];
 
@@ -266,7 +268,7 @@ public []?Command commandsOf(Menu menu)
     .Run, .Debug, .Stop, null, .Continue, .Pause, .StepOver, .StepInto, .StepOut, .RunToLine, null, .ToggleBreakpoint, .BreakpointCondition,
     .BreakpointMessage, .RemoveBreakpoints, null, .Test, .Build,
 ];
-[]?Command inHelp = [.ShowCommands, null, .About];
+[]?Command inHelp = [.ShowCommands, .FindCompiler, null, .About];
 []?Command atCode = [
     .Cut, .Copy, .Paste, null, .GoToDefinition, .ListReferences, .Rename, .Fix, null, .ToggleComment, .Format, null, .RunToLine, .Watch,
 ];
@@ -360,4 +362,14 @@ public string describeKeys(Entry entry)
         }
     }
     return result;
+}
+
+/// Whether a command does nothing without the compiler.
+public bool needsCompiler(Command command)
+{
+    return switch (command)
+    {
+        .NewProject, .Build, .Run, .Debug, .Test, .BuildProject, .TestProject => true,
+        else => false,
+    };
 }

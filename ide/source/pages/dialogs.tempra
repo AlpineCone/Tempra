@@ -1,6 +1,7 @@
 // The questions that the editor asks in the middle of the window.
 import app;
 import commands;
+import compilers;
 import drawing.icons;
 import drawing.shapes;
 import pages.folderBrowser;
@@ -31,6 +32,7 @@ public enum Dialog
     ProjectChanged,
     LeaveChanged,
     Settings,
+    FindCompiler,
     About,
 
     str title()
@@ -44,6 +46,7 @@ public enum Dialog
             .NewFolder => "New folder",
             .RenameFile => "Rename",
             .DeleteFile => "Move this to the trash?",
+            .FindCompiler => "Where is the Tempra compiler?",
             .DeleteForGood => "Delete this for good?",
             .BreakpointCondition => "Stop only if this is true",
             .BreakpointMessage => "Print a message instead of stopping",
@@ -62,6 +65,7 @@ public enum Dialog
             .OpenFolder => "Open this folder",
             .RenameFile => "Rename",
             .DeleteFile => "Move to the trash",
+            .FindCompiler => "Use this folder",
             .DeleteForGood => "Delete for good",
             .BreakpointCondition, .BreakpointMessage => "Set",
             .CloseChanged, .ProjectChanged, .LeaveChanged => "Save",
@@ -85,7 +89,7 @@ public enum Dialog
         };
     }
 
-    bool hasBrowser => this == .NewProject || this == .OpenFolder;
+    bool hasBrowser => this == .NewProject || this == .OpenFolder || this == .FindCompiler;
     bool asksToSave => this == .CloseChanged || this == .ProjectChanged || this == .LeaveChanged;
 }
 
@@ -114,6 +118,7 @@ internal void openDialogFor(this var app.App editor, commands.Command command)
 {
     val subject = editor.subject.clone();
     val folder = if (files.isFolder(subject)) subject.clone() else string(paths.folder(subject));
+    editor.message = ""; // Dialogs show it, and it was about something else.
     switch (command)
     {
         .NewProject, .OpenFolder =>
@@ -121,6 +126,7 @@ internal void openDialogFor(this var app.App editor, commands.Command command)
             editor.asked.browser.open(editor.firstFolder());
             editor.ask(if (command == .NewProject) .NewProject else .OpenFolder, "");
         }
+        .FindCompiler => editor.askForCompiler(),
         .UseProject => editor.ask(.UseProject, editor.projectOfSubject()),
         .NewFile => editor.ask(.NewFile, folder),
         .NewFolder => editor.ask(.NewFolder, folder),
@@ -149,6 +155,14 @@ internal void openDialogFor(this var app.App editor, commands.Command command)
     }
 }
 
+/// Lets people show where the compiler is, because it is in none of the usual places.
+internal void askForCompiler(this var app.App editor)
+{
+    val known = string(paths.folder(editor.compiler));
+    editor.asked.browser.open(if (files.isFolder(known)) known.clone() else editor.firstFolder());
+    editor.ask(.FindCompiler, "");
+}
+
 internal void closeDialog(this var app.App editor)
 {
     editor.dialog = .Nothing;
@@ -160,6 +174,18 @@ internal void closeDialog(this var app.App editor)
 void answer(this var app.App editor)
 {
     val dialog = editor.dialog;
+    if (dialog == .FindCompiler)
+    {
+        val found = compilers.compilerIn(editor.asked.browser.folder);
+        if (found == null)
+        {
+            editor.say("There is no '{compilers.compilerName}' in this folder");
+            return;
+        }
+        editor.closeDialog();
+        editor.useCompiler(found);
+        return;
+    }
     val subject = editor.subject.clone();
     val typed = string(editor.asked.text.content.trim());
     if (typed == "" && (dialog == .NewProject || dialog == .NewFile || dialog == .NewFolder || dialog == .RenameFile))
@@ -256,7 +282,7 @@ internal void showDialog(this var app.App editor, shapes.Area whole)
     float32 of = editor.ui.look.scale;
     val about = editor.aboutDialog();
     val hasField = dialog.invitation() != "";
-    val asksToKeep = dialog.hasBrowser && !editor.folders.isEmpty;
+    val asksToKeep = dialog.hasBrowser && dialog != .FindCompiler && !editor.folders.isEmpty;
     val width = min((if (dialog.hasBrowser) cast<float32>(640) else 460) * of, whole.width - 20 * of);
     var height = 116 * of;
     height += if (about != "") 26 * of else 0;
@@ -347,6 +373,7 @@ string aboutDialog(this app.App editor)
 {
     return switch (editor.dialog)
     {
+        .FindCompiler => "The editor needs the program '{compilers.compilerName}'. Go to the folder that it is in.",
         .NewProject => string("It gets a folder of its own in the one below."),
         .UseProject => "Choose what '{paths.fileName(editor.subject)}' should use. Its code can import that afterwards.",
         .NewFile => "In {editor.nameOfFolder()}. Without an ending, it becomes a Tempra file.",

@@ -387,6 +387,7 @@ internal ?string makeProject(this var app.App editor, str folder, str name, bool
     val outcome = processes.runForOutput(command) catch (error)
     {
         editor.say("{compiler}: {error}");
+        editor.askForCompiler();
         return null;
     };
     if (outcome.exitCode != 0)

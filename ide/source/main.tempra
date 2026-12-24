@@ -8,13 +8,13 @@ import answers;
 import app;
 import input;
 import language.addresses;
+import pages.dialogs;
 import picture;
 import play;
 import programs;
 import std.console;
 import std.files;
 import std.paths;
-import std.processes;
 import window;
 import workspace;
 
@@ -46,12 +46,16 @@ import workspace;
     }
     // A test does not change what the person who runs it has set.
     val folder = settingsFolder ?? (if (player != null) string("") else window.settingsFolder());
-    var editor = app.App(findCompiler(), folder) catch (error)
+    var editor = app.App(folder) catch (error)
     {
         console.printErrorLine("The editor cannot start: {app.describe(error)}");
         return 1;
     };
     editor.openAtStart(opened);
+    if (editor.compiler == "")
+    {
+        editor.askForCompiler();
+    }
     while (!editor.isClosing)
     {
         val event = editor.frame.wait(if (player != null) 5 else editor.timeToWait());
@@ -150,21 +154,3 @@ string projectOf(str path)
 
 /// The compiler that the environment names, or the one beside the editor, or the one that the
 /// system finds.
-string findCompiler()
-{
-    val named = processes.environment("TEMPRA");
-    if (named != null)
-    {
-        return named;
-    }
-    val program = processes.programPath();
-    if (program != null)
-    {
-        val beside = paths.join(paths.folder(program), if (target.system == .Windows) "tempra.exe" else "tempra");
-        if (files.isFile(beside))
-        {
-            return beside;
-        }
-    }
-    return string("tempra");
-}
