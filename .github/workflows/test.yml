@@ -88,3 +88,10 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_REQUIRE_FIND_PACKAGE_LLVMClangStatic=ON ${{ matrix.options }}
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
+      - run: |
+          mkdir compiler
+          cp $(find build -maxdepth 2 \( -name tempra -o -name tempra.exe \) -type f) compiler/
+      - uses: actions/upload-artifact@v4 # TempraPackages tests its packages with it.
+        with:
+          name: tempra-${{ matrix.package }}
+          path: compiler
