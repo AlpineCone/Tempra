@@ -15,10 +15,12 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
 option(TEMPRA_SANITIZE "Build with the address and undefined-behavior sanitizers" OFF)
 
 add_library(tempraSyntax STATIC
+  source/syntax/Comments.cpp
   source/syntax/Dump.cpp
   source/syntax/Lexer.cpp
   source/syntax/Parser.cpp
   source/syntax/Token.cpp
+  source/syntax/Walk.cpp
   source/text/Diagnostics.cpp
   source/text/SourceFile.cpp)
 target_include_directories(tempraSyntax PUBLIC source)
@@ -38,8 +40,61 @@ if(WIN32)
   add_link_options(/STACK:8388608)
 endif()
 
+# Without LLVM, only the parser is built. Set CMAKE_PREFIX_PATH to an unpacked
+# package from github.com/AlpineJoyrider/LlvmClangLldPackage to get the compiler.
+find_package(LLVMClangStatic CONFIG)
+if(LLVMClangStatic_FOUND)
+  include(cmake/EmbedLibrary.cmake)
+  embed_library("${CMAKE_CURRENT_BINARY_DIR}/Library.cpp")
+  add_library(tempraCompiler STATIC
+    "${CMAKE_CURRENT_BINARY_DIR}/Library.cpp"
+    source/c/Calls.cpp
+    source/comptime/Interpreter.cpp
+    source/semantic/Checker.cpp
+    source/semantic/CheckerCalls.cpp
+    source/semantic/CheckerConstants.cpp
+    source/semantic/CheckerConversions.cpp
+    source/semantic/CheckerDeclarations.cpp
+    source/semantic/CheckerEditorNames.cpp
+    source/semantic/CheckerExpressions.cpp
+    source/semantic/CheckerGenerics.cpp
+    source/semantic/CheckerInterfaces.cpp
+    source/semantic/CheckerLayout.cpp
+    source/semantic/CheckerLiterals.cpp
+    source/semantic/CheckerOperators.cpp
+    source/semantic/CheckerPlaces.cpp
+    source/semantic/CheckerReflection.cpp
+    source/semantic/CheckerStatements.cpp
+    source/semantic/CheckerSwitch.cpp
+    source/semantic/CheckerText.cpp
+    source/semantic/CheckerTypeNames.cpp
+    source/semantic/Floats.cpp
+    source/semantic/Index.cpp
+    source/semantic/Module.cpp
+    source/semantic/Registers.cpp
+    source/semantic/Types.cpp)
+  target_link_libraries(tempraCompiler PUBLIC tempraSyntax LLVMClangStatic::LLVMClangStatic)
+  # As LLVM itself is built.
+  if(MSVC)
+    target_compile_options(tempraCompiler PRIVATE /GR- /Zc:preprocessor /external:W0 /wd4244 /wd4702) # Those two are about LLVM.
+    target_compile_definitions(tempraCompiler PRIVATE _CRT_SECURE_NO_WARNINGS CLANG_BUILD_STATIC)
+  else()
+    target_compile_options(tempraCompiler PRIVATE -fno-rtti)
+    # GCC takes the number in a small APInt for the address of a large one.
+    target_compile_options(tempraCompiler PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-free-nonheap-object>)
+  endif()
+  add_executable(tempra source/driver/Main.cpp)
+  target_link_libraries(tempra PRIVATE tempraCompiler)
+else()
+  message(WARNING "LLVMClangStatic was not found, so only the parser is built")
+endif()
+
 enable_testing()
 add_executable(parserTests tests/compiler/ParserTests.cpp)
 target_link_libraries(parserTests PRIVATE tempraSyntax)
 target_compile_definitions(parserTests PRIVATE TEMPRA_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME parser COMMAND parserTests)
+if(LLVMClangStatic_FOUND)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME check COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check.py" $<TARGET_FILE:tempra>)
+endif()

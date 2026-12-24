@@ -1,0 +1,48 @@
+struct Point
+{
+    int32 x;
+
+    this(int32 x)
+    {
+        this.x = x;
+    }
+}
+
+void print(int32 x)
+{
+}
+
+void print(int64 x)
+{
+}
+
+void rename(var int32 a)
+{
+}
+
+void same(int32 a)
+{
+}
+
+void same(int32 b) //! takes the same as the one on line 23
+{
+}
+
+void main()
+{
+    val p = Point(1, 2); //! too many arguments
+    print("x"); //! no 'print' takes these arguments
+    val q = Point(1);
+    q.x = 4; //! 'q' is immutable
+    var a = 5;
+    rename(a); //! this call can change the argument
+    rename(var q.x); //! 'q' is immutable
+    print(1);
+    uint8 z = 300; //! 300 does not fit in 'uint8'
+    own *Point h = q; //! expected an own *Point, found a Point
+    foo(); //! there is no 'foo' here
+    print("{a}"); //! no 'print' takes these arguments
+    val t = "a{a}b";
+    t = "c"; //! 't' is immutable
+    str bad = 5; //! expected a str, found a whole number
+}

@@ -1,0 +1,667 @@
+#include "semantic/Checker.h"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace tempra
+{
+
+const Type* Checker::resolveType(const Node* node)
+{
+    switch (node->kind)
+    {
+    case NodeKind::NamedType: return resolveNamed(*as<NamedType>(node));
+    case NodeKind::PointerType:
+    {
+        const auto& pointer = *as<PointerType>(node);
+        const Type* target = resolveType(pointer.target);
+        if (target->is(TypeKind::Never) || (target->is(TypeKind::Void) && pointer.ownership != Ownership::Raw))
+        {
+            errorWithHint(rangeOf(node), std::format("there is no value of {} to point to", quoted(target)),
+                target->is(TypeKind::Void) ? "C has such pointers; here they are written 'raw *void'" : "");
+            return types.error;
+        }
+        return target->is(TypeKind::Interface) ? types.interfacePointer(target, pointer.isMutable, pointer.ownership)
+                                               : types.pointer(target, pointer.isMutable, pointer.ownership);
+    }
+    case NodeKind::SliceType:
+    {
+        const auto& slice = *as<SliceType>(node);
+        return types.slice(resolveValueType(slice.element, "a slice holds"), slice.isMutable, slice.ownership);
+    }
+    case NodeKind::ArrayType:
+    {
+        const auto& array = *as<ArrayType>(node);
+        const Type* element = resolveValueType(array.element, "an array holds");
+        const std::optional<uint64_t> length = arrayLength(array.length);
+        if (!length)
+        {
+            return types.error;
+        }
+        const Type* type = types.array(element, *length);
+        if (!structsDone)
+        {
+            pendingArrays.push_back({type, rangeOf(node), module});
+            return type;
+        }
+        return checkArraySize(type, rangeOf(node)) ? type : types.error;
+    }
+    case NodeKind::OptionalType: return types.optional(resolveValueType(as<OptionalType>(node)->value, "an optional holds"));
+    case NodeKind::FunctionType:
+    {
+        const auto& function = *as<FunctionType>(node);
+        const Type* result = resolveType(function.result);
+        std::vector<const Type*> parameters;
+        std::vector<PassMode> modes;
+        for (const ParameterType& parameter : function.parameters)
+        {
+            parameters.push_back(resolveValueType(parameter.type, "a parameter is"));
+            modes.push_back(modeOf(parameter.mode, parameter.type));
+        }
+        return types.function(result, parameters, modes, function.isOwned ? Ownership::Owned : Ownership::Borrowed);
+    }
+    case NodeKind::ResultType:
+    {
+        const auto& result = *as<ResultType>(node);
+        const Type* value = resolveType(result.value);
+        if (result.error == nullptr)
+        {
+            errorWithHint(rangeOf(node), "the error type must be named here", "only a function with a body can leave it out");
+            return types.error;
+        }
+        const Type* failure = resolveErrorType(result.error);
+        return types.result(value, failure);
+    }
+    case NodeKind::ErrorNode: ++errorsFound; return types.error;
+    default: error(rangeOf(node), "expected a type"); return types.error;
+    }
+}
+
+PassMode Checker::modeOf(PassMode written, const Node* type)
+{
+    if (const auto* optional = as<OptionalType>(type))
+    {
+        return modeOf(written, optional->value);
+    }
+    const auto* pointer = as<PointerType>(type);
+    const auto* slice = as<SliceType>(type);
+    const auto* function = as<FunctionType>(type);
+    const bool isOwned = (pointer != nullptr && pointer->ownership == Ownership::Owned) ||
+        (slice != nullptr && slice->ownership == Ownership::Owned) || (function != nullptr && function->isOwned);
+    return written == PassMode::Read && isOwned ? PassMode::Take : written;
+}
+
+const Type* Checker::resolveErrorType(const Node* node)
+{
+    const Type* type = resolveType(node);
+    if (!type->isError() && !type->is(TypeKind::Enum))
+    {
+        error(rangeOf(node), "an error is an enum, not {}", quoted(type));
+        return types.error;
+    }
+    return type;
+}
+
+const Type* Checker::resolveValueType(const Node* node, std::string_view use)
+{
+    const Type* type = resolveType(node);
+    if (type->is(TypeKind::Void) || type->is(TypeKind::Never))
+    {
+        error(rangeOf(node), "{} a value, and {} has none", use, quoted(type));
+        return types.error;
+    }
+    if (type->is(TypeKind::Interface))
+    {
+        if (currentType != nullptr && type == currentType->type && mentionsSelf(node))
+        {
+            return type; // Stands for the type that has the interface.
+        }
+        errorWithHint(rangeOf(node), std::format("{} a value, and {} is an interface", use, quoted(type)),
+            std::format("use a pointer, as in '*{}'", type->name));
+        return types.error;
+    }
+    if (type->is(TypeKind::Struct) && type->structure->isClass)
+    {
+        errorWithHint(rangeOf(node),
+            std::format("{} a value, and objects of the class {} are only used through a pointer", use, quoted(type)),
+            std::format("write 'own *{}' to own one, or '*{}' to borrow it", type->name, type->name));
+        return types.error;
+    }
+    if (isOpaque(type))
+    {
+        errorWithHint(rangeOf(node), std::format("{} a value, but C hides what is in {}", use, quoted(type)),
+            std::format("use a pointer, as in '?raw *{}'", type->name));
+        return types.error;
+    }
+    return type;
+}
+
+const Type* Checker::targetOf(const AliasDecl& alias)
+{
+    if (!alias.isComputed)
+    {
+        return resolveType(alias.target);
+    }
+    const Body outer = enterComptime();
+    body.buildsType = true;
+    Expr* value = checkValue(alias.target, types.typeType);
+    body = outer;
+    if (value->kind == ExprKind::Error)
+    {
+        return types.error;
+    }
+    if (!value->type->is(TypeKind::Type))
+    {
+        errorWithHint(rangeOf(alias.target), std::format("this gives {}, and not a type", withArticle(value->type)),
+            "call a function that returns 'Type'");
+        return types.error;
+    }
+    value = computeConstant(value, alias.target, "this type");
+    if (value->kind == ExprKind::Type)
+    {
+        return value->made;
+    }
+    // If it depends on what stands for the parameters, code that uses it is
+    // checked only when that is known.
+    return types.error;
+}
+
+Expr* Checker::typeExpr(const Type* type, SourceRange range)
+{
+    if (type->isError())
+    {
+        return errorExpr(range);
+    }
+    if (type->is(TypeKind::Void) || type->is(TypeKind::Never) || type->is(TypeKind::Interface) || isOpaque(type))
+    {
+        error(range, "{} has no values, so a function cannot give it as a type", quoted(type));
+        return errorExpr(range);
+    }
+    Expr* expr = make(ExprKind::Type, types.typeType, range);
+    expr->made = type;
+    return expr;
+}
+
+Expr* Checker::checkStructType(const StructExpr& node)
+{
+    const SourceRange range = rangeOf(&node);
+    if (!body.buildsType || body.function == nullptr)
+    {
+        errorWithHint(range, "a struct without a name can only be the result of a function that returns 'Type'",
+            "declare it outside of the function, with a name");
+        return errorExpr(range);
+    }
+    // It can name what the function around it was made for.
+    GenericArguments arguments = body.function->arguments;
+    if (const TypeInfo* owner = typeAround(*body.function))
+    {
+        arguments.insert(arguments.end(), owner->arguments.begin(), owner->arguments.end());
+    }
+    auto* declaration = program.arena.create<StructDecl>();
+    declaration->firstToken = node.firstToken;
+    declaration->endToken = node.endToken;
+    declaration->name = {body.function->declaration->name.text, node.firstToken};
+    declaration->members = node.members;
+    return typeExpr(makeType(declaration, arguments, body.function->isIdentity), range);
+}
+
+void Checker::resolveAlias(std::string_view name, Symbol& symbol)
+{
+    if (symbol.alias == nullptr || symbol.type != nullptr)
+    {
+        return;
+    }
+    if (symbol.isBusy)
+    {
+        error(symbol.range, "the alias '{}' refers to itself", name);
+        symbol.type = types.error;
+        return;
+    }
+    symbol.isBusy = true;
+    const Visit visit(*this, module, nullptr);
+    const Type* target = targetOf(*symbol.alias);
+    if (symbol.type == nullptr)
+    {
+        symbol.type = target;
+    }
+}
+
+Module* Checker::follow(Symbol& symbol)
+{
+    symbol.isUsed = true;
+    const auto found = module->imports.find(symbol.import);
+    return found != module->imports.end() ? found->second : nullptr;
+}
+
+Checker::Symbol* Checker::findIn(Module& other, const Name& name)
+{
+    Symbols& names = symbolsOf[&other];
+    auto found = names.find(name.text);
+    if (found == names.end())
+    {
+        error(rangeOf(name), "the module '{}' has no '{}'", other.name, name.text);
+        return nullptr;
+    }
+    noteSymbol(name, found->second, &other);
+    if (!isVisible(found->second.access, other))
+    {
+        reportHidden(found->second.access, name, std::format("the module '{}'", other.name));
+        return nullptr;
+    }
+    return &found->second;
+}
+
+bool Checker::isVisible(Access access, const Module& where) const
+{
+    switch (access)
+    {
+    case Access::Public: return true;
+    case Access::Internal: return &where == module || (where.package == module->package && where.isLibrary == module->isLibrary);
+    default: return &where == module;
+    }
+}
+
+void Checker::reportHidden(Access access, const Name& name, const std::string& where)
+{
+    const std::string_view who = access == Access::Internal ? "the project"
+        : access == Access::Protected                       ? "its class and those that derive from it"
+                                                            : "its file";
+    errorWithHint(rangeOf(name), std::format("'{}' of {} can be used only in {}", name.text, where, who),
+        "write 'public' or 'internal' before its declaration");
+}
+
+Checker::ModulePath Checker::asModule(const Node* node)
+{
+    if (const auto* name = as<NameExpr>(node))
+    {
+        const auto found = symbols().find(name->name.text);
+        if (found == symbols().end() || found->second.import == nullptr)
+        {
+            return {};
+        }
+        noteSymbol(name->name, found->second, module);
+        return {true, follow(found->second)};
+    }
+    const auto* member = as<MemberExpr>(node);
+    if (member == nullptr)
+    {
+        return {};
+    }
+    const ModulePath base = asModule(member->base);
+    if (base.module == nullptr || !member->name)
+    {
+        return base;
+    }
+    // Not every member of a module is a module, so nothing is reported.
+    const auto found = symbolsOf[base.module].find(member->name.text);
+    if (found == symbolsOf[base.module].end() || found->second.import == nullptr || !isVisible(found->second.access, *base.module))
+    {
+        return {};
+    }
+    noteSymbol(member->name, found->second, base.module);
+    const Visit visit(*this, base.module, nullptr);
+    return {true, follow(found->second)};
+}
+
+Checker::Outside Checker::asOutside(const Node* node)
+{
+    const auto* member = as<MemberExpr>(node);
+    const ModulePath path = member != nullptr ? asModule(member->base) : ModulePath{};
+    if (!path.isModule)
+    {
+        return {};
+    }
+    if (path.module == nullptr || !member->name)
+    {
+        return {true, nullptr, nullptr};
+    }
+    return {true, findIn(*path.module, member->name), path.module};
+}
+
+const Type* Checker::typeOf(Symbol& symbol, const Name& name, Module* where, List<Node*> arguments)
+{
+    {
+        const Visit visit(*this, where, nullptr);
+        resolveAlias(name.text, symbol);
+    }
+    if (!symbol.problem.empty())
+    {
+        error(rangeOf(name), "'{}' cannot be used: {}", name.text, symbol.problem);
+        return types.error;
+    }
+    if (symbol.generic != nullptr)
+    {
+        return instantiate(*symbol.generic, arguments, rangeOf(name));
+    }
+    if (!arguments.empty())
+    {
+        error(rangeOf(name), "'{}' takes no type arguments", name.text);
+        return types.error;
+    }
+    if (symbol.type == nullptr)
+    {
+        error(rangeOf(name), "'{}' is not a type", name.text);
+        return types.error;
+    }
+    return symbol.type;
+}
+
+const Type* Checker::resolvePath(const NamedType& named)
+{
+    Module* where = module;
+    for (size_t i = 0; i + 1 < named.path.size(); ++i)
+    {
+        const Name& name = named.path[i];
+        if (i == 0 && isSuggested(name))
+        {
+            suggestNames(Suggestions::Place::Type, nullptr);
+        }
+        Symbol* symbol = nullptr;
+        if (i > 0)
+        {
+            symbol = findIn(*where, name);
+        }
+        else if (const auto found = symbols().find(name.text); found != symbols().end())
+        {
+            symbol = &found->second;
+            noteSymbol(name, *symbol, module);
+        }
+        else
+        {
+            error(rangeOf(name), "there is no module '{}' here", name.text);
+        }
+        if (symbol == nullptr)
+        {
+            return types.error;
+        }
+        if (symbol->import == nullptr)
+        {
+            error(rangeOf(name), "'{}' is not a module", name.text);
+            return types.error;
+        }
+        {
+            const Visit visit(*this, where, nullptr);
+            where = follow(*symbol);
+        }
+        if (where == nullptr)
+        {
+            return types.error;
+        }
+        if (isSuggested(named.path[i + 1]))
+        {
+            noted->suggestions.place = Suggestions::Place::Type;
+            if (where->isHeader)
+            {
+                noted->suggestions.header = where;
+            }
+            else
+            {
+                suggestSymbols(*where, true);
+            }
+        }
+    }
+    const Name& name = named.path.back();
+    if (!name)
+    {
+        return types.error;
+    }
+    Symbol* symbol = findIn(*where, name);
+    return symbol != nullptr ? typeOf(*symbol, name, where, named.arguments) : types.error;
+}
+
+bool Checker::isPromised(const TypeInfo& info, std::string_view name)
+{
+    auto& type = const_cast<TypeInfo&>(info);
+    if (!type.methods.contains(name))
+    {
+        return false;
+    }
+    resolveBases(type);
+    return std::ranges::any_of(type.interfaces,
+        [&](TypeInfo* interface)
+        {
+            return std::ranges::any_of(requirementsOf(static_cast<InterfaceInfo&>(*interface), type),
+                [&](const Function* wanted) { return wanted->name == name; });
+        });
+}
+
+void Checker::checkAccess(Access access, const TypeInfo& info, const Name& name)
+{
+    if (info.type->is(TypeKind::Interface) || info.type->is(TypeKind::Parameter) || info.module == nullptr)
+    {
+        return; // An interface is a promise, so all of it is public.
+    }
+    if (isVisible(access, *info.module) || isPromised(info, name.text))
+    {
+        return;
+    }
+    if (access == Access::Protected && currentType != nullptr && derivesFrom(currentType->type, info.type))
+    {
+        return;
+    }
+    reportHidden(access, name, std::format("'{}'", info.name));
+}
+
+bool Checker::derivesFrom(const Type* type, const Type* base)
+{
+    if (!type->is(TypeKind::Struct))
+    {
+        return false;
+    }
+    for (StructInfo* info = type->structure; info != nullptr; info = info->base)
+    {
+        if (info->type == base)
+        {
+            return true;
+        }
+        resolveBases(*info);
+    }
+    return false;
+}
+
+const Type* Checker::resolveVector(const NamedType& named)
+{
+    if (named.arguments.size() != 2)
+    {
+        errorWithHint(rangeOf(&named), "a vector needs a type and a length", "write them, as in 'vector<float32, 4>'");
+        return types.error;
+    }
+    const Type* element = resolveValueType(named.arguments[0], "an element is");
+    const auto* name = as<NamedType>(named.arguments[1]);
+    const std::optional<uint64_t> length = arrayLength(name != nullptr ? asExpression(*name) : named.arguments[1]);
+    if (element->isError() || !length)
+    {
+        return types.error;
+    }
+    if (!isNumeric(element) && !element->is(TypeKind::Bool))
+    {
+        errorWithHint(rangeOf(named.arguments[0]), std::format("a vector holds numbers or bools, not {}", quoted(element)),
+            element->is(TypeKind::Parameter) ? "ask for ': Number'" : "use an array");
+        return types.error;
+    }
+    if (*length == 0 || (*length > 256 && *length < unknownLength))
+    {
+        error(rangeOf(named.arguments[1]), "a vector has 1 to 256 elements");
+        return types.error;
+    }
+    return types.vector(element, *length);
+}
+
+const Type* Checker::resolveNamed(const NamedType& named)
+{
+    const Name& name = named.path[0];
+    if (!name)
+    {
+        return types.error;
+    }
+    if (named.path.size() == 1 && isSuggested(name))
+    {
+        suggestNames(Suggestions::Place::Type, nullptr);
+    }
+    if (const Local* field = named.path.size() == 2 ? findFieldInfo(name.text) : nullptr)
+    {
+        if (named.path[1].text != "Type")
+        {
+            error(rangeOf(named.path[1]), "a field has no type '{}', only 'Type'", named.path[1].text);
+            return types.error;
+        }
+        const auto [type, index] = describedField(field, rangeOf(&named));
+        return type != nullptr ? type->structure->fields[index].type : types.error;
+    }
+    if (named.path.size() > 1)
+    {
+        return resolvePath(named);
+    }
+    if (name.text == "vector")
+    {
+        return resolveVector(named);
+    }
+    if (name.text == "Type")
+    {
+        errorWithHint(rangeOf(&named), "'Type' can only be the result of a function that builds a type",
+            "a type becomes known with 'type Name = comptime function();'");
+        return types.error;
+    }
+    const bool hasArguments = !named.arguments.empty();
+    const auto takesNone = [&]
+    {
+        error(rangeOf(&named), "'{}' takes no type arguments", name.text);
+        return types.error;
+    };
+    if (name.text == "Self")
+    {
+        if (currentType == nullptr)
+        {
+            error(rangeOf(&named), "'Self' has a meaning only inside a type");
+            return types.error;
+        }
+        noteBuiltin(name, NameKind::Type, currentType->type);
+        return hasArguments ? takesNone() : currentType->type;
+    }
+    if (const GenericArgument* argument = findArgument(name.text))
+    {
+        noteArgument(name, *argument);
+        if (argument->type == nullptr)
+        {
+            error(rangeOf(&named), "'{}' is a value, and a type is needed here", name.text);
+            return types.error;
+        }
+        return hasArguments ? takesNone() : argument->type;
+    }
+    if (const Type* builtin = types.find(name.text))
+    {
+        if (hasArguments)
+        {
+            return takesNone();
+        }
+        if (builtin->is(TypeKind::Float) && builtin->bits == 128 && !program.hasFloat128)
+        {
+            error(rangeOf(&named), "'float128' is not supported on this system yet");
+            return types.error;
+        }
+        noteBuiltin(name, NameKind::Type, builtin);
+        return builtin;
+    }
+    auto found = symbols().find(name.text);
+    if (found == symbols().end())
+    {
+        if (Symbol* common = coreSymbol(name.text))
+        {
+            noteSymbol(name, *common, coreModuleOf(name.text));
+            return typeOf(*common, name, &set.core, named.arguments);
+        }
+        std::string hint = suggestType(name.text);
+        errorWithHint(rangeOf(&named), std::format("there is no type '{}'", name.text), hint);
+        return types.error;
+    }
+    Symbol& symbol = found->second;
+    resolveAlias(name.text, symbol);
+    noteSymbol(name, symbol, module);
+    if (symbol.generic != nullptr)
+    {
+        return instantiate(*symbol.generic, named.arguments, rangeOf(&named));
+    }
+    if (symbol.type == nullptr)
+    {
+        error(rangeOf(&named), "'{}' is not a type", name.text);
+        return types.error;
+    }
+    if (hasArguments)
+    {
+        return takesNone();
+    }
+    return symbol.type;
+}
+
+std::string Checker::suggestType(std::string_view name)
+{
+    constexpr std::pair<std::string_view, std::string_view> known[] = {
+        {"int", "int32"},
+        {"long", "int64"},
+        {"short", "int16"},
+        {"char", "char8"},
+        {"float", "float32"},
+        {"double", "float64"},
+        {"size_t", "usize"},
+        {"byte", "uint8"},
+        {"unsigned", "uint32"},
+        {"boolean", "bool"},
+        {"let", "val"},
+        {"const", "val"},
+        {"auto", "val"},
+        {"String", "string"},
+        {"u8", "uint8"},
+        {"i32", "int32"},
+    };
+    for (const auto& [theirs, ours] : known)
+    {
+        if (name == theirs)
+        {
+            return std::format("use '{}'", ours);
+        }
+    }
+    return {};
+}
+
+bool Checker::checkArraySize(const Type* type, SourceRange range)
+{
+    if (type->isError() || isAbstract(type) || layoutOf(type).size < largestArray)
+    {
+        return true;
+    }
+    error(range, "this array is too large");
+    return false;
+}
+
+Expr* Checker::lengthOf(const Type* array, SourceRange range)
+{
+    if (array->length < unknownLength)
+    {
+        return typedInteger(APSInt(APInt(64, array->length), true), types.usize, range);
+    }
+    Expr* length = make(ExprKind::Unknown, types.usize, range);
+    length->index = array->length - unknownLength;
+    return length;
+}
+
+std::optional<uint64_t> Checker::arrayLength(const Node* node)
+{
+    Expr* value = checkConstant(node, types.usize, "the length of an array");
+    if (value->kind == ExprKind::Unknown)
+    {
+        return unknownLength + value->index;
+    }
+    if (value->kind != ExprKind::Integer)
+    {
+        return std::nullopt;
+    }
+    if (value->integer->getActiveBits() > 47)
+    {
+        error(value->range, "this array is too large");
+        return std::nullopt;
+    }
+    return value->integer->getZExtValue();
+}
+
+} // namespace tempra

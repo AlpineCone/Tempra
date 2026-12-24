@@ -1,0 +1,691 @@
+#include "semantic/Checker.h"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace tempra
+{
+
+bool Checker::isShift(BinaryOperator op)
+{
+    return op == BinaryOperator::ShiftLeft || op == BinaryOperator::ShiftRight;
+}
+
+bool Checker::isComparison(BinaryOperator op)
+{
+    return op >= BinaryOperator::Equal && op <= BinaryOperator::GreaterEqual;
+}
+
+bool Checker::isBitwise(BinaryOperator op)
+{
+    return op == BinaryOperator::BitAnd || op == BinaryOperator::BitOr || op == BinaryOperator::BitXor;
+}
+
+bool Checker::isWrapping(BinaryOperator op)
+{
+    return op == BinaryOperator::WrapAdd || op == BinaryOperator::WrapSubtract || op == BinaryOperator::WrapMultiply;
+}
+
+Expr* Checker::checkUnary(const UnaryExpr& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    switch (node.op)
+    {
+    case UnaryOperator::Try: return checkTry(node, wanted);
+    case UnaryOperator::Comptime:
+    {
+        const Body outer = enterComptime();
+        Expr* value = checkValue(node.operand, wanted);
+        if (wanted != nullptr && value->isUntyped)
+        {
+            if (Expr* literal = tryCoerce(value, wanted))
+            {
+                value = literal;
+            }
+        }
+        value = settle(value);
+        body = outer;
+        value = computeConstant(value, node.operand, "this value");
+        if (body.function == nullptr || value->type->isNumber() || value->kind == ExprKind::Error || value->kind == ExprKind::Unknown ||
+            value->kind == ExprKind::String)
+        {
+            return value;
+        }
+        // Not every use of it repeats a large value then.
+        Expr* place = make(ExprKind::Global, value->type, range);
+        place->global = makeGlobal("comptime", value);
+        return place;
+    }
+    case UnaryOperator::Unsafe:
+    {
+        const bool outer = std::exchange(body.inUnsafe, true);
+        Expr* value = checkValue(node.operand, wanted);
+        body.inUnsafe = outer;
+        return value;
+    }
+    case UnaryOperator::Address: return checkAddress(node, false);
+    case UnaryOperator::MutableAddress: return checkAddress(node, true);
+    case UnaryOperator::Dereference:
+    {
+        Expr* pointer = settle(checkValue(node.operand, nullptr));
+        if (pointer->type->isError())
+        {
+            return errorExpr(range);
+        }
+        if (!pointer->type->is(TypeKind::Pointer))
+        {
+            errorWithHint(range, std::format("'*' follows a pointer, and this is {}", withArticle(pointer->type)),
+                pointer->type->is(TypeKind::Optional) ? "it can be null; check it first, or use '\?\?'" : "");
+            return errorExpr(range);
+        }
+        if (pointer->type->isRaw() && !body.inUnsafe)
+        {
+            errorWithHint(range, "reading through a raw pointer is unsafe, because nobody knows whether it still points to something",
+                "write 'unsafe' before it");
+        }
+        if (pointer->type->element->is(TypeKind::Void))
+        {
+            error(range, "a pointer to void has no value; convert it first");
+            return errorExpr(range);
+        }
+        if (isOpaque(pointer->type->element))
+        {
+            error(range, "C hides what is in {}, so only its address can be used", quoted(pointer->type->element));
+            return errorExpr(range);
+        }
+        return make(ExprKind::Dereference, pointer->type->element, range, pointer);
+    }
+    default: break;
+    }
+
+    Expr* value = checkValue(node.operand, wanted);
+    const Type* type = value->type;
+    if (type->isError())
+    {
+        return errorExpr(range);
+    }
+    if (!value->isUntyped && infoOf(type) != nullptr)
+    {
+        if (Expr* call = callOperator(spelling(node.op), value, {}, range))
+        {
+            return call;
+        }
+    }
+    const Type* lane = laneOf(type);
+    const bool valid = node.op == UnaryOperator::Negate ? isNumeric(lane)
+        : node.op == UnaryOperator::Complement          ? isIntegral(lane)
+                                                        : lane->is(TypeKind::Bool);
+    if (!valid)
+    {
+        error(range, "'{}' does not work on {}", spelling(node.op), value->isUntyped ? describeLiteral(value) : quoted(type));
+        return errorExpr(range);
+    }
+    if (node.op == UnaryOperator::Negate && isAbstract(lane) && !isReal(lane))
+    {
+        errorWithHint(
+            range, std::format("{} may have no negative numbers", quoted(type)), "subtract from 0, which traps if there are none");
+        return errorExpr(range);
+    }
+    if (node.op == UnaryOperator::Negate && lane->is(TypeKind::Integer) && !value->isUntyped && !lane->isSigned)
+    {
+        errorWithHint(range, std::format("{} cannot be negative", withArticle(type)), "write '0 -% x' for the bit pattern");
+        return errorExpr(range);
+    }
+    if (value->kind == ExprKind::Integer)
+    {
+        APSInt number = *value->integer;
+        if (node.op == UnaryOperator::Not)
+        {
+            return booleanExpr(!number.getBoolValue(), range);
+        }
+        if (node.op == UnaryOperator::Complement)
+        {
+            number = APSInt(~number, number.isUnsigned());
+        }
+        else if (!value->isUntyped && number.isMinSignedValue())
+        {
+            error(range, "the result does not fit in {}", quoted(type));
+            return errorExpr(range);
+        }
+        else
+        {
+            number = APSInt(-static_cast<const APInt&>(number), number.isUnsigned());
+        }
+        Expr* result = integerExpr(number, type, range);
+        result->isUntyped = value->isUntyped;
+        return result;
+    }
+    if (value->kind == ExprKind::Float)
+    {
+        APFloat number = *value->real;
+        number.changeSign();
+        Expr* result = realExpr(number, type, range);
+        result->isUntyped = value->isUntyped;
+        result->text = value->text;
+        return result;
+    }
+    Expr* result = make(ExprKind::Unary, type, range, value);
+    result->unary = node.op;
+    return result;
+}
+
+Expr* Checker::checkAddress(const UnaryExpr& node, bool isMutable)
+{
+    const SourceRange range = rangeOf(&node);
+    if (const auto* slice = as<SliceExpr>(node.operand))
+    {
+        if (!isMutable)
+        {
+            errorWithHint(range, "a slice is already an address", "leave out '&'");
+            return errorExpr(range);
+        }
+        return checkSlice(*slice, true);
+    }
+    Expr* value = settle(checkPlace(node.operand));
+    if (value->type->isError())
+    {
+        return errorExpr(range);
+    }
+    if (!isPlace(value))
+    {
+        errorWithHint(range, "this is a temporary value and has no address", "store it in a variable first");
+        return errorExpr(range);
+    }
+    if ((isMutable && !requireMutable(value, "take a mutable address of")) || !requireAligned(value))
+    {
+        return errorExpr(range);
+    }
+    if (isMutable)
+    {
+        forget(value);
+    }
+    const Type* type =
+        value->type->is(TypeKind::Interface) ? types.interfacePointer(value->type, isMutable) : types.pointer(value->type, isMutable);
+    return make(ExprKind::Address, type, range, value);
+}
+
+bool Checker::needsType(const Node* node)
+{
+    const auto* call = as<CallExpr>(node);
+    return as<VariantExpr>(call != nullptr ? call->callee : node) != nullptr;
+}
+
+Expr* Checker::checkBinary(const BinaryExpr& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    switch (node.op)
+    {
+    case BinaryOperator::And:
+    case BinaryOperator::Or:
+    {
+        Expr* left = checkCondition(node.left);
+        const ConditionFacts facts = factsOf(left);
+        const bool isAnd = node.op == BinaryOperator::And;
+        const Facts before = body.present;
+        const bool reachable = body.isReachable;
+        body.present = unite(before, isAnd ? facts.whenTrue : facts.whenFalse);
+        Expr* right = checkCondition(node.right);
+        // The right side may not run, so nothing it does is certain.
+        body.present = before;
+        body.isReachable = reachable;
+        if (left->kind == ExprKind::Error || right->kind == ExprKind::Error)
+        {
+            return errorExpr(range);
+        }
+        return make(isAnd ? ExprKind::And : ExprKind::Or, types.boolean, range, left, right);
+    }
+    case BinaryOperator::Coalesce: return checkCoalesce(node, wanted);
+    default: break;
+    }
+    const Type* operand = isComparison(node.op) ? nullptr : wanted;
+    if (isComparison(node.op) && needsType(node.left) && !needsType(node.right))
+    {
+        Expr* right = checkValue(node.right, nullptr);
+        return binaryOperation(node.op, checkValue(node.left, right->type), right, range);
+    }
+    Expr* left = checkValue(node.left, operand);
+    const Type* other = isShift(node.op) ? nullptr : needsType(node.right) || left->type->is(TypeKind::Vector) ? left->type : operand;
+    Expr* right = checkValue(node.right, other);
+    return binaryOperation(node.op, left, right, range);
+}
+
+Expr* Checker::binaryOperation(BinaryOperator op, Expr* left, Expr* right, SourceRange range)
+{
+    if (left->type->isError() || right->type->isError())
+    {
+        return errorExpr(range);
+    }
+    if (Expr* call = callOverloaded(op, left, right, range))
+    {
+        return call;
+    }
+    if (isShift(op))
+    {
+        return shift(op, left, right, range);
+    }
+    const bool isNullTest = left->kind == ExprKind::Null || right->kind == ExprKind::Null;
+    if (isNullTest)
+    {
+        Expr*& other = left->kind == ExprKind::Null ? right : left;
+        Expr*& null = left->kind == ExprKind::Null ? left : right;
+        if ((op != BinaryOperator::Equal && op != BinaryOperator::NotEqual) || other->kind == ExprKind::Null)
+        {
+            error(range, "'null' can only be compared with an optional, using '==' or '!='");
+            return errorExpr(range);
+        }
+        other = settle(other);
+        if (!other->type->is(TypeKind::Optional))
+        {
+            error(other->range, "this can never be null, because its type is {}", quoted(other->type));
+            return errorExpr(range);
+        }
+        null = make(ExprKind::Null, other->type, null->range);
+    }
+    else if (left->type->is(TypeKind::Vector) != right->type->is(TypeKind::Vector))
+    {
+        // The number goes with every element.
+        Expr*& number = left->type->is(TypeKind::Vector) ? right : left;
+        const Type* vector = left->type->is(TypeKind::Vector) ? left->type : right->type;
+        if (!number->isUntyped && !isNumeric(number->type) && !number->type->is(TypeKind::Bool))
+        {
+            error(range, "{} and {} do not mix", quoted(left->type), quoted(right->type));
+            return errorExpr(range);
+        }
+        number = coerce(number, vector->element);
+        if (number->kind == ExprKind::Error)
+        {
+            return number;
+        }
+        number = make(ExprKind::Fill, vector, number->range, number);
+    }
+    else if (left->isUntyped && right->isUntyped)
+    {
+        return literalOperation(op, left, right, range);
+    }
+    else if (!unify(left, right))
+    {
+        return errorExpr(range);
+    }
+
+    const Type* type = left->type;
+    const bool isEquality = op == BinaryOperator::Equal || op == BinaryOperator::NotEqual;
+    const Type* lane = laneOf(type);
+    const bool isInteger = isIntegral(lane);
+    const bool isNumber = isNumeric(lane);
+    if (type->is(TypeKind::Vector) && isComparison(op) && !isEquality)
+    {
+        errorWithHint(range, std::format("'{}' gives one bool, and a vector has several elements", spelling(op)),
+            "'std.vectors' compares each of them");
+        return errorExpr(range);
+    }
+    const bool valid = isNullTest        ? true
+        : isEquality                     ? isComparable(type)
+        : isComparison(op)               ? isNumber || type->is(TypeKind::Character)
+        : isBitwise(op)                  ? isInteger || lane->is(TypeKind::Bool)
+        : isWrapping(op)                 ? isInteger
+        : op == BinaryOperator::Subtract ? isNumber || type->is(TypeKind::Character)
+                                         : isNumber;
+    if (!valid)
+    {
+        error(range, "'{}' does not work on {}", spelling(op), quoted(type));
+        return errorExpr(range);
+    }
+    const Type* resultType = isComparison(op) ? types.boolean : type;
+    if (type->is(TypeKind::Character) && !isComparison(op))
+    {
+        // The distance between two characters is a number.
+        resultType = types.find(type->bits == 8 ? "uint8" : type->bits == 16 ? "uint16" : "uint32");
+    }
+    if (left->kind == ExprKind::Integer && right->kind == ExprKind::Integer)
+    {
+        return foldIntegers(op, *left->integer, *right->integer, resultType, range);
+    }
+    const Expr* divisor = right->kind == ExprKind::Fill ? right->a : right;
+    if ((op == BinaryOperator::Divide || op == BinaryOperator::Remainder) && divisor->kind == ExprKind::Integer &&
+        divisor->integer->isZero())
+    {
+        error(right->range, "this divides by zero");
+        return errorExpr(range);
+    }
+    Expr* result = make(ExprKind::Binary, resultType, range, left, right);
+    result->binary = op;
+    return result;
+}
+
+Expr* Checker::callOverloaded(BinaryOperator op, Expr* left, Expr* right, SourceRange range)
+{
+    using enum BinaryOperator;
+    const auto hasOperator = [&](const Expr* side, std::string_view name)
+    { return !side->isUntyped && side->kind != ExprKind::Null && infoOf(side->type) != nullptr && !methodsOf(side->type, name).empty(); };
+    const auto negated = [&](Expr* value)
+    {
+        if (value->kind == ExprKind::Error)
+        {
+            return value;
+        }
+        Expr* result = make(ExprKind::Unary, types.boolean, range, value);
+        result->unary = UnaryOperator::Not;
+        return result;
+    };
+    if (op == NotEqual)
+    {
+        return hasOperator(left, "==") ? negated(callOperator("==", left, {right}, range)) : nullptr;
+    }
+    const std::string_view question = op == Less ? "isLess" : op == LessEqual ? "isAtMost" : op == Greater ? "isGreater" : "isAtLeast";
+    if (op == Less || op == LessEqual || op == Greater || op == GreaterEqual)
+    {
+        Expr* order = hasOperator(left, "<=>") ? callOperator("<=>", left, {right}, range) : nullptr;
+        if (order == nullptr || order->kind == ExprKind::Error)
+        {
+            return order;
+        }
+        Function& method = *infoOf(coreType("Order"))->methods.at(question)[0];
+        return make(ExprKind::Call, types.boolean, range, functionValue(method, range, true), temporary(order));
+    }
+    return hasOperator(left, spelling(op)) ? callOperator(spelling(op), left, {right}, range) : nullptr;
+}
+
+Expr* Checker::shift(BinaryOperator op, Expr* left, Expr* right, SourceRange range)
+{
+    const bool isLiteral = left->isUntyped && right->isUntyped;
+    if (!isLiteral)
+    {
+        left = settle(left);
+    }
+    right = settle(right);
+    if (left->kind == ExprKind::Error || right->kind == ExprKind::Error)
+    {
+        return errorExpr(range);
+    }
+    const Type* lane = laneOf(left->type);
+    const Type* count = laneOf(right->type);
+    if (right->type->is(TypeKind::Vector) && (!left->type->is(TypeKind::Vector) || left->type->length != right->type->length))
+    {
+        error(range, "{} and {} do not mix", quoted(left->type), quoted(right->type));
+        return errorExpr(range);
+    }
+    if (!isIntegral(lane) || left->kind == ExprKind::Float || !isIntegral(count))
+    {
+        error(range, "'{}' works on integers", spelling(op));
+        return errorExpr(range);
+    }
+    const unsigned width = isLiteral ? 128 : isAbstract(lane) ? 8 : lane->bits;
+    if (right->kind == ExprKind::Integer)
+    {
+        if (right->integer->isNegative() || right->integer->getActiveBits() > 32 || right->integer->getZExtValue() >= width)
+        {
+            error(right->range, "a shift of a {}-bit value must be less than {}", width, width);
+            return errorExpr(range);
+        }
+        if (left->kind == ExprKind::Integer)
+        {
+            const auto places = static_cast<unsigned>(right->integer->getZExtValue());
+            const APSInt& value = *left->integer;
+            const APSInt result = op == BinaryOperator::ShiftLeft ? value << places : value >> places;
+            Expr* expr = integerExpr(result, left->type, range);
+            expr->isUntyped = isLiteral;
+            if (isLiteral && result.getSignificantBits() > 129)
+            {
+                error(range, "no integer type can hold the result");
+                return errorExpr(range);
+            }
+            return expr;
+        }
+    }
+    Expr* result = make(ExprKind::Binary, left->type, range, left, right);
+    result->binary = op;
+    return result;
+}
+
+Expr* Checker::literalOperation(BinaryOperator op, Expr* left, Expr* right, SourceRange range)
+{
+    const bool characters = left->type->is(TypeKind::Character) || right->type->is(TypeKind::Character);
+    if (characters)
+    {
+        if (!unify(left, right))
+        {
+            return errorExpr(range);
+        }
+        return binaryOperation(op, left, right, range);
+    }
+    if (left->kind == ExprKind::Integer && right->kind == ExprKind::Integer)
+    {
+        const Type* const natural = left->natural == right->natural ? left->natural : nullptr;
+        Expr* result = foldIntegers(op, *left->integer, *right->integer, isComparison(op) ? types.boolean : types.int32, range, true);
+        if (result->kind == ExprKind::Integer && !isComparison(op))
+        {
+            result->isUntyped = true;
+            const bool keeps = natural != nullptr && fits(*result->integer, natural);
+            result->natural = keeps ? natural : nullptr;
+            if (result->integer->getSignificantBits() > 129)
+            {
+                error(range, "no integer type can hold the result");
+                return errorExpr(range);
+            }
+        }
+        return result;
+    }
+    if (left->kind == ExprKind::Integer)
+    {
+        left = asReal(left);
+    }
+    if (right->kind == ExprKind::Integer)
+    {
+        right = asReal(right);
+    }
+    APFloat value = *left->real;
+    const APFloat& other = *right->real;
+    constexpr auto rounding = APFloat::rmNearestTiesToEven;
+    using enum BinaryOperator;
+    switch (op)
+    {
+    case Add: value.add(other, rounding); break;
+    case Subtract: value.subtract(other, rounding); break;
+    case Multiply: value.multiply(other, rounding); break;
+    case Divide: value.divide(other, rounding); break;
+    case Remainder: value.mod(other); break;
+    case Equal: return booleanExpr(value == other, range);
+    case NotEqual: return booleanExpr(value != other, range);
+    case Less: return booleanExpr(value < other, range);
+    case LessEqual: return booleanExpr(value <= other, range);
+    case Greater: return booleanExpr(value > other, range);
+    case GreaterEqual: return booleanExpr(value >= other, range);
+    default: error(range, "'{}' does not work on numbers with a fraction", spelling(op)); return errorExpr(range);
+    }
+    if (!value.isFinite())
+    {
+        error(range, "this has no finite result");
+        return errorExpr(range);
+    }
+    Expr* result = realExpr(value, types.float64, range);
+    result->isUntyped = true;
+    return result;
+}
+
+Expr* Checker::foldIntegers(BinaryOperator op, const APSInt& left, const APSInt& right, const Type* type, SourceRange range, bool isLiteral)
+{
+    using enum BinaryOperator;
+    bool overflow = false;
+    APInt value;
+    const bool isSigned = left.isSigned();
+    switch (op)
+    {
+    case Equal: return booleanExpr(left == right, range);
+    case NotEqual: return booleanExpr(left != right, range);
+    case Less: return booleanExpr(left < right, range);
+    case LessEqual: return booleanExpr(left <= right, range);
+    case Greater: return booleanExpr(left > right, range);
+    case GreaterEqual: return booleanExpr(left >= right, range);
+    case Add: value = isSigned ? left.sadd_ov(right, overflow) : left.uadd_ov(right, overflow); break;
+    case Subtract: value = isSigned ? left.ssub_ov(right, overflow) : left.usub_ov(right, overflow); break;
+    case Multiply: value = isSigned ? left.smul_ov(right, overflow) : left.umul_ov(right, overflow); break;
+    case WrapAdd: value = static_cast<const APInt&>(left) + right; break;
+    case WrapSubtract: value = static_cast<const APInt&>(left) - right; break;
+    case WrapMultiply: value = static_cast<const APInt&>(left) * right; break;
+    case BitAnd: value = static_cast<const APInt&>(left) & right; break;
+    case BitOr: value = static_cast<const APInt&>(left) | right; break;
+    case BitXor: value = static_cast<const APInt&>(left) ^ right; break;
+    case Divide:
+    case Remainder:
+        if (right.isZero())
+        {
+            error(range, "this divides by zero");
+            return errorExpr(range);
+        }
+        if (op == Divide)
+        {
+            value = isSigned ? left.sdiv_ov(right, overflow) : left.udiv(right);
+        }
+        else
+        {
+            value = isSigned ? left.srem(right) : left.urem(right);
+        }
+        break;
+    default: return errorExpr(range);
+    }
+    if (isWrapping(op) && isLiteral)
+    {
+        errorWithHint(range, std::format("'{}' needs a type to wrap around in", spelling(op)), "use a variable with a type");
+        return errorExpr(range);
+    }
+    if (overflow)
+    {
+        error(range, "the result does not fit in {}", quoted(type));
+        return errorExpr(range);
+    }
+    return integerExpr(APSInt(value, !isSigned), type, range);
+}
+
+bool Checker::isComparable(const Type* type)
+{
+    std::set<const Type*> visited;
+    return isComparable(type, visited);
+}
+
+bool Checker::isComparable(const Type* type, std::set<const Type*>& visited)
+{
+    switch (type->kind)
+    {
+    case TypeKind::Bool:
+    case TypeKind::Integer:
+    case TypeKind::Float:
+    case TypeKind::Character:
+    case TypeKind::Pointer: return true;
+    case TypeKind::Parameter: return hasInterface(*type->info, "Equatable");
+    case TypeKind::Slice:
+    case TypeKind::Array:
+    case TypeKind::Vector:
+    case TypeKind::Optional: return isComparable(type->element, visited);
+    case TypeKind::Struct:
+        resolveStruct(*type->structure);
+        if (!type->structure->hidden.empty() || std::ranges::any_of(type->structure->fields, &Field::isShared))
+        {
+            return false;
+        }
+        // A slice in a struct may lead back to that struct.
+        return !visited.insert(type).second ||
+            std::ranges::all_of(type->structure->fields, [&](const Field& field) { return isComparable(field.type, visited); });
+    case TypeKind::Enum:
+        resolveEnum(*type->enumeration);
+        return !visited.insert(type).second ||
+            std::ranges::all_of(type->enumeration->variants, [&](const Variant& variant)
+                { return std::ranges::all_of(variant.payload, [&](const Type* data) { return isComparable(data, visited); }); });
+    default: return false;
+    }
+}
+
+Expr* Checker::checkCoalesce(const BinaryExpr& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    Expr* left = settle(checkPlace(node.left));
+    const Type* type = left->type;
+    if (left->kind == ExprKind::Null || (!type->isError() && !type->is(TypeKind::Optional)))
+    {
+        error(left->range, "'\?\?' needs an optional on its left, and this can never be null");
+        checkValue(node.right, wanted);
+        return errorExpr(range);
+    }
+    Expr* right = nullptr;
+    const Type* inner = type->isError() ? nullptr : type->element;
+    checkBranches({}, [] {}, [&] { right = checkValue(node.right, inner); });
+    if (type->isError() || right->type->isError())
+    {
+        return errorExpr(range);
+    }
+    // `a ?? b` is an optional again when b is one.
+    Expr* value = right->kind != ExprKind::Null ? tryCoerce(right, inner) : nullptr;
+    if (value == nullptr && !right->isUntyped)
+    {
+        value = tryCoerce(right, type);
+    }
+    if (value == nullptr)
+    {
+        value = coerce(right, inner);
+    }
+    if (value->kind == ExprKind::Error)
+    {
+        return errorExpr(range);
+    }
+    return make(ExprKind::Coalesce, value->type, range, left, value);
+}
+
+Expr* Checker::checkIfExpr(const IfExpr& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    Expr* condition = checkCondition(node.condition);
+    Expr* thenValue = nullptr;
+    Expr* elseValue = nullptr;
+    checkBranches(
+        factsOf(condition), [&] { thenValue = checkValue(node.thenValue, wanted); },
+        [&] { elseValue = checkValue(node.elseValue, wanted); });
+    if (condition->kind == ExprKind::Error || thenValue->type->isError() || elseValue->type->isError())
+    {
+        return errorExpr(range);
+    }
+    if (wanted != nullptr && !wanted->is(TypeKind::Void))
+    {
+        // Each branch may convert on its own when the target is known.
+        Expr* first = tryCoerce(thenValue, wanted);
+        Expr* second = tryCoerce(elseValue, wanted);
+        if (first != nullptr && second != nullptr)
+        {
+            thenValue = first;
+            elseValue = second;
+        }
+    }
+    if (thenValue->type->is(TypeKind::Void) || elseValue->type->is(TypeKind::Void))
+    {
+        error(range, "both branches must give a value");
+        return errorExpr(range);
+    }
+    if (thenValue->kind == ExprKind::Null && elseValue->kind == ExprKind::Null && thenValue->type == elseValue->type)
+    {
+        return thenValue;
+    }
+    if (thenValue->kind == ExprKind::Null || elseValue->kind == ExprKind::Null)
+    {
+        Expr*& other = thenValue->kind == ExprKind::Null ? elseValue : thenValue;
+        Expr*& null = thenValue->kind == ExprKind::Null ? thenValue : elseValue;
+        other = settle(other);
+        if (other->kind == ExprKind::Error)
+        {
+            return errorExpr(range);
+        }
+        const Type* type = other->type->is(TypeKind::Optional) ? other->type : types.optional(other->type);
+        other = coerce(other, type);
+        null = coerce(null, type);
+    }
+    else if (thenValue->type != elseValue->type || thenValue->isUntyped || elseValue->isUntyped)
+    {
+        if (!unify(thenValue, elseValue))
+        {
+            return errorExpr(range);
+        }
+    }
+    Expr* result = make(ExprKind::If, thenValue->type, range, condition, thenValue);
+    result->c = elseValue;
+    return result;
+}
+
+} // namespace tempra

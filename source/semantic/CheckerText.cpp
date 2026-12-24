@@ -1,0 +1,377 @@
+#include "semantic/Checker.h"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace tempra
+{
+
+bool Checker::isText(const LiteralExpr& node)
+{
+    return node.literal == TokenKind::String || node.literal == TokenKind::RawString;
+}
+
+const Checker::TextPieces& Checker::piecesOf(const LiteralExpr& node)
+{
+    const auto [known, isNew] = textPieces.try_emplace(&node);
+    TextPieces& pieces = known->second;
+    if (!isNew)
+    {
+        return pieces;
+    }
+    const SourceRange whole = rangeOf(&node);
+    const std::string_view source = module->file->text();
+    const bool isRaw = node.literal == TokenKind::RawString;
+    uint32_t at = whole.begin + (isRaw ? 3 : 1);
+    const uint32_t end = whole.end - (isRaw ? 3 : 1);
+    std::string text;
+    const auto finishText = [&]
+    {
+        if (!text.empty())
+        {
+            pieces.all.push_back({.text = isRaw ? text : unescape(text)});
+            text.clear();
+        }
+    };
+    const auto fail = [&](SourceRange range, std::string message, std::string hint)
+    {
+        errorWithHint(range, std::move(message), std::move(hint));
+        pieces.isBroken = true;
+    };
+    while (at < end && !pieces.isBroken)
+    {
+        const char c = source[at];
+        if (c == '\\' && !isRaw)
+        {
+            // The braces of '\u{...}' are not for a value.
+            const uint32_t next = source[at + 1] == 'u' ? static_cast<uint32_t>(source.find('}', at)) + 1 : at + 2;
+            text += source.substr(at, next - at);
+            at = next;
+            continue;
+        }
+        if ((c == '{' || c == '}') && at + 1 < end && source[at + 1] == c)
+        {
+            text += c;
+            at += 2;
+            continue;
+        }
+        if (c == '}')
+        {
+            fail({at, at + 1}, "this '}' has no '{' before it", "write '}}' for a brace in the text");
+        }
+        else if (c == '{')
+        {
+            finishText();
+            at = readValue(at, end, pieces, fail);
+        }
+        else
+        {
+            text += c;
+            ++at;
+        }
+    }
+    finishText();
+    return pieces;
+}
+
+Expr* Checker::checkText(const LiteralExpr& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    if (wanted == coreType("Format"))
+    {
+        return checkFormat(node);
+    }
+    const TextPieces& pieces = piecesOf(node);
+    if (pieces.isBroken)
+    {
+        return errorExpr(range);
+    }
+    if (pieces.all.empty() || (pieces.all.size() == 1 && pieces.all[0].value == nullptr))
+    {
+        return textExpr(pieces.all.empty() ? "" : pieces.all[0].text, types.text, range);
+    }
+    // A text with values is put together in memory of its own.
+    Expr* format = checkFormat(node);
+    if (format->kind == ExprKind::Error)
+    {
+        return format;
+    }
+    Expr* call = make(ExprKind::Call, coreType("string"), range, functionValue(*coreFunction("formatText"), range, true));
+    call->items = program.arena.copy(std::vector<Expr*>{format});
+    return call;
+}
+
+Expr* Checker::checkFormat(const LiteralExpr& node)
+{
+    const SourceRange range = rangeOf(&node);
+    // A copy, because checking the values can lead to more texts.
+    const TextPieces pieces = piecesOf(node);
+    if (pieces.isBroken)
+    {
+        return errorExpr(range);
+    }
+    const Type* partType = coreType("FormatPart");
+    resolveEnum(*partType->enumeration);
+    std::vector<Expr*> parts;
+    bool isGood = true;
+    bool isConstant = true;
+    for (const TextPiece& piece : pieces.all)
+    {
+        if (piece.value == nullptr)
+        {
+            parts.push_back(partExpr("Text", {textExpr(piece.text, types.text, range)}, range));
+            continue;
+        }
+        isConstant = false;
+        Expr* value = settle(checkValue(piece.value, nullptr));
+        Expr* part = value->type->isError() || !allowsOptions(value, piece) ? nullptr : formatPart(value, optionsExpr(piece));
+        isGood &= part != nullptr;
+        parts.push_back(part);
+    }
+    if (!isGood)
+    {
+        return errorExpr(range);
+    }
+    if (isConstant)
+    {
+        return globalValue(*makeGlobal("text", structExpr(coreType("Format"), {listExpr(partType, parts)})), range);
+    }
+    Expr* array = make(ExprKind::Array, types.array(partType, parts.size()), range);
+    array->items = program.arena.copy(parts);
+    Expr* format = structExpr(coreType("Format"), {make(ExprKind::ArraySlice, types.slice(partType, false), range, temporary(array))});
+    format->range = range;
+    return format;
+}
+
+Expr* Checker::temporary(Expr* value, std::string_view name)
+{
+    Local* local = program.arena.create<Local>();
+    local->name = name;
+    local->type = value->type;
+    local->range = value->range;
+    Expr* expr = make(ExprKind::Temporary, value->type, value->range, value);
+    expr->local = local;
+    return expr;
+}
+
+Expr* Checker::variantExpr(const Type* type, std::string_view name, const std::vector<Expr*>& items, SourceRange range)
+{
+    const List<Variant> variants = type->enumeration->variants;
+    Expr* expr = make(ExprKind::Variant, type, range);
+    expr->index = static_cast<uint64_t>(std::ranges::find(variants, name, &Variant::name) - variants.begin());
+    expr->items = program.arena.copy(items);
+    return expr;
+}
+
+Expr* Checker::partExpr(std::string_view name, const std::vector<Expr*>& items, SourceRange range)
+{
+    const Type* type = coreType("FormatPart");
+    resolveEnum(*type->enumeration);
+    return variantExpr(type, name, items, range);
+}
+
+Expr* Checker::optionsExpr(const TextPiece& piece)
+{
+    const auto choice = [&](std::string_view type, uint64_t index)
+    {
+        resolveEnum(*coreType(type)->enumeration);
+        Expr* expr = make(ExprKind::Variant, coreType(type), piece.range);
+        expr->index = index;
+        return expr;
+    };
+    return structExpr(coreType("FormatOptions"),
+        {choice("Alignment", piece.alignment), choice("Notation", piece.notation), numberExpr(piece.width, types.find("uint32")),
+            typedInteger(APSInt(APInt(64, static_cast<uint64_t>(int64_t{piece.precision}), true), false), types.int32, {})});
+}
+
+bool Checker::allowsOptions(const Expr* value, const TextPiece& piece)
+{
+    // Generic code is written for all types.
+    const bool isGeneric = body.function != nullptr &&
+        (!body.function->arguments.empty() || (body.function->owner != nullptr && !body.function->owner->arguments.empty()));
+    const Type* type = value->type;
+    while (type->is(TypeKind::Optional))
+    {
+        type = type->element;
+    }
+    if (isGeneric || !isWritable(type))
+    {
+        return true;
+    }
+    const char* problem = nullptr;
+    if (type == coreType("Format"))
+    {
+        problem = piece.alignment != 0 || piece.width != 0 || piece.precision >= 0 || piece.notation != 0
+            ? "a text with values takes no options"
+            : nullptr;
+    }
+    else if (piece.precision >= 0 && !type->is(TypeKind::Float))
+    {
+        problem = "only a number with a fraction has a precision";
+    }
+    else if (piece.notation == 3 && !type->is(TypeKind::Float))
+    {
+        problem = "'e' is only for numbers with a fraction";
+    }
+    else if ((piece.notation == 1 || piece.notation == 2) && !type->is(TypeKind::Integer))
+    {
+        problem = "'x' and 'b' are only for whole numbers";
+    }
+    if (problem != nullptr)
+    {
+        errorWithHint(piece.range, problem, std::format("this value has the type '{}'", toString(value->type)));
+    }
+    return problem == nullptr;
+}
+
+bool Checker::isWritable(const Type* type)
+{
+    switch (type->kind)
+    {
+    case TypeKind::Bool:
+    case TypeKind::Character: return true;
+    case TypeKind::Integer: return type->bits <= 128;
+    case TypeKind::Float: return type->bits <= 64;
+    case TypeKind::Struct: return type == coreType("Format") || type == coreType("string");
+    case TypeKind::Slice: return type->element == types.char8;
+    case TypeKind::Optional: return isWritable(type->element) || declaresFormattable(type->element);
+    case TypeKind::Enum: resolveEnum(*type->enumeration); return !type->enumeration->hasPayload && !declaresFormattable(type);
+    default: return false;
+    }
+}
+
+Expr* Checker::formatPart(Expr* value, Expr* options)
+{
+    const Type* type = value->type;
+    const SourceRange range = value->range;
+    const Type* pointer = types.interfacePointer(coreType("Formattable"), false);
+    if (type->is(TypeKind::InterfacePointer) && type->element == pointer->element)
+    {
+        return partExpr("Value", {coerce(value, pointer), options}, range);
+    }
+    if (declaresFormattable(type))
+    {
+        Expr* place = isPlace(value) && isAlignedPlace(value) ? value : temporary(value);
+        Expr* address = make(ExprKind::Address, types.pointer(type, false), range, place);
+        return partExpr("Value", {coerce(address, pointer), options}, range);
+    }
+    if (!isWritable(type))
+    {
+        std::string hint = std::format("declare 'Formattable' on '{}', and give it a method 'format'", toString(type));
+        if (type->is(TypeKind::Pointer))
+        {
+            hint = "write '*' before it for the value it points to";
+        }
+        else if (type->is(TypeKind::Parameter))
+        {
+            hint = std::format("write '{} : Formattable' where it is declared", toString(type));
+        }
+        else if (type->is(TypeKind::Result))
+        {
+            hint = "it can be an error; write 'try' before it or 'catch' after it";
+        }
+        else if (type->is(TypeKind::Void) || type->is(TypeKind::Never))
+        {
+            hint = "it gives no value";
+        }
+        else if (infoOf(type) == nullptr)
+        {
+            hint = "";
+        }
+        errorWithHint(range, std::format("{} cannot be written as text", quoted(type)), hint);
+        return nullptr;
+    }
+    switch (type->kind)
+    {
+    case TypeKind::Bool:
+    {
+        Expr* word = make(ExprKind::If, types.text, range, value, textExpr("true", types.text, range));
+        word->c = textExpr("false", types.text, range);
+        return partExpr("Word", {word, options}, range);
+    }
+    case TypeKind::Integer:
+        return partExpr(type->isSigned ? "Signed" : "Unsigned",
+            {coerceNumber(value, types.find(type->isSigned ? "int128" : "uint128")), options}, range);
+    case TypeKind::Float:
+        return partExpr("Real",
+            {coerce(value, types.float64),
+                numberExpr(type->bits == 16 ? 11
+                        : type->bits == 32  ? 24
+                                            : 53,
+                    types.int32),
+                options},
+            range);
+    case TypeKind::Character:
+        return type == types.char8 ? partExpr("Byte", {value, options}, range)
+                                   : partExpr("Character", {coerceNumber(value, types.find("uint32")), options}, range);
+    case TypeKind::Slice: return partExpr("Word", {coerce(value, types.text), options}, range);
+    case TypeKind::Struct:
+        return type == coreType("Format")
+            ? partExpr("Nested", {value}, range)
+            : partExpr("Word", {coerce(isPlace(value) ? value : temporary(value), types.text), options}, range);
+    case TypeKind::Enum:
+    {
+        Function* name = instantiate(*coreFunction("enumValueName"), {{.name = "E", .type = type}});
+        Expr* callee = functionValue(*name, range, true);
+        Expr* call = make(ExprKind::Call, types.text, range, callee);
+        call->items = program.arena.copy(std::vector<Expr*>{value});
+        return partExpr("Word", {call, options}, range);
+    }
+    default: break; // An optional.
+    }
+    Expr* kept = value;
+    Expr* again = value;
+    if (value->kind != ExprKind::Local)
+    {
+        kept = temporary(value);
+        again = make(ExprKind::Local, type, range);
+        again->local = kept->local;
+    }
+    Expr* part = formatPart(convert(again, Conversion::Unwrap, type->element), options);
+    if (part == nullptr)
+    {
+        return nullptr;
+    }
+    Expr* isNull = binaryOperation(BinaryOperator::Equal, kept, make(ExprKind::Null, type, range), range);
+    Expr* choice = make(ExprKind::If, part->type, range, isNull, partExpr("Word", {textExpr("null", types.text, range), options}, range));
+    choice->c = part;
+    return choice;
+}
+
+Expr* Checker::coerceNumber(Expr* value, const Type* type)
+{
+    return value->type == type ? value
+        : value->kind == ExprKind::Integer
+        ? typedInteger(widened(*value->integer), type, value->range)
+        : convert(value, value->type->is(TypeKind::Integer) ? Conversion::Widen : Conversion::Cast, type);
+}
+
+Expr* Checker::checkFormatCall(const CallExpr& node, Expr* base, const Type* type)
+{
+    const SourceRange range = rangeOf(&node);
+    if (node.arguments.size() != 2)
+    {
+        error(range, "'format' takes two arguments, a '*var TextWriter' and the 'FormatOptions'");
+        return errorExpr(range);
+    }
+    const Type* writerType = types.interfacePointer(coreType("TextWriter"), true);
+    Expr* writer = coerce(checkValue(node.arguments[0], writerType), writerType);
+    Expr* options = coerce(checkValue(node.arguments[1], coreType("FormatOptions")), coreType("FormatOptions"));
+    if (writer->kind == ExprKind::Error || options->kind == ExprKind::Error)
+    {
+        return errorExpr(range);
+    }
+    if (base->type->is(TypeKind::Pointer))
+    {
+        base = make(ExprKind::Dereference, type, base->range, base);
+    }
+    Expr* part = formatPart(base, options);
+    const Type* partType = coreType("FormatPart");
+    Function* write = infoOf(partType)->methods.at("writeTo")[0];
+    Expr* call = make(ExprKind::Call, types.voidType, range, functionValue(*write, range, true), temporary(part));
+    call->items = program.arena.copy(std::vector<Expr*>{writer});
+    return call;
+}
+
+} // namespace tempra

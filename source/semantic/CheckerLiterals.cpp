@@ -1,0 +1,355 @@
+#include "semantic/Checker.h"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+namespace tempra
+{
+
+Expr* Checker::checkLiteral(const LiteralExpr& node)
+{
+    const SourceRange range = rangeOf(&node);
+    const std::string_view text = module->file->text(range);
+    switch (node.literal)
+    {
+    case TokenKind::True: return booleanExpr(true, range);
+    case TokenKind::False: return booleanExpr(false, range);
+    case TokenKind::Null: return make(ExprKind::Null, types.optional(types.voidType), range);
+    case TokenKind::Integer:
+    {
+        std::string digits(text);
+        std::erase(digits, '_');
+        uint8_t base = 10;
+        if (digits.size() > 1 && digits[0] == '0')
+        {
+            base = digits[1] == 'x' ? 16 : digits[1] == 'b' ? 2 : digits[1] == 'o' ? 8 : 10;
+            digits.erase(0, base == 10 ? 0 : 2);
+        }
+        APInt value;
+        if (digits.empty() || llvm::StringRef(digits).getAsInteger(base, value) || value.getActiveBits() > literalBits / 2)
+        {
+            error(range, "this number is too long, because a literal has at most {} bits", literalBits / 2);
+            return errorExpr(range);
+        }
+        Expr* expr = integerExpr(APSInt(value.zextOrTrunc(literalBits), false), types.int32, range);
+        expr->isUntyped = true;
+        return expr;
+    }
+    case TokenKind::Float:
+    {
+        std::string digits(text);
+        std::erase(digits, '_');
+        const APFloat value = parseReal(digits, APFloat::IEEEquad());
+        Expr* expr = realExpr(value, types.float64, range);
+        expr->text = text;
+        expr->isUntyped = true;
+        return expr;
+    }
+    case TokenKind::Character:
+    {
+        const std::string bytes = unescape(text.substr(1, text.size() - 2));
+        uint32_t code = static_cast<unsigned char>(bytes[0]);
+        if (!text.starts_with("'\\x") && code >= 0x80)
+        {
+            const int extra = code >= 0xF0 ? 3 : code >= 0xE0 ? 2 : 1;
+            code &= 0x3Fu >> extra;
+            for (int i = 1; i <= extra; ++i)
+            {
+                code = code << 6 | (static_cast<unsigned char>(bytes[static_cast<size_t>(i)]) & 0x3Fu);
+            }
+        }
+        Expr* expr = integerExpr(APSInt(APInt(literalBits, code), false), types.char32, range);
+        expr->text = text;
+        expr->isUntyped = true;
+        return expr;
+    }
+    default: return errorExpr(range);
+    }
+}
+
+std::string Checker::unescape(std::string_view text)
+{
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i)
+    {
+        if (text[i] != '\\')
+        {
+            out += text[i];
+            continue;
+        }
+        const char kind = text[++i];
+        switch (kind)
+        {
+        case 'n': out += '\n'; break;
+        case 'r': out += '\r'; break;
+        case 't': out += '\t'; break;
+        case '0': out += '\0'; break;
+        case 'x':
+            out += static_cast<char>(std::stoi(std::string(text.substr(i + 1, 2)), nullptr, 16));
+            i += 2;
+            break;
+        case 'u':
+        {
+            const size_t end = text.find('}', i);
+            appendUtf8(out, static_cast<uint32_t>(std::stoul(std::string(text.substr(i + 2, end - i - 2)), nullptr, 16)));
+            i = end;
+            break;
+        }
+        default: out += kind; break;
+        }
+    }
+    return out;
+}
+
+void Checker::appendUtf8(std::string& out, uint32_t code)
+{
+    if (code < 0x80)
+    {
+        out += static_cast<char>(code);
+    }
+    else if (code < 0x800)
+    {
+        out += static_cast<char>(0xC0 | code >> 6);
+        out += static_cast<char>(0x80 | (code & 0x3F));
+    }
+    else if (code < 0x10000)
+    {
+        out += static_cast<char>(0xE0 | code >> 12);
+        out += static_cast<char>(0x80 | (code >> 6 & 0x3F));
+        out += static_cast<char>(0x80 | (code & 0x3F));
+    }
+    else
+    {
+        out += static_cast<char>(0xF0 | code >> 18);
+        out += static_cast<char>(0x80 | (code >> 12 & 0x3F));
+        out += static_cast<char>(0x80 | (code >> 6 & 0x3F));
+        out += static_cast<char>(0x80 | (code & 0x3F));
+    }
+}
+
+Expr* Checker::checkArray(const ArrayLiteral& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    const Type* element = wanted != nullptr && (wanted->isRow() || wanted->is(TypeKind::Slice)) ? wanted->element : nullptr;
+    if (wanted != nullptr && wanted->isError() && node.elements.empty())
+    {
+        return errorExpr(range);
+    }
+    if (node.elements.empty() && wanted != nullptr && wanted->is(TypeKind::Slice))
+    {
+        Expr* slice = listExpr(element, {});
+        slice->type = wanted;
+        return place(slice, range);
+    }
+    if (node.elements.empty() && element == nullptr)
+    {
+        errorWithHint(range, "the type of this empty array is not known", "write the type of the variable");
+        return errorExpr(range);
+    }
+    std::vector<Expr*> items;
+    bool good = true;
+    for (const Node* item : node.elements)
+    {
+        Expr* value = checkValue(item, element);
+        if (element == nullptr)
+        {
+            value = settle(value);
+            if (value->kind == ExprKind::Null)
+            {
+                error(value->range, "the type of 'null' is not known here");
+                return errorExpr(range);
+            }
+            element = value->type;
+        }
+        value = coerce(value, element);
+        good &= value->kind != ExprKind::Error;
+        items.push_back(value);
+    }
+    if (!good || element->isError())
+    {
+        return errorExpr(range);
+    }
+    if (element->is(TypeKind::Void) || element->is(TypeKind::Never))
+    {
+        error(range, "an array holds values");
+        return errorExpr(range);
+    }
+    const bool isVector = wanted != nullptr && wanted->is(TypeKind::Vector) && wanted->length == items.size();
+    Expr* array = make(ExprKind::Array, isVector ? wanted : types.array(element, items.size()), range);
+    array->items = program.arena.copy(items);
+    return array;
+}
+
+Expr* Checker::checkFill(const ArrayFill& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    const Type* element = wanted != nullptr && (wanted->isRow() || wanted->is(TypeKind::Slice)) ? wanted->element : nullptr;
+    Expr* value = checkValue(node.value, element);
+    value = element != nullptr ? coerce(value, element) : settle(value);
+    const std::optional<uint64_t> length = arrayLength(node.count);
+    if (value->kind == ExprKind::Error || !length)
+    {
+        return errorExpr(range);
+    }
+    if (value->kind == ExprKind::Null && value->type->element->is(TypeKind::Void))
+    {
+        error(value->range, "the type of 'null' is not known here");
+        return errorExpr(range);
+    }
+    if (value->type->is(TypeKind::Void) || value->type->is(TypeKind::Never))
+    {
+        error(value->range, "an array holds values");
+        return errorExpr(range);
+    }
+    const bool isVector = wanted != nullptr && wanted->is(TypeKind::Vector) && wanted->length == *length;
+    const Type* type = isVector ? wanted : types.array(value->type, *length);
+    if (!checkArraySize(type, range))
+    {
+        return errorExpr(range);
+    }
+    return make(ExprKind::Fill, type, range, value);
+}
+
+bool Checker::allowsZero(const Type* type)
+{
+    while (type->is(TypeKind::Array))
+    {
+        type = type->element;
+    }
+    if (type->is(TypeKind::Struct))
+    {
+        return std::ranges::all_of(type->structure->fields, [](const Field& field) { return field.isShared || allowsZero(field.type); });
+    }
+    return !type->isReference();
+}
+
+Expr* Checker::checkStruct(const StructLiteral& node)
+{
+    const SourceRange range = rangeOf(&node);
+    const Type* type = resolveType(node.type);
+    if (!type->is(TypeKind::Struct) || type->structure->isClass)
+    {
+        if (type->is(TypeKind::Struct))
+        {
+            errorWithHint(range, std::format("'{}' is a class, and only its constructors make objects", type->name),
+                std::format("write 'new {}(...)'", type->name));
+        }
+        else if (!type->isError())
+        {
+            error(rangeOf(node.type), "{} is not a struct", quoted(type));
+        }
+        for (const FieldValue& field : node.fields)
+        {
+            checkValue(field.value, nullptr);
+        }
+        return errorExpr(range);
+    }
+    resolveStruct(*type->structure);
+    if (type->structure->state != State::Done)
+    {
+        error(range, "the fields of '{}' depend on this value", type->name);
+        return errorExpr(range);
+    }
+    checkFieldDefaults(*type->structure);
+    const List<Field> fields = type->structure->fields;
+    std::vector<Expr*> given(fields.size(), nullptr);
+    bool good = true;
+    for (const FieldValue& item : node.fields)
+    {
+        if (isSuggested(item.name))
+        {
+            suggestFields(*type->structure, Suggestions::Place::Field);
+        }
+        const auto found = std::ranges::find(fields, item.name.text, &Field::name);
+        if (found == fields.end())
+        {
+            if (const auto hidden = type->structure->hidden.find(item.name.text); hidden != type->structure->hidden.end())
+            {
+                error(rangeOf(item.name), "the field '{}' cannot be used: {}", item.name.text, hidden->second);
+            }
+            else if (item.name)
+            {
+                error(rangeOf(item.name), "'{}' has no field '{}'", type->name, item.name.text);
+            }
+            checkValue(item.value, nullptr);
+            good = false;
+            continue;
+        }
+        const auto index = static_cast<size_t>(found - fields.begin());
+        noteField(item.name, *found, *type->structure);
+        checkAccess(found->access, *type->structure, item.name);
+        Expr* value = coerce(checkValue(item.value, found->type), found->type);
+        if (given[index] != nullptr)
+        {
+            error(rangeOf(item.name), "the field '{}' is given twice", item.name.text);
+            good = false;
+        }
+        if (!checkBits(*found, value))
+        {
+            good = false;
+        }
+        const auto firstBit = [](const Field& field) { return field.offset * 8 + field.firstBit; };
+        const auto endBit = [&](const Field& field)
+        { return firstBit(field) + (field.bitCount != 0 ? field.bitCount : layoutOf(field.type).size * 8); };
+        for (size_t i = 0; found->isShared && i < fields.size(); ++i)
+        {
+            if (given[i] != nullptr && i != index && firstBit(fields[i]) < endBit(*found) && firstBit(*found) < endBit(fields[i]))
+            {
+                error(rangeOf(item.name), "'{}' and '{}' share the same memory, so only one can be given", fields[i].name, found->name);
+                good = false;
+                break;
+            }
+        }
+        given[index] = value;
+        good &= value->kind != ExprKind::Error;
+    }
+    for (size_t i = 0; i < fields.size(); ++i)
+    {
+        if (given[i] == nullptr)
+        {
+            if (type->structure->isUnion && !type->structure->isForeign)
+            {
+                if (good && std::ranges::none_of(given, [](const Expr* each) { return each != nullptr; }))
+                {
+                    error(range, "one of the fields of '{}' needs a value", type->name);
+                    good = false;
+                }
+                continue;
+            }
+            if (type->structure->isForeign && (fields[i].isShared || allowsZero(fields[i].type)))
+            {
+                continue;
+            }
+            given[i] = fields[i].defaultValue;
+            if (given[i] == nullptr && noted != nullptr && isVisible(fields[i].access, *type->structure->module))
+            {
+                std::vector<std::string>& missing = noted->missing[{module, range.begin}];
+                if (std::string text = std::format("{} = {},", fields[i].name, emptyValue(fields[i].type));
+                    std::ranges::find(missing, text) == missing.end())
+                {
+                    missing.push_back(std::move(text));
+                }
+            }
+            if (given[i] == nullptr && good)
+            {
+                const bool isBusy = type->structure->defaults == State::Busy;
+                const bool isHidden = !isVisible(fields[i].access, *type->structure->module);
+                errorWithHint(range, std::format("the field '{}' needs a value", fields[i].name),
+                    isHidden     ? "it cannot be used here, so another file must make this value"
+                        : isBusy ? "the defaults of this struct are not known yet here"
+                                 : "");
+                good = false;
+            }
+        }
+    }
+    if (!good)
+    {
+        return errorExpr(range);
+    }
+    Expr* value = make(ExprKind::Struct, type, range);
+    value->items = program.arena.copy(given);
+    return value;
+}
+
+} // namespace tempra

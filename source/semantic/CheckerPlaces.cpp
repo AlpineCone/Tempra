@@ -1,0 +1,272 @@
+#include "semantic/Checker.h"
+
+#include <algorithm>
+#include <format>
+#include <utility>
+
+#include <llvm/ADT/StringExtras.h>
+
+namespace tempra
+{
+
+bool Checker::isPlace(const Expr* expr)
+{
+    switch (expr->kind)
+    {
+    case ExprKind::Local:
+    case ExprKind::Global:
+    case ExprKind::Dereference:
+    case ExprKind::SliceElement: return true;
+    case ExprKind::Field:
+    case ExprKind::Element: return isPlace(expr->a);
+    case ExprKind::Convert: return expr->conversion == Conversion::Unwrap && isPlace(expr->a);
+    default: return false;
+    }
+}
+
+bool Checker::isInPacked(const Expr* place)
+{
+    for (; place->kind == ExprKind::Field || place->kind == ExprKind::Element; place = place->a)
+    {
+        if (place->a->type->is(TypeKind::Struct) && place->a->type->structure->isPacked && isAbstract(place->a->type))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+uint64_t Checker::alignmentOf(const Expr* place)
+{
+    const uint64_t natural = isAbstract(place->type) ? 1 : layoutOf(place->type).alignment;
+    if (place->kind == ExprKind::Element)
+    {
+        return std::min(natural, alignmentOf(place->a));
+    }
+    if (place->kind != ExprKind::Field || !place->a->type->is(TypeKind::Struct))
+    {
+        return natural;
+    }
+    if (isAbstract(place->a->type))
+    {
+        return isInPacked(place) ? 1 : natural;
+    }
+    layoutOf(place->a->type);
+    const uint64_t offset = place->a->type->structure->fields[place->index].offset;
+    const uint64_t ofOffset = offset == 0 ? natural : offset & (~offset + 1);
+    return std::min({natural, ofOffset, alignmentOf(place->a)});
+}
+
+bool Checker::isAlignedPlace(const Expr* place)
+{
+    if (isAbstract(place->type))
+    {
+        return !isInPacked(place); // It depends on what stands for the parameter.
+    }
+    return place->kind == ExprKind::Convert || alignmentOf(place) >= layoutOf(place->type).alignment;
+}
+
+bool Checker::requireAligned(const Expr* place)
+{
+    if (const Field* field = bitFieldOf(place))
+    {
+        errorWithHint(place->range, std::format("the bit-field '{}' has no address", field->name), "copy it into a variable first");
+        return false;
+    }
+    if (isAlignedPlace(place))
+    {
+        return true;
+    }
+    errorWithHint(place->range,
+        std::format("a pointer to {} must be aligned, and this place in a packed struct is not", quoted(place->type)),
+        "copy it into a variable first");
+    return false;
+}
+
+bool Checker::checkBits(const Field& field, const Expr* value)
+{
+    if (field.bitCount == 0 || value->kind != ExprKind::Integer || fitsBits(*value->integer, field))
+    {
+        return true;
+    }
+    error(value->range, "{} does not fit in the {} bits of '{}'", llvm::toString(*value->integer, 10), field.bitCount, field.name);
+    return false;
+}
+
+bool Checker::isExclusive(const Expr* place)
+{
+    switch (place->kind)
+    {
+    case ExprKind::Local:
+    {
+        const Local& local = *place->local;
+        const Type* type = local.type->isNullable() ? local.type->element : local.type;
+        const bool isShared = local.isParameter && local.mode == PassMode::Read && !(type->isReference() && !type->isOwned());
+        return !local.isAlias && !isShared;
+    }
+    case ExprKind::Global: return place->global->isMutable;
+    case ExprKind::Dereference:
+    case ExprKind::SliceElement:
+        return place->a->type->isRaw() ? place->a->type->isMutable : place->a->type->isMutable && isExclusive(place->a);
+    case ExprKind::Field:
+    case ExprKind::Element: return isExclusive(place->a);
+    case ExprKind::Convert: return place->conversion != Conversion::Unwrap || isExclusive(place->a);
+    default: return true;
+    }
+}
+
+std::string Checker::whyImmutable(const Expr* place)
+{
+    switch (place->kind)
+    {
+    case ExprKind::Local:
+        return place->local->isMutable ? ""
+            : place->local->isThis     ? "this method only reads its object"
+                                       : std::format("'{}' is immutable", place->local->name);
+    case ExprKind::Global: return place->global->isMutable ? "" : std::format("'{}' is immutable", place->global->name);
+    case ExprKind::Dereference:
+    case ExprKind::SliceElement:
+    {
+        const Type* type = place->a->type;
+        if (type->isOwned())
+        {
+            // Who may change the owner may change what it owns.
+            return isPlace(place->a) ? whyImmutable(place->a) : "";
+        }
+        if (!type->isMutable)
+        {
+            return type->is(TypeKind::Slice) ? "this slice is read-only" : "this pointer is read-only";
+        }
+        return isExclusive(place->a) ? "" : "this pointer is behind another one that is read-only";
+    }
+    case ExprKind::Field:
+    case ExprKind::Element: return whyImmutable(place->a);
+    case ExprKind::Convert:
+        if (place->conversion == Conversion::Unwrap)
+        {
+            return whyImmutable(place->a);
+        }
+        [[fallthrough]];
+    default: return "this is a temporary value";
+    }
+}
+
+void Checker::makeChangeable(Expr* place)
+{
+    // `list[i]` calls the operator that only reads, until something is changed
+    // through it.
+    for (Expr* part = place; part != nullptr; part = part->a)
+    {
+        if (part->kind != ExprKind::Call || part->b == nullptr || part->a->kind != ExprKind::Function)
+        {
+            continue;
+        }
+        Function& reading = *part->a->function;
+        if (reading.kind != FunctionKind::Operator || reading.self->mode != PassMode::Read)
+        {
+            return;
+        }
+        for (Function* other : methodsOf(part->b->type, reading.name))
+        {
+            resolveSignature(*other);
+            const bool isSame = other->type != nullptr && std::ranges::equal(other->type->parameters, reading.type->parameters);
+            if (isSame && other->self->mode == PassMode::Change)
+            {
+                makeChangeable(part->b);
+                part->a = functionValue(*other, part->a->range, true);
+                part->type = other->type->element;
+            }
+        }
+        return;
+    }
+}
+
+bool Checker::requireMutable(Expr* place, std::string_view action)
+{
+    if (place->type->isError())
+    {
+        return false;
+    }
+    makeChangeable(place);
+    const std::string reason = whyImmutable(place);
+    const Expr* root = place;
+    while (root->kind == ExprKind::Field || root->kind == ExprKind::Element || root->kind == ExprKind::Convert ||
+        ((root->kind == ExprKind::Dereference || root->kind == ExprKind::SliceElement) && root->a->type->isOwned()))
+    {
+        root = root->a;
+    }
+    if (reason.empty())
+    {
+        return true;
+    }
+    std::string hint;
+    if (root->kind == ExprKind::Local)
+    {
+        const Local& local = *root->local;
+        hint = local.isThis      ? "write 'var' after its parameters"
+            : local.isAlias      ? "loop over '&var ...' with '*var item'"
+            : !local.isParameter ? "declare it with 'var'"
+            : local.mode == PassMode::Take
+            ? "move it to a 'var' first"
+            : std::format("write 'var' before the type of '{}', and the caller will see the change", local.name);
+    }
+    else if (root->kind == ExprKind::Global)
+    {
+        hint = "declare it with 'var'";
+    }
+    else if (root->kind == ExprKind::Dereference || root->kind == ExprKind::SliceElement)
+    {
+        const Type* type = root->a->type;
+        if (!type->isMutable)
+        {
+            hint = std::format("it would need the type '{}'",
+                toString(type->is(TypeKind::Slice) ? types.slice(type->element, true, type->ownership)
+                                                   : types.pointer(type->element, true, type->ownership)));
+        }
+    }
+    errorWithHint(place->range, std::format("cannot {} this: {}", action, reason), hint);
+    return false;
+}
+
+Expr* Checker::checkPlace(const Node* node)
+{
+    const Symbol* symbol = nullptr;
+    if (const auto* name = as<NameExpr>(node); name != nullptr && findLocal(name->name.text) == nullptr)
+    {
+        const auto found = symbols().find(name->name.text);
+        symbol = found != symbols().end() ? &found->second : nullptr;
+        if (symbol != nullptr && symbol->global != nullptr)
+        {
+            noteSymbol(name->name, *symbol, module);
+        }
+    }
+    else if (const Outside outside = asOutside(node); outside.isOutside)
+    {
+        symbol = outside.symbol;
+    }
+    if (symbol != nullptr && symbol->global != nullptr)
+    {
+        // A constant is a value elsewhere, but here its address counts.
+        Expr* value = globalValue(*symbol->global, rangeOf(node));
+        if (value->kind != ExprKind::Error && value->kind != ExprKind::Global)
+        {
+            value = make(ExprKind::Global, symbol->global->type, rangeOf(node));
+            value->global = symbol->global;
+        }
+        return value;
+    }
+    if (const auto* name = as<NameExpr>(node))
+    {
+        if (const Local* local = findLocal(name->name.text); local != nullptr && local->constant != nullptr)
+        {
+            noteLocal(rangeOf(name->name), *local);
+            Expr* value = make(ExprKind::Global, local->constant->type, rangeOf(node));
+            value->global = local->constant;
+            return value;
+        }
+    }
+    Expr* value = checkValue(node, nullptr);
+    return value->kind == ExprKind::Convert && value->conversion == Conversion::Unwrap ? value->a : value;
+}
+
+} // namespace tempra

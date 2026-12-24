@@ -1,0 +1,177 @@
+struct Point
+{
+    public int32 x;
+    public int32 y;
+
+    public this(int32 x, int32 y)
+    {
+        this.x = x;
+        this.y = y;
+    }
+
+    public int32 sum => x + y;
+
+    public void move(int32 dx) var
+    {
+        x += dx;
+    }
+
+    public Point operator+(Point other)
+    {
+        return Point(x + other.x, y + other.y);
+    }
+
+    public bool operator==(Point other)
+    {
+        return x == other.x && y == other.y;
+    }
+}
+
+open class Shape
+{
+    public string name;
+
+    public this(own string name)
+    {
+        this.name = name;
+    }
+
+    public virtual float32 area()
+    {
+        return 0;
+    }
+}
+
+class Circle : Shape
+{
+    float32 radius;
+
+    public this(float32 radius) : base("circle")
+    {
+        this.radius = radius;
+    }
+
+    public override float32 area()
+    {
+        return radius * radius * 3.14159;
+    }
+}
+
+enum LoadError
+{
+    NotFound,
+    BadLine(usize line),
+}
+
+interface Drawable
+{
+    void draw();
+}
+
+struct Box : Drawable
+{
+    int32 w = 1;
+
+    public void draw()
+    {
+    }
+}
+
+LoadError!int32 load(bool good)
+{
+    if (!good)
+    {
+        fail .NotFound;
+    }
+    return 4;
+}
+
+T largest<T : Ordered + Copyable>([]T items, T start)
+{
+    var best = start;
+    for (item in items)
+    {
+        if (item > best)
+        {
+            best = item;
+        }
+    }
+    return best;
+}
+
+void rename(var string name)
+{
+    name = "other";
+}
+
+void take(own string name)
+{
+}
+
+int32 apply(int32(int32) f, int32 x)
+{
+    return f(x);
+}
+
+void print(int32 x)
+{
+}
+
+void print(float64 x)
+{
+}
+
+void print(str x)
+{
+}
+
+!void main()
+{
+    var p = Point(1, 2);
+    p.move(3);
+    val q = p + Point(1, 1);
+    if (p == q || p != q)
+    {
+        print(q.sum);
+    }
+    print(1);
+    print(1.5);
+    print("a");
+    own *Shape shape = new Circle(2);
+    val a = shape.area();
+    val box = Box {};
+    *Drawable d = &box;
+    d.draw();
+    val n = try load(true);
+    val m = load(false) catch (e) 7;
+    val l = load(false) catch (e)
+    {
+        switch (e)
+        {
+            .NotFound => return,
+            .BadLine(line) => { print(cast<int32>(line)); }
+        }
+        return;
+    };
+    val items = [1, 5, 3];
+    val best = largest(items[..], 0);
+    var string s = "abc";
+    rename(var s);
+    take(s);
+    val k = 5;
+    val r = apply((x) => x + k, 3);
+    ?int32 maybe = null;
+    val z = maybe ?? 4;
+    if (maybe != null)
+    {
+        print(maybe);
+    }
+    defer
+    {
+        print(3);
+    }
+    for (i in 0..10)
+    {
+        print(i);
+    }
+}

@@ -1,0 +1,1078 @@
+// The declarations that every module can use without an import.
+
+/// Values that a plain copy of their bytes copies. Numbers have this, and
+/// structs of such values that have no destructor.
+public interface Copyable
+{
+}
+
+/// Values that '==' works on. All types have this whose parts have it.
+public interface Equatable
+{
+}
+
+/// Values with an order. Numbers and characters have this.
+public interface Ordered
+{
+    Order operator<=>(Self other);
+}
+
+public enum Order
+{
+    Less,
+    Equal,
+    Greater,
+    Unordered, // As a number that is not a number. No comparison is true then.
+
+    public bool isLess()
+    {
+        return this == .Less;
+    }
+
+    public bool isAtMost()
+    {
+        return this == .Less || this == .Equal;
+    }
+
+    public bool isGreater()
+    {
+        return this == .Greater;
+    }
+
+    public bool isAtLeast()
+    {
+        return this == .Greater || this == .Equal;
+    }
+}
+
+public Order compare<T : Ordered>(T left, T right)
+{
+    return if (left < right) .Less else if (left > right) .Greater else if (left <= right) .Equal else .Unordered;
+}
+
+/// Numbers. In generic code this allows '+', '-', '*', '/', '%', '<' and the
+/// like, 'cast', and literals from 0 to 127.
+public interface Number : Ordered, Equatable, Copyable
+{
+}
+
+/// Numbers without a fraction. This also allows '&', '|', '^', '~', shifts,
+/// '+%', '-%', '*%' and 'truncate'.
+public interface Integer : Number
+{
+}
+
+/// Numbers with a fraction. This also allows literals such as '0.5'.
+public interface Real : Number
+{
+}
+
+/// Gives one item after the other. A 'for' loop works on types with this.
+public interface Iterable<Item>
+{
+    /// Returns null when there are no more.
+    ?Item next() var;
+}
+
+/// Values that several threads may use and change at once. Only types that take
+/// care of that themselves can say so.
+public interface ThreadSafe
+{
+}
+
+/// Puts another value in a place, and returns the one that was there.
+public T exchange<T>(var T place, own T value)
+{
+    unsafe
+    {
+        raw *var T pointer = &var place;
+        val old = moveOut(pointer);
+        moveInto(pointer, value);
+        return old;
+    }
+}
+
+public enum System
+{
+    Linux,
+    MacOs,
+    Windows,
+    None,
+}
+
+public enum Architecture
+{
+    X64,
+    Arm64,
+}
+
+public enum Optimization
+{
+    None,
+    Some, // -O1
+    More, // -O2
+    Most, // -O3
+    Small, // -Os
+    Smallest, // -Oz
+}
+
+/// What the program is built for.
+public struct Target
+{
+    public System system;
+    public Architecture architecture;
+    public Optimization optimization;
+    /// Whether the program stops when a number gets too large for its type.
+    public bool checksOverflow;
+    /// The system in Android is Linux, but its apps cannot do everything that programs do.
+    public bool isAndroid = false;
+}
+
+/// What a function with '@trapHandler' gets when a check fails.
+public ref struct TrapInfo
+{
+    public str message;
+    public str fileName;
+    public uint32 line;
+    public uint32 column;
+}
+
+public enum TypeKind
+{
+    Bool,
+    Integer,
+    Float,
+    Character,
+    Struct,
+    Enum,
+    Pointer,
+    Slice,
+    Array,
+    Optional,
+    Function,
+    Interface,
+    Union,
+    Vector,
+    Other,
+}
+
+/// What 'typeInfo<T>()' gives.
+public ref struct TypeInfo
+{
+    public TypeKind kind;
+    public str name;
+    public usize size;
+    public usize alignment;
+    public []FieldInfo fields; // Of a struct or union.
+    public []VariantInfo variants; // Of an enum.
+    public bool isCopyable; // Whether a plain copy of its bytes is a second value.
+}
+
+/// A field of a struct. In a 'comptime for', 'field.Type' is its type, and
+/// 'field.of(pointer)' turns a pointer to the struct into one to the field.
+public ref struct FieldInfo
+{
+    public str name;
+    public str typeName;
+    public usize offset;
+    public bool isPublic;
+    usize owner; // A number of the compiler for the struct.
+    usize index;
+}
+
+public ref struct VariantInfo
+{
+    public str name;
+    public int128 number;
+    public usize dataCount; // How many values come with it.
+}
+
+// --------------------------------------------------------------------- memory
+
+extern "C"
+{
+    ?raw *var void malloc(usize size);
+    ?raw *var void realloc(?raw *var void memory, usize size);
+    void free(?raw *var void memory);
+    ?raw *var void memmove(raw *var void to, raw *void from, usize size);
+}
+
+/// Copies bytes. The two places may overlap.
+public unsafe void copyMemory(raw *var void to, raw *void from, usize size)
+{
+    _ = unsafe memmove(to, from, size);
+}
+
+/// Memory for 'new'. Null if there is none.
+unsafe ?raw *var void tryAllocateMemory(usize size, usize alignment)
+{
+    // The memory of C fits every type with an alignment up to 16. For others,
+    // the address that C needs again is right before the memory.
+    if (alignment <= 16)
+    {
+        return unsafe malloc(if (size == 0) 1 else size);
+    }
+    val start = unsafe malloc(size + alignment + 8) ?? return null;
+    val address = (unsafe bitCast<usize>(start) + 8 + alignment - 1) / alignment * alignment;
+    raw *var usize kept = unsafe bitCast<raw *var usize>(address - 8);
+    unsafe
+    {
+        *kept = bitCast<usize>(start);
+    }
+    return unsafe bitCast<raw *var void>(address);
+}
+
+/// The same, but the program stops if there is no memory.
+unsafe raw *var void allocateMemory(usize size, usize alignment)
+{
+    return unsafe tryAllocateMemory(size, alignment) ?? panic("there is no more memory");
+}
+
+unsafe void releaseMemory(raw *var void memory, usize alignment)
+{
+    if (alignment <= 16)
+    {
+        unsafe free(memory);
+        return;
+    }
+    raw *usize kept = unsafe bitCast<raw *usize>(bitCast<usize>(memory) - 8);
+    unsafe free(bitCast<raw *var void>(*kept));
+}
+
+// ----------------------------------------------------------------------- text
+
+/// Text that has its own memory and can grow. A literal needs none until the
+/// text changes.
+public struct string : TextWriter, Formattable
+{
+    raw *var char8 data;
+    usize usedLength;
+    usize capacity; // 0 for a literal, which nobody has to free.
+
+    public this(str text)
+    {
+        val memory = unsafe allocateMemory(text.length, 1);
+        this.data = unsafe bitCast<raw *var char8>(memory);
+        this.usedLength = text.length;
+        this.capacity = if (text.length == 0) 1 else text.length;
+        unsafe copyMemory(data, text.pointer, text.length);
+    }
+
+    ~this()
+    {
+        if (capacity != 0)
+        {
+            unsafe releaseMemory(data, 1);
+        }
+    }
+
+    public string clone()
+    {
+        return string(view());
+    }
+
+    /// How many bytes the text has.
+    public usize length => usedLength;
+
+    public str view()
+    {
+        return unsafe sliceFrom(data, usedLength);
+    }
+
+    /// Makes space for a text with this many bytes.
+    public void reserve(usize length) var
+    {
+        if (length <= capacity)
+        {
+            return;
+        }
+        val size = if (length < usedLength * 2) usedLength * 2 else length;
+        val memory = unsafe bitCast<raw *var char8>(allocateMemory(size, 1));
+        unsafe copyMemory(memory, data, usedLength);
+        if (capacity != 0)
+        {
+            unsafe releaseMemory(data, 1);
+        }
+        data = memory;
+        capacity = size;
+    }
+
+    public void append(str text) var
+    {
+        reserve(usedLength + text.length);
+        unsafe copyMemory(offset(data, usedLength), text.pointer, text.length);
+        usedLength += text.length;
+    }
+
+    public void clear() var
+    {
+        usedLength = 0;
+    }
+
+    public void writeText(str text) var
+    {
+        append(text);
+    }
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        writePadded(writer, view(), options, .Left);
+    }
+
+    public bool operator ==(string other)
+    {
+        return view() == other.view();
+    }
+
+    public Order operator<=>(string other)
+    {
+        return compareTexts(view(), other.view());
+    }
+}
+
+/// The text with its values written into it.
+string formatText(Format text)
+{
+    var string result = "";
+    text.writeTo(&var result);
+    return result;
+}
+
+/// Which text comes first, by the numbers of their bytes.
+public Order compareTexts(str left, str right)
+{
+    for (i, c in left)
+    {
+        if (i == right.length)
+        {
+            return .Greater;
+        }
+        if (c != right[i])
+        {
+            return if (c < right[i]) .Less else .Greater;
+        }
+    }
+    return if (left.length < right.length) .Less else .Equal;
+}
+
+// ------------------------------------------------------------ text formatting
+
+/// Where text can go. A writer that can fail remembers that, and tells it
+/// when it is asked at the end.
+public interface TextWriter
+{
+    void writeText(str text) var;
+}
+
+/// Values that can stand in braces in a text. The built-in types can, too.
+public interface Formattable
+{
+    void format(*var TextWriter writer, FormatOptions options);
+}
+
+public enum Alignment
+{
+    Default,
+    Left,
+    Center,
+    Right,
+}
+
+public enum Notation
+{
+    Default,
+    Hexadecimal,
+    Binary,
+    Scientific,
+}
+
+/// What follows the ':' in braces.
+public struct FormatOptions
+{
+    public Alignment alignment = .Default;
+    public Notation notation = .Default;
+    public uint32 width = 0;
+    public int32 precision = -1; // Below zero if there is none.
+}
+
+/// A piece of a text with values in it.
+public enum FormatPart
+{
+    Text(str text),
+    Word(str text, FormatOptions options),
+    Signed(int128 value, FormatOptions options),
+    Unsigned(uint128 value, FormatOptions options),
+    Real(float64 value, int32 mantissaDigits, FormatOptions options), // How many binary digits its type has.
+    Character(char32 value, FormatOptions options),
+    Byte(char8 value, FormatOptions options),
+    Value(*Formattable value, FormatOptions options),
+    Nested(Format format),
+
+    public void writeTo(*var TextWriter writer)
+    {
+        switch (this)
+        {
+            .Text(text) =>
+            {
+                writer.writeText(text);
+            }
+            .Word(text, options) =>
+            {
+                writePadded(writer, text, options, .Left);
+            }
+            .Signed(value, options) =>
+            {
+                val size = if (value < 0) 0 -% truncate<uint128>(value) else truncate<uint128>(value);
+                writeInteger(writer, value < 0, size, options);
+            }
+            .Unsigned(value, options) =>
+            {
+                writeInteger(writer, false, value, options);
+            }
+            .Real(value, mantissaDigits, options) =>
+            {
+                writeReal(writer, value, mantissaDigits, options);
+            }
+            .Character(value, options) =>
+            {
+                var numberText = NumberText {};
+                numberText.addCharacter(value);
+                writePadded(writer, numberText.writtenText(), options, .Left);
+            }
+            .Byte(value, options) =>
+            {
+                val bytes = [value];
+                writePadded(writer, bytes[..], options, .Left);
+            }
+            .Value(value, options) =>
+            {
+                value.format(writer, options);
+            }
+            .Nested(format) =>
+            {
+                format.writeTo(writer);
+            }
+        }
+    }
+}
+
+/// A text with values in it, such as "{name} is {age}". It is written when
+/// 'writeTo' is called, without a copy of the whole text.
+public ref struct Format
+{
+    []FormatPart parts;
+
+    public void writeTo(*var TextWriter writer)
+    {
+        for (part in parts)
+        {
+            part.writeTo(writer);
+        }
+    }
+}
+
+/// The name of the value of an enum without data.
+public str enumValueName<E : Copyable>(E value)
+{
+    comptime for (variant in typeInfo<E>().variants)
+    {
+        if (cast<int128>(value) == variant.number)
+        {
+            return variant.name;
+        }
+    }
+    return "?";
+}
+
+/// Text with spaces around it, up to a width.
+public void writePadded(*var TextWriter writer, str text, FormatOptions options, Alignment usualAlignment)
+{
+    var uint32 letterCount = 0;
+    for (c in text)
+    {
+        if (letterCount == options.width)
+        {
+            break;
+        }
+        // The other bytes of a letter in UTF-8 start with the bits 10.
+        if (cast<uint8>(c) & 0xC0 != 0x80)
+        {
+            letterCount += 1;
+        }
+    }
+    val missingSpaces = options.width - letterCount;
+    val alignment = if (options.alignment == .Default) usualAlignment else options.alignment;
+    val spacesBefore = switch (alignment)
+    {
+        .Right => missingSpaces,
+        .Center => missingSpaces / 2,
+        else => 0,
+    };
+    writeSpaces(writer, spacesBefore);
+    writer.writeText(text);
+    writeSpaces(writer, missingSpaces - spacesBefore);
+}
+
+void writeSpaces(*var TextWriter writer, uint32 count)
+{
+    val spaces = "                ";
+    var left = cast<usize>(count);
+    while (left > spaces.length)
+    {
+        writer.writeText(spaces);
+        left -= spaces.length;
+    }
+    if (left > 0)
+    {
+        writer.writeText(spaces[..left]);
+    }
+}
+
+/// A short text that is put together. The longest number has 309 digits before
+/// the point and 800 after it.
+struct NumberText : TextWriter
+{
+    [1120]char8 letters = ['\0'; 1120];
+    usize usedLength = 0;
+
+    public void writeText(str text) var
+    {
+        for (c in text)
+        {
+            addLetter(c);
+        }
+    }
+
+    void addLetter(char8 letter) var
+    {
+        letters[usedLength] = letter;
+        usedLength += 1;
+    }
+
+    void addCharacter(char32 c) var
+    {
+        val code = cast<uint32>(c);
+        if (code < 0x80)
+        {
+            addByte(code);
+            return;
+        }
+        if (code < 0x800)
+        {
+            addByte(0xC0 | code >> 6);
+        }
+        else
+        {
+            if (code < 0x10000)
+            {
+                addByte(0xE0 | code >> 12);
+            }
+            else
+            {
+                addByte(0xF0 | code >> 18);
+                addByte(0x80 | (code >> 12 & 0x3F));
+            }
+            addByte(0x80 | (code >> 6 & 0x3F));
+        }
+        addByte(0x80 | (code & 0x3F));
+    }
+
+    void addByte(uint32 code) var
+    {
+        addLetter(cast<char8>(code));
+    }
+
+    void addDigit(uint32 digit) var
+    {
+        addByte(if (digit < 10) digit + 48 else digit + 87);
+    }
+
+    void reverseFrom(usize start) var
+    {
+        var i = start;
+        var j = usedLength;
+        while (i + 1 < j)
+        {
+            j -= 1;
+            val c = letters[i];
+            letters[i] = letters[j];
+            letters[j] = c;
+            i += 1;
+        }
+    }
+
+    str writtenText()
+    {
+        return letters[..usedLength];
+    }
+}
+
+void writeInteger(*var TextWriter writer, bool isNegative, uint128 value, FormatOptions options)
+{
+    var numberText = NumberText {};
+    if (isNegative)
+    {
+        numberText.addLetter('-');
+    }
+    val start = numberText.usedLength;
+    uint128 radix = switch (options.notation)
+    {
+        .Hexadecimal => 16,
+        .Binary => 2,
+        else => 10,
+    };
+    var rest = value;
+    while (rest > 0xFFFF_FFFF_FFFF_FFFF)
+    {
+        numberText.addDigit(cast<uint32>(rest % radix));
+        rest /= radix;
+    }
+    // Most numbers are short, and dividing those is much faster.
+    val shortBase = cast<uint64>(radix);
+    var shortRest = cast<uint64>(rest);
+    while (shortRest >= shortBase)
+    {
+        numberText.addDigit(cast<uint32>(shortRest % shortBase));
+        shortRest /= shortBase;
+    }
+    numberText.addDigit(cast<uint32>(shortRest));
+    numberText.reverseFrom(start);
+    writePadded(writer, numberText.writtenText(), options, .Right);
+}
+
+// Real numbers are written exactly. Without a precision they get as few digits
+// as it takes to tell them from their neighbours, after Steele and White.
+
+/// A whole number without an upper limit that matters here.
+struct LargeInteger
+{
+    [40]uint32 digits = [0; 40]; // The lowest one first.
+    usize digitCount = 0; // The digits from there on are 0.
+
+    static LargeInteger fromInteger(uint64 value)
+    {
+        var result = LargeInteger {};
+        result.digits[0] = truncate<uint32>(value);
+        result.digits[1] = truncate<uint32>(value >> 32);
+        result.digitCount = 2;
+        result.removeLeadingZeros();
+        return result;
+    }
+
+    void removeLeadingZeros() var
+    {
+        while (digitCount > 0 && digits[digitCount - 1] == 0)
+        {
+            digitCount -= 1;
+        }
+    }
+
+    void multiplyBy(uint32 factor) var
+    {
+        var uint64 carry = 0;
+        for (i in 0..digitCount)
+        {
+            carry += cast<uint64>(digits[i]) * factor;
+            digits[i] = truncate<uint32>(carry);
+            carry >>= 32;
+        }
+        if (carry != 0)
+        {
+            digits[digitCount] = cast<uint32>(carry);
+            digitCount += 1;
+        }
+    }
+
+    void multiplyByPowerOfTen(int32 tens) var
+    {
+        var left = tens;
+        while (left >= 9)
+        {
+            multiplyBy(1_000_000_000);
+            left -= 9;
+        }
+        while (left > 0)
+        {
+            multiplyBy(10);
+            left -= 1;
+        }
+    }
+
+    void shiftLeft(int32 bits) var
+    {
+        var left = bits;
+        while (left >= 31)
+        {
+            multiplyBy(1 << 31);
+            left -= 31;
+        }
+        if (left > 0)
+        {
+            multiplyBy(cast<uint32>(1) << left);
+        }
+    }
+
+    void add(LargeInteger other) var
+    {
+        var uint64 carry = 0;
+        val length = if (digitCount > other.digitCount) digitCount else other.digitCount;
+        for (i in 0..length)
+        {
+            carry += cast<uint64>(digits[i]) + other.digits[i];
+            digits[i] = truncate<uint32>(carry);
+            carry >>= 32;
+        }
+        digitCount = length;
+        if (carry != 0)
+        {
+            digits[length] = cast<uint32>(carry);
+            digitCount += 1;
+        }
+    }
+
+    /// 'other' must not be larger.
+    void subtract(LargeInteger other) var
+    {
+        var uint64 borrow = 0;
+        for (i in 0..digitCount)
+        {
+            uint64 less = borrow + other.digits[i];
+            uint64 here = digits[i];
+            borrow = if (here < less) 1 else 0;
+            digits[i] = truncate<uint32>(here -% less);
+        }
+        removeLeadingZeros();
+    }
+
+    /// Below zero if this is less than 'other', and above if it is more.
+    int32 compareWith(LargeInteger other)
+    {
+        if (digitCount != other.digitCount)
+        {
+            return if (digitCount < other.digitCount) -1 else 1;
+        }
+        var i = digitCount;
+        while (i > 0)
+        {
+            i -= 1;
+            if (digits[i] != other.digits[i])
+            {
+                return if (digits[i] < other.digits[i]) -1 else 1;
+            }
+        }
+        return 0;
+    }
+
+    int32 compareAfterAdding(LargeInteger more, LargeInteger other)
+    {
+        var sum = this;
+        sum.add(more);
+        return sum.compareWith(other);
+    }
+
+    /// Divides by 'other', which leaves the rest. The result must be below 10.
+    uint8 divideBy(LargeInteger other) var
+    {
+        var uint8 result = 0;
+        while (compareWith(other) >= 0)
+        {
+            subtract(other);
+            result += 1;
+        }
+        return result;
+    }
+}
+
+/// The number 0.DIGITS * 10^pointPosition.
+struct DecimalNumber
+{
+    [801]uint8 digits = [0; 801];
+    usize digitCount = 0;
+    int32 pointPosition = 0;
+
+    uint32 digitAt(int32 i)
+    {
+        return if (i < 0 || cast<usize>(i) >= digitCount) 0 else digits[cast<usize>(i)];
+    }
+
+    void addDigit(uint8 digit) var
+    {
+        digits[digitCount] = digit;
+        digitCount += 1;
+    }
+
+    void roundUp() var
+    {
+        var i = digitCount;
+        while (i > 0)
+        {
+            i -= 1;
+            if (digits[i] < 9)
+            {
+                digits[i] += 1;
+                return;
+            }
+            digits[i] = 0;
+        }
+        // It was 0.999, and is 0.1000 * 10 now.
+        digits[0] = 1;
+        if (digitCount == 0)
+        {
+            digitCount = 1;
+        }
+        pointPosition += 1;
+    }
+}
+
+/// A real number as mantissa * 2^exponent. 'mantissaDigits' is what its type has.
+struct BinaryNumber
+{
+    uint64 mantissa;
+    int32 exponent;
+    bool isSmallerNeighbourCloser; // Whether the next smaller number is only half as far away.
+
+    static BinaryNumber fromReal(float64 value, int32 mantissaDigits)
+    {
+        val bits = unsafe bitCast<uint64>(value);
+        val storedExponent = cast<int32>(bits >> 52 & 0x7FF);
+        val fraction = bits & 0xF_FFFF_FFFF_FFFF;
+        if (storedExponent == 0 && fraction == 0)
+        {
+            return BinaryNumber { mantissa = 0, exponent = 0, isSmallerNeighbourCloser = false };
+        }
+        var digits = if (storedExponent == 0) fraction else fraction | 1 << 52;
+        var power = if (storedExponent == 0) -1074 else storedExponent - 1075;
+        // The smallest step of the type. A type with fewer digits has zeros at the end.
+        int32 smallest = switch (mantissaDigits)
+        {
+            24 => -149,
+            11 => -24,
+            else => -1074,
+        };
+        uint64 limit = cast<uint64>(1) << mantissaDigits;
+        while (digits >= limit || power < smallest)
+        {
+            digits >>= 1;
+            power += 1;
+        }
+        while (digits < limit >> 1 && power > smallest)
+        {
+            digits <<= 1;
+            power -= 1;
+        }
+        val isCloser = digits == limit >> 1 && power > smallest;
+        return BinaryNumber { mantissa = digits, exponent = power, isSmallerNeighbourCloser = isCloser };
+    }
+
+    int32 mantissaLength()
+    {
+        var int32 result = 0;
+        var rest = mantissa;
+        while (rest != 0)
+        {
+            rest >>= 1;
+            result += 1;
+        }
+        return result;
+    }
+}
+
+/// How many digits a real number gets.
+enum Rounding
+{
+    Shortest,
+    SignificantDigits(int32 count),
+    DecimalPlaces(int32 count),
+}
+
+DecimalNumber toDecimal(BinaryNumber number, Rounding rounding)
+{
+    var result = DecimalNumber {};
+    if (number.mantissa == 0)
+    {
+        return result;
+    }
+    // The number is numerator / denominator * 10^pointPosition. Half the way to
+    // the numbers next to it is 'distanceAbove' and 'distanceBelow', which are
+    // divided by the same denominator.
+    var numerator = LargeInteger.fromInteger(number.mantissa);
+    var denominator = LargeInteger.fromInteger(1);
+    var distanceAbove = LargeInteger.fromInteger(1);
+    var distanceBelow = LargeInteger.fromInteger(1);
+    val upShift = if (number.exponent > 0) number.exponent else 0;
+    val extraShift = if (number.isSmallerNeighbourCloser) 1 else 0;
+    numerator.shiftLeft(upShift + 1 + extraShift);
+    denominator.shiftLeft(upShift - number.exponent + 1 + extraShift);
+    distanceAbove.shiftLeft(upShift + extraShift);
+    distanceBelow.shiftLeft(upShift);
+
+    // At most one too small.
+    val scaled = (number.exponent + number.mantissaLength() - 1) * 30103;
+    result.pointPosition = (if (scaled >= 0) scaled / 100000 else -((99999 - scaled) / 100000)) + 1;
+    if (result.pointPosition >= 0)
+    {
+        denominator.multiplyByPowerOfTen(result.pointPosition);
+    }
+    else
+    {
+        numerator.multiplyByPowerOfTen(-result.pointPosition);
+        distanceAbove.multiplyByPowerOfTen(-result.pointPosition);
+        distanceBelow.multiplyByPowerOfTen(-result.pointPosition);
+    }
+    val isShortest = switch (rounding)
+    {
+        .Shortest => true,
+        else => false,
+    };
+    // Reading rounds a number in the middle to an even mantissa.
+    int32 edge = if (number.mantissa % 2 == 0) 0 else 1;
+    while (if (isShortest) numerator.compareAfterAdding(distanceAbove, denominator) >= edge
+        else numerator.compareWith(denominator) >= 0)
+    {
+        denominator.multiplyBy(10);
+        result.pointPosition += 1;
+    }
+
+    if (isShortest)
+    {
+        while (true)
+        {
+            numerator.multiplyBy(10);
+            distanceAbove.multiplyBy(10);
+            distanceBelow.multiplyBy(10);
+            val digit = numerator.divideBy(denominator);
+            val isLow = numerator.compareWith(distanceBelow) <= -edge;
+            val isHigh = numerator.compareAfterAdding(distanceAbove, denominator) >= edge;
+            if (!isLow && !isHigh)
+            {
+                result.addDigit(digit);
+                continue;
+            }
+            val half = numerator.compareAfterAdding(numerator, denominator);
+            val goesUp = isHigh && (!isLow || half > 0 || (half == 0 && digit % 2 == 1));
+            result.addDigit(digit);
+            if (goesUp)
+            {
+                result.roundUp();
+            }
+            return result;
+        }
+    }
+    var digitCount = switch (rounding)
+    {
+        .SignificantDigits(wanted) => wanted,
+        .DecimalPlaces(wanted) => result.pointPosition + wanted,
+        .Shortest => 0,
+    };
+    if (digitCount < 0)
+    {
+        return result;
+    }
+    // There are at most 767 digits that are not 0.
+    if (digitCount > 800)
+    {
+        digitCount = 800;
+    }
+    for (_ in 0..digitCount)
+    {
+        numerator.multiplyBy(10);
+        result.addDigit(numerator.divideBy(denominator));
+    }
+    val half = numerator.compareAfterAdding(numerator, denominator);
+    if (half > 0 || (half == 0 && result.digitAt(digitCount - 1) % 2 == 1))
+    {
+        result.roundUp();
+    }
+    return result;
+}
+
+void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, FormatOptions options)
+{
+    var numberText = NumberText {};
+    val bits = unsafe bitCast<uint64>(value);
+    if (value != value)
+    {
+        writePadded(writer, "nan", options, .Right);
+        return;
+    }
+    if (bits >> 63 != 0)
+    {
+        numberText.addLetter('-');
+    }
+    val number = BinaryNumber.fromReal(value, mantissaDigits);
+    if (bits >> 52 & 0x7FF == 0x7FF)
+    {
+        numberText.writeText("inf");
+    }
+    else if (options.notation == .Scientific)
+    {
+        val decimal = toDecimal(number, if (options.precision < 0) .Shortest else .SignificantDigits(options.precision + 1));
+        addWithExponent(var numberText, decimal, options.precision);
+    }
+    else if (options.precision >= 0)
+    {
+        val decimal = toDecimal(number, .DecimalPlaces(options.precision));
+        addWithoutExponent(var numberText, decimal, options.precision);
+    }
+    else
+    {
+        val decimal = toDecimal(number, .Shortest);
+        if (decimal.digitCount > 0 && (decimal.pointPosition < -3 || decimal.pointPosition > 16))
+        {
+            addWithExponent(var numberText, decimal, -1);
+        }
+        else
+        {
+            val decimalPlaces = cast<int32>(decimal.digitCount) - decimal.pointPosition;
+            addWithoutExponent(var numberText, decimal, if (decimalPlaces < 1) 1 else decimalPlaces);
+        }
+    }
+    writePadded(writer, numberText.writtenText(), options, .Right);
+}
+
+void addWithoutExponent(var NumberText numberText, DecimalNumber decimal, int32 decimalPlaces)
+{
+    if (decimal.pointPosition <= 0)
+    {
+        numberText.addLetter('0');
+    }
+    for (i in 0..decimal.pointPosition)
+    {
+        numberText.addDigit(decimal.digitAt(i));
+    }
+    if (decimalPlaces > 0)
+    {
+        numberText.addLetter('.');
+    }
+    for (i in 0..decimalPlaces)
+    {
+        numberText.addDigit(decimal.digitAt(decimal.pointPosition + i));
+    }
+}
+
+void addWithExponent(var NumberText numberText, DecimalNumber decimal, int32 precision)
+{
+    numberText.addDigit(decimal.digitAt(0));
+    val decimalPlaces = if (precision >= 0) precision else cast<int32>(decimal.digitCount) - 1;
+    if (decimalPlaces > 0)
+    {
+        numberText.addLetter('.');
+    }
+    for (i in 1..=decimalPlaces)
+    {
+        numberText.addDigit(decimal.digitAt(i));
+    }
+    numberText.addLetter('e');
+    var power = if (decimal.digitCount == 0) 0 else decimal.pointPosition - 1;
+    numberText.addLetter(if (power < 0) '-' else '+');
+    if (power < 0)
+    {
+        power = -power;
+    }
+    if (power >= 100)
+    {
+        numberText.addDigit(cast<uint32>(power / 100));
+    }
+    numberText.addDigit(cast<uint32>(power / 10 % 10));
+    numberText.addDigit(cast<uint32>(power % 10));
+}
