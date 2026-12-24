@@ -1,0 +1,68 @@
+// Threads, and what they use together.
+import std.console;
+import std.atomics;
+import std.threads;
+
+atomics.Atomic<int32> visitors = atomics.Atomic<int32>(0);
+
+int64 sumOf([]int64 numbers)
+{
+    var int64 sum = 0;
+    for (number in numbers)
+    {
+        sum += number;
+    }
+    return sum;
+}
+
+!void main()
+{
+    val name = string("worker");
+    val thread = try threads.start(own () => { visitors.add(cast<int32>(name.length)); });
+    thread.wait();
+    console.printLine("{visitors.load()}");
+    var numbers = List<int64>();
+    for (i in 0..1000)
+    {
+        numbers.add(i);
+    }
+    val task = try threads.compute(own () => sumOf(numbers));
+    console.printLine("{task.result()}");
+    val total = threads.Locked<int64>(0);
+    val counter = atomics.Atomic<usize>(0);
+    threads.forEachIndex(1000, (index) => { counter.add(index); total.use((sum) => { sum += cast<int64>(index); }); });
+    console.printLine("{counter.load()} {total.copy()}");
+    var left = [3, 1, 2];
+    var right = [9, 8, 7];
+    threads.together(() => { left.sort(); }, () => { right.sort(); });
+    console.printLine("{left[0]} {right[0]}");
+    threads.changeEach(var left, (item) => { item *= 2; });
+    threads.forEach(left[..], (item) => { counter.add(cast<usize>(item)); });
+    console.printLine("{left[2]} {counter.load()}");
+    val jobs = threads.Queue<string>();
+    val lengths = atomics.Atomic<usize>(0);
+    threads.together(() =>
+    {
+        for (i in 0..100)
+        {
+            jobs.add("job {i}");
+        }
+        jobs.close();
+    }, () =>
+    {
+        while (true)
+        {
+            val job = jobs.take() ?? break;
+            lengths.add(job.length);
+        }
+    });
+    console.printLine("{lengths.load()} {jobs.take() == null}");
+}
+
+// prints:
+// 6
+// 499500
+// 499500 499500
+// 1 7
+// 6 499512
+// 590 true

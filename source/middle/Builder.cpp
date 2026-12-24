@@ -668,7 +668,8 @@ void Builder::compute(const Place& target, const Expr& expr)
     case ExprKind::MakeSlice: assign(target, value(ValueKind::MakeSlice, expr.type, operands({expr.a, expr.b}))); break;
     case ExprKind::Field:
     case ExprKind::Element: use(read(place(expr))); break; // Of a value that has no place yet
-    default: llvm::reportFatalInternalError("a kind of expression has no instructions");
+    case ExprKind::Error: break; // Reported already.
+    default: llvm::reportFatalInternalError(llvm::StringRef(std::format("expression {} has no instructions", static_cast<int>(expr.kind))));
     }
 }
 
@@ -819,7 +820,9 @@ void Builder::checkShared(const Function* target, List<Expr*> items)
         for (size_t j = 0; made != nullptr && j < inner.captures.size(); ++j)
         {
             const Type* field = made->captures->structure->fields[j].type;
-            if (inner.ownsCaptures ? made->changedCaptures[j] : field->isMutable)
+            const bool isChanged = inner.ownsCaptures ? made->changedCaptures[j] : field->isMutable;
+            // Calling a function counts as a change, and one that is shared itself changes nothing.
+            if (isChanged && !inner.captures[j]->isShared)
             {
                 report(*graph, items[i]->range,
                     std::format("several threads run this function at once, and it changes '{}'", inner.captures[j]->name),

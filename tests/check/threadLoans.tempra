@@ -1,0 +1,16 @@
+// Variables that threads use while the function around them waits.
+import std.threads;
+
+void use()
+{
+    var sum = 0;
+    var values = [1, 2, 3];
+    var others = [4, 5];
+    threads.forEachIndex(3, (index) => { sum += 1; }); //! it changes 'sum'
+    threads.together(() => { sum += 1; }, () => { sum += 2; }); //! 'sum'
+    threads.together(() => { values.sort(); }, () => { _ = values[0]; }); //! 'values'
+    threads.together(() => { values.sort(); }, () => { others.sort(); });
+    threads.forEach(values[..], (value) => { others[0] = value; }); //! it changes 'others'
+    threads.changeEach(var values, (value) => { value += others[0]; });
+    threads.changeEach(var values, (value) => { value += values[0]; }); //! 'values'
+}

@@ -121,7 +121,7 @@ bool isSuitable(TypeInfo info)
 // that runs while compiling, on one thread. An order is 0 for none, 1 for acquire and
 // release, and 2 for one that all threads agree on.
 
-unsafe T loadInOrder<T : Copyable + Equatable, int32 order>(raw *var T place)
+internal unsafe T loadInOrder<T : Copyable + Equatable, int32 order>(raw *var T place)
 {
     unsafe
     {
@@ -129,7 +129,7 @@ unsafe T loadInOrder<T : Copyable + Equatable, int32 order>(raw *var T place)
     }
 }
 
-unsafe void storeInOrder<T : Copyable + Equatable, int32 order>(raw *var T place, T newValue)
+internal unsafe void storeInOrder<T : Copyable + Equatable, int32 order>(raw *var T place, T newValue)
 {
     unsafe
     {
@@ -137,7 +137,7 @@ unsafe void storeInOrder<T : Copyable + Equatable, int32 order>(raw *var T place
     }
 }
 
-unsafe T exchangeInOrder<T : Copyable + Equatable, int32 order>(raw *var T place, T newValue)
+internal unsafe T exchangeInOrder<T : Copyable + Equatable, int32 order>(raw *var T place, T newValue)
 {
     unsafe
     {
@@ -147,7 +147,7 @@ unsafe T exchangeInOrder<T : Copyable + Equatable, int32 order>(raw *var T place
     }
 }
 
-unsafe T exchangeExpected<T : Copyable + Equatable>(raw *var T place, T expected, T newValue)
+internal unsafe T exchangeExpected<T : Copyable + Equatable>(raw *var T place, T expected, T newValue)
 {
     unsafe
     {
@@ -160,7 +160,7 @@ unsafe T exchangeExpected<T : Copyable + Equatable>(raw *var T place, T expected
     }
 }
 
-unsafe I addInOrder<I : Integer, int32 order>(raw *var I place, I summand)
+internal unsafe I addInOrder<I : Integer, int32 order>(raw *var I place, I summand)
 {
     unsafe
     {

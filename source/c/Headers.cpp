@@ -1155,7 +1155,10 @@ void Headers::Reader::read(ModuleSet& set)
         }
         else
         {
-            report(header, std::format("there is no C header '{}'", header->name), "name the folder it is in with '-I <folder>'");
+            report(header, std::format("there is no C header '{}'", header->name),
+                llvm::Triple(options.triple).isOSDarwin() && findMacSdk().empty() && options.sysroot.empty()
+                    ? "the headers of macOS come with Xcode; name the folder of its SDK with '--sysroot <folder>'"
+                    : "name the folder it is in with '-I <folder>'");
         }
     }
     if (!isDone && problems.empty())

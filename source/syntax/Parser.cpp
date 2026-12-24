@@ -699,7 +699,8 @@ private:
         const uint32_t inner = position;
         if (!hasParens && !at(TokenKind::Name))
         {
-            errorExpected("'*', '[]' or the type of a function", std::format("only those are marked with '{}'", ownership == Ownership::Owned ? "own" : "raw"));
+            errorExpected("'*', '[]' or the type of a function",
+                std::format("only those are marked with '{}'", ownership == Ownership::Owned ? "own" : "raw"));
             return errorNode();
         }
         Node* result = hasParens ? parsePrefixType() : parseNamedType();

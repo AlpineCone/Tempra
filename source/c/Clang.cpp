@@ -133,6 +133,10 @@ std::vector<std::string> clangCommand(const COptions& options)
         {
             command.insert(command.end(), {"-isysroot", sdk});
         }
+        else
+        {
+            command.push_back("-nostdlibinc"); // The headers of another system would only confuse.
+        }
     }
     if (triple.getOS() == llvm::Triple::UnknownOS)
     {

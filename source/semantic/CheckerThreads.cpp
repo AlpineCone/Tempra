@@ -29,6 +29,11 @@ std::string Checker::whyNotSendable(const Type* type, const std::string& subject
         return type->isRaw() ? subject + " has a raw pointer, and nobody knows who else uses what it leads to"
                              : whyNotSendable(type->element, subject, visited);
     case TypeKind::Array:
+        if (type->length == 0)
+        {
+            return "";
+        }
+        [[fallthrough]];
     case TypeKind::Optional: return whyNotSendable(type->element, subject, visited);
     case TypeKind::Result:
     {

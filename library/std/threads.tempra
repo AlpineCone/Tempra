@@ -9,7 +9,7 @@ import std.system;
 
 extern "C"
 {
-    int32 pthread_create(raw *var usize thread, ?raw *void attributes, raw ?raw *var void(?raw *var void) start, ?raw *var void argument);
+    int32 pthread_create(raw *var usize thread, ?raw *void attributes, raw (?raw *var void(?raw *var void)) start, ?raw *var void argument);
     int32 pthread_join(usize thread, ?raw *var void result);
     int32 pthread_detach(usize thread);
     int64 sysconf(int32 name);
@@ -134,14 +134,14 @@ uint32 runOnWindows(?raw *var void argument)
 /// A value that another thread computes. See 'compute'.
 public struct Task<R : Sendable>
 {
-    own *?R place;
+    own *TaskResult<R> place;
     ?Thread thread;
 
     /// Waits until the value is there, and returns it.
     public R result() own
     {
         thread = null;
-        return exchange(var *place, null) ?? panic("the task has no result");
+        return exchange(var place.value, null) ?? panic("the task has no result");
     }
 
     ~this()
@@ -150,9 +150,14 @@ public struct Task<R : Sendable>
     }
 }
 
+struct TaskResult<R>
+{
+    ?R value = null;
+}
+
 struct ResultPlace<R> : unsafe Sendable
 {
-    raw *var ?R pointer;
+    raw *var TaskResult<R> pointer;
 }
 
 /// Calls the function on a new thread, and lets this one go on until it needs the result.
@@ -162,13 +167,13 @@ struct ResultPlace<R> : unsafe Sendable
 ///     console.printLine("{task.result()}");
 public system.SystemError!Task<R> compute<R : Sendable>(@sendable own R() work)
 {
-    var own *?R place = new ?R(null);
+    var place = new TaskResult<R> {};
     val result = ResultPlace<R> { pointer = &var *place };
     val thread = try start(own () =>
     {
         unsafe
         {
-            *result.pointer = work();
+            result.pointer.value = work();
         }
     });
     return Task<R> { place = place, thread = thread };
@@ -189,22 +194,430 @@ public usize processorCount()
 
 // ------------------------------------------------------------- many at once
 
+/// What the threads of 'forEachIndex' use together. It is safe because 'forEachIndex' waits
+/// for all of them, and because 'work' changes nothing that it shares.
+struct SharedWork
+{
+    raw *var (void(usize)) work;
+    usize count;
+    atomics.Atomic<usize> next;
+}
+
+struct SharedPointer : unsafe Sendable
+{
+    raw *SharedWork pointer;
+}
+
+void takeWork(SharedPointer shared)
+{
+    unsafe
+    {
+        while (true)
+        {
+            val index = shared.pointer.next.addUnordered(1);
+            if (index >= shared.pointer.count)
+            {
+                return;
+            }
+            (*shared.pointer.work)(index);
+        }
+    }
+}
+
+/// Calls the function for every index from 0 up to the count, on as many threads as there
+/// are processors, and returns when all calls are done. Their order is not known.
+///
+///     val total = atomics.Atomic<usize>(0);
+///     threads.forEachIndex(1000, (index) => { total.add(index); });
+public void forEachIndex(usize count, @shared void(usize) work)
+{
+    if (count == 0)
+    {
+        return;
+    }
+    var function = work;
+    val shared = SharedWork { work = &var function, count = count, next = atomics.Atomic<usize>(0) };
+    val pointer = SharedPointer { pointer = &shared };
+    var threads = List<Thread>();
+    // This thread works too, so it is one less. If the system refuses more threads, the
+    // others do all of it.
+    for (_ in 1..min(processorCount(), count))
+    {
+        threads.add(start(own () => takeWork(pointer)) catch (_) break);
+    }
+    takeWork(pointer);
+    threads.clear();
+}
+
+/// Calls the function for every item in the same way. It can read what is around it.
+///
+///     threads.forEach(files, (file) => check(file));
+public void forEach<T : Sendable>([]T items, @shared void(T) work)
+{
+    raw *T first = unsafe items.pointer;
+    val start = SharedItems<T> { first = unsafe bitCast<raw *var T>(bitCast<usize>(first)) };
+    forEachIndex(items.length, (index) => { unsafe work(*offset(start.first, index)); });
+}
+
+/// The same for items that the function changes.
+///
+///     threads.changeEach(var images, (image) => { image.shrink(); });
+public void changeEach<T : Sendable>([]var T items, @shared void(var T) work)
+{
+    val start = SharedItems<T> { first = unsafe items.pointer };
+    // Every index comes once, so no two threads change the same item.
+    forEachIndex(items.length, (index) => { unsafe work(var *offset(start.first, index)); });
+}
+
+struct SharedItems<T> : unsafe Sendable
+{
+    raw *var T first;
+}
+
 /// Calls both functions at the same time, and returns when both are done. They can use the
 /// variables around them, as long as none of them changes what the other one uses.
 ///
 ///     threads.together(() => left.sort(), () => right.sort());
 public void together(@sendable void() first, @sendable void() second)
 {
-    var functions = [first, second];
-    val shared = SharedWork { run = null, functions = &var functions[..], count = 2, next = atomics.Atomic<usize>(0) };
-    runShared(shared, 2);
+    var function = first;
+    val shared = SharedCall { function = &var function };
+    val thread = start(own () => { unsafe (*shared.function)(); }) catch (_)
+    {
+        function();
+        second();
+        return;
+    };
+    second();
+    thread.wait();
 }
 
-/// Calls the function for every index from 0 up to the count, on as many threads as there
-/// are processors, and returns when all calls are done. The order is not known.
-///
-///     val total = atomics.Atomic<usize>(0);
-///     threads.forEachIndex(1000, (index) => { total.add(index); });
-public void forEachIndex(usize count, @shared void(usize) work)
+struct SharedCall : unsafe Sendable
 {
+    raw *var (void()) function;
+}
+
+// -------------------------------------------------------------------- locks
+
+/// Lets only one thread through at a time.
+struct Lock : unsafe ThreadSafe
+{
+    [2]uint32 state = [0; 2];
+
+    raw *var uint32 place()
+    {
+        raw *[2]uint32 start = &state;
+        return unsafe bitCast<raw *var uint32>(bitCast<usize>(start));
+    }
+
+    void take()
+    {
+        comptime if (target.system == .Windows)
+        {
+            unsafe AcquireSRWLockExclusive(place());
+        }
+        else if (target.system == .MacOs)
+        {
+            unsafe os_unfair_lock_lock(place());
+        }
+        else
+        {
+            // 0 is free, 1 is taken, and 2 is taken while others may wait.
+            if (unsafe atomics.exchangeExpected<uint32>(place(), 0, 1) != 0)
+            {
+                while (unsafe atomics.exchangeInOrder<uint32, 1>(place(), 2) != 0)
+                {
+                    unsafe waitWhile(place(), 2);
+                }
+            }
+        }
+    }
+
+    void giveBack()
+    {
+        comptime if (target.system == .Windows)
+        {
+            unsafe ReleaseSRWLockExclusive(place());
+        }
+        else if (target.system == .MacOs)
+        {
+            unsafe os_unfair_lock_unlock(place());
+        }
+        else
+        {
+            if (unsafe atomics.exchangeInOrder<uint32, 1>(place(), 0) == 2)
+            {
+                unsafe wake(place(), 1);
+            }
+        }
+    }
+}
+
+/// Lets the thread sleep while a number has this value. It may wake up without a reason.
+unsafe void waitWhile(raw *var uint32 place, uint32 value)
+{
+    comptime if (target.system == .Linux)
+    {
+        _ = unsafe syscall(if (target.architecture == .X64) 202 else 98, place, 128, value, cast<usize>(0));
+    }
+}
+
+unsafe void wake(raw *var uint32 place, int32 count)
+{
+    comptime if (target.system == .Linux)
+    {
+        _ = unsafe syscall(if (target.architecture == .X64) 202 else 98, place, 129, count);
+    }
+}
+
+/// Lets threads that have a lock wait until another one changed what the lock is for.
+struct Signal : unsafe ThreadSafe
+{
+    [2]uint32 state = [0; 2]; // Counts the changes on Linux, and is of the system elsewhere.
+
+    raw *var uint32 place()
+    {
+        raw *[2]uint32 start = &state;
+        return unsafe bitCast<raw *var uint32>(bitCast<usize>(start));
+    }
+
+    /// Gives the lock back while it waits.
+    void waitWith(Lock lock)
+    {
+        comptime if (target.system == .Windows)
+        {
+            _ = unsafe SleepConditionVariableSRW(place(), lock.place(), 0xFFFF_FFFF, 0);
+        }
+        else if (target.system == .MacOs)
+        {
+            // The lock guards the pointer to the bell.
+            raw *var ?raw *var Bell bell = unsafe bitCast<raw *var ?raw *var Bell>(place());
+            unsafe
+            {
+                val here = *bell ?? giveUp(new Bell {});
+                *bell = here;
+                val before = here.rings;
+                lock.giveBack();
+                _ = pthread_mutex_lock(&var here.mutex);
+                while (here.rings == before)
+                {
+                    _ = pthread_cond_wait(&var here.condition, &var here.mutex);
+                }
+                _ = pthread_mutex_unlock(&var here.mutex);
+                lock.take();
+            }
+        }
+        else
+        {
+            val before = unsafe atomics.loadInOrder<uint32, 2>(place());
+            lock.giveBack();
+            unsafe waitWhile(place(), before);
+            lock.take();
+        }
+    }
+
+    /// Wakes all that wait. The caller has the lock.
+    void ring()
+    {
+        comptime if (target.system == .Windows)
+        {
+            unsafe WakeAllConditionVariable(place());
+        }
+        else if (target.system == .MacOs)
+        {
+            raw *var ?raw *var Bell bell = unsafe bitCast<raw *var ?raw *var Bell>(place());
+            unsafe
+            {
+                val here = *bell ?? return;
+                _ = pthread_mutex_lock(&var here.mutex);
+                here.rings +%= 1;
+                _ = pthread_cond_broadcast(&var here.condition);
+                _ = pthread_mutex_unlock(&var here.mutex);
+            }
+        }
+        else
+        {
+            _ = unsafe atomics.addInOrder<uint32, 2>(place(), 1);
+            unsafe wake(place(), 0x7FFF_FFFF);
+        }
+    }
+
+    ~this()
+    {
+        comptime if (target.system == .MacOs)
+        {
+            unsafe
+            {
+                raw *var ?raw *var Bell bell = bitCast<raw *var ?raw *var Bell>(place());
+                val here = *bell ?? return;
+                _ = pthread_cond_destroy(&var here.condition);
+                _ = pthread_mutex_destroy(&var here.mutex);
+                _ = takeBack(here);
+            }
+        }
+    }
+}
+
+/// What a thread needs to wait on macOS. It has to stay in its place.
+struct Bell
+{
+    [8]uint64 mutex = [0x32AA_ABA7, 0, 0, 0, 0, 0, 0, 0];
+    [6]uint64 condition = [0x3CB0_B1BB, 0, 0, 0, 0, 0];
+    uint32 rings = 0;
+}
+
+/// A value that only one thread can use at a time.
+///
+///     val total = threads.Locked<int64>(0);
+///     threads.forEach(orders, (order) => { total.use((sum) => { sum += order.price; }); });
+///     console.printLine("{total.copy()}");
+public struct Locked<T : Sendable> : unsafe ThreadSafe
+{
+    Lock lock;
+    Signal changed;
+    atomics.Atomic<uint32> waitingCount;
+    T value;
+
+    public this(own T value)
+    {
+        lock = Lock {};
+        changed = Signal {};
+        waitingCount = atomics.Atomic<uint32>(0);
+        this.value = value;
+    }
+
+    raw *var T place()
+    {
+        raw *T start = &value;
+        return unsafe bitCast<raw *var T>(bitCast<usize>(start));
+    }
+
+    void leave()
+    {
+        if (waitingCount.loadUnordered() != 0)
+        {
+            changed.ring();
+        }
+        lock.giveBack();
+    }
+
+    /// Calls the function while no other thread can use the value. The function must not
+    /// use the same value again through this, because it would wait for itself.
+    public void use(void(var T) work)
+    {
+        lock.take();
+        defer leave();
+        unsafe work(var *place());
+    }
+
+    /// Waits until the condition holds, and calls the function then. The condition is
+    /// looked at again whenever another thread has used the value.
+    public void useWhen(bool(T) condition, void(var T) work)
+    {
+        lock.take();
+        defer leave();
+        unsafe
+        {
+            while (!condition(*place()))
+            {
+                waitingCount.addUnordered(1);
+                changed.waitWith(lock);
+                waitingCount.subtract(1);
+            }
+            work(var *place());
+        }
+    }
+
+    /// Puts another value there, and returns the one that was there.
+    @optionalResult
+    public T exchange(own T newValue)
+    {
+        lock.take();
+        defer leave();
+        return unsafe swapValues(place(), newValue);
+    }
+}
+
+unsafe T swapValues<T>(raw *var T place, own T value)
+{
+    unsafe
+    {
+        val old = moveOut(place);
+        moveInto(place, value);
+        return old;
+    }
+}
+
+/// A copy of the value.
+public T copy<T : Sendable + Copyable>(this Locked<T> locked)
+{
+    locked.lock.take();
+    defer locked.lock.giveBack();
+    return unsafe *locked.place();
+}
+
+/// Brings values from threads to others, in the order in which they come.
+///
+///     val jobs = threads.Queue<string>();
+///     ...
+///     while (true)
+///     {
+///         val job = jobs.take() ?? break;
+///         ...
+///     }
+public struct Queue<T : Sendable>
+{
+    Locked<QueueState<T>> state = Locked<QueueState<T>>(QueueState<T> {});
+
+    public void add(own T value)
+    {
+        var ?T place = value;
+        state.use((state) =>
+        {
+            val item = exchange(var place, null) ?? return;
+            state.incoming.add(item);
+        });
+    }
+
+    /// Waits until there is a value, and takes it out. Returns null when there is none and
+    /// the queue was closed.
+    public ?T take()
+    {
+        var ?T result = null;
+        state.useWhen((state) => state.isClosed || !state.isEmpty, (state) => { result = state.take(); });
+        return result;
+    }
+
+    /// The same without waiting. Returns null if there is no value now.
+    public ?T tryTake()
+    {
+        var ?T result = null;
+        state.use((state) => { result = state.take(); });
+        return result;
+    }
+
+    /// Says that nothing will be added any more, so nobody has to wait for it.
+    public void close()
+    {
+        state.use((state) => { state.isClosed = true; });
+    }
+}
+
+struct QueueState<T>
+{
+    List<T> incoming = List<T>();
+    List<T> outgoing = List<T>(); // Turned around, so that the next one is the last.
+    bool isClosed = false;
+
+    bool isEmpty => incoming.isEmpty && outgoing.isEmpty;
+
+    ?T take() var
+    {
+        if (outgoing.isEmpty)
+        {
+            outgoing = exchange(var incoming, List<T>());
+            outgoing.reverse();
+        }
+        return outgoing.removeLast();
+    }
 }

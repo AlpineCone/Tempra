@@ -14,7 +14,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
 
     public this()
     {
-        start = unsafe bitCast<raw *var T>(allocateMemory(0, alignOf<T>()));
+        start = unsafe bitCast<raw *var T>(alignOf<T>()); // Nothing is read there.
         usedLength = 0;
         capacity = 0;
     }
@@ -24,14 +24,25 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     {
         usedLength = items.length;
         capacity = items.length;
-        start = unsafe bitCast<raw *var T>(items.pointer);
-        unsafe forgetItems(items);
+        start = unsafe bitCast<raw *var T>(if (items.length == 0) alignOf<T>() else bitCast<usize>(items.pointer));
+        if (items.length != 0)
+        {
+            unsafe forgetItems(items);
+        }
     }
 
     ~this()
     {
         clear();
-        unsafe releaseMemory(start, alignOf<T>());
+        releaseSpace();
+    }
+
+    void releaseSpace() var
+    {
+        if (capacity != 0)
+        {
+            unsafe releaseMemory(start, alignOf<T>());
+        }
     }
 
     public usize length => usedLength;
@@ -91,7 +102,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
         {
             val memory = bitCast<raw *var T>(tryAllocateMemory(size * sizeOf<T>(), alignOf<T>()) ?? return false);
             copyMemory(memory, start, usedLength * sizeOf<T>());
-            releaseMemory(start, alignOf<T>());
+            releaseSpace();
             start = memory;
             capacity = size;
         }

@@ -110,9 +110,7 @@ void Machine::writeConstant(const Expr& expr, uint8_t* to)
     case ExprKind::Integer: storeNumber(to, expr.integer->extOrTrunc(bitsOf(plain(type))), plain(type)); break;
     case ExprKind::Float: storeReal(to, *expr.real, type); break;
     case ExprKind::String: putWords(addressOfText(expr.text), expr.text.size()); break;
-    case ExprKind::Function: 
-        putWords(memory.handle(type->isRaw() ? Handle::Kind::Function : Handle::Kind::Value, expr.function), 0);
-        break;
+    case ExprKind::Function: putWords(memory.handle(type->isRaw() ? Handle::Kind::Function : Handle::Kind::Value, expr.function), 0); break;
     case ExprKind::Type: putWords(memory.handle(Handle::Kind::Type, expr.made), 0); break;
     case ExprKind::Address: putWords(addressOfPlace(*expr.a), 0); break;
     case ExprKind::GlobalAddress: putWords(addressOf(*expr.a->global) + expr.index, 0); break;
@@ -405,7 +403,8 @@ Expr* Machine::sliceExpr(Address from, const Type* type)
 Expr* Machine::functionExpr(Address from, const Type* type)
 {
     const Handle* found = memory.handleAt(wordAt(from));
-    require(found != nullptr && (found->kind == Handle::Kind::Function || found->kind == Handle::Kind::Value), "the result is not a function");
+    require(
+        found != nullptr && (found->kind == Handle::Kind::Function || found->kind == Handle::Kind::Value), "the result is not a function");
     const auto* function = static_cast<const Function*>(found->what);
     require(function->captures.empty(), "a function that uses variables around it exists only while compiling");
     Expr* expr = make(ExprKind::Function, type);
@@ -435,6 +434,15 @@ Global& Machine::newGlobal(const Type* type, uint64_t alignment)
 Expr* Machine::pointerExpr(Address address, const Type* type, uint64_t length)
 {
     const Type* element = type->element;
+    if (type->isRaw() && !Memory::isAddress(address))
+    {
+        // Only a number, as in a list without memory.
+        Expr* expr = make(ExprKind::Bytes, type);
+        std::string text(sizeof address, '\0');
+        std::memcpy(text.data(), &address, sizeof address);
+        expr->text = program.texts.emplace_back(std::move(text));
+        return expr;
+    }
     uint64_t offset = 0;
     const bool isOnStack = Memory::isOnStack(address);
     const Object* object = isOnStack ? nullptr : memory.find(address, offset);
@@ -519,7 +527,8 @@ Expr* Machine::bytesExpr(Address from, uint64_t size, const Type* type)
                 target->table = static_cast<const MethodTable*>(handle->what);
                 break;
             case Handle::Kind::Class:
-                target = make(ExprKind::Table, program.types.pointer(static_cast<const StructInfo*>(handle->what)->type, false, Ownership::Raw));
+                target =
+                    make(ExprKind::Table, program.types.pointer(static_cast<const StructInfo*>(handle->what)->type, false, Ownership::Raw));
                 break;
             case Handle::Kind::Type: fail("a value of this type cannot stay in the program");
             }

@@ -1,0 +1,88 @@
+// What other threads may not use.
+import std.atomics;
+import std.threads;
+
+struct Window
+{
+    raw *void handle;
+}
+
+struct SafeWindow : unsafe Sendable
+{
+    raw *void handle;
+}
+
+struct Wrong : Sendable //! 'Wrong.handle' has a raw pointer
+{
+    raw *void handle;
+}
+
+struct AlsoWrong : ThreadSafe //! the compiler cannot know whether
+{
+    int32 count;
+}
+
+struct Meaningless : unsafe Ordered //! 'unsafe' has no meaning here
+{
+    int32 count;
+
+    Order operator<=>(Meaningless other)
+    {
+        return compare(count, other.count);
+    }
+}
+
+open class Shape
+{
+    int32 size = 0;
+}
+
+open class SentShape : Sendable
+{
+    int32 size = 0;
+}
+
+class Broken : SentShape //! 'Broken.window' has a raw pointer
+{
+    raw *void window;
+
+    this(raw *void window)
+    {
+        this.window = window;
+    }
+}
+
+atomics.Atomic<raw *void> place = atomics.Atomic<raw *void>(unsafe bitCast<raw *void>(cast<usize>(8)));
+var threads.Locked<int32> number = threads.Locked<int32>(1);
+var int32 count = 0;
+
+int32 total()
+{
+    number.use((value) => { value += 1; });
+    return count; //! 'count' can be changed from everywhere
+}
+
+void sendIt<T>(own T value)
+{
+    threads.start(own () => { _ = &value; }) catch (_) return; //! says nothing about 'Sendable'
+}
+
+void takeFunction(own void() work)
+{
+    val task = threads.start(work) catch (_) return; //! nothing tells what it uses
+    task.wait();
+}
+
+void use(raw *void pointer, own *Shape shape, own *SentShape sent)
+{
+    val window = Window { handle = pointer };
+    val safe = SafeWindow { handle = pointer };
+    val name = string("local");
+    val a = threads.start(own () => { _ = window.handle; }) catch (_) return; //! cannot use 'window'
+    val b = threads.start(own () => { _ = safe.handle; }) catch (_) return;
+    val c = threads.start(own () => { _ = shape.size; }) catch (_) return; //! derives from 'Shape'
+    val d = threads.start(own () => { _ = sent.size; }) catch (_) return;
+    val e = threads.start(() => { _ = name.length; }) catch (_) return; //! expected an own (void())
+    val f = threads.forEachIndex; //! can only be called
+    val g = threads.Locked<raw *void>(pointer); //! 'Sendable'
+}
