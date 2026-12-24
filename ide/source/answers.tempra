@@ -235,7 +235,7 @@ void format(this var app.App editor, usize index, []messages.TextEdit edits, boo
 void showExplanation(this var app.App editor, ?*messages.Hover found, bool isLink)
 {
     val place = editor.hoverPlace;
-    var text = if (isLink) string("") else exchange(var editor.hoverStart, string(""));
+    var text = if (isLink) string("") else editor.hoverStart.clone();
     if (found != null)
     {
         text.append(if (text.isEmpty || found.contents.value.isEmpty) "" else "\n---\n");

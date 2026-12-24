@@ -205,6 +205,7 @@ public struct App
     /// Where an explanation is about to be shown, and what stands above the words of the server.
     internal places.Place hoverPlace = places.Place { line = 0, column = 0 };
     internal string hoverStart = "";
+    internal ?places.Place askedAt = null; // What the pointer rests on, if it was asked about.
     internal ?shapes.Point restsAt = null; // Where the pointer is on the text.
     internal ?RenameInput renaming = null;
     internal List<messages.Action> fixes = [];
@@ -1101,7 +1102,14 @@ public struct App
             {
                 marks.add(editing.Mark { span = problem.range.span, message = problem.message.clone(), severity = problem.severity });
             }
+            val place = if (index == current && views[index].letterAt(ui.pointer) == askedAt) askedAt else null;
+            val before = if (place != null) problemsAt(place) else string("");
             views[index].file.marks = marks;
+            // The explanation can be older than what is known now, or there was nothing to say.
+            if (place != null && !hoverArea.contains(ui.pointer) && !suggestions.isOpen && problemsAt(place) != before)
+            {
+                askHover(place);
+            }
         }
     }
 
@@ -1220,6 +1228,7 @@ public struct App
         signature = null;
         hover = null;
         hoverAt = 0;
+        askedAt = null;
         popup = .Nothing;
         renaming = null;
         needsPicture = true;
@@ -1229,6 +1238,7 @@ public struct App
     {
         caretMovedAt = window.now();
         highlightAt = if (settings.options.marksSameNames) caretMovedAt + 180 else 0;
+        askedAt = null;
         chosenLine = if (current < views.length) views[current].file.mainCaret.head.line else 0;
         needsPicture = true;
     }
@@ -1324,6 +1334,21 @@ public struct App
         }
     }
 
+    /// What is wrong at a place in the visible file.
+    string problemsAt(places.Place place)
+    {
+        var found = string("");
+        for (mark in views[current].file.marks)
+        {
+            if (mark.span.contains(place) || mark.span.start == place)
+            {
+                found.append(mark.message);
+                found.append("\n\n");
+            }
+        }
+        return found;
+    }
+
     /// Explains a place in the visible file: what is wrong there, the value of a variable while
     /// the program waits, and what the server knows about the name.
     internal void askHover(places.Place place) var
@@ -1333,16 +1358,8 @@ public struct App
             return;
         }
         hoverPlace = place;
-        hoverStart = string("");
+        hoverStart = problemsAt(place);
         val file = &views[current].file;
-        for (mark in file.marks)
-        {
-            if (mark.span.contains(place) || mark.span.start == place)
-            {
-                hoverStart.append(mark.message);
-                hoverStart.append("\n\n");
-            }
-        }
         val name = file.document.textOf(file.document.wordAt(place));
         val value = if (session != null && session.isStopped) variables.valueOf(name) else null;
         if (value != null)
@@ -1433,6 +1450,7 @@ public struct App
             if (place != null && !isShown && !hoverArea.contains(ui.pointer))
             {
                 askHover(place);
+                askedAt = place;
             }
         }
         if (hoverEndsAt != 0 && time >= hoverEndsAt)
