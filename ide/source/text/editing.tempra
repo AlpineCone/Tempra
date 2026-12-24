@@ -286,13 +286,13 @@ public struct Editing
     places.Place replace(places.Span span, str content) var
     {
         val end = document.replace(span, content);
-        follow(documents.Change { span = span, text = string(content) }, end);
+        follow(span, end);
         return end;
     }
 
-    void follow(documents.Change change, places.Place end) var
+    /// Moves everything that has a place behind a change.
+    void follow(places.Span span, places.Place end) var
     {
-        val span = change.span;
         for (var caret in carets)
         {
             caret.anchor = places.moved(caret.anchor, span, end);
@@ -423,17 +423,15 @@ public struct Editing
         restore(document.redo() ?? return);
     }
 
-    void restore(own List<documents.Caret> newCarets) var
+    void restore(own documents.Restored restored) var
     {
-        // Everything moved more than once, so it waits for the server.
-        states.clear();
-        tokens.clear();
-        hints.clear();
-        highlights.clear();
+        for (each in restored.moves)
+        {
+            follow(each.span, each.end);
+        }
         addedEnds.clear();
         stops.clear();
-        marks.clear();
-        carets = newCarets;
+        carets = restored.carets;
         lastAction = .None;
         showAround();
     }
@@ -1833,6 +1831,23 @@ test "lines"
     expect(editing.document.wholeText() == "    a\n    c\n    b");
     editing.unindent();
     expect(editing.document.wholeText() == "a\nc\nb");
+}
+
+test "what belongs to a line stays with it when a step is taken back"
+{
+    var file = editingWith("a\nval b = 1;", 0, 1);
+    file.hints.add(Hint { place = places.Place { line = 1, column = 4 }, text = "int32" });
+    file.breakpoints.add(Breakpoint { line = 1 });
+    file.typeText("x");
+    file.newLine();
+    file.undo();
+    file.undo();
+    expect(file.hints[0].place == places.Place { line = 1, column = 4 });
+    expect(file.breakpoints[0].line == 1);
+    file.redo();
+    file.redo();
+    expect(file.hints[0].place == places.Place { line = 2, column = 4 });
+    expect(file.breakpoints[0].line == 2);
 }
 
 test "searching"

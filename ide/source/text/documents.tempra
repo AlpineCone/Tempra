@@ -41,6 +41,20 @@ public enum LineEnd
     Windows,
 }
 
+/// A text that was replaced, and where the new one ends.
+public struct Move
+{
+    public places.Span span;
+    public places.Place end;
+}
+
+/// What is left to do after a step was taken back or done again.
+public struct Restored
+{
+    public List<Caret> carets;
+    public List<Move> moves; // In the order in which they happened.
+}
+
 public struct Document
 {
     List<string> lines;
@@ -308,29 +322,31 @@ public struct Document
     }
 
     /// Takes the last step back. Returns the carets from before it, or null if there is none.
-    public ?List<Caret> undo() var
+    public ?Restored undo() var
     {
         val step = done.removeLast() ?? return null;
+        var moves = List<Move>();
         for (i in 0..step.undo.length)
         {
             val change = &step.undo[step.undo.length - 1 - i];
-            _ = apply(change.span, change.text);
+            moves.add(Move { span = change.span, end = apply(change.span, change.text) });
         }
         val carets = step.before.view().toList();
         undone.add(step);
-        return carets;
+        return Restored { carets = carets, moves = moves };
     }
 
-    public ?List<Caret> redo() var
+    public ?Restored redo() var
     {
         val step = undone.removeLast() ?? return null;
+        var moves = List<Move>();
         for (change in step.redo)
         {
-            _ = apply(change.span, change.text);
+            moves.add(Move { span = change.span, end = apply(change.span, change.text) });
         }
         val carets = step.after.view().toList();
         done.add(step);
-        return carets;
+        return Restored { carets = carets, moves = moves };
     }
 
     /// What was changed since the last call.

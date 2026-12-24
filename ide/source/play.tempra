@@ -105,9 +105,9 @@ public struct Player
             "press" => click(var editor, areaOf(rest, editor) ?? return stop(step), .Left),
             "follow" => click(var editor, areaOfLink(rest, editor) ?? return stop(step), .Left),
             "menu" => click(var editor, areaOf(rest, editor, true) ?? return stop(step), .Right),
-            "click" => click(var editor, placeOfText(rest, editor) ?? return stop(step), .Left),
-            "menuOf" => click(var editor, placeOfText(rest, editor) ?? return stop(step), .Right),
-            "rest" => _ = editor.handle(.Move((placeOfText(rest, editor) ?? return stop(step)).center)),
+            "click" => click(var editor, placeOfText(rest, var editor) ?? return stop(step), .Left),
+            "menuOf" => click(var editor, placeOfText(rest, var editor) ?? return stop(step), .Right),
+            "rest" => _ = editor.handle(.Move((placeOfText(rest, var editor) ?? return stop(step)).center)),
             "line" =>
             {
                 if (editor.current < editor.views.length)
@@ -192,15 +192,23 @@ void click(var app.App editor, shapes.Area area, window.MouseButton button)
 }
 
 /// Where the first letter of a text is in the visible file.
-?shapes.Area placeOfText(str text, app.App editor)
+?shapes.Area placeOfText(str text, var app.App editor)
 {
     if (editor.current >= editor.views.length)
     {
         return null;
     }
-    val shown = &editor.views[editor.current];
+    val shown = &var editor.views[editor.current];
     val found = shown.file.find(text, places.Place { line = 0, column = 0 }, true) ?? return null;
-    val area = shown.areaOf(found.start);
+    // It may be further down, above all in a small window.
+    val before = shown.areaOf(found.start);
+    val seen = editor.textArea;
+    if (before.y < seen.y || before.bottom > seen.bottom)
+    {
+        shown.scroll(0, seen.center.y - before.y);
+        editor.draw();
+    }
+    val area = editor.views[editor.current].areaOf(found.start);
     return shapes.Area { x = area.x + 2, y = area.y, width = 2, height = area.height };
 }
 
