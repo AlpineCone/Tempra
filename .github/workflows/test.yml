@@ -38,3 +38,35 @@ jobs:
           pip install lark
           python3 tests/grammar/check.py
           python3 tests/grammar/check.py --compare build/parserTests
+
+  compiler:
+    name: Compiler (${{ matrix.package }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: linux-x64, runner: ubuntu-24.04 }
+          - { package: linux-arm64, runner: ubuntu-24.04-arm }
+          - { package: macos-x64, runner: macos-15-intel }
+          - { package: macos-arm64, runner: macos-15 }
+          - { package: windows-x64, runner: windows-2025 }
+          - { package: windows-arm64, runner: windows-11-arm }
+    defaults:
+      run:
+        shell: bash
+    env:
+      LLVM_VERSION: 23.1.8
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get LLVM, Clang and LLD
+        run: |
+          name=llvm-clang-static-$LLVM_VERSION-${{ matrix.package }}
+          curl -fsSL --retry 5 -o llvm.zip "https://github.com/AlpineJoyrider/LlvmClangLldPackage/releases/download/llvm-static-$LLVM_VERSION/$name.zip"
+          7z x -y -ollvm llvm.zip > /dev/null || unzip -q llvm.zip -d llvm
+          echo "CMAKE_PREFIX_PATH=$PWD/llvm/$name" >> "$GITHUB_ENV"
+          ls llvm/*
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel 4
+      - run: ctest --test-dir build -C Release --output-on-failure
