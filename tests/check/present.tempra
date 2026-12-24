@@ -1,0 +1,141 @@
+// What the compiler knows about values that can be null, after something near them changed.
+
+struct Inner
+{
+    List<int32> numbers;
+    ?int32 limit = null;
+
+    void grow() var
+    {
+        limit = null;
+    }
+}
+
+struct Outer
+{
+    ?Inner inner = null;
+    ?own *Inner far = null;
+    int32 count = 0;
+
+    void reset() var
+    {
+        inner = null;
+    }
+
+    int32 inside() var
+    {
+        if (inner == null || far == null || inner.limit == null)
+        {
+            return 0;
+        }
+        inner.numbers.add(1);
+        count += 1;
+        far.numbers.add(2);
+        far.grow();
+        val sum = inner.limit + 1; // Nothing of this changed it.
+        inner.numbers = [];
+        _ = inner.limit + 1;
+        inner.grow();
+        _ = inner.numbers.length; // It is still there,
+        _ = inner.limit + 1; //! '+' does not work on '?int32'
+        reset();
+        _ = inner.numbers.length; //! has no 'numbers'
+        return sum;
+    }
+
+    void loops() var
+    {
+        if (inner == null || far == null || inner.limit == null)
+        {
+            return;
+        }
+        for (i in 0..3)
+        {
+            _ = inner.limit + 1;
+            count += i;
+            far.numbers.add(i);
+            inner.numbers.add(i);
+        }
+        for (i in 0..3)
+        {
+            _ = inner.numbers.length;
+            _ = far.numbers.length; //! has no 'numbers'
+            far = null;
+        }
+        for (_ in 0..3)
+        {
+            _ = inner.numbers.length; //! has no 'numbers'
+            reset();
+        }
+    }
+}
+
+void change(var ?Inner inner)
+{
+    inner = null;
+}
+
+void outside(var Outer outer, var ?Inner inner)
+{
+    if (outer.inner == null || inner == null)
+    {
+        return;
+    }
+    outer.count += 1;
+    inner.numbers.add(1);
+    _ = outer.inner.numbers.length + inner.numbers.length;
+    change(var outer.inner);
+    _ = inner.numbers.length;
+    _ = outer.inner.numbers.length; //! has no 'numbers'
+    change(var inner);
+    _ = inner.numbers.length; //! has no 'numbers'
+}
+
+void loopsOutside(var Outer outer, var ?Inner inner)
+{
+    if (outer.inner == null || inner == null)
+    {
+        return;
+    }
+    while (outer.count < 3)
+    {
+        _ = inner.numbers.length;
+        _ = outer.inner.numbers.length; //! has no 'numbers'
+        outer.count += 1;
+        change(var outer.inner);
+    }
+    while (outer.count < 5)
+    {
+        _ = inner.numbers.length; //! has no 'numbers'
+        val place = &var inner;
+        *place = null;
+        outer.reset();
+    }
+}
+
+union Either
+{
+    ?int32 number;
+    ?float32 real;
+}
+
+void shared(var Either either)
+{
+    unsafe
+    {
+        if (either.number != null && either.real != null)
+        {
+            _ = either.number + 1;
+            either.real = 1.5;
+            _ = either.number + 1; //! '+' does not work on '?int32'
+        }
+        if (either.number != null)
+        {
+            for (_ in 0..2)
+            {
+                _ = either.number + 1; //! '+' does not work on '?int32'
+                either.real = null;
+            }
+        }
+    }
+}

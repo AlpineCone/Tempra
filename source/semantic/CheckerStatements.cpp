@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <format>
+#include <ranges>
 #include <utility>
 
 namespace tempra
@@ -37,35 +38,87 @@ std::optional<PlacePath> Checker::pathOf(const Expr* place)
     }
 }
 
-void Checker::forget(const Expr* place)
+void Checker::forget(const Expr* place, bool isInside)
 {
-    while (place->kind != ExprKind::Local)
+    // What was changed, or something around it that has a path.
+    PlacePath changed;
+    for (;; place = place->a)
     {
+        if (place->kind == ExprKind::Local)
+        {
+            changed.root = place->local;
+            break;
+        }
         if (place->a == nullptr)
         {
             return;
         }
-        place = place->a;
+        if (place->kind == ExprKind::Field && !place->a->type->structure->fields[place->index].isShared)
+        {
+            changed.steps.push_back(place->index);
+        }
+        else if (place->kind == ExprKind::Dereference && !place->a->type->isRaw())
+        {
+            changed.steps.push_back(PlacePath::followed);
+        }
+        else if (place->kind != ExprKind::Convert || place->conversion != Conversion::Unwrap)
+        {
+            changed.steps.clear();
+            isInside = false;
+        }
     }
-    std::erase_if(body.present, [&](const PlacePath& known) { return known.root == place->local; });
+    std::erase_if(body.present,
+        [&](const PlacePath& known)
+        {
+            // What is around it is still there, and so is what is next to it.
+            return known.root == changed.root && known.steps.size() >= changed.steps.size() + (isInside ? 1 : 0) &&
+                std::equal(changed.steps.rbegin(), changed.steps.rend(), known.steps.rbegin());
+        });
+}
+
+/// The names of the fields that lead to a place, from the first one to the last one.
+static std::vector<std::string_view> namesOf(const PlacePath& path)
+{
+    std::vector<std::string_view> names;
+    const Type* type = path.root->type;
+    for (const uint64_t step : path.steps | std::views::reverse)
+    {
+        while (type->is(TypeKind::Optional) || (type->is(TypeKind::Pointer) && step != PlacePath::followed))
+        {
+            type = type->element;
+        }
+        if (step == PlacePath::followed)
+        {
+            type = type->element;
+            continue;
+        }
+        const Field& field = type->structure->fields[step];
+        names.push_back(field.isShared ? std::string_view() : field.name);
+        type = field.type;
+    }
+    return names;
 }
 
 void Checker::forgetChanged(const Node* node)
 {
     const auto drop = [&](const Node* place)
     {
+        std::vector<std::string_view> names; // The last one comes first.
         for (;;)
         {
             if (const auto* member = as<MemberExpr>(place))
             {
+                names.push_back(member->name.text);
                 place = member->base;
             }
             else if (const auto* index = as<IndexExpr>(place))
             {
+                names.clear();
                 place = index->base;
             }
             else if (const auto* unary = as<UnaryExpr>(place))
             {
+                names.clear();
                 place = unary->operand;
             }
             else
@@ -76,8 +129,29 @@ void Checker::forgetChanged(const Node* node)
         const auto* name = as<NameExpr>(place);
         // A field can be written with or without 'this'.
         const bool isThis = as<ThisExpr>(place) != nullptr || (name != nullptr && findLocal(name->name.text) == nullptr);
+        if (isThis && name != nullptr)
+        {
+            names.push_back(name->name.text);
+        }
         std::erase_if(body.present,
-            [&](const PlacePath& known) { return known.root->isThis ? isThis : name != nullptr && known.root->name == name->name.text; });
+            [&](const PlacePath& known)
+            {
+                if (known.root->isThis ? !isThis : isThis || name == nullptr || known.root->name != name->name.text)
+                {
+                    return false;
+                }
+                // What is around the place is still there, and so is what is next to it. A part of a
+                // union has no name, because it changes with the others.
+                const std::vector<std::string_view> path = namesOf(known);
+                for (size_t i = 0; i < std::min(path.size(), names.size()); ++i)
+                {
+                    if (!path[i].empty() && path[i] != names[names.size() - 1 - i])
+                    {
+                        return false;
+                    }
+                }
+                return path.size() >= names.size() || std::ranges::contains(path, std::string_view());
+            });
     };
     if (const auto* assign = as<AssignStmt>(node))
     {
@@ -94,7 +168,14 @@ void Checker::forgetChanged(const Node* node)
     else if (const auto* call = as<CallExpr>(node))
     {
         // The method may be one that changes the value.
-        drop(call->callee);
+        if (const auto* member = as<MemberExpr>(call->callee))
+        {
+            drop(member->base);
+        }
+        else if (const auto* name = as<NameExpr>(call->callee); name != nullptr && findLocal(name->name.text) == nullptr)
+        {
+            std::erase_if(body.present, [](const PlacePath& known) { return known.root->isThis; });
+        }
     }
     forEachChild(node, [&](const Node* child) { forgetChanged(child); });
 }

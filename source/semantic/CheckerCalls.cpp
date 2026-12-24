@@ -756,7 +756,7 @@ Expr* Checker::callFunction(Function& function, const Candidates& candidates, co
     const bool isGood = checkArguments(node, types.function(types.voidType, parameters, modes), &function, arguments, given);
     if (hasSelf && function.self->mode != PassMode::Read)
     {
-        forget(candidates.self);
+        forget(candidates.self, true);
     }
     if (!isGood)
     {

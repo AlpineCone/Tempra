@@ -691,8 +691,9 @@ private:
     using Facts = std::vector<PlacePath>;
     /// Null if what is there could change without a trace.
     static std::optional<PlacePath> pathOf(const Expr* place);
-    /// Drops what is known about a local, because it may change.
-    void forget(const Expr* place);
+    /// Drops what is known about a place and what is in it, because it may change.
+    /// With `isInside`, only what is in the value can change, and not whether there is one.
+    void forget(const Expr* place, bool isInside = false);
     /// The same for everything that some code may change.
     void forgetChanged(const Node* node);
     static Facts unite(Facts a, const Facts& b);
