@@ -16,6 +16,7 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
+#include <llvm/Support/Process.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/VirtualFileSystem.h>
 #include <llvm/Support/raw_ostream.h>
@@ -284,6 +285,15 @@ bool hasSystemLibrary(const llvm::Triple& triple)
     int found = 0;
     if (triple.isWindowsMSVCEnvironment())
     {
+        // In a developer prompt, Clang leaves the search to the variables that are set there.
+        if (const std::optional<std::string> known = llvm::sys::Process::GetEnv("LIB"))
+        {
+            const std::string processor = llvm::sys::Process::GetEnv("VSCMD_ARG_TGT_ARCH").value_or("");
+            const bool isMeant = processor.empty() || processor == (triple.isAArch64() ? "arm64" : "x64");
+            llvm::SmallVector<llvm::StringRef> folders;
+            llvm::StringRef(*known).split(folders, ';', -1, false);
+            return isMeant && llvm::any_of(folders, [](llvm::StringRef folder) { return llvm::sys::fs::exists(folder + "/libcmt.lib"); });
+        }
         for (const clang::driver::Command& job : compilation->getJobs())
         {
             for (llvm::StringRef argument : job.getArguments())
