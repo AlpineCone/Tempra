@@ -47,6 +47,14 @@ bool anyPart(const Type* type, std::map<const Type*, bool>& known, const Test& t
 
 } // namespace
 
+void Properties::finish(const Type* type) const
+{
+    if (resolve && (type->is(TypeKind::Struct) || type->is(TypeKind::Enum)))
+    {
+        resolve(type);
+    }
+}
+
 bool Properties::isScalar(const Type* type)
 {
     return type->isNumber() || type->is(TypeKind::Character) || type->is(TypeKind::Bool);
@@ -77,6 +85,7 @@ bool Properties::isView(const Type* type)
 
 bool Properties::isCopyable(const Type* type)
 {
+    finish(type);
     switch (type->kind)
     {
     case TypeKind::Parameter: return promises(type, "Copyable");
@@ -98,6 +107,7 @@ bool Properties::isCopyable(const Type* type)
 
 bool Properties::needsDrop(const Type* type)
 {
+    finish(type);
     switch (type->kind)
     {
     case TypeKind::Parameter: return !promises(type, "Copyable");
@@ -119,6 +129,7 @@ bool Properties::needsDrop(const Type* type)
 
 bool Properties::holdsBorrow(const Type* type)
 {
+    finish(type);
     switch (type->kind)
     {
     case TypeKind::Pointer:

@@ -361,6 +361,8 @@ bool isFixed(const Expr& expr)
     case ExprKind::String:
     case ExprKind::Function:
     case ExprKind::Type:
+    case ExprKind::GlobalAddress:
+    case ExprKind::Bytes:
     case ExprKind::Unknown: return true;
     case ExprKind::Variant:
     case ExprKind::Struct:

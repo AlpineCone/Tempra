@@ -70,6 +70,9 @@ llvm::Constant* Generator::constant(const Expr& expr)
     case ExprKind::String: return type->is(TypeKind::Slice) ? textSlice(expr.text) : text(expr.text);
     case ExprKind::Function: return functionValue(*expr.function, type);
     case ExprKind::Address: return constantAddress(*expr.a);
+    case ExprKind::GlobalAddress:
+        return llvm::ConstantExpr::getInBoundsGetElementPtr(builder.getInt8Ty(), globalOf(*expr.a->global), size(expr.index));
+    case ExprKind::Table: return expr.table != nullptr ? tableOf(*expr.table) : tableOf(*type->element->structure);
     case ExprKind::ArraySlice: return llvm::ConstantStruct::get(sliceType, {constantAddress(*expr.a), size(expr.a->type->length)});
     case ExprKind::MakeSlice: return llvm::ConstantStruct::get(sliceType, {constant(*expr.a), constant(*expr.b)});
     case ExprKind::Variant: return llvm::ConstantInt::get(lower(type), *expr.type->enumeration->variants[expr.index].value);
@@ -194,6 +197,29 @@ llvm::Constant* Generator::bytesOf(const Expr& expr)
         }
         return compose(std::move(parts), sizeOf(type));
     }
+    case ExprKind::Bytes:
+    {
+        std::vector<Part> parts;
+        size_t start = 0;
+        const auto addBytes = [&](size_t end)
+        {
+            if (end > start)
+            {
+                parts.push_back({start, llvm::ConstantDataArray::getString(context, llvm::StringRef(expr.text.substr(start, end - start)), false)});
+            }
+        };
+        for (size_t i = 0; i < expr.items.size(); i += 2)
+        {
+            const Expr& item = *expr.items[i + 1];
+            const auto offset = static_cast<size_t>(expr.items[i]->integer->getZExtValue());
+            addBytes(offset);
+            const bool isValue = item.kind == ExprKind::Function && !item.type->isRaw();
+            parts.push_back({offset, isValue ? thunkOf(*item.function) : constant(item)});
+            start = offset + 8;
+        }
+        addBytes(expr.text.size());
+        return compose(std::move(parts), sizeOf(type));
+    }
     case ExprKind::Fill:
     {
         llvm::Constant* value = bytesOf(*expr.a);
@@ -278,7 +304,7 @@ llvm::GlobalVariable* Generator::globalOf(const Global& global)
     llvm::Constant* value = bytesOf(*global.value);
     auto* made = new llvm::GlobalVariable(
         *module, value->getType(), !global.isMutable, llvm::GlobalValue::InternalLinkage, value, "tempra." + std::string(global.name));
-    made->setAlignment(alignmentOf(global.type));
+    made->setAlignment(std::max(alignmentOf(global.type), llvm::Align(std::max<uint64_t>(global.alignment, 1))));
     made->setThreadLocal(global.isThreadLocal);
     if (global.isExported)
     {

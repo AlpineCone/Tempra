@@ -16,6 +16,8 @@ bool Checker::isConstant(const Expr* expr)
     case ExprKind::Null:
     case ExprKind::String:
     case ExprKind::Unknown:
+    case ExprKind::GlobalAddress:
+    case ExprKind::Bytes:
     case ExprKind::Function: return true;
     case ExprKind::Variant:
     case ExprKind::Struct:
@@ -68,13 +70,13 @@ bool Checker::isHugeConstant(const Expr* expr)
     return !isAbstract(expr->type) && layoutOf(expr->type).size > (1u << 24) && !isZero(expr);
 }
 
-Expr* Checker::checkConstant(const Node* node, const Type* wanted, std::string_view what)
+Expr* Checker::checkConstant(const Node* node, const Type* wanted, std::string_view what, bool mayOwn)
 {
     const Body outer = enterComptime();
     Expr* value = checkValue(node, wanted);
     value = wanted != nullptr ? coerce(value, wanted) : settle(value);
     body = outer;
-    return computeConstant(value, node, what);
+    return computeConstant(value, node, what, mayOwn);
 }
 
 Checker::Body Checker::enterComptime()
@@ -85,7 +87,7 @@ Checker::Body Checker::enterComptime()
     return std::exchange(body, std::move(inner));
 }
 
-Expr* Checker::computeConstant(Expr* value, const Node* node, std::string_view what)
+Expr* Checker::computeConstant(Expr* value, const Node* node, std::string_view what, bool mayOwn)
 {
     const SourceRange range = rangeOf(node);
     if (value->kind == ExprKind::Error || value->type->isError())
@@ -99,7 +101,7 @@ Expr* Checker::computeConstant(Expr* value, const Node* node, std::string_view w
     }
     if (!isConstant(value))
     {
-        const Evaluation result = evaluate(program, *value, [&](Function& function) { return prepareToRun(function); });
+        const Evaluation result = evaluate(setUpComptime(), *module, *value, mayOwn);
         if (!isGood(result, range, what))
         {
             return result.status == Evaluation::Status::Unknown ? make(ExprKind::Unknown, value->type, range) : errorExpr(range);
@@ -121,6 +123,16 @@ bool Checker::isGood(const Evaluation& result, SourceRange range, std::string_vi
         errorWithHint(range, std::format("{} must be a constant: {}", what, result.problem), result.trace);
     }
     return result.status == Evaluation::Status::Done;
+}
+
+ComptimeSetup& Checker::setUpComptime()
+{
+    layoutOf(types.usize); // This tells the layouts what is known so far.
+    if (!comptime.prepare)
+    {
+        comptime.prepare = [this](Function& function) { return prepareToRun(function); };
+    }
+    return comptime;
 }
 
 bool Checker::prepareToRun(Function& function)
@@ -145,8 +157,8 @@ void Checker::runBlock(const Block& block)
     body = outer;
     if (errorsFound == errorCount)
     {
-        isGood(
-            execute(program, function, [&](Function& other) { return &other == &function || prepareToRun(other); }), range, "this block");
+        function.check = State::Done;
+        isGood(execute(setUpComptime(), function), range, "this block");
     }
 }
 

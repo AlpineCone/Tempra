@@ -82,7 +82,11 @@ if(LLVMClangStatic_FOUND)
     source/backend/GeneratorSteps.cpp
     source/backend/Target.cpp
     source/c/Calls.cpp
-    source/comptime/Interpreter.cpp
+    source/comptime/Machine.cpp
+    source/comptime/MachineConstants.cpp
+    source/comptime/MachineNumbers.cpp
+    source/comptime/MachineSteps.cpp
+    source/comptime/Memory.cpp
     source/driver/Build.cpp
     source/driver/Options.cpp
     source/middle/Analyze.cpp

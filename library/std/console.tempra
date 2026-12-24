@@ -1,0 +1,118 @@
+// Text for the user of the program.
+
+extern "C"
+{
+    isize write(int32 file, raw *char8 text, usize length);
+    // Of Windows
+    ?raw *var void GetStdHandle(uint32 number);
+    int32 SetConsoleOutputCP(uint32 codePage);
+    int32 WriteFile(?raw *var void file, raw *char8 text, uint32 length, ?raw *var uint32 written, ?raw *var void overlapped);
+}
+
+int32 standardOutput = 1;
+int32 standardErrorOutput = 2;
+
+var bool isConsolePrepared = false;
+
+/// Writes all of the text exactly as it is. Returns false if that fails.
+bool writeAll(int32 file, str text)
+{
+    comptime if (target.system == .Windows)
+    {
+        unsafe
+        {
+            if (!isConsolePrepared)
+            {
+                // Consoles expect the letters of one country otherwise.
+                isConsolePrepared = true;
+                _ = SetConsoleOutputCP(65001);
+            }
+        }
+    }
+    var rest = text;
+    while (rest.length > 0)
+    {
+        // Some systems take no more than this at once.
+        usize chunkSize = if (rest.length > 1 << 30) 1 << 30 else rest.length;
+        var isize writtenSize = 0;
+        comptime if (target.system == .Windows)
+        {
+            // The C library would turn every '\n' into two characters.
+            val handle = unsafe GetStdHandle(if (file == standardErrorOutput) 0xFFFF_FFF4 else 0xFFFF_FFF5);
+            var uint32 doneSize = 0;
+            if (unsafe WriteFile(handle, rest.pointer, cast<uint32>(chunkSize), &var doneSize, null) != 0)
+            {
+                writtenSize = cast<isize>(doneSize);
+            }
+        }
+        else
+        {
+            writtenSize = unsafe write(file, rest.pointer, chunkSize);
+        }
+        if (writtenSize <= 0)
+        {
+            return false;
+        }
+        rest = rest[cast<usize>(writtenSize)..];
+    }
+    return true;
+}
+
+/// Collects small pieces, because each write to a file takes long.
+struct BufferedOutput : TextWriter
+{
+    int32 file;
+    [1024]char8 buffer = ['\0'; 1024];
+    usize usedLength = 0;
+
+    public void writeText(str text) var
+    {
+        if (text.length > buffer.length - usedLength)
+        {
+            flush();
+            if (text.length > buffer.length)
+            {
+                _ = writeAll(file, text);
+                return;
+            }
+        }
+        for (c in text)
+        {
+            buffer[usedLength] = c;
+            usedLength += 1;
+        }
+    }
+
+    void flush() var
+    {
+        _ = writeAll(file, buffer[..usedLength]);
+        usedLength = 0;
+    }
+}
+
+void writeFormatted(int32 file, Format text, str ending)
+{
+    var output = BufferedOutput { file = file };
+    text.writeTo(&var output);
+    output.writeText(ending);
+    output.flush();
+}
+
+/// Writes a line to the output of the program, such as
+/// 'console.printLine("Hello, {name}! 2 + 2 is {2 + 2}.");'.
+public void printLine(Format text)
+{
+    writeFormatted(standardOutput, text, "\n");
+}
+
+/// Writes to the output of the program without starting a new line after it.
+public void print(Format text)
+{
+    writeFormatted(standardOutput, text, "");
+}
+
+/// Writes a line where programs report problems.
+public void printErrorLine(Format text)
+{
+    writeFormatted(standardErrorOutput, text, "\n");
+}

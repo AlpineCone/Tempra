@@ -2,6 +2,7 @@
 
 #include "semantic/Ir.h"
 
+#include <functional>
 #include <map>
 #include <set>
 
@@ -12,6 +13,10 @@ namespace tempra
 class Properties
 {
 public:
+    /// Makes sure that the parts of a struct or enum are known. Only needed while
+    /// the program is still being checked.
+    std::function<void(const Type*)> resolve{};
+
     /// Numbers, characters and bools.
     static bool isScalar(const Type* type);
     /// Whether a parameter gets an address instead of a value.
@@ -33,6 +38,8 @@ private:
     Known copyable;
     Known dropped;
     Known borrowing;
+
+    void finish(const Type* type) const;
 };
 
 } // namespace tempra

@@ -633,13 +633,15 @@ private:
     /// Whether a constant would take more than 16 MiB of the program.
     bool isHugeConstant(const Expr* expr);
     /// Checks a value that must be known while compiling. `wanted` may be null.
-    Expr* checkConstant(const Node* node, const Type* wanted, std::string_view what);
+    /// With `mayOwn`, the value never ends, so it may own memory.
+    Expr* checkConstant(const Node* node, const Type* wanted, std::string_view what, bool mayOwn = false);
     /// Code that runs while compiling stands outside of the function around it,
     /// but it can use constants from there.
     Body enterComptime();
-    Expr* computeConstant(Expr* value, const Node* node, std::string_view what);
+    Expr* computeConstant(Expr* value, const Node* node, std::string_view what, bool mayOwn = false);
     /// Reports why code could not run while compiling.
     bool isGood(const Evaluation& result, SourceRange range, std::string_view what);
+    ComptimeSetup& setUpComptime();
     bool prepareToRun(Function& function);
     /// `comptime { ... }`
     void runBlock(const Block& block);
@@ -1144,6 +1146,7 @@ private:
     static Expr* place(Expr* expr, SourceRange range);
 
     Layouts layouts;
+    ComptimeSetup comptime{program, layouts};
     /// Size and alignment on 64-bit targets.
     Layout layoutOf(const Type* type);
 

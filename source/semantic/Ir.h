@@ -60,6 +60,7 @@ struct Global
     std::string section; ///< Where it goes. Empty for the usual place.
     bool isThreadLocal = false;
     std::string linkName;
+    uint64_t alignment = 0; ///< If it is more than that of the type.
 };
 
 struct Field
@@ -215,6 +216,10 @@ enum class ExprKind : uint8_t
     Float, ///< `real`
     Null, ///< An absent optional.
     String, ///< `text`, as a slice, or as a pointer for C.
+    // Constants that only code makes that runs while compiling
+    GlobalAddress, ///< The address of byte `index` of the global a
+    Table, ///< The address of `table`, or of the methods of the class that `type` points to
+    Bytes, ///< The bytes in `text`. In items, an offset is in front of each address among them.
     // Places: things that have an address
     Local, ///< `local`. For a parameter that belongs to the caller, what was passed.
     Global, ///< `global`

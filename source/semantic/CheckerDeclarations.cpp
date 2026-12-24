@@ -1208,7 +1208,7 @@ void Checker::resolveGlobal(Global& global)
         global.state = State::Done;
         return;
     }
-    global.value = checkConstant(declaration.value, wanted, "the value of a global");
+    global.value = checkConstant(declaration.value, wanted, "the value of a global", !global.isMutable);
     if (wanted == nullptr)
     {
         global.type = global.value->type;

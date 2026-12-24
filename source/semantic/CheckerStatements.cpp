@@ -538,7 +538,7 @@ Stmt* Checker::checkComptime(const ComptimeStmt& node)
             errorWithHint(range, "a compile-time variable cannot change", "use 'comptime val'");
         }
         const Type* wanted = local->type != nullptr ? resolveValueType(local->type, "a variable is") : nullptr;
-        Expr* value = checkConstant(local->value, wanted, "this value");
+        Expr* value = checkConstant(local->value, wanted, "this value", true);
         if (value->type->is(TypeKind::Void) || value->type->is(TypeKind::Never))
         {
             error(value->range, "this gives no value");
