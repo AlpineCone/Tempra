@@ -1007,6 +1007,46 @@ void Checker::declareParameter(Function& function, const Parameter& parameter)
     function.defaults.push_back(defaultValue);
 }
 
+bool Checker::writesReference(const Node* node)
+{
+    if (const auto* pointer = as<PointerType>(node))
+    {
+        return pointer->ownership == Ownership::Borrowed || writesReference(pointer->target);
+    }
+    if (const auto* slice = as<SliceType>(node))
+    {
+        return slice->ownership == Ownership::Borrowed || writesReference(slice->element);
+    }
+    if (const auto* array = as<ArrayType>(node))
+    {
+        return writesReference(array->element);
+    }
+    if (const auto* optional = as<OptionalType>(node))
+    {
+        return writesReference(optional->value);
+    }
+    if (const auto* result = as<ResultType>(node))
+    {
+        return writesReference(result->value) || writesReference(result->error);
+    }
+    if (const auto* function = as<FunctionType>(node))
+    {
+        return !function->isOwned;
+    }
+    const auto* named = as<NamedType>(node);
+    if (named == nullptr || (named->path.size() == 1 && findArgument(named->path[0].text) != nullptr))
+    {
+        return false; // What stands for a parameter of generic code comes from elsewhere.
+    }
+    if (std::ranges::any_of(named->arguments, [&](const Node* argument) { return writesReference(argument); }))
+    {
+        return true;
+    }
+    const Quiet quiet(*this);
+    const Type* type = resolveType(node);
+    return type->is(TypeKind::Struct) ? type->structure->isRef : holdsBorrow(type);
+}
+
 void Checker::findSources(Function& function)
 {
     const FunctionDecl& declaration = *function.declaration;
@@ -1022,7 +1062,7 @@ void Checker::findSources(Function& function)
                 error(rangeOf(name), "'{}' has no parameter '{}'", function.name, name.text);
                 continue;
             }
-            function.sources.push_back(isThis ? -1 : static_cast<int>(found - function.parameters.begin()));
+            function.sources.push_back({isThis ? -1 : static_cast<int>(found - function.parameters.begin()), true});
         }
         if (success != nullptr && !success->isError() && !holdsBorrow(success) && !isAbstract(success))
         {
@@ -1030,9 +1070,18 @@ void Checker::findSources(Function& function)
         }
         return;
     }
+    // What a value points to outlives the value. So a method of a type that
+    // exists to point somewhere gives that, and `from` says if it is different.
+    const bool isWritten = writesReference(declaration.result);
+    const auto isPlace = [&](const Local* parameter)
+    {
+        const Type* type = parameter->type;
+        const bool isView = (type->is(TypeKind::Struct) && type->structure->isRef) || (type->is(TypeKind::Enum) && holdsBorrow(type));
+        return isWritten && !isView && !(type->isReference() && !type->isOwned()) && !(type->isNullable() && !type->element->isOwned());
+    };
     if (function.self != nullptr)
     {
-        function.sources.push_back(-1);
+        function.sources.push_back({-1, isPlace(function.self)});
         return;
     }
     const auto isSource = [&](const Local* parameter)
@@ -1045,16 +1094,16 @@ void Checker::findSources(Function& function)
     {
         if (isSource(function.parameters[i]))
         {
-            function.sources.push_back(static_cast<int>(i));
+            function.sources.push_back({static_cast<int>(i), isPlace(function.parameters[i])});
         }
     }
     const bool isInstance = !function.arguments.empty() && !function.isIdentity;
     if (function.sources.size() > 1 && !isInstance && !function.isExtern && success != nullptr && holdsBorrow(success))
     {
         std::string names;
-        for (const int source : function.sources)
+        for (const ResultSource& source : function.sources)
         {
-            names += (names.empty() ? "" : ", ") + std::string(function.parameters[static_cast<size_t>(source)]->name);
+            names += (names.empty() ? "" : ", ") + std::string(function.parameters[static_cast<size_t>(source.parameter)]->name);
         }
         errorWithHint(rangeOf(declaration.name), std::format("the result of '{}' can point into more than one parameter", function.name),
             std::format("say which after the parameters, as in 'from {}'", names));

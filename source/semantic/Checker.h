@@ -563,6 +563,8 @@ private:
     void declareParameter(Function& function, const Parameter& parameter);
     /// Finds out into what the result of a function may point.
     void findSources(Function& function);
+    /// Whether the type of a result says itself that it points into something.
+    bool writesReference(const Node* node);
     void checkField(const StructInfo& info, const FieldDecl& declaration, Field& field);
     /// Gives the virtual methods of a class their places in its table.
     void checkSlots(StructInfo& info);

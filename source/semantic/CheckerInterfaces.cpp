@@ -463,7 +463,11 @@ bool Checker::keepsPromises(const Function& method, const Function& wanted)
     {
         return false;
     }
-    return std::ranges::all_of(method.sources, [&](int source) { return std::ranges::contains(wanted.sources, source); });
+    return std::ranges::all_of(method.sources,
+        [&](const ResultSource& source) {
+            return std::ranges::contains(wanted.sources, source) ||
+                std::ranges::contains(wanted.sources, ResultSource{source.parameter, true});
+        });
 }
 
 std::string Checker::describe(const Function& function)

@@ -421,6 +421,18 @@ struct Stmt
     bool inUnsafe = false;
 };
 
+/// What the result of a function may point into: a parameter, or `this` with
+/// the number -1.
+struct ResultSource
+{
+    int parameter = 0;
+    /// Whether that is the memory of the parameter itself, and not only what the
+    /// parameter points to.
+    bool isPlace = true;
+
+    bool operator==(const ResultSource&) const = default;
+};
+
 struct Function
 {
     std::string_view name;
@@ -450,8 +462,7 @@ struct Function
     bool isTest = false;
     std::vector<Local*> captures; ///< Of a short function: the variables around it that it uses.
     bool ownsCaptures = false;
-    /// Which parameters the result may point into. `this` has the number -1.
-    std::vector<int> sources;
+    std::vector<ResultSource> sources;
     std::vector<Expr*> defaults; ///< One for each parameter. May be null.
     const Type* type = nullptr;
     GenericArguments arguments;
