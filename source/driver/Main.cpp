@@ -1,4 +1,5 @@
 #include "driver/Build.h"
+#include "driver/Debug.h"
 #include "driver/Format.h"
 #include "driver/Project.h"
 #include "server/LanguageServer.h"
@@ -21,6 +22,7 @@ Commands for the project in this folder, or for one Tempra file with C and C++ f
 and libraries:
   build    Build everything, or only the outputs of the project that are named
   run      Build a program and run it; what follows the file is for the program
+  debug    Build a program and run it in GDB or LLDB
   test     Run the tests, or only those with the word that follows in their names
   check    Only look for errors
 
@@ -31,6 +33,8 @@ Other commands:
   vendor   Copy a library into the project: tempra vendor <git address> <version> [folder in it]
   language-server
            Help an editor to understand Tempra, with the Language Server Protocol
+  debug-adapter
+           Help an editor to debug, with the Debug Adapter Protocol
   graph    Show a function as the compiler sees it: tempra graph <file> <function>
 
 Options:
@@ -76,6 +80,10 @@ int main(int count, char** values)
     {
         return serveEditor(); // Editors may add options such as `--stdio`.
     }
+    if (command == "debug-adapter")
+    {
+        return runDebugAdapter(arguments);
+    }
     if (command == "format")
     {
         return formatFiles(arguments);
@@ -84,7 +92,7 @@ int main(int count, char** values)
     {
         return vendor(arguments);
     }
-    const bool isKnown = command == "build" || command == "run" || command == "test" || command == "check" || command == "graph";
+    const bool isKnown = command == "build" || command == "run" || command == "debug" || command == "test" || command == "check" || command == "graph";
     if (!isKnown || (command == "graph" && arguments.size() < 2))
     {
         std::fputs(Usage.data(), command == "help" || command == "--help" ? stdout : stderr);
@@ -97,7 +105,7 @@ int main(int count, char** values)
         arguments.pop_back();
     }
     Options options;
-    if (!parseOptions(arguments, command == "run" || command == "test", options))
+    if (!parseOptions(arguments, command == "run" || command == "debug" || command == "test", options))
     {
         return 2;
     }
@@ -113,5 +121,10 @@ int main(int count, char** values)
     {
         return check(options) ? 0 : 1;
     }
-    return command == "run" ? buildAndRun(options) : build(options) ? 0 : 1;
+    if (command == "run" || command == "debug")
+    {
+        options.target.hasDebugInfo |= command == "debug";
+        return buildAndRun(options, command == "debug");
+    }
+    return build(options) ? 0 : 1;
 }

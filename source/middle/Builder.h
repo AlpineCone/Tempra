@@ -68,6 +68,8 @@ private:
     void endLater(uint32_t variable);
     uint32_t declareLocal(const Local& local);
 
+    uint32_t partEnd = UINT32_MAX; ///< Where the names end that are declared now.
+
     void push() { scopes.emplace_back(); }
 
     void pop();

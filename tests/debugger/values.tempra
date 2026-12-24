@@ -1,0 +1,77 @@
+// What debuggers are asked to show. See debugger.py.
+import std.console;
+
+enum Shape
+{
+    Empty,
+    Circle(float64 radius),
+    Named(string name, int32 size),
+}
+
+enum Color
+{
+    Red,
+    Green,
+}
+
+struct Person
+{
+    public string name;
+    public ?int32 age;
+    public List<int32> marks;
+}
+
+class Node
+{
+    public int32 value;
+    public ?own *Node next;
+
+    public this(int32 value)
+    {
+        this.value = value;
+        next = null;
+    }
+}
+
+int32 total(Person person, var int32 extra)
+{
+    var sum = extra;
+    for (mark in person.marks)
+    {
+        sum += mark;
+    }
+    extra = sum;
+    return sum;
+}
+
+Color!int32 numberOf(bool isKnown)
+{
+    return if (isKnown) 1 else fail .Red;
+}
+
+void main()
+{
+    var person = Person { name = string("Ada"), age = 36, marks = [1, 2, 3] };
+    val shape = Shape.Named(string("box"), 7);
+    val color = Color.Green;
+    str text = "hello";
+    []int32 part = person.marks[1..];
+    var ages = Map<string, int32>();
+    ages.set(string("Ada"), 36);
+    [3]uint8 bytes = [1, 2, 3];
+    val node = new Node(5);
+    var extra = 4;
+    ?Person nobody = null;
+    val number = numberOf(false);
+    var words = Set<string>();
+    words.add(string("a"));
+    words.add(string("b"));
+    val sum = total(person, var extra);
+    console.printLine("{sum} {text} {part.length} {bytes[0]} {node.value} {ages.length} {words.length} {nobody == null}");
+    _ = number catch (_) 0;
+    switch (shape)
+    {
+        .Named(name, _) => console.printLine("{name} {color == .Green}"),
+        else => console.printLine("other"),
+    }
+}

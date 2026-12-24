@@ -15,6 +15,8 @@ extern const LibraryModule LibraryModules[];
 /// The files of `library/core`, which are one module. The last one is null. Compilers have a limit for the length of one literal.
 extern const char* const CoreSources[];
 
+/// The text of `runtime/debugger.py`.
+extern const char* const DebuggerScript;
 /// The text of `runtime/windows.c`.
 extern const char* const WindowsRuntime;
 /// More of that for programs without an operating system.

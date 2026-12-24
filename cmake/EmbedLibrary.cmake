@@ -17,6 +17,7 @@ function(quote_file path result)
 endfunction()
 
 function(embed_library output)
+  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/debugger.py" debugger)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/windows.c" windows)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/bare.c" bare)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/linux.c" linux)
@@ -45,6 +46,7 @@ function(embed_library output)
 namespace tempra
 {
 
+const char* const DebuggerScript = @debugger@;
 const char* const WindowsRuntime = @windows@;
 const char* const BareRuntime = @bare@;
 const char* const LinuxRuntime = @linux@;

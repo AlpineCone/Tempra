@@ -104,6 +104,7 @@ if(LLVMClangStatic_FOUND)
     source/comptime/MachineSteps.cpp
     source/comptime/Memory.cpp
     source/driver/Build.cpp
+    source/driver/Debug.cpp
     source/driver/Format.cpp
     source/driver/Options.cpp
     source/driver/Project.cpp
@@ -145,6 +146,7 @@ if(LLVMClangStatic_FOUND)
     source/semantic/Floats.cpp
     source/semantic/Index.cpp
     source/semantic/Layout.cpp
+    source/semantic/LibraryFiles.cpp
     source/semantic/Module.cpp
     source/semantic/Registers.cpp
     source/semantic/Types.cpp)
@@ -179,6 +181,7 @@ if(LLVMClangStatic_FOUND)
   add_test(NAME check COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/check.py" $<TARGET_FILE:tempra>)
   add_test(NAME run COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.py" $<TARGET_FILE:tempra>)
   add_test(NAME projects COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/projects.py" $<TARGET_FILE:tempra>)
+  add_test(NAME debugger COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/debugger.py" $<TARGET_FILE:tempra>)
   add_test(NAME format COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/format.py" $<TARGET_FILE:tempra>)
   add_test(NAME languageServer COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/languageServer.py" $<TARGET_FILE:tempra> 25 1)
   add_test(NAME memory COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/memory.py" $<TARGET_FILE:tempra> 5 1)

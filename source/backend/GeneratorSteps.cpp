@@ -45,9 +45,12 @@ void Generator::define(const Graph& made, llvm::Function& function)
     {
         file = made.function->file;
         startDebugScope(*made.function);
+    }
+    makeVariables(); // Without a place in the text, so that debuggers stop behind it.
+    if (made.function != nullptr)
+    {
         setLocation(made.function->body->range);
     }
-    makeVariables();
     if (made.function != nullptr && defineAtomic(*made.function))
     {
         Exit exit;

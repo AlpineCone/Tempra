@@ -345,11 +345,24 @@ private:
     std::unordered_map<const SourceFile*, llvm::DIFile*> debugFiles;
     std::unordered_map<const Type*, llvm::DIType*> debugTypes;
 
+    /// A part of a function with a variable of its own.
+    struct DebugBlock
+    {
+        SourceRange range;
+        uint32_t variable; ///< The one that is known only here.
+        uint32_t parent;
+        llvm::DIScope* scope;
+    };
+    std::vector<DebugBlock> debugBlocks; ///< In the order in which they begin. The first one is the function.
+    uint32_t blockOf(uint32_t variable) const;
+
     void startDebugInfo();
     void startDebugScope(const Function& function);
+    llvm::DIScope* debugScopeAt(uint32_t offset);
+    llvm::DIScope* debugScopeOf(uint32_t index);
     void setLocation(SourceRange range);
     void showVariable(uint32_t variable);
-    llvm::DIFile* debugFileOf(const SourceFile* source);
+    llvm::DIFile* debugFileOf(const SourceFile* source, const Module* module = nullptr);
     llvm::DISubroutineType* debugSignature(const Type* type);
     llvm::DIType* debugType(const Type* type);
     llvm::DIType* debugTag(const Type* type);

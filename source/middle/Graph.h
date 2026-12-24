@@ -22,6 +22,7 @@ struct Variable
     std::string name{}; ///< Empty for a temporary value.
     const Type* type = nullptr;
     SourceRange range;
+    SourceRange scope{}; ///< Where a debugger shows it. Empty for a parameter.
     bool isMutable = false;
     bool isLate = false; ///< Declared without a value.
     bool isParameter = false;

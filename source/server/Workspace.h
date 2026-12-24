@@ -74,8 +74,6 @@ public:
 
     /// The module of a view that the editor knows by this path. Null if there is none.
     const Module* moduleAt(const View& view, const std::string& path);
-    /// The path that an editor can open. Files of the library are written to a folder for that.
-    std::string pathOf(const Module& module);
     /// Whether a module is a part of the project that a view is about.
     static bool isOwn(const View& view, const Module& module);
     /// Whether the user can change a module, which may also belong to another open project.
@@ -97,7 +95,6 @@ private:
 
     std::map<std::string, KnownProject> projects;
     std::optional<Options> usual; ///< What does not depend on the file.
-    std::string libraryFolder; ///< Empty until it is needed.
 
     /// How a file is looked at.
     struct Entry
@@ -114,7 +111,6 @@ private:
     void forgetFile(const std::string& path);
     std::shared_ptr<const ProjectGraph> projectOf(const std::string& path);
     std::vector<std::string> modulesOf(const ProjectGraph& graph) const;
-    const std::string& folderOfLibrary();
     std::shared_ptr<View> check(
         const Entry& entry, const std::map<std::string, std::string>& texts, const std::string& path, std::optional<uint32_t> offset);
 };

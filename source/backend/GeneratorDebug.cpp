@@ -1,4 +1,5 @@
 #include "backend/Generator.h"
+#include "semantic/LibraryFiles.h"
 
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/Support/FileSystem.h>
@@ -29,12 +30,13 @@ void Generator::startDebugInfo()
     }
 }
 
-llvm::DIFile* Generator::debugFileOf(const SourceFile* source)
+/// The module is needed at the first call, if the file belongs to one.
+llvm::DIFile* Generator::debugFileOf(const SourceFile* source, const Module* module)
 {
     llvm::DIFile*& result = debugFiles[source];
     if (result == nullptr)
     {
-        llvm::SmallString<256> path(source->path());
+        llvm::SmallString<256> path(module != nullptr && module->file.get() == source ? pathOf(*module) : source->path());
         llvm::sys::fs::make_absolute(path);
         result = debug.createFile(llvm::sys::path::filename(path), llvm::sys::path::parent_path(path));
     }
@@ -47,7 +49,7 @@ void Generator::startDebugScope(const Function& function)
     {
         return;
     }
-    llvm::DIFile* debugFile = debugFileOf(function.file);
+    llvm::DIFile* debugFile = debugFileOf(function.file, function.module);
     const unsigned line = function.file->lineColumn(function.body->range.begin).line;
     const std::string name =
         function.owner != nullptr ? std::format("{}.{}", function.owner->name, function.name) : std::string(function.name);
@@ -57,9 +59,59 @@ void Generator::startDebugScope(const Function& function)
         flags |= llvm::DISubprogram::SPFlagOptimized;
     }
     llvm::DISubprogram* made = debug.createFunction(
-        debugFile, name, function.linkName, debugFile, line, debugSignature(function.type), line, llvm::DINode::FlagPrototyped, flags);
+        debugFile, name, "", debugFile, line, debugSignature(function.type), line, llvm::DINode::FlagPrototyped, flags);
     debugScope = made;
     code->setSubprogram(made);
+    // Each variable is shown from its declaration to the end of the block that it is in.
+    debugBlocks = {{.range = {0, UINT32_MAX}, .variable = 0, .parent = 0, .scope = made}};
+    for (uint32_t i = 1; i < graph->variables.size(); ++i)
+    {
+        const Variable& variable = graph->variables[i];
+        if (variable.local != nullptr && !variable.name.empty() && variable.scope.end != 0)
+        {
+            debugBlocks.push_back({.range = variable.scope, .variable = i, .parent = 0, .scope = nullptr});
+        }
+    }
+    std::ranges::stable_sort(debugBlocks.begin() + 1, debugBlocks.end(), {}, [](const DebugBlock& each) { return each.range.begin; });
+    for (uint32_t i = 1; i < debugBlocks.size(); ++i)
+    {
+        uint32_t parent = i - 1;
+        while (debugBlocks[parent].range.end < debugBlocks[i].range.end)
+        {
+            parent = debugBlocks[parent].parent;
+        }
+        debugBlocks[i].parent = parent;
+    }
+}
+
+/// The innermost part that a place in the text belongs to.
+llvm::DIScope* Generator::debugScopeAt(uint32_t offset)
+{
+    const auto after = std::ranges::upper_bound(debugBlocks, offset, {}, [](const DebugBlock& each) { return each.range.begin; });
+    auto index = after == debugBlocks.begin() ? 0 : static_cast<uint32_t>(after - debugBlocks.begin() - 1);
+    while (index != 0 && offset >= debugBlocks[index].range.end)
+    {
+        index = debugBlocks[index].parent;
+    }
+    return debugScopeOf(index);
+}
+
+/// The part of the function where a variable is known.
+uint32_t Generator::blockOf(uint32_t variable) const
+{
+    const auto found = std::ranges::find(debugBlocks, variable, &DebugBlock::variable);
+    return found == debugBlocks.end() ? 0 : static_cast<uint32_t>(found - debugBlocks.begin());
+}
+
+llvm::DIScope* Generator::debugScopeOf(uint32_t index)
+{
+    DebugBlock& block = debugBlocks[index];
+    if (block.scope == nullptr)
+    {
+        const LineColumn place = file->lineColumn(block.range.begin);
+        block.scope = debug.createLexicalBlock(debugScopeOf(block.parent), debugFileOf(file), place.line, place.column);
+    }
+    return block.scope;
 }
 
 void Generator::setLocation(SourceRange range)
@@ -68,7 +120,7 @@ void Generator::setLocation(SourceRange range)
     if (debugScope != nullptr)
     {
         const LineColumn place = file->lineColumn(range.begin);
-        builder.SetCurrentDebugLocation(llvm::DILocation::get(context, place.line, place.column, debugScope));
+        builder.SetCurrentDebugLocation(llvm::DILocation::get(context, place.line, place.column, debugScopeAt(range.begin)));
     }
 }
 
@@ -84,17 +136,18 @@ void Generator::showVariable(uint32_t variable)
     const bool isFollowed = type != shown.type;
     const LineColumn place = file->lineColumn(shown.range.begin);
     llvm::DIFile* debugFile = debugFileOf(file);
+    llvm::DIScope* scope = shown.isParameter ? debugScope : debugScopeOf(blockOf(variable));
     unsigned number = 0;
     if (shown.isParameter)
     {
         number = static_cast<unsigned>(std::ranges::find(graph->parameters, variable) - graph->parameters.begin()) + 1;
     }
     llvm::DILocalVariable* made = shown.isParameter
-        ? debug.createParameterVariable(debugScope, shown.name, number, debugFile, place.line, debugType(type), true)
-        : debug.createAutoVariable(debugScope, shown.name, debugFile, place.line, debugType(type), true);
+        ? debug.createParameterVariable(scope, shown.name, number, debugFile, place.line, debugType(type), true)
+        : debug.createAutoVariable(scope, shown.name, debugFile, place.line, debugType(type), true);
     llvm::DIExpression* way = isFollowed ? debug.createExpression({llvm::dwarf::DW_OP_deref}) : debug.createExpression();
     debug.insertDeclare(
-        places[variable], made, way, llvm::DILocation::get(context, place.line, place.column, debugScope), builder.GetInsertBlock());
+        places[variable], made, way, llvm::DILocation::get(context, place.line, place.column, scope), builder.GetInsertBlock());
 }
 
 llvm::DISubroutineType* Generator::debugSignature(const Type* type)

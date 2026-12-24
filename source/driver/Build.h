@@ -38,7 +38,8 @@ bool build(Options& options);
 /// Returns 1 if one failed.
 int test(Options& options);
 
-/// Builds a program, or that of a project, and runs it. Returns its exit code.
-int buildAndRun(Options& options);
+/// Builds a program, or that of a project, and runs it, in a debugger if that is wanted.
+/// Returns its exit code.
+int buildAndRun(Options& options, bool isDebugged);
 
 } // namespace tempra

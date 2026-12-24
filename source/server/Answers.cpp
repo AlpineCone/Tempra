@@ -1,5 +1,6 @@
 #include "server/Answers.h"
 
+#include "semantic/LibraryFiles.h"
 #include "syntax/Comments.h"
 #include "syntax/Declarations.h"
 #include "syntax/Format.h"
@@ -190,7 +191,7 @@ json::Value Answers::rangeOf(const Module& module, SourceRange range) const
 
 json::Value Answers::locationOf(const Module& module, SourceRange range)
 {
-    return json::Object{{"uri", addressOf(workspace.pathOf(module))}, {"range", rangeOf(module, range)}};
+    return json::Object{{"uri", addressOf(pathOf(module))}, {"range", rangeOf(module, range)}};
 }
 
 std::optional<Headers::Description> Answers::describeInC(const View& view, const Definition& definition)
@@ -467,7 +468,7 @@ json::Value Answers::rename(const std::string& path, EditorPosition position, co
         {
             changed.push_back(view);
         }
-        const std::string file = workspace.pathOf(*module);
+        const std::string file = pathOf(*module);
         std::string& text = texts.try_emplace(file, module->file->text()).first->second;
         text.replace(range.begin, range.end - range.begin, name);
         edits[file].push_back(json::Object{{"range", rangeOf(*module, range)}, {"newText", name}});
@@ -1261,7 +1262,7 @@ void Answers::addProblems(const View& view, bool ofOwn, std::map<std::string, js
         {
             continue;
         }
-        const auto [found, isNew] = result.try_emplace(workspace.pathOf(module));
+        const auto [found, isNew] = result.try_emplace(pathOf(module));
         if (!isNew)
         {
             continue;

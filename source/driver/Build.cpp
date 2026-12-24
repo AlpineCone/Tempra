@@ -4,6 +4,7 @@
 #include "backend/Linker.h"
 #include "c/Compile.h"
 #include "c/ObjectFiles.h"
+#include "driver/Debug.h"
 #include "driver/Project.h"
 #include "semantic/Check.h"
 
@@ -549,7 +550,7 @@ int test(Options& options)
     return all.bad == 0 ? 0 : 1;
 }
 
-int buildAndRun(Options& options)
+int buildAndRun(Options& options, bool isDebugged)
 {
     if (!canRun(options))
     {
@@ -572,6 +573,10 @@ int buildAndRun(Options& options)
     if (!isBuilt || !findRunner(options, program, command))
     {
         return 1;
+    }
+    if (isDebugged)
+    {
+        return debugProgram(program, options.programArguments);
     }
     command.insert(command.end(), options.programArguments.begin(), options.programArguments.end());
     std::string problem;

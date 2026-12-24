@@ -40,6 +40,7 @@ uint32_t Builder::declareLocal(const Local& local)
     const uint32_t made = declare({.name = std::string(local.name),
         .type = local.type,
         .range = local.range,
+        .scope = {local.range.end, partEnd},
         .isMutable = local.isMutable,
         .isLate = local.isLate,
         .local = &local});
@@ -1358,6 +1359,8 @@ void Builder::switchOver(const Place& target, const Expr& expr)
     for (size_t i = 0; i < expr.branches.size(); ++i)
     {
         const SwitchBranch& branch = expr.branches[i];
+        const uint32_t outerEnd =
+            std::exchange(partEnd, branch.value != nullptr ? branch.value->range.end : branch.body->range.end);
         enter(blocks[i]);
         inScope(
             [&]
@@ -1376,6 +1379,7 @@ void Builder::switchOver(const Place& target, const Expr& expr)
                     statement(*branch.body);
                 }
             });
+        partEnd = outerEnd;
         here = expr.range;
         jump(after);
     }
@@ -1427,7 +1431,9 @@ void Builder::handle(const Place& target, const Expr& expr)
     inScope(
         [&]
         {
+            const uint32_t outerEnd = std::exchange(partEnd, expr.range.end);
             const uint32_t error = declareLocal(*expr.local);
+            partEnd = outerEnd;
             begin(error);
             assign(
                 variablePlace(error), value(ValueKind::Use, type->failure, {read(with(result, {StepKind::Failure, 0, 0, type->failure}))}));
@@ -1460,6 +1466,11 @@ void Builder::handle(const Place& target, const Expr& expr)
 void Builder::statement(const Stmt& stmt)
 {
     const SourceRange outer = std::exchange(here, stmt.range);
+    const uint32_t outerEnd = partEnd;
+    if (stmt.kind != StmtKind::Local)
+    {
+        partEnd = stmt.range.end;
+    }
     switch (stmt.kind)
     {
     case StmtKind::Block:
@@ -1513,6 +1524,7 @@ void Builder::statement(const Stmt& stmt)
     case StmtKind::Asm: assembly(stmt); break;
     }
     here = outer;
+    partEnd = outerEnd;
 }
 
 void Builder::localStatement(const Stmt& stmt)
@@ -1526,6 +1538,7 @@ void Builder::localStatement(const Stmt& stmt)
         return;
     }
     const uint32_t made = declareLocal(local);
+    graph->variables[made].scope.begin = stmt.range.end;
     begin(made);
     // What a value points to must live as long as the value.
     const bool isExtended = properties.holdsBorrow(local.type);

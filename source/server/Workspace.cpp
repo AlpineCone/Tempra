@@ -1,11 +1,11 @@
 #include "server/Workspace.h"
 
 #include "Library.h"
+#include "semantic/LibraryFiles.h"
 
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/Path.h>
-#include <llvm/Support/xxhash.h>
 
 #include <algorithm>
 #include <format>
@@ -166,58 +166,10 @@ std::vector<std::string> Workspace::modulesOf(const ProjectGraph& graph) const
     return {names.begin(), names.end()};
 }
 
-const std::string& Workspace::folderOfLibrary()
-{
-    if (!libraryFolder.empty())
-    {
-        return libraryFolder;
-    }
-    std::string core;
-    for (const char* const* part = CoreSources; *part != nullptr; ++part)
-    {
-        core += *part;
-    }
-    std::string all = core;
-    for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
-    {
-        all += each->text;
-    }
-    llvm::SmallString<128> folder;
-    if (!llvm::sys::path::cache_directory(folder))
-    {
-        llvm::sys::path::system_temp_directory(false, folder);
-    }
-    llvm::sys::path::append(folder, "tempra", "library-" + llvm::utohexstr(llvm::xxh3_64bits(all), true, 16));
-    libraryFolder = fs::path(folder.str().str()).generic_string();
-    const auto write = [&](std::string name, const char* text)
-    {
-        std::ranges::replace(name, '.', '/');
-        const fs::path file = fs::path(libraryFolder) / (name + ".tempra");
-        std::error_code failure;
-        if (!fs::exists(file, failure))
-        {
-            fs::create_directories(file.parent_path(), failure);
-            std::ofstream(file, std::ios::binary) << text;
-        }
-    };
-    write("core", core.c_str());
-    for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
-    {
-        write(each->name, each->text);
-    }
-    return libraryFolder;
-}
-
 const Module* Workspace::moduleAt(const View& view, const std::string& path)
 {
     const std::string& folder = folderOfLibrary();
     return view.find(path.starts_with(folder + "/") ? path.substr(folder.size() + 1) : path);
-}
-
-std::string Workspace::pathOf(const Module& module)
-{
-    const std::string& path = module.file->path();
-    return module.isLibrary && fs::path(path).is_relative() ? folderOfLibrary() + "/" + path : path;
 }
 
 bool Workspace::isOwn(const View& view, const Module& module)

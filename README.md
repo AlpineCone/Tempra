@@ -125,6 +125,8 @@ Nothing is ever downloaded during a build. `tempra vendor <git address> <version
 tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
 ```
 
+`tempra debug` builds a program and runs it in GDB or LLDB, whichever the system has, and shows them how to print lists, maps, texts and enums. `tempra debug-adapter` does the same for editors that know the Debug Adapter Protocol.
+
 `tempra help` lists the rest. The library has modules for files, paths, programs, time, threads, atomic values, random numbers and mathematics so far; see [library/std](library/std). Text, lists, maps and sets are always there.
 
 A header of C needs no bindings:
