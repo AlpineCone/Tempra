@@ -1,0 +1,50 @@
+// Trees that are built, counted and thrown away: many small pieces of memory.
+import std.console;
+
+struct Node
+{
+    ?own *Node left;
+    ?own *Node right;
+
+    int32 count()
+    {
+        var int32 result = 1;
+        if (left != null)
+        {
+            result += left.count();
+        }
+        if (right != null)
+        {
+            result += right.count();
+        }
+        return result;
+    }
+}
+
+own *Node makeTree(int32 depth)
+{
+    if (depth == 0)
+    {
+        return new Node { left = null, right = null };
+    }
+    return new Node { left = makeTree(depth - 1), right = makeTree(depth - 1) };
+}
+
+void main()
+{
+    int32 deepest = 18;
+    val lasting = makeTree(deepest);
+    var int32 depth = 4;
+    while (depth <= deepest)
+    {
+        val rounds = 1 << cast<uint32>(deepest - depth + 4);
+        var int32 sum = 0;
+        for (_ in 0..rounds)
+        {
+            sum += makeTree(depth).count();
+        }
+        console.printLine("{rounds} trees of depth {depth}: {sum}");
+        depth += 4;
+    }
+    console.printLine("{lasting.count()}");
+}

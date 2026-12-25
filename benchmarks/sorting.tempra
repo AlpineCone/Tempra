@@ -1,0 +1,41 @@
+// Numbers, and then structs with a rule of their own, put in order.
+import std.console;
+
+struct Player
+{
+    uint32 score;
+    uint32 level;
+    uint64 id;
+}
+
+uint32 nextNumber(var uint32 state)
+{
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+}
+
+void main()
+{
+    var uint32 state = 2463534242;
+    var numbers = List<uint32>();
+    var players = List<Player>();
+    for (i in 0..3_000_000)
+    {
+        numbers.add(nextNumber(var state));
+        players.add(Player { score = nextNumber(var state) % 10_000, level = nextNumber(var state) % 100, id = cast<uint64>(i) });
+    }
+    numbers.sort();
+    players.sortBy((left, right) => left.score > right.score || (left.score == right.score && left.id < right.id));
+    var uint64 sum = 0;
+    for (i, number in numbers)
+    {
+        sum += cast<uint64>(number) * cast<uint64>(i % 10);
+    }
+    for (i, player in players)
+    {
+        sum += player.id * cast<uint64>(i % 10);
+    }
+    console.printLine("{sum}");
+}

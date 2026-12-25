@@ -1,0 +1,31 @@
+// Numbers written into a text and read from it again.
+import std.console;
+
+uint32 nextNumber(var uint32 state)
+{
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+}
+
+!void main()
+{
+    var uint32 state = 2463534242;
+    var text = string("");
+    for (i in 0..2_000_000)
+    {
+        val number = nextNumber(var state);
+        text.append("{i};{number};{cast<float64>(number % 100_000) / 100:.2}\n");
+    }
+    var uint64 whole = 0;
+    var real = 0.0;
+    for (line in text.lines())
+    {
+        var parts = line.split(";");
+        _ = parts.next();
+        whole += try (parts.next() ?? "").parse<uint64>();
+        real += try (parts.next() ?? "").parse<float64>();
+    }
+    console.printLine("{text.length} {whole} {real:.2}");
+}

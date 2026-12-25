@@ -1,0 +1,45 @@
+// A property of a matrix: long loops over lists of real numbers.
+import std.console;
+import std.math;
+
+float64 entry(usize row, usize column)
+{
+    val sum = row + column;
+    return 1.0 / cast<float64>(sum * (sum + 1) / 2 + row + 1);
+}
+
+void multiply([]float64 input, []var float64 output, bool isTurned)
+{
+    for (row, var result in output)
+    {
+        var sum = 0.0;
+        for (column, value in input)
+        {
+            sum += value * (if (isTurned) entry(column, row) else entry(row, column));
+        }
+        result = sum;
+    }
+}
+
+void main()
+{
+    usize size = 1500;
+    var u = new [1.0; size];
+    var v = new [0.0; size];
+    var between = new [0.0; size];
+    for (_ in 0..10)
+    {
+        multiply(u[..], var between, false);
+        multiply(between[..], var v, true);
+        multiply(v[..], var between, false);
+        multiply(between[..], var u, true);
+    }
+    var uv = 0.0;
+    var vv = 0.0;
+    for (i in 0..size)
+    {
+        uv += u[i] * v[i];
+        vv += v[i] * v[i];
+    }
+    console.printLine("{(uv / vv).sqrt():.9}");
+}

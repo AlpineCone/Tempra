@@ -1,0 +1,53 @@
+// The Game of Life: each cell looks at its neighbours.
+import std.console;
+
+struct Field
+{
+    usize width;
+    usize height;
+    own []uint8 cells;
+
+    uint8 at(usize x, usize y)
+    {
+        return cells[y * width + x];
+    }
+
+    void step(var Field next)
+    {
+        for (y in 1..height - 1)
+        {
+            for (x in 1..width - 1)
+            {
+                val neighbours = at(x - 1, y - 1) + at(x, y - 1) + at(x + 1, y - 1) + at(x - 1, y) + at(x + 1, y) + at(x - 1, y + 1) + at(x, y + 1) + at(x + 1, y + 1);
+                next.cells[y * width + x] = if (neighbours == 3 || (neighbours == 2 && at(x, y) == 1)) 1 else 0;
+            }
+        }
+    }
+}
+
+void main()
+{
+    usize size = 1024;
+    var first = Field { width = size, height = size, cells = new [cast<uint8>(0); size * size] };
+    var second = Field { width = size, height = size, cells = new [cast<uint8>(0); size * size] };
+    var uint32 state = 2463534242;
+    for (y in 1..size - 1)
+    {
+        for (x in 1..size - 1)
+        {
+            state = state *% 1664525 +% 1013904223;
+            first.cells[y * size + x] = truncate<uint8>(state >> 31);
+        }
+    }
+    for (_ in 0..200)
+    {
+        first.step(var second);
+        second.step(var first);
+    }
+    var int64 sum = 0;
+    for (cell in first.cells)
+    {
+        sum += cell;
+    }
+    console.printLine("{sum}");
+}

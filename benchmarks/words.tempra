@@ -1,0 +1,64 @@
+// The words of a long text, counted and put in order.
+import std.console;
+
+uint32 nextNumber(var uint32 state)
+{
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+}
+
+struct Entry
+{
+    string word;
+    int32 count;
+}
+
+string makeText()
+{
+    var uint32 state = 2463534242;
+    var text = string("");
+    for (_ in 0..3_000_000)
+    {
+        val length = 1 + nextNumber(var state) % 4;
+        for (_ in 0..length)
+        {
+            text.appendCharacter(cast<char32>(97 + nextNumber(var state) % 20));
+        }
+        text.append(if (nextNumber(var state) % 8 == 0) "\n" else " ");
+    }
+    return text;
+}
+
+void main()
+{
+    val text = makeText();
+    var counts = Map<string, int32>();
+    for (line in text.lines())
+    {
+        for (word in line.split(" "))
+        {
+            val known = counts.getVar(word);
+            if (known != null)
+            {
+                *known += 1;
+            }
+            else
+            {
+                counts.set(string(word), 1);
+            }
+        }
+    }
+    var entries = List<Entry>();
+    for (word, count in counts)
+    {
+        entries.add(Entry { word = word.clone(), count = count });
+    }
+    entries.sortBy((left, right) => left.count > right.count || (left.count == right.count && left.word < right.word));
+    for (entry in entries[..5])
+    {
+        console.printLine("{entry.word} {entry.count}");
+    }
+    console.printLine("{entries.length}");
+}

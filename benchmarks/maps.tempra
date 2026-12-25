@@ -1,0 +1,38 @@
+// A map with numbers as keys: put in, looked up, and taken out.
+import std.console;
+
+uint32 nextNumber(var uint32 state)
+{
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+}
+
+void main()
+{
+    var uint32 state = 2463534242;
+    var counts = Map<uint32, uint32>();
+    for (_ in 0..4_000_000)
+    {
+        *counts.getOrAdd(nextNumber(var state) % 1_000_000, 0) += 1;
+    }
+    var uint64 found = 0;
+    for (i in 0..4_000_000)
+    {
+        if (counts.get(cast<uint32>(i) * 7 % 2_000_003) != null)
+        {
+            found += 1;
+        }
+    }
+    for (i in 0..500_000)
+    {
+        _ = counts.remove(cast<uint32>(i) * 2);
+    }
+    var uint64 sum = 0;
+    for (key, count in counts)
+    {
+        sum += cast<uint64>(key) * cast<uint64>(count);
+    }
+    console.printLine("{counts.length} {found} {sum}");
+}

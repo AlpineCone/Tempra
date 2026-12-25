@@ -1,0 +1,38 @@
+// A picture of the Mandelbrot set: only calculations, on all processors.
+import std.console;
+import std.threads;
+
+int32 stepsAt(float64 x, float64 y)
+{
+    var real = 0.0;
+    var imaginary = 0.0;
+    var int32 steps = 0;
+    while (steps < 500 && real * real + imaginary * imaginary <= 4.0)
+    {
+        val next = real * real - imaginary * imaginary + x;
+        imaginary = 2.0 * real * imaginary + y;
+        real = next;
+        steps += 1;
+    }
+    return steps;
+}
+
+void main()
+{
+    usize size = 1200;
+    var rows = new [cast<int64>(0); size];
+    for (row, var sum in rows)
+    {
+        sum = cast<int64>(row);
+    }
+    threads.changeEach(var rows, (sum) =>
+    {
+        val y = cast<float64>(sum) * 2.0 / cast<float64>(size) - 1.0;
+        sum = 0;
+        for (column in 0..size)
+        {
+            sum += stepsAt(cast<float64>(column) * 3.0 / cast<float64>(size) - 2.0, y);
+        }
+    });
+    console.printLine("{rows[..].sum()}");
+}

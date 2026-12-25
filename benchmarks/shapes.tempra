@@ -1,0 +1,76 @@
+// Objects of different classes behind one type: the method is found while the program runs.
+import std.console;
+
+open class Shape
+{
+    public this() {}
+    public virtual float64 area()
+    {
+        return 0;
+    }
+    public virtual void grow(float64 factor) var {}
+}
+
+class Circle : Shape
+{
+    float64 radius;
+    public this(float64 radius)
+    {
+        this.radius = radius;
+    }
+    public override float64 area()
+    {
+        return radius * radius * 3.14159265358979;
+    }
+    public override void grow(float64 factor) var
+    {
+        radius *= factor;
+    }
+}
+
+class Rectangle : Shape
+{
+    float64 width;
+    float64 height;
+    public this(float64 width, float64 height)
+    {
+        this.width = width;
+        this.height = height;
+    }
+    public override float64 area()
+    {
+        return width * height;
+    }
+    public override void grow(float64 factor) var
+    {
+        width *= factor;
+        height *= factor;
+    }
+}
+
+void main()
+{
+    var shapes = List<own *Shape>();
+    for (i in 0..10_000)
+    {
+        val size = cast<float64>(i % 100) * 0.01 + 1;
+        if (i % 3 == 0)
+        {
+            shapes.add(new Circle(size));
+        }
+        else
+        {
+            shapes.add(new Rectangle(size, size * 2));
+        }
+    }
+    var sum = 0.0;
+    for (round in 0..5000)
+    {
+        for (var shape in shapes)
+        {
+            shape.grow(if (round % 2 == 0) 1.25 else 0.8);
+            sum += shape.area();
+        }
+    }
+    console.printLine("{sum:.0}");
+}

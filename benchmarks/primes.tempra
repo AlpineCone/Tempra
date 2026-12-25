@@ -1,0 +1,25 @@
+// The sieve for prime numbers: steps through a large list.
+import std.console;
+
+void main()
+{
+    usize limit = 50_000_000;
+    var isCrossed = new [false; limit + 1];
+    var count = 0;
+    var usize number = 2;
+    while (number <= limit)
+    {
+        if (!isCrossed[number])
+        {
+            count += 1;
+            var multiple = number * number;
+            while (multiple <= limit)
+            {
+                isCrossed[multiple] = true;
+                multiple += number;
+            }
+        }
+        number += 1;
+    }
+    console.printLine("{count}");
+}

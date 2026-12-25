@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""<compiler> [-O2] [names...]: measures the programs of this folder against the same ones in C or C++.
+
+Tempra compiles both, so the same LLVM makes the code of both. Clang and GCC are measured as well
+if they are installed. Each number is the shortest of several runs, in milliseconds."""
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+folder = pathlib.Path(__file__).resolve().parent
+rounds = 5
+
+
+def measure(program):
+    started = time.perf_counter()
+    process = subprocess.Popen([program], stdout=subprocess.PIPE)
+    text = process.stdout.read()
+    _, status, usage = os.wait4(process.pid, 0)
+    taken = time.perf_counter() - started
+    process.returncode = os.waitstatus_to_exitcode(status)
+    if process.returncode != 0:
+        raise SystemExit(f"{program} ended with {process.returncode}")
+    return taken * 1000, usage.ru_maxrss // 1024, text
+
+
+def main():
+    compiler, *others = sys.argv[1:]
+    compiler = str(pathlib.Path(compiler).resolve())
+    level = next((each for each in others if each.startswith("-O")), "-O2")
+    names = [each for each in others if not each.startswith("-O")] or sorted(each.stem for each in folder.glob("*.tempra"))
+    kinds = ["Tempra", "C/C++", *(each for each in ("clang", "gcc") if shutil.which(each))]
+    print(f"{level:<12}" + "".join(f"{each:>10}" for each in kinds) + "   Tempra : C/C++   memory in MB")
+    shares = []
+    with tempfile.TemporaryDirectory() as place:
+        for name in names:
+            other = next(each for each in (folder / f"{name}.c", folder / f"{name}.cpp") if each.exists())
+            isC = other.suffix == ".c"
+            programs = []
+            for kind in kinds:
+                program = f"{place}/{name}-{kind.replace('/', '')}"
+                if kind == "Tempra":
+                    command = [compiler, "build", level, str(folder / f"{name}.tempra"), "-o", program]
+                elif kind == "C/C++":
+                    command = [compiler, "build", level, str(other), "-o", program]
+                else:
+                    command = [kind if isC else {"clang": "clang++", "gcc": "g++"}[kind], level, *([] if isC else ["-std=c++20"]), str(other), "-lm", "-o", program]
+                subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+                programs.append(program)
+            best = [(float("inf"), 0)] * len(programs)
+            texts = [b""] * len(programs)
+            for _ in range(rounds):
+                for i, program in enumerate(programs):
+                    taken, memory, texts[i] = measure(program)
+                    best[i] = min(best[i], (taken, memory))
+            if any(each != texts[0] for each in texts):
+                raise SystemExit(f"{name}: the programs do not agree: {texts}")
+            shares.append(best[0][0] / best[1][0])
+            print(f"{name:<12}" + "".join(f"{taken:>10.0f}" for taken, _ in best) + f"{shares[-1]:>12.2f}      {best[0][1]:>5} : {best[1][1]}", flush=True)
+    average = 1.0
+    for each in shares:
+        average *= each ** (1 / len(shares))
+    print(f"\nTempra takes {average:.2f} times as long as C/C++ on average.")
+
+
+main()

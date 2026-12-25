@@ -1,0 +1,65 @@
+// Two matrices multiplied, each in one list with rows and columns.
+import std.console;
+
+struct Matrix
+{
+    usize rows;
+    usize columns;
+    own []float64 cells;
+
+    this(usize rows, usize columns)
+    {
+        this.rows = rows;
+        this.columns = columns;
+        this.cells = new [0.0; rows * columns];
+    }
+
+    float64 at(usize row, usize column)
+    {
+        return cells[row * columns + column];
+    }
+
+    void set(usize row, usize column, float64 value) var
+    {
+        cells[row * columns + column] = value;
+    }
+}
+
+Matrix multiply(Matrix left, Matrix right)
+{
+    var result = Matrix(left.rows, right.columns);
+    for (row in 0..left.rows)
+    {
+        for (middle in 0..left.columns)
+        {
+            val factor = left.at(row, middle);
+            for (column in 0..right.columns)
+            {
+                result.set(row, column, result.at(row, column) + factor * right.at(middle, column));
+            }
+        }
+    }
+    return result;
+}
+
+void main()
+{
+    usize size = 700;
+    var left = Matrix(size, size);
+    var right = Matrix(size, size);
+    for (row in 0..size)
+    {
+        for (column in 0..size)
+        {
+            left.set(row, column, cast<float64>((row * column) % 7) + 0.5);
+            right.set(row, column, cast<float64>((row + column) % 5) - 1.5);
+        }
+    }
+    val product = multiply(left, right);
+    var sum = 0.0;
+    for (i in 0..size)
+    {
+        sum += product.at(i, size - 1 - i);
+    }
+    console.printLine("{sum:.3}");
+}

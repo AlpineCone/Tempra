@@ -1,0 +1,68 @@
+// Many small structs in a list that are changed again and again, as in a game.
+import std.console;
+
+struct Vector
+{
+    float32 x;
+    float32 y;
+    float32 z;
+
+    Vector operator +(Vector other)
+    {
+        return Vector { x = x + other.x, y = y + other.y, z = z + other.z };
+    }
+
+    Vector operator *(float32 factor)
+    {
+        return Vector { x = x * factor, y = y * factor, z = z * factor };
+    }
+}
+
+struct Particle
+{
+    Vector place;
+    Vector speed;
+    float32 life;
+}
+
+struct World
+{
+    List<Particle> particles;
+    Vector gravity;
+    float32 floor;
+
+    void step(float32 time) var
+    {
+        for (i in 0..particles.length)
+        {
+            particles[i].speed = particles[i].speed + gravity * time;
+            particles[i].place = particles[i].place + particles[i].speed * time;
+            particles[i].life -= time;
+            if (particles[i].place.y < floor)
+            {
+                particles[i].place.y = floor;
+                particles[i].speed.y = -particles[i].speed.y * 0.5;
+            }
+        }
+    }
+}
+
+void main()
+{
+    var world = World { particles = [], gravity = Vector { x = 0, y = -9.81, z = 0 }, floor = 0 };
+    for (i in 0..20_000)
+    {
+        val share = cast<float32>(i) / 20_000;
+        world.particles.add(Particle { place = Vector { x = share, y = 10, z = -share }, speed = Vector { x = 1, y = share * 5, z = 0.5 }, life = 100 });
+    }
+    for (_ in 0..5000)
+    {
+        world.step(0.01);
+    }
+    var sum = 0.0;
+    for (particle in world.particles)
+    {
+        sum += cast<float64>(particle.place.x + particle.place.y + particle.place.z + particle.life);
+    }
+    console.printLine("{sum:.2}");
+}

@@ -1,0 +1,70 @@
+// Turning the start of a short list around, again and again: many accesses with an index.
+import std.console;
+
+void main()
+{
+    usize size = 10;
+    var order = new [0; size];
+    var work = new [0; size];
+    var count = new [cast<usize>(0); size];
+    for (i, var each in order)
+    {
+        each = cast<int32>(i);
+    }
+    var int32 most = 0;
+    var int32 checksum = 0;
+    var round = 0;
+    var usize r = size;
+    while (true)
+    {
+        while (r != 1)
+        {
+            count[r - 1] = r;
+            r -= 1;
+        }
+        for (i in 0..size)
+        {
+            work[i] = order[i];
+        }
+        var int32 turns = 0;
+        var first = cast<usize>(work[0]);
+        while (first != 0)
+        {
+            var usize low = 0;
+            var high = first;
+            while (low < high)
+            {
+                val kept = work[low];
+                work[low] = work[high];
+                work[high] = kept;
+                low += 1;
+                high -= 1;
+            }
+            turns += 1;
+            first = cast<usize>(work[0]);
+        }
+        most = max(most, turns);
+        checksum += if (round % 2 == 0) turns else -turns;
+        while (true)
+        {
+            if (r == size)
+            {
+                console.printLine("{checksum} {most}");
+                return;
+            }
+            val kept = order[0];
+            for (i in 0..r)
+            {
+                order[i] = order[i + 1];
+            }
+            order[r] = kept;
+            count[r] -= 1;
+            if (count[r] > 0)
+            {
+                break;
+            }
+            r += 1;
+        }
+        round += 1;
+    }
+}
