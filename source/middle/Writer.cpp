@@ -72,7 +72,8 @@ Operand Writer::number(uint64_t value, const Type* type)
     expr->kind = ExprKind::Integer;
     expr->type = type;
     expr->range = here;
-    const unsigned bits = type->is(TypeKind::Bool) ? 1 : type->bits;
+    // In the check of generic code, the size is not known yet.
+    const unsigned bits = type->is(TypeKind::Bool) ? 1 : type->is(TypeKind::Parameter) ? 64 : type->bits;
     expr->integer = &program.integers.emplace_back(llvm::APInt(bits, value), !type->isSigned);
     return constant(*expr);
 }
