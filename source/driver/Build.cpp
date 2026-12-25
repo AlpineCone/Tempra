@@ -60,6 +60,33 @@ bool makeTemporaryFile(const char* ending, std::string& path)
     return true;
 }
 
+/// The name of a program that is gone again when it has run.
+bool makeTemporaryProgram(Options& options)
+{
+    const llvm::Triple triple(tripleOf(options));
+    return makeTemporaryFile(triple.isOSWindows() ? "exe" : isWeb(triple) ? "mjs" : "", options.output);
+}
+
+/// Removes such a program, and for the web the files that go with it.
+void removeProgram(const Options& options)
+{
+    llvm::sys::fs::remove(options.output);
+    if (isWeb(llvm::Triple(tripleOf(options))) && !options.output.empty())
+    {
+        llvm::SmallString<128> start(options.output);
+        llvm::sys::path::replace_extension(start, "");
+        llvm::sys::fs::remove(start + ".wasm");
+        llvm::sys::fs::remove(start + ".html");
+        for (const std::string& object : options.objects)
+        {
+            if (llvm::StringRef(object).ends_with(".js"))
+            {
+                llvm::sys::fs::remove(start + "." + llvm::sys::path::filename(object));
+            }
+        }
+    }
+}
+
 /// Puts the path of this program into the environment of those that it starts.
 void showThisCompiler()
 {
@@ -325,20 +352,11 @@ std::optional<TestCount> runTests(Options& options, TestedModules& tested)
     const llvm::scope_exit cleanup(
         [&]
         {
-            llvm::sys::fs::remove(options.output);
-            for (const char* other : {".wasm", ".html"})
-            {
-                if (llvm::StringRef(options.output).ends_with(".mjs"))
-                {
-                    llvm::sys::fs::remove(llvm::StringRef(options.output).drop_back(4) + other);
-                }
-            }
+            removeProgram(options);
             llvm::sys::fs::remove(progress);
         });
     const size_t testedBefore = tested.size();
-    const llvm::Triple triple(tripleOf(options));
-    if (!makeTemporaryFile(triple.isOSWindows() ? "exe" : isWeb(triple) ? "mjs" : "", options.output) ||
-        !makeTemporaryFile("txt", progress) || !compile(options, &tested))
+    if (!makeTemporaryProgram(options) || !makeTemporaryFile("txt", progress) || !compile(options, &tested))
     {
         return std::nullopt;
     }
@@ -591,11 +609,11 @@ int buildAndRun(Options& options, bool isDebugged)
         {
             if (isTemporary)
             {
-                llvm::sys::fs::remove(options.output);
+                removeProgram(options);
             }
         });
     const bool isBuilt = isTemporary
-        ? makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output) && compile(options)
+        ? makeTemporaryProgram(options) && compile(options)
         : buildProgram(options);
     std::string program;
     std::vector<llvm::StringRef> command;

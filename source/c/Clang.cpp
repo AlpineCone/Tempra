@@ -50,8 +50,10 @@ public:
 std::string typesOfWeb(llvm::StringRef text)
 {
     std::string made = text.str();
-    for (const auto& [before, after] : {std::pair("#define _Int64 long\n", "#define _Int64 long long\n"), {"0x7fffffffffffffffL", "0x7fffffffL"},
-             {"typedef unsigned wchar_t;", "typedef __WCHAR_TYPE__ wchar_t;"}, {"typedef unsigned wint_t;", "typedef __WINT_TYPE__ wint_t;"}})
+    constexpr std::pair<const char*, const char*> changes[] = {{"#define _Int64 long\n", "#define _Int64 long long\n"},
+        {"0x7fffffffffffffffL", "0x7fffffffL"}, {"typedef unsigned wchar_t;", "typedef __WCHAR_TYPE__ wchar_t;"},
+        {"typedef unsigned wint_t;", "typedef __WINT_TYPE__ wint_t;"}};
+    for (const auto& [before, after] : changes)
     {
         const size_t at = made.find(before);
         assert(at != std::string::npos);

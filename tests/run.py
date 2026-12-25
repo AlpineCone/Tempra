@@ -5,7 +5,7 @@ stop says so with `// stops: line: text`. `// with: file` names C code that belo
 tests end, and the lines after `// reports:` what they write to the error output.
 
 With `--web`, the programs run as WebAssembly in Node, except those with a line
-`// not on the web: reason`."""
+`// not on the web: reason`. Those with `// only on the web` run only then."""
 
 import concurrent.futures
 import pathlib
@@ -86,8 +86,8 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
 def main() -> int:
     compiler, *names = [argument for argument in sys.argv[1:] if argument != "--web"]
     paths = [path for path in sorted(ROOT.glob("*.tempra")) if not names or path.stem in names]
-    if isWeb:
-        paths = [path for path in paths if "\n// not on the web: " not in path.read_text(encoding="utf-8")]
+    left = "\n// not on the web: " if isWeb else "\n// only on the web\n"
+    paths = [path for path in paths if left not in path.read_text(encoding="utf-8")]
     # The first one also compiles the C library, which the others can use then.
     jobs = [(path, level) for path in paths for level in LEVELS]
     problems = run(compiler, *jobs[0]) if jobs else []

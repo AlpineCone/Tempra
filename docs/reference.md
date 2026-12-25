@@ -1423,6 +1423,27 @@ Only types that C knows can be in there: numbers, raw pointers, `extern struct`,
 
 Not there yet: Tempra classes built on classes of C++, and function templates without written arguments.
 
+### Programs for the web
+
+`--target web` makes WebAssembly: `name.wasm`, with `name.js` that starts it and the page `name.html`. It runs in browsers and in Node. An address has 32 bits there, and so has `usize`. `target.system` is `.Web`, and `target.architecture` is `.Wasm32`.
+
+Files of JavaScript among those of a program have the functions of its `extern "C"` blocks. The compiler reports a function that is in none of them. Each file exports a function that gets the object `web` and returns the others, or a promise of them, for which the program waits:
+
+| Part of `web` | What it does |
+|---|---|
+| `text(address, length)` | Reads a text. Without `length`, it ends with a 0, as in C |
+| `putText(text, address, size)` | Writes a text into memory of the program, and returns its length |
+| `bytes(address, size)` | A `Uint8Array` that shares the memory |
+| `memory` | The whole memory. Ask for it each time, because it is another one after it has grown |
+| `call(callback, ...)` | Calls a `raw` function that the program has given |
+| `exports` | The functions that the program has as `public extern "C"` |
+| `keep(object)`, `get(number)`, `release(number)` | A number that stands for an object of JavaScript, since a program can only have numbers. 0 is `null` |
+| `stayAlive()`, `letEnd()` | The program goes on after `main` between these two |
+| `fail(problem)`, `hasEnded` | Ends the program with an error, and tells whether it has ended |
+| `isNode` | Whether there is no page |
+
+A page has no files, no other programs, and nothing that waits. In Node, there are files. Not there yet: threads, and the standard library of C++.
+
 ## Built-in functions
 
 These need no import, and the ones in the lower part are `unsafe`:
@@ -1516,7 +1537,7 @@ test "adding"
 | `-O0` `-O1` `-O2` `-O3` `-Os` `-Oz` | How much to optimize for speed, or for size. `-O0` is the default |
 | `-o <file>` | The name of the output |
 | `--emit <kind>` | `executable`, `static-library`, `shared-library`, `object`, `assembly` or `llvm` |
-| `--target <target>` | `x64` or `arm64`, with `linux`, `windows`, `macos`, `android` or `none`: `arm64-linux` |
+| `--target <target>` | `x64` or `arm64`, with `linux`, `windows`, `macos`, `android` or `none`: `arm64-linux`. Or `web`, see [programs for the web](#programs-for-the-web) |
 | `--overflow <stop\|wrap>` | What a number does that gets too large |
 | `-g` | Debug information. It is always there with `-O0` |
 | `--strip` | No debug information and no names |

@@ -285,7 +285,8 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
     const std::string program = start.str().str() + ".wasm";
     // Running out of stack hits the start of the memory, and not something else.
     std::vector<std::string> command = {"wasm-ld", "--no-entry", "--gc-sections", "--stack-first", "-z", "stack-size=1048576",
-        "--max-memory=4294967296", "--export-table", "--growable-table", "--import-undefined", "--fatal-warnings", "-o", program, folder + "/start.o"};
+        "--max-memory=4294967296", "--export-table", "--growable-table", "--import-undefined", "--fatal-warnings",
+        "-o", program, folder + "/start.o"};
     if (!options.keepsDebugInfo)
     {
         command.emplace_back("-s");
@@ -302,6 +303,12 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
         if (!text)
         {
             problem = "cannot read '" + object + "': " + text.getError().message();
+            return false;
+        }
+        const llvm::StringRef name = llvm::sys::path::filename(object);
+        if (llvm::any_of(scripts, [&](const auto& script) { return llvm::sys::path::filename(script.first) == name; }))
+        {
+            problem = "two files are called '" + name.str() + "'";
             return false;
         }
         scripts.emplace_back(object, std::move(*text));
@@ -338,6 +345,7 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
     }
     if (!problem.empty())
     {
+        llvm::sys::fs::remove(program);
         problem += "a function that is written in JavaScript needs its file among those of the program";
         return false;
     }

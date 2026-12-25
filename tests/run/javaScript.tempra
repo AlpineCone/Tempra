@@ -1,0 +1,82 @@
+// Functions that are written in JavaScript, and calls from there.
+// with: js/page.js
+// only on the web
+import std.console;
+
+extern "C"
+{
+    usize joined(raw *char8 text, usize length, raw *var char8 place, usize size);
+    int32 lengthOf(raw *char8 text);
+    int32 makeList();
+    void addTo(int32 list, float64 number);
+    float64 sumOf(int32 list);
+    void release(int32 list);
+    void later(raw void(raw *var void, int32) callback, raw *var void data, int32 time);
+}
+
+public extern "C" int32 twice(int32 number)
+{
+    return number * 2;
+}
+
+struct Waiting
+{
+    string name;
+    int32 left;
+
+    ~this()
+    {
+        console.printLine("{name} is gone");
+    }
+}
+
+void goOn(raw *var void data, int32 time)
+{
+    val waiting = unsafe &var *bitCast<raw *var Waiting>(data);
+    waiting.left -= 1;
+    console.printLine("{waiting.name}: {waiting.left} left, {time}");
+    if (waiting.left > 0)
+    {
+        unsafe later(goOn, data, time);
+    }
+    else
+    {
+        _ = unsafe takeBack(bitCast<raw *var Waiting>(data));
+    }
+}
+
+void main()
+{
+    comptime if (target.system != .Web || target.architecture != .Wasm32 || sizeOf<usize>() != 4)
+    {
+        panic("another target");
+    }
+    var [64]char8 place = ['\0'; 64];
+    val name = "Ada";
+    val length = unsafe joined(name.pointer, name.length, (&var place[..]).pointer, place.length);
+    console.printLine("{place[..length]}");
+    console.printLine("{unsafe lengthOf(place[..].pointer)}");
+    val list = unsafe makeList();
+    for (number in 1..=4)
+    {
+        unsafe addTo(list, cast<float64>(number) / 2);
+    }
+    console.printLine("{unsafe sumOf(list)}, and the same number again: {unsafe releaseAndMake(list) == list}");
+    unsafe later(goOn, giveUp(new Waiting { name = "one", left = 2 }), 1);
+    console.printLine("the end of main");
+}
+
+unsafe int32 releaseAndMake(int32 list)
+{
+    release(list);
+    return makeList();
+}
+
+// prints:
+// Ada, äö and 🦀
+// 14
+// 5.0, and the same number again: true
+// the end of main
+// one: 1 left, 2
+// one: 0 left, 4
+// one is gone

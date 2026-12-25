@@ -286,11 +286,16 @@ enum System
     Linux,
     MacOs,
     Windows,
+    Web,
     None,
 }
 ```
 
-The system that a program runs on. It is `.None` for a machine without one.
+The system that a program runs on. It is `.None` for a machine without one, and `.Web` in a browser.
+
+- `bool isLikeLinux`
+
+  Whether the functions of C take the same numbers as on Linux, which holds for the web too.
 
 ### Architecture
 
@@ -299,6 +304,7 @@ enum Architecture
 {
     X64,
     Arm64,
+    Wasm32, // Its addresses have 32 bits.
 }
 ```
 

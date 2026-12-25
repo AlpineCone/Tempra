@@ -3,7 +3,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -201,6 +203,38 @@ long __tempra_syscall(long number, long a, long b, long c, long d, long e, long 
     default: return -ENOSYS;
     }
 }
+
+// ---------------------------------------------------------------------- output
+
+// For the web, Clang turns calls that print no floats into calls of smaller functions, which exist only
+// in Emscripten.
+int iprintf(const char* format, ...) {
+    va_list values;
+    va_start(values, format);
+    const int count = vprintf(format, values);
+    va_end(values);
+    return count;
+}
+
+int fiprintf(FILE* file, const char* format, ...) {
+    va_list values;
+    va_start(values, format);
+    const int count = vfprintf(file, format, values);
+    va_end(values);
+    return count;
+}
+
+int siprintf(char* place, const char* format, ...) {
+    va_list values;
+    va_start(values, format);
+    const int count = vsprintf(place, format, values);
+    va_end(values);
+    return count;
+}
+
+int __small_printf(const char*, ...) __attribute__((alias("iprintf")));
+int __small_fprintf(FILE*, const char*, ...) __attribute__((alias("fiprintf")));
+int __small_sprintf(char*, const char*, ...) __attribute__((alias("siprintf")));
 
 // ------------------------------------------------------------------------ start
 
