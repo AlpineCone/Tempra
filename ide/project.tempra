@@ -4,6 +4,12 @@ Project project = Project
     outputs = [Output { name = "tempraEditor", hasConsole = false }],
     packages = [
         // tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
-        Package { name = "sdl", path = "libraries/sdl", hash = "4db24e90ed242cbdd99d2dea630c4d08513b4339319db7045543c58b00141575" },
+        Package { name = "sdl", path = "libraries/sdl", hash = "be104dd39e80eee3b88712bcfa716e27bf8f76a1f7d12038b4fa3e70240f6643" },
+    ],
+    // The editor needs windows, one way to draw on each system, and input. This leaves out the rest of SDL.
+    definitions = [
+        "SDL_NO_AUDIO", "SDL_NO_CAMERA", "SDL_NO_DIALOG", "SDL_NO_DIRECT3D9", "SDL_NO_DIRECT3D12", "SDL_NO_GPU",
+        "SDL_NO_HAPTIC", "SDL_NO_HIDAPI", "SDL_NO_JOYSTICK", "SDL_NO_KMSDRM", "SDL_NO_OPENGL", "SDL_NO_OPENVR",
+        "SDL_NO_POWER", "SDL_NO_SENSOR", "SDL_NO_STEAM", "SDL_NO_TRAY", "SDL_NO_VULKAN", "SDL_NO_WAYLAND",
     ],
 };
