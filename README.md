@@ -201,6 +201,12 @@ Objects of C++ are owned, borrowed and destroyed like all others, so a pointer i
 
 `tempra language-server` speaks the Language Server Protocol, so every editor that knows it can complete code, explain names and keywords, find and rename everything in all files of a project, fix common mistakes, and show errors while you write. Names from C and C++ headers work like all others, with the comments of the header. What the compiler learned about C++ headers is kept for the next time, so they cost time only once, or again after they change.
 
+## Getting it
+
+The [newest release](https://github.com/AlpineCone/Tempra/releases/latest) has the compiler and the editor for Linux, Windows and macOS, on x64 and ARM64. Unpack the file for your system, and put its folder into `PATH`. Nothing else has to be installed. `tempra upgrade` gets later versions.
+
+The programs are not signed. On macOS, `xattr -dr com.apple.quarantine <folder>` allows them to run, and on Windows, choose *More info* and *Run anyway*.
+
 ## Building the compiler
 
 It needs CMake 3.25, a compiler for C++23, and LLVM with Clang and LLD as static libraries from [LlvmClangLldPackage](https://github.com/AlpineCone/LlvmClangLldPackage/releases). Unpack one of those and name its folder in `CMAKE_PREFIX_PATH`. On Windows with ARM64, use clang-cl.
