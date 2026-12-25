@@ -2,7 +2,7 @@
 """<compiler> [-O2] [names...]: measures the programs of this folder against the same ones in C or C++.
 
 Tempra compiles both, so the same LLVM makes the code of both. Clang and GCC are measured as well
-if they are installed. No program multiplies and adds in one step, which C allows on some processors
+if they are installed, and a line stands for what they cannot compile. No program multiplies and adds in one step, which C allows on some processors
 and which gives other results. Each number is the shortest of several runs, in milliseconds."""
 import os
 import pathlib
@@ -68,18 +68,26 @@ def main():
                     command = [compiler, "build", level, str(other), "-o", program]
                 else:
                     command = [kind if isC else {"clang": "clang++", "gcc": "g++"}[kind], level, *([] if isC else ["-std=c++20"]), "-ffp-contract=off", str(other), *([] if os.name == "nt" else ["-lm"]), "-o", program]
-                subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
-                programs.append(program)
+                # The C++ library of some systems lacks a function, or wants a newer compiler.
+                built = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                if built.returncode != 0 and kind == "Tempra":
+                    raise SystemExit(built.stdout + built.stderr)
+                programs.append(program if built.returncode == 0 else None)
             best = [(float("inf"), 0)] * len(programs)
             texts = [b""] * len(programs)
             for _ in range(rounds):
                 for i, program in enumerate(programs):
+                    if program is None:
+                        continue
                     taken, memory, texts[i] = measure(program)
                     best[i] = min(best[i], (taken, memory))
-            if any(each != texts[0] for each in texts):
+            if any(each != texts[0] for each, program in zip(texts, programs) if program is not None):
                 raise SystemExit(f"{name}: the programs do not agree: {texts}")
-            shares.append(best[0][0] / best[1][0])
-            print(f"{name:<12}" + "".join(f"{taken:>10.0f}" for taken, _ in best) + f"{shares[-1]:>12.2f}      {best[0][1]:>5} : {best[1][1]}", flush=True)
+            row = f"{name:<12}" + "".join(f"{'-':>10}" if program is None else f"{taken:>10.0f}" for (taken, _), program in zip(best, programs))
+            if programs[1] is not None:
+                shares.append(best[0][0] / best[1][0])
+                row += f"{shares[-1]:>12.2f}      {best[0][1]:>5} : {best[1][1]}"
+            print(row, flush=True)
     average = 1.0
     for each in shares:
         average *= each ** (1 / len(shares))

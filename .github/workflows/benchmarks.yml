@@ -1,6 +1,6 @@
 name: Benchmarks
 
-# Measures the compiler that the tests of this commit have built, on each system.
+# Measures the compiler of the last test run that had no failure, on each system.
 on:
   workflow_dispatch:
     inputs:
@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Get the compiler
         run: |
-          run=$(gh run list --workflow test.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId')
+          run=$(gh run list --workflow test.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           gh run download "$run" --name tempra-${{ matrix.package }} --dir compiler
           chmod +x compiler/tempra*
       - run: python3 benchmarks/run.py "$(ls compiler/tempra*)" ${{ inputs.arguments }}
