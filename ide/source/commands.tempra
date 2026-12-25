@@ -37,6 +37,7 @@ public enum Command
     ShowCommands,
     GoToDefinition,
     ListReferences,
+    ListCallers,
     Rename,
     ShowInformation,
     Fix,
@@ -57,9 +58,13 @@ public enum Command
     Unindent,
     ToggleFiles,
     TogglePanel,
+    FoldFiles,
+    FoldPanel,
+    OnlyCode,
     FoldHere,
     FoldFunctions,
     UnfoldAll,
+    TogglePage,
     ToggleTheme,
     Larger,
     Smaller,
@@ -73,6 +78,7 @@ public enum Command
     StepInto,
     StepOut,
     RunToLine,
+    StartOptions,
     Test,
     Build,
     ToggleBreakpoint,
@@ -107,6 +113,7 @@ public ref struct Entry
 window.Modifiers none = window.Modifiers {};
 window.Modifiers control = window.Modifiers { control = true };
 window.Modifiers controlShift = window.Modifiers { control = true, shift = true };
+window.Modifiers controlAlt = window.Modifiers { control = true, alt = true };
 window.Modifiers shift = window.Modifiers { shift = true };
 window.Modifiers alt = window.Modifiers { alt = true };
 window.Modifiers altShift = window.Modifiers { alt = true, shift = true };
@@ -146,6 +153,7 @@ public []Entry entries = [
     Entry { command = .ShowCommands, title = "Search in all commands…", icon = .Search, key = .Letter('p'), modifiers = controlShift },
     Entry { command = .GoToDefinition, title = "Go to declaration", icon = .Forward, key = .Function(12), modifiers = none },
     Entry { command = .ListReferences, title = "Find all uses", icon = .Search, key = .Function(12), modifiers = shift },
+    Entry { command = .ListCallers, title = "Who calls this?" },
     Entry { command = .Rename, title = "Rename everywhere…", icon = .Rename, key = .Function(2), modifiers = none },
     Entry { command = .ShowInformation, title = "Explain this", icon = .Hint, key = .Letter('i'), modifiers = control },
     Entry { command = .Fix, title = "Show fixes", icon = .Bulb, key = .Letter('.'), modifiers = control },
@@ -166,9 +174,13 @@ public []Entry entries = [
     Entry { command = .Unindent, title = "Move to the left", key = .Letter('['), modifiers = control },
     Entry { command = .ToggleFiles, title = "Files", key = .Letter('b'), modifiers = control },
     Entry { command = .TogglePanel, title = "Problems and output", key = .Letter('j'), modifiers = control },
+    Entry { command = .FoldFiles, title = "Fold the files", key = .Letter('b'), modifiers = controlAlt },
+    Entry { command = .FoldPanel, title = "Fold problems and output", key = .Letter('j'), modifiers = controlAlt },
+    Entry { command = .OnlyCode, title = "Fold everything but the code", key = .Letter('b'), modifiers = controlShift },
     Entry { command = .FoldHere, title = "Hide or show this part", key = .Letter('['), modifiers = controlShift },
     Entry { command = .FoldFunctions, title = "Hide all function bodies" },
     Entry { command = .UnfoldAll, title = "Show everything again" },
+    Entry { command = .TogglePage, title = "Show as a page", key = .Letter('m'), modifiers = controlShift },
     Entry { command = .ToggleTheme, title = "Light colors" },
     Entry { command = .Larger, title = "Larger letters", icon = .Plus, key = .Letter('='), modifiers = control },
     Entry { command = .Smaller, title = "Smaller letters", icon = .Minus, key = .Letter('-'), modifiers = control },
@@ -182,6 +194,7 @@ public []Entry entries = [
     Entry { command = .StepInto, title = "Into the function", icon = .StepInto, key = .Function(11), modifiers = none },
     Entry { command = .StepOut, title = "Out of the function", icon = .StepOut, key = .Function(11), modifiers = shift },
     Entry { command = .RunToLine, title = "Run to this line", icon = .Forward },
+    Entry { command = .StartOptions, title = "Arguments and folder…", icon = .Play },
     Entry { command = .Test, title = "Run all tests", icon = .Test, key = .Function(7), modifiers = none },
     Entry { command = .Build, title = "Build", icon = .Hammer, key = .Letter('b'), modifiers = controlShift },
     Entry { command = .ToggleBreakpoint, title = "Stop at this line", icon = .Dot, key = .Function(9), modifiers = none },
@@ -265,20 +278,20 @@ public []?Command commandsOf(Menu menu)
     .GoBack, .GoForward,
 ];
 []?Command inCode = [
-    .GoToDefinition, .ListReferences, .Rename, .ShowInformation, null, .Fix, .NextProblem, .Suggest, .ShowParameters, null, .ToggleComment, .Format,
+    .GoToDefinition, .ListReferences, .ListCallers, .Rename, .ShowInformation, null, .Fix, .NextProblem, .Suggest, .ShowParameters, null, .ToggleComment, .Format,
     null, .FinishLine, .LineBelow, .LineAbove, null, .CopyLines, .RemoveLines, .MoveLinesUp, .MoveLinesDown, .Indent, .Unindent,
 ];
 []?Command inView = [
-    .ToggleFiles, .TogglePanel, null, .FoldHere, .FoldFunctions, .UnfoldAll, null, .ToggleTheme, .Larger, .Smaller, .NormalSize, null, .NextFile,
+    .ToggleFiles, .TogglePanel, null, .FoldFiles, .FoldPanel, .OnlyCode, null, .FoldHere, .FoldFunctions, .UnfoldAll, null, .TogglePage, null, .ToggleTheme, .Larger, .Smaller, .NormalSize, null, .NextFile,
     .PreviousFile,
 ];
 []?Command inRun = [
-    .Run, .Debug, .Stop, null, .Continue, .Pause, .StepOver, .StepInto, .StepOut, .RunToLine, null, .ToggleBreakpoint, .BreakpointCondition,
+    .Run, .Debug, .Stop, null, .Continue, .Pause, .StepOver, .StepInto, .StepOut, .RunToLine, null, .StartOptions, null, .ToggleBreakpoint, .BreakpointCondition,
     .BreakpointMessage, .RemoveBreakpoints, null, .Test, .Build,
 ];
 []?Command inHelp = [.ShowCommands, .FindCompiler, null, .About];
 []?Command atCode = [
-    .Cut, .Copy, .Paste, null, .GoToDefinition, .ListReferences, .Rename, .Fix, null, .ToggleComment, .Format, null, .RunToLine, .Watch,
+    .Cut, .Copy, .Paste, null, .GoToDefinition, .ListReferences, .ListCallers, .Rename, .Fix, null, .ToggleComment, .Format, null, .RunToLine, .Watch,
 ];
 []?Command atMargin = [
     .ToggleBreakpoint, .BreakpointCondition, .BreakpointMessage, .RunToLine, null, .RemoveBreakpoints, null, .FoldFunctions, .UnfoldAll,
@@ -289,18 +302,6 @@ public []?Command commandsOf(Menu menu)
     .NewFile, .NewFolder, null, .ChooseProject, .BuildProject, .TestProject, .Packages, null, .CopyPath, .ShowInSystem, null, .CloseThisProject,
 ];
 []?Command atSpace = [.NewProject, .OpenFolder];
-
-public ?Command commandFor(window.Key key, window.Modifiers modifiers)
-{
-    for (entry in entries)
-    {
-        if (entry.key == key && entry.modifiers == modifiers && key != window.Key.Other)
-        {
-            return entry.command;
-        }
-    }
-    return null;
-}
 
 public Entry entryOf(Command command)
 {
@@ -326,27 +327,37 @@ public ?Command commandNamed(str title)
     return null;
 }
 
-/// The title with the keys, such as 'Save (Ctrl+S)'.
-public string describe(Command command)
+/// A key, and those that are held with it.
+public struct Combination
 {
-    val entry = entryOf(command);
-    val keys = describeKeys(entry);
-    return if (keys == "") string(entry.title) else "{entry.title} ({keys})";
+    public window.Key key = .Other;
+    public window.Modifiers modifiers = window.Modifiers {};
+
+    public bool isNothing => key == .Other;
+
+    /// Whether it cannot be mistaken for something that people type or do in the text.
+    public bool isFree => modifiers.control || modifiers.alt || isFunctionKey(key);
 }
 
-/// The keys as people write them, such as 'Ctrl+Shift+P'.
-public string describeKeys(Entry entry)
+bool isFunctionKey(window.Key key)
+{
+    return switch (key)
+    {
+        .Function(_) => true,
+        else => false,
+    };
+}
+
+/// The keys as people write them, such as 'Ctrl+Shift+P'. It is the same on every system if
+/// it is for a file.
+public string writeKeys(Combination keys, bool isForFile = false)
 {
     var result = string("");
-    if (entry.key == .Other)
-    {
-        return result;
-    }
-    val isMac = target.system == .MacOs;
-    result.append(if (entry.modifiers.control) (if (isMac) "Cmd+" else "Ctrl+") else "");
-    result.append(if (entry.modifiers.alt) (if (isMac) "Option+" else "Alt+") else "");
-    result.append(if (entry.modifiers.shift) "Shift+" else "");
-    switch (entry.key)
+    val isMac = target.system == .MacOs && !isForFile;
+    result.append(if (keys.modifiers.control) (if (isMac) "Cmd+" else "Ctrl+") else "");
+    result.append(if (keys.modifiers.alt) (if (isMac) "Option+" else "Alt+") else "");
+    result.append(if (keys.modifiers.shift) "Shift+" else "");
+    switch (keys.key)
     {
         .Function(number) => result.write("F{number}"),
         .Letter(letter) =>
@@ -360,24 +371,141 @@ public string describeKeys(Entry entry)
                 result.appendCharacter(cast<char32>(letter.toUpper()));
             }
         }
-        .Tab => result.append("Tab"),
-        .Up => result.append("Up"),
-        .Down => result.append("Down"),
-        .Left => result.append("Left"),
-        .Right => result.append("Right"),
-        .Enter => result.append("Enter"),
-        .Escape => result.append("Escape"),
-        .Backspace => result.append("Backspace"),
-        .Delete => result.append("Delete"),
-        .Home => result.append("Home"),
-        .End => result.append("End"),
-        .PageUp => result.append("Page up"),
-        .PageDown => result.append("Page down"),
-        .Other =>
+        .Other => return string(""),
+        else =>
         {
+            for (each in named)
+            {
+                result.append(if (each.key == keys.key) each.name else "");
+            }
         }
     }
     return result;
+}
+
+ref struct NamedKey
+{
+    str name;
+    window.Key key;
+}
+
+[]NamedKey named = [
+    NamedKey { name = "Tab", key = .Tab },
+    NamedKey { name = "Up", key = .Up },
+    NamedKey { name = "Down", key = .Down },
+    NamedKey { name = "Left", key = .Left },
+    NamedKey { name = "Right", key = .Right },
+    NamedKey { name = "Enter", key = .Enter },
+    NamedKey { name = "Escape", key = .Escape },
+    NamedKey { name = "Backspace", key = .Backspace },
+    NamedKey { name = "Delete", key = .Delete },
+    NamedKey { name = "Home", key = .Home },
+    NamedKey { name = "End", key = .End },
+    NamedKey { name = "Page up", key = .PageUp },
+    NamedKey { name = "Page down", key = .PageDown },
+    NamedKey { name = "Space", key = .Letter(' ') },
+];
+
+/// Reads what `writeKeys` writes for a file. Small letters are fine, too.
+public Combination readKeys(str text)
+{
+    var result = Combination {};
+    var rest = text.trim();
+    while (true)
+    {
+        // A plus can also be the key itself.
+        val parts = rest.cut("+") ?? break;
+        if (parts.before.isEmpty)
+        {
+            break;
+        }
+        result.modifiers.control = result.modifiers.control || parts.before.equalsIgnoringCase("ctrl");
+        result.modifiers.alt = result.modifiers.alt || parts.before.equalsIgnoringCase("alt");
+        result.modifiers.shift = result.modifiers.shift || parts.before.equalsIgnoringCase("shift");
+        rest = parts.after;
+    }
+    for (each in named)
+    {
+        if (rest.equalsIgnoringCase(each.name))
+        {
+            result.key = each.key;
+            return result;
+        }
+    }
+    if (rest.length == 1)
+    {
+        result.key = .Letter(rest[0].toLower());
+    }
+    else if (rest.length > 1 && rest[0].toLower() == 'f')
+    {
+        val number = rest[1..].parse<uint8>() catch (_) return result;
+        result.key = .Function(number);
+    }
+    return result;
+}
+
+/// The keys of all commands: the usual ones, and those that somebody has chosen instead.
+public struct Shortcuts
+{
+    Map<string, Combination> changed = Map<string, Combination>(); // By the title of the command.
+
+    public this(Map<string, string> chosen)
+    {
+        for (title, keys in chosen)
+        {
+            changed.set(title.clone(), readKeys(keys));
+        }
+    }
+
+    public Combination keysOf(Entry entry)
+    {
+        val chosen = changed.get(entry.title);
+        return if (chosen != null) *chosen else Combination { key = entry.key, modifiers = entry.modifiers };
+    }
+
+    public ?Command commandFor(Combination keys)
+    {
+        if (keys.isNothing)
+        {
+            return null;
+        }
+        for (entry in entries)
+        {
+            if (keysOf(entry) == keys)
+            {
+                return entry.command;
+            }
+        }
+        return null;
+    }
+
+    public string describe(Entry entry)
+    {
+        return writeKeys(keysOf(entry));
+    }
+
+    /// The title with the keys, such as 'Save (Ctrl+S)'.
+    public string titleOf(Command command)
+    {
+        val entry = entryOf(command);
+        val keys = describe(entry);
+        return if (keys == "") string(entry.title) else "{entry.title} ({keys})";
+    }
+}
+
+test "keys of commands"
+{
+    for (text in ["Ctrl+Shift+P", "F5", "Alt+Up", "Ctrl++", "Ctrl+Space", "Shift+F11"])
+    {
+        expect(writeKeys(readKeys(text), true) == text);
+    }
+    expect(readKeys("").isNothing && readKeys("ctrl+pageup").isNothing && !readKeys("P").isFree);
+    var chosen = Map<string, string>();
+    chosen.set("Save", "Ctrl+Alt+S");
+    chosen.set("Undo", "");
+    val shortcuts = Shortcuts(chosen);
+    expect(shortcuts.commandFor(readKeys("ctrl+alt+s")) == .Save && shortcuts.commandFor(readKeys("ctrl+s")) == null);
+    expect(shortcuts.commandFor(readKeys("ctrl+z")) == null && shortcuts.commandFor(readKeys("ctrl+y")) == .Redo);
 }
 
 /// Whether a command does nothing without the compiler.

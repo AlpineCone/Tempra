@@ -121,17 +121,6 @@ private:
     bool isClosed = false;
 };
 
-EditorPosition positionIn(const json::Object* object)
-{
-    EditorPosition result;
-    if (object != nullptr)
-    {
-        result.line = static_cast<uint32_t>(std::clamp<int64_t>(object->getInteger("line").value_or(0), 0, UINT32_MAX - 1));
-        result.column = static_cast<uint32_t>(std::clamp<int64_t>(object->getInteger("character").value_or(0), 0, UINT32_MAX - 1));
-    }
-    return result;
-}
-
 class Server
 {
 public:
@@ -354,6 +343,11 @@ private:
         { // Only the editor that comes with Tempra asks this.
             return answers.explain(parameters.getInteger("link").value_or(0));
         }
+        if (method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls")
+        {
+            const json::Object* item = parameters.getObject("item");
+            return item == nullptr ? nullptr : method == "callHierarchy/incomingCalls" ? answers.callsTo(*item) : answers.callsFrom(*item);
+        }
         const std::string path = pathIn(parameters);
         const EditorPosition position = positionIn(parameters.getObject("position"));
         const json::Object* range = parameters.getObject("range");
@@ -372,6 +366,7 @@ private:
                     return answers.references(
                         path, position, context == nullptr || context->getBoolean("includeDeclaration").value_or(true));
                 }},
+            {"prepareCallHierarchy", [&] { return answers.callItems(path, position); }},
             {"documentHighlight", [&] { return answers.highlights(path, position); }},
             {"prepareRename", [&] { return answers.prepareRename(path, position); }},
             {"rename", [&] { return answers.rename(path, position, parameters.getString("newName").value_or("").str(), problem); }},
@@ -426,6 +421,7 @@ private:
             {"typeDefinitionProvider", true},
             {"implementationProvider", true},
             {"referencesProvider", true},
+            {"callHierarchyProvider", true},
             {"documentHighlightProvider", true},
             {"documentSymbolProvider", true},
             {"workspaceSymbolProvider", true},

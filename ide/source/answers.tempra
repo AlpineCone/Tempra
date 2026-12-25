@@ -107,6 +107,7 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
             }
         }
         .References(found) => editor.showReferences(found),
+        .Callers(calls) => editor.showCallers(calls),
         .Symbols(symbols) =>
         {
             var items = List<picker.Item>();
@@ -325,6 +326,25 @@ void showReferences(this var app.App editor, []messages.Location found)
     {
         editor.say(string("There is no name here that is used"));
     }
+}
+
+/// Shows every place where something is called, with the function that does it.
+void showCallers(this var app.App editor, []messages.Call calls)
+{
+    editor.panel.uses = panel.PageContent {};
+    for (call in calls)
+    {
+        val path = addresses.pathOf(call.from.uri);
+        for (range in call.fromRanges)
+        {
+            val line = editor.lineOf(path, range.start.line);
+            val content = "{call.from.name}:  {line}";
+            editor.panel.uses.addFound(panel.Row { content = content, goal = panel.Goal { path = path.clone(), span = range.span } });
+        }
+    }
+    editor.openPage(.Uses);
+    val about = if (calls.length == 1) string("One function calls this") else "{calls.length} functions call this";
+    editor.say(if (calls.length == 0) string("No function calls this") else about.clone());
 }
 
 void addSymbols([]messages.Symbol symbols, str path, str around, var List<picker.Item> items)

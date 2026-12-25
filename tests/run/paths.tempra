@@ -1,0 +1,23 @@
+import std.console;
+import std.paths;
+
+void main()
+{
+    for (path in ["a/b/../c", "./a", "a/./b//c/", "../a", "../../a/..", "/..", "/a/../b", "a/..", ".", "", "/"])
+    {
+        console.printLine("{path} -> {paths.simplify(path)}");
+    }
+}
+
+// prints:
+// a/b/../c -> a/c
+// ./a -> a
+// a/./b//c/ -> a/b/c
+// ../a -> ../a
+// ../../a/.. -> ../..
+// /.. -> /
+// /a/../b -> /b
+// a/.. -> .
+// . -> .
+//  -> .
+// / -> /

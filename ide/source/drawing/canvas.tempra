@@ -58,6 +58,19 @@ struct LoadedFont
     }
 }
 
+/// A picture from a file.
+public struct Picture
+{
+    raw *var sdl.SDL_Texture texture;
+    public float32 width;
+    public float32 height;
+
+    ~this()
+    {
+        sdl.SDL_DestroyTexture(texture);
+    }
+}
+
 uint32 pictureSize = 2048;
 
 public struct Canvas
@@ -142,6 +155,26 @@ public struct Canvas
         val surface = sdl.SDL_RenderReadPixels(renderer, null);
         defer sdl.SDL_DestroySurface(surface);
         return sdl.SDL_SavePNG(surface, name.pointer);
+    }
+
+    /// Reads a PNG or BMP file. Returns null if it is none, or too large to be shown.
+    public ?Picture load(str path) var
+    {
+        val name = system.CText(path) catch (_) return null;
+        val surface = sdl.SDL_LoadSurface(name.pointer) ?? return null;
+        defer sdl.SDL_DestroySurface(surface);
+        val texture = sdl.SDL_CreateTextureFromSurface(renderer, surface) ?? return null;
+        return Picture { texture = texture, width = cast<float32>(unsafe surface.w), height = cast<float32>(unsafe surface.h) };
+    }
+
+    /// Draws a picture as large as the area.
+    public void drawPicture(Picture shown, shapes.Area area) var
+    {
+        // Small pictures keep their edges when they are shown larger.
+        val isLarger = area.width > shown.width;
+        _ = sdl.SDL_SetTextureScaleMode(shown.texture, if (isLarger) sdl.SDL_SCALEMODE_NEAREST else sdl.SDL_SCALEMODE_LINEAR);
+        val place = sdl.SDL_FRect { x = area.x, y = area.y, w = area.width, h = area.height };
+        _ = sdl.SDL_RenderTexture(renderer, shown.texture, null, &place);
     }
 
     /// Lets nothing be drawn outside of an area, until the next call.

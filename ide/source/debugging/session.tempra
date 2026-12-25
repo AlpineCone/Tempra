@@ -2,6 +2,7 @@
 import debugging.messages;
 import language.addresses;
 import language.framing;
+import remembered.starts;
 import std.files;
 import std.json;
 import std.processes;
@@ -55,16 +56,16 @@ public struct Session
     /// Whether the program is there, and does not wait.
     public bool isRunning => isReady && !isStopped;
 
-    public processes.ProcessError!this(str compiler, str program, str folder, own Map<string, List<messages.Breakpoint>> breakpoints)
+    public processes.ProcessError!this(str compiler, str program, starts.Start start, str project, own Map<string, List<messages.Breakpoint>> breakpoints)
     {
         // The first line says which debugger that is, and the second one what LLDB has to load.
         val described = try processes.runForOutput([compiler, "debug-adapter", "--describe"]);
         var lines = described.output.lines();
         isGdb = lines.next() == "gdb";
-        launch = messages.Launch { program = string(program), cwd = string(folder) };
+        launch = messages.Launch { program = string(program), cwd = start.folderIn(project), args = starts.splitWords(start.arguments) };
         launch.initCommands.add("command script import \"{lines.next() ?? ""}\"");
         this.breakpoints = breakpoints;
-        adapter = try processes.start([compiler, "debug-adapter"], processes.StartOptions { connectsInput = true, connectsOutput = true, isSeparate = true });
+        adapter = try processes.start([compiler, "debug-adapter"], processes.StartOptions { environment = start.variables(), connectsInput = true, connectsOutput = true, isSeparate = true });
         var output = exchange(var adapter.output, null) ?? fail .NotFound;
         var uint32 given = 0;
         sessionCount.use((var count) =>

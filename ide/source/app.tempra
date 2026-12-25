@@ -15,11 +15,15 @@ import pages.settingsPage;
 import programs;
 import projectFiles;
 import remembered.settings;
+import remembered.starts;
+import remembered.unsaved;
 import std.files;
 import std.paths;
 import text.documents;
 import text.editing;
+import text.merging;
 import text.places;
+import text.searching;
 import text.snippets;
 import theme;
 import views.field;
@@ -72,7 +76,7 @@ internal struct FindBar
     internal field.Field replacement = field.Field {};
     internal bool isOpen = false;
     internal bool replaces = false;
-    internal bool distinguishesCase = false;
+    internal searching.Rules rules = searching.Rules {};
 }
 
 /// What is open in front of the rest until somebody clicks elsewhere.
@@ -82,6 +86,14 @@ internal enum Popup
     Menu(commands.Menu menu),
     Modes,
     Projects,
+}
+
+/// What happens with a program once it is built.
+internal enum AfterBuild
+{
+    Nothing,
+    Run,
+    Debug,
 }
 
 /// How a program is built.
@@ -140,6 +152,13 @@ internal Mode modeCalled(str title)
     return .Debug;
 }
 
+/// Whether a file is a picture of a kind that can be shown.
+bool hasPicture(str path)
+{
+    val name = path.toLower();
+    return name.endsWith(".png") || name.endsWith(".bmp");
+}
+
 /// What is selected while the mouse is held.
 internal struct Selecting
 {
@@ -153,6 +172,7 @@ public struct App
     internal window.Window frame;
     internal widgets.Interface ui;
     internal settings.Settings settings;
+    internal commands.Shortcuts shortcuts;
     internal string settingsFolder; // Empty if nothing should be remembered.
     internal string compiler = ""; // Its path, or an empty text if nobody knows it.
     internal ?client.Client server = null;
@@ -217,7 +237,10 @@ public struct App
     internal ?usize changing = null;
     internal rows.Rows breakpointRows = rows.Rows {};
     internal field.Field newValue = field.Field {};
-    internal bool debugsAfterBuild = false;
+    internal AfterBuild afterBuild = .Nothing;
+    internal bool startsForDebugger = false; // The program that is chosen in a list.
+    /// How the programs of the projects are started, by the folders of the projects.
+    internal Map<string, starts.Start> starts = Map<string, starts.Start>();
     /// The breakpoints of files that are not open, by path.
     internal Map<string, List<editing.Breakpoint>> closedBreakpoints = Map<string, List<editing.Breakpoint>>();
     /// Where the program should stop once.
@@ -229,6 +252,7 @@ public struct App
     internal field.Field programInput = field.Field {};
     internal string message = "";
     internal uint64 messageUntil = 0;
+    internal uint64 keepAt = 0; // When unsaved text is kept for the case that the editor stops.
     internal uint32 searchNumber = 0;
     internal bool isSearching = false;
 
@@ -252,6 +276,7 @@ public struct App
     {
         this.settingsFolder = string(settingsFolder);
         settings = loadSettings(settingsFolder);
+        shortcuts = commands.Shortcuts(settings.keys);
         compiler = compilers.findCompiler(settings.compiler) ?? string("");
         frame = window.Window("Tempra", settings.windowWidth, settings.windowHeight) catch (error) fail .Window(error);
         val screen = canvas.Canvas(frame.makeRenderer() catch (error) fail .Window(error)) catch (_) fail .Font;
@@ -359,6 +384,10 @@ public struct App
             show(known);
             return true;
         }
+        if (hasPicture(path))
+        {
+            return openPicture(path);
+        }
         val content = files.readText(path) catch (error)
         {
             say("{path}: {error}");
@@ -379,7 +408,46 @@ public struct App
         opened.isReadOnly = isLibraryFile(path);
         views.add(opened);
         show(views.length - 1);
+        val left = unsaved.find(settingsFolder, path);
+        if (left != null && !views[current].isReadOnly)
+        {
+            bringBack(left);
+        }
         return true;
+    }
+
+    bool openPicture(str path) var
+    {
+        val shown = ui.screen.load(path);
+        if (shown == null)
+        {
+            say("'{paths.fileName(path)}' is no picture that can be shown here");
+            return false;
+        }
+        var opened = textView.TextView(string(path), "");
+        opened.picture = shown;
+        opened.isReadOnly = true;
+        views.add(opened);
+        show(views.length - 1);
+        return true;
+    }
+
+    /// Puts text in that was not saved when the editor stopped the last time.
+    void bringBack(unsaved.Unsaved left) var
+    {
+        val shown = view() ?? return;
+        if (left.text == shown.file.document.wholeText())
+        {
+            unsaved.forget(settingsFolder, left.path);
+            return;
+        }
+        shown.file.apply([documents.Change { span = shown.file.document.wholeSpan(), text = left.text.clone() }]);
+        shown.onDisk = left.before.clone();
+        shown.keptVersion = shown.file.document.version;
+        shown.file.goTo(places.Place { line = 0, column = 0 });
+        say("The changes to '{paths.fileName(left.path)}' that were not saved are back");
+        textChanged();
+        _ = meetOutside(current);
     }
 
     internal void show(usize index) var
@@ -499,6 +567,10 @@ public struct App
     internal void dropFile(usize index) var
     {
         var gone = views.removeAt(index);
+        if (gone.keptVersion != null)
+        {
+            unsaved.forget(settingsFolder, gone.path);
+        }
         if (!gone.file.breakpoints.isEmpty)
         {
             closedBreakpoints.set(gone.path.clone(), exchange(var gone.file.breakpoints, []));
@@ -538,15 +610,22 @@ public struct App
         }
     }
 
-    /// Writes a file to the disk. Returns whether that worked.
-    internal bool write(usize index) var
+    /// Writes a file to the disk. Returns whether that worked. If another program has changed the
+    /// same lines, it asks what to keep, unless `isForced`.
+    internal bool write(usize index, bool isForced = false) var
     {
-        val shown = &var views[index];
-        if (shown.isReadOnly)
+        if (views[index].isReadOnly)
         {
             say("'{paths.fileName(views[index].path)}' is only for reading");
             return false;
         }
+        if (!isForced && !meetOutside(index))
+        {
+            show(index);
+            this.ask(.ChangedOutside, views[index].path.clone());
+            return false;
+        }
+        val shown = &var views[index];
         files.writeText(shown.path, shown.file.document.fileText()) catch (error)
         {
             val path = shown.path.clone();
@@ -554,6 +633,11 @@ public struct App
             return false;
         }
         shown.file.document.markSaved();
+        shown.onDisk = shown.file.document.wholeText();
+        if (exchange(var shown.keptVersion, null) != null)
+        {
+            unsaved.forget(settingsFolder, shown.path);
+        }
         if (server != null && shown.file.language == .Tempra)
         {
             server.save(shown.path);
@@ -575,27 +659,76 @@ public struct App
         return isDone;
     }
 
-    /// Reads files again that another program has changed, if they have no changes here.
-    internal void readAgain() var
+    /// Takes over what another program has written into a file, together with the changes that
+    /// are here. Returns false if both have changed the same lines.
+    internal bool meetOutside(usize index) var
     {
-        for (var each in views)
+        val shown = &var views[index];
+        if (shown.picture != null)
         {
-            if (each.file.document.isChanged)
-            {
-                continue;
-            }
-            val content = files.readText(each.path) catch (_) continue;
-            if (content == each.file.document.fileText())
-            {
-                continue;
-            }
-            val caret = each.file.mainCaret.head;
-            val all = places.Span { start = places.Place { line = 0, column = 0 }, end = each.file.document.lastPlace };
-            each.file.apply([documents.Change { span = all, text = content.replace("\r\n", "\n") }]);
-            each.file.document.markSaved();
-            each.file.goTo(caret);
+            shown.picture = ui.screen.load(shown.path) ?? exchange(var shown.picture, null);
+            return true;
+        }
+        val content = files.readText(shown.path) catch (_) return true;
+        val theirs = content.replace("\r\n", "\n");
+        if (theirs == shown.onDisk)
+        {
+            return true;
+        }
+        val wasChanged = shown.file.document.isChanged;
+        val mine = shown.file.document.wholeText();
+        // Without changes here, this finds only the lines that are new.
+        val changes = merging.merge(if (wasChanged) shown.onDisk.view() else mine.view(), mine, theirs) ?? return false;
+        val isNews = !changes.isEmpty;
+        if (isNews)
+        {
+            shown.file.apply(changes);
+            shown.showCaret();
+        }
+        shown.onDisk = theirs.clone();
+        if (!wasChanged || shown.file.document.wholeText() == theirs)
+        {
+            shown.file.document.markSaved();
+        }
+        else if (isNews)
+        {
+            val name = string(shown.title());
+            say("Another program has changed '{name}' too. Both changes are in it now");
         }
         textChanged();
+        return true;
+    }
+
+    /// Gives up the changes to a file for what another program has written.
+    internal void takeOutside(usize index) var
+    {
+        val shown = &var views[index];
+        val content = files.readText(shown.path) catch (_) return;
+        val caret = shown.file.mainCaret.head;
+        val theirs = content.replace("\r\n", "\n");
+        // As one step, so that 'undo' brings the own changes back.
+        shown.file.apply([documents.Change { span = shown.file.document.wholeSpan(), text = theirs.clone() }]);
+        shown.file.document.markSaved();
+        shown.onDisk = theirs;
+        shown.file.goTo(caret);
+        textChanged();
+    }
+
+    /// Looks for what other programs have changed.
+    internal void readAgain() var
+    {
+        var ?string left = null;
+        for (index in 0..views.length)
+        {
+            if (!meetOutside(index))
+            {
+                left = string(views[index].title());
+            }
+        }
+        if (left != null)
+        {
+            say("Another program has changed the same lines of '{left}'. Saving asks what to keep");
+        }
         if (server != null)
         {
             server.forgetFiles();
@@ -621,7 +754,7 @@ public struct App
         }
         switch (command)
         {
-            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .Packages, .BreakpointCondition, .BreakpointMessage, .About, .FindCompiler =>
+            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .Packages, .StartOptions, .BreakpointCondition, .BreakpointMessage, .About, .FindCompiler =>
                 this.openDialogFor(command),
             .Settings =>
             {
@@ -681,6 +814,14 @@ public struct App
                     remember(server.askReferences(place.path, place.span.start));
                 }
             }
+            .ListCallers =>
+            {
+                val place = questionPlace() ?? return;
+                if (server != null)
+                {
+                    remember(server.askCallers(place.path, place.span.start));
+                }
+            }
             .Rename =>
             {
                 val place = questionPlace() ?? return;
@@ -707,17 +848,42 @@ public struct App
             }
             .NextProblem => goToNextProblem(),
             .Build => this.start("build", "Building"),
-            .Run => this.start("run", "Running"),
+            .Run => this.buildFor(.Run),
             .Test => this.start("test", "Testing"),
             .Stop => this.stopPrograms(),
-            .Debug => this.startDebugger(),
+            .Debug => this.buildFor(.Debug),
             .Continue, .Pause, .StepOver, .StepInto, .StepOut => this.step(command),
             .RunToLine => this.runToLine(chosenLine),
             .Watch => this.watchSelected(),
             .ToggleBreakpoint => this.toggleBreakpoint(chosenLine),
             .RemoveBreakpoints => this.removeBreakpoints(),
-            .ToggleFiles => showsTree = !showsTree,
-            .TogglePanel => showsPanel = !showsPanel,
+            .ToggleFiles =>
+            {
+                showsTree = !showsTree;
+                settings.folded.files = false;
+            }
+            .TogglePanel =>
+            {
+                showsPanel = !showsPanel;
+                settings.folded.panel = false;
+            }
+            .FoldFiles =>
+            {
+                settings.folded.files = !showsTree || !settings.folded.files;
+                showsTree = true;
+            }
+            .FoldPanel =>
+            {
+                settings.folded.panel = !showsPanel || !settings.folded.panel;
+                showsPanel = true;
+            }
+            .OnlyCode =>
+            {
+                // Parts that are not there at all stay away.
+                val isFolded = !isOn(.OnlyCode);
+                settings.folded.files = isFolded;
+                settings.folded.panel = isFolded;
+            }
             .ToggleTheme =>
             {
                 settings.palette = string(if (ui.look.theme.isLight) "Dark" else "Light");
@@ -727,6 +893,11 @@ public struct App
             .Larger => setFontSize(settings.fontSize + 1),
             .Smaller => setFontSize(settings.fontSize - 1),
             .NormalSize => setFontSize(14),
+            .TogglePage =>
+            {
+                val shown = view() ?? return;
+                shown.showsPage = !shown.showsPage;
+            }
             .FoldHere =>
             {
                 val shown = view() ?? return;
@@ -770,8 +941,9 @@ public struct App
             .Copy, .SelectAll, .SelectNext, .SelectMore, .CloseFile, .Find, .FindNext, .FindPrevious, .GoToLine, .FoldHere, .FoldFunctions, .UnfoldAll, .ToggleBreakpoint,
             .BreakpointCondition, .BreakpointMessage => hasFile,
             .CloseOthers => views.length > 1,
+            .TogglePage => hasFile && views[current].isMarkdown,
             .NextProblem => hasFile && !views[current].file.marks.isEmpty,
-            .GoToDefinition, .ListReferences, .Suggest, .ShowParameters, .ShowInformation, .ListSymbols => isTempra,
+            .GoToDefinition, .ListReferences, .ListCallers, .Suggest, .ShowParameters, .ShowInformation, .ListSymbols => isTempra,
             .Rename, .Fix, .Format => isTempra && isWritable,
             .GoBack => !past.isEmpty,
             .GoForward => !future.isEmpty,
@@ -784,7 +956,7 @@ public struct App
             .RunToLine => hasFile && hasProject && (isStopped || job == null && session == null),
             .Watch => hasFile,
             .RemoveBreakpoints => !closedBreakpoints.isEmpty || views.any((each) => !each.file.breakpoints.isEmpty),
-            .Packages => hasProject,
+            .Packages, .StartOptions => hasProject,
             else => true,
         };
     }
@@ -796,7 +968,11 @@ public struct App
         {
             .ToggleFiles => showsTree,
             .TogglePanel => showsPanel,
+            .FoldFiles => showsTree && settings.folded.files,
+            .FoldPanel => showsPanel && settings.folded.panel,
+            .OnlyCode => (!showsTree || settings.folded.files) && (!showsPanel || settings.folded.panel),
             .ToggleTheme => ui.look.theme.isLight,
+            .TogglePage => current < views.length && views[current].showsPage,
             else => false,
         };
     }
@@ -829,7 +1005,7 @@ public struct App
         {
             if (canDo(entry.command))
             {
-                items.add(picker.Item { name = string(entry.title), keys = commands.describeKeys(entry), icon = entry.icon, choice = .Command(entry.command) });
+                items.add(picker.Item { name = string(entry.title), keys = shortcuts.describe(entry), icon = entry.icon, choice = .Command(entry.command) });
             }
         }
         picker = picker.Picker(.Commands, items);
@@ -872,7 +1048,7 @@ public struct App
         switch (choice)
         {
             .Command(command) => run(command),
-            .Program(path) => this.debugProgram(path),
+            .Program(path) => this.startBuilt(path),
             .File(path) => goTo(path, places.Span { start = places.Place { line = 0, column = 0 }, end = places.Place { line = 0, column = 0 } }),
             .Place(path, span) => goTo(path, span),
             .Fix(index) =>
@@ -924,10 +1100,10 @@ public struct App
     internal void findNext(bool backwards) var
     {
         val wanted = finder.wanted.content.clone();
-        val isExact = finder.distinguishesCase;
+        val rules = finder.rules;
         val shown = view() ?? return;
         val span = shown.file.mainCaret.span;
-        val found = if (backwards) shown.file.findBefore(wanted, span.start, isExact) else shown.file.find(wanted, span.end, isExact);
+        val found = if (backwards) shown.file.findBefore(wanted, span.start, rules) else shown.file.find(wanted, span.end, rules);
         if (found != null)
         {
             shown.file.select(found);
@@ -940,9 +1116,9 @@ public struct App
     internal void findFromCaret() var
     {
         val wanted = finder.wanted.content.clone();
-        val isExact = finder.distinguishesCase;
+        val rules = finder.rules;
         val shown = view() ?? return;
-        val found = shown.file.find(wanted, shown.file.mainCaret.span.start, isExact);
+        val found = shown.file.find(wanted, shown.file.mainCaret.span.start, rules);
         if (found != null)
         {
             shown.file.select(found);
@@ -956,10 +1132,10 @@ public struct App
     {
         val wanted = finder.wanted.content.clone();
         val replacement = finder.replacement.content.clone();
-        val isExact = finder.distinguishesCase;
+        val rules = finder.rules;
         val shown = view() ?? return;
         val span = shown.file.mainCaret.span;
-        val found = shown.file.find(wanted, span.start, isExact);
+        val found = shown.file.find(wanted, span.start, rules);
         if (!shown.isReadOnly && found != null && found == span)
         {
             shown.file.apply([documents.Change { span = span, text = replacement.clone() }]);
@@ -974,14 +1150,14 @@ public struct App
     {
         val wanted = finder.wanted.content.clone();
         val replacement = finder.replacement.content.clone();
-        val isExact = finder.distinguishesCase;
+        val rules = finder.rules;
         val shown = view() ?? return;
         if (shown.isReadOnly || wanted.isEmpty)
         {
             return;
         }
         var changes = List<documents.Change>();
-        for (span in shown.file.findAll(wanted, 0, shown.file.document.lineCount, isExact))
+        for (span in shown.file.findAll(wanted, 0, shown.file.document.lineCount, rules))
         {
             changes.add(documents.Change { span = span, text = replacement.clone() });
         }
@@ -1009,6 +1185,7 @@ public struct App
     {
         panel.page = page;
         showsPanel = true;
+        settings.folded.panel = false;
         needsPicture = true;
     }
 
@@ -1028,7 +1205,7 @@ public struct App
                     changed.set(each.path.clone(), each.file.document.wholeText());
                 }
             }
-            projectFiles.startSearch(searchNumber, folders, panel.search.content, changed);
+            projectFiles.startSearch(searchNumber, folders, panel.search.content, panel.wholeWords, changed);
         }
     }
 
@@ -1256,6 +1433,8 @@ public struct App
         for (var each in views)
         {
             val news = each.file.document.takeNews();
+            // Not with each letter, because the whole text is written.
+            keepAt = if (!news.isEmpty && keepAt == 0) window.now() + 1000 else keepAt;
             if (!news.isEmpty && server != null && each.file.language == .Tempra)
             {
                 server.change(each.path, each.file.document.version, news);
@@ -1464,6 +1643,11 @@ public struct App
         {
             this.closeHover();
         }
+        if (keepAt != 0 && time >= keepAt)
+        {
+            keepAt = 0;
+            keepUnsaved();
+        }
         if (messageUntil != 0 && time >= messageUntil)
         {
             messageUntil = 0;
@@ -1472,12 +1656,42 @@ public struct App
         }
     }
 
+    /// Keeps the text of files with changes, and forgets that of the others.
+    void keepUnsaved() var
+    {
+        for (var each in views)
+        {
+            if (each.file.document.isChanged && each.keptVersion != each.file.document.version)
+            {
+                each.keptVersion = each.file.document.version;
+                val now = unsaved.Unsaved { path = each.path.clone(), text = each.file.document.wholeText(), before = each.onDisk.clone() };
+                unsaved.keep(settingsFolder, now);
+            }
+            else if (!each.file.document.isChanged && exchange(var each.keptVersion, null) != null)
+            {
+                unsaved.forget(settingsFolder, each.path);
+            }
+        }
+    }
+
+    /// Forgets all of it, when the editor is left and nobody wants the changes.
+    internal void forgetUnsaved()
+    {
+        for (each in views)
+        {
+            if (each.keptVersion != null)
+            {
+                unsaved.forget(settingsFolder, each.path);
+            }
+        }
+    }
+
     /// How many milliseconds can pass until something has to be done, if nothing comes.
     internal int32 timeToWait()
     {
         val time = window.now();
         var uint64 next = if (isFocused && settings.options.blinks) caretMovedAt + (time - caretMovedAt) / blinkTime * blinkTime + blinkTime else time + 60000;
-        for (due in [ui.nextPicture, refreshAt, highlightAt, hoverAt, hoverEndsAt, explainAt, messageUntil])
+        for (due in [ui.nextPicture, refreshAt, highlightAt, hoverAt, hoverEndsAt, explainAt, keepAt, messageUntil])
         {
             next = if (due != 0) min(next, due) else next;
         }

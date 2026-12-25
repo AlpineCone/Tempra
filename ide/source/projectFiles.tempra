@@ -3,6 +3,7 @@ import std.files;
 import std.paths;
 import std.threads;
 import text.places;
+import text.searching;
 import window;
 
 /// Folders that nobody wants to see or search.
@@ -130,7 +131,7 @@ usize mostFound = 2000;
 
 /// Looks for a text in all files, without caring about capital letters if the wanted text has none.
 /// 'changed' has the text of files that are not saved yet.
-public void startSearch(uint32 number, []string folders, str wanted, own Map<string, string> changed)
+public void startSearch(uint32 number, []string folders, str wanted, bool wholeWords, own Map<string, string> changed)
 {
     var ownFolders = List<string>();
     for (folder in folders)
@@ -138,13 +139,13 @@ public void startSearch(uint32 number, []string folders, str wanted, own Map<str
         ownFolders.add(folder.clone());
     }
     val ownWanted = string(wanted);
-    val thread = threads.start(own () => search(number, ownFolders, ownWanted, changed)) catch (_) return;
+    val thread = threads.start(own () => search(number, ownFolders, ownWanted, wholeWords, changed)) catch (_) return;
     thread.detach();
 }
 
-void search(uint32 number, []string folders, str wanted, Map<string, string> changed)
+void search(uint32 number, []string folders, str wanted, bool wholeWords, Map<string, string> changed)
 {
-    val distinguishesCase = wanted.toLower() != wanted;
+    val rules = searching.Rules { distinguishesCase = wanted.toLower() != wanted, wholeWords = wholeWords };
     var usize count = 0;
     for (path in listAll(folders))
     {
@@ -157,7 +158,7 @@ void search(uint32 number, []string folders, str wanted, Map<string, string> cha
         var usize index = 0;
         for (line in content.lines())
         {
-            val column = if (distinguishesCase) line.find(wanted) else line.toLower().find(wanted);
+            val column = searching.findIn(line, wanted, 0, rules);
             if (column != null)
             {
                 val span = places.Span

@@ -17,7 +17,11 @@ internal void showPanel(this var app.App editor, shapes.Area area)
     val colors = editor.ui.look.theme;
     editor.ui.screen.fill(area, colors.side);
     var rest = area;
-    editor.showTitles(rest.takeTop(editor.ui.of(34)));
+    editor.showTitles(rest.takeTop(editor.ui.of(titleHeight)));
+    if (editor.settings.folded.panel)
+    {
+        return;
+    }
     var ?panel.Goal chosen = null;
     switch (editor.panel.page)
     {
@@ -50,6 +54,9 @@ internal void showPanel(this var app.App editor, shapes.Area area)
     }
 }
 
+/// How high the row with the titles is, which stays when the rest is folded.
+internal float32 titleHeight = 34;
+
 void showTitles(this var app.App editor, shapes.Area area)
 {
     val colors = editor.ui.look.theme;
@@ -65,7 +72,7 @@ void showTitles(this var app.App editor, shapes.Area area)
         val touch = editor.ui.touchable(widgets.numberOf("page", index), place);
         editor.ui.name(page.title(), place);
         editor.ui.write(widgets.withMargin(place, editor.ui.of(12)), title, if (isShown || touch.isOver) colors.text else colors.faint);
-        if (isShown)
+        if (isShown && !editor.settings.folded.panel)
         {
             var line = widgets.withMargin(place, editor.ui.of(12));
             editor.ui.screen.fill(line.takeBottom(editor.ui.of(2)), colors.accent);
@@ -81,7 +88,13 @@ void showTitles(this var app.App editor, shapes.Area area)
     {
         editor.showsPanel = false;
     }
-    if (editor.panel.page != .Output || editor.panel.output.items.isEmpty)
+    val isFolded = editor.settings.folded.panel;
+    val hint = if (isFolded) "Show this part again" else "Fold this part";
+    if (editor.ui.iconButton(widgets.numberOf("foldPanel"), widgets.inMiddle(rest.takeRight(size), size), if (isFolded) .Up else .Down, hint, 14))
+    {
+        editor.settings.folded.panel = !isFolded;
+    }
+    if (isFolded || editor.panel.page != .Output || editor.panel.output.items.isEmpty)
     {
         return;
     }
@@ -257,6 +270,14 @@ void showSearchFields(this var app.App editor, shapes.Area area)
         editor.searchFiles();
     }
     _ = row.takeLeft(editor.ui.of(8));
+    val wholeWords = editor.panel.wholeWords;
+    val look = widgets.ButtonLook { isSolid = !wholeWords, isStrong = wholeWords, hint = "Find only whole words" };
+    if (editor.ui.buttonAtLeft(var row, "Whole words", null, look))
+    {
+        editor.panel.wholeWords = !wholeWords;
+        editor.searchFiles();
+    }
+    _ = row.takeLeft(editor.ui.of(2));
     _ = editor.ui.textField(widgets.numberOf("replaceInFiles"), widgets.inMiddle(row.takeLeft(width), editor.ui.of(28)), var editor.panel.replacement, "Replace with");
     _ = row.takeLeft(editor.ui.of(8));
     val count = editor.panel.found.count();

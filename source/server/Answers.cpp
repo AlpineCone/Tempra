@@ -35,6 +35,17 @@ std::string addressOf(const std::string& path)
     return result;
 }
 
+EditorPosition positionIn(const json::Object* object)
+{
+    EditorPosition result;
+    if (object != nullptr)
+    {
+        result.line = static_cast<uint32_t>(std::clamp<int64_t>(object->getInteger("line").value_or(0), 0, UINT32_MAX - 1));
+        result.column = static_cast<uint32_t>(std::clamp<int64_t>(object->getInteger("character").value_or(0), 0, UINT32_MAX - 1));
+    }
+    return result;
+}
+
 std::string pathOfAddress(const std::string& address)
 {
     std::string path;
@@ -140,6 +151,12 @@ Answers::Place Answers::find(const std::string& path, EditorPosition position)
     place.use = place.view->index.find(place.module, workspace.offsetOf(*place.module->file, position));
     place.definition = place.use != nullptr ? place.use->definition : nullptr;
     return place;
+}
+
+Answers::Place Answers::placeOf(const json::Object& item)
+{
+    const json::Object* name = item.getObject("selectionRange");
+    return find(pathOfAddress(item.getString("uri").value_or("").str()), positionIn(name != nullptr ? name->getObject("start") : nullptr));
 }
 
 json::Value Answers::rangeOf(const Module& module, SourceRange range) const
@@ -737,6 +754,34 @@ std::string titleOf(const SyntaxTree& tree, const Node* node)
     }
 }
 
+/// Whether something can be called and has its code in a file.
+bool isFunction(const Definition* definition)
+{
+    return definition != nullptr && definition->module != nullptr && definition->module->file != nullptr &&
+        (definition->kind == NameKind::Function || definition->kind == NameKind::Method);
+}
+
+/// Puts a place where something is called to the others with the same function.
+void addCall(std::vector<std::pair<json::Value, json::Array>>& calls, json::Value function, json::Value range)
+{
+    auto known = std::ranges::find(calls, function, &std::pair<json::Value, json::Array>::first);
+    if (known == calls.end())
+    {
+        known = calls.insert(calls.end(), {std::move(function), json::Array()});
+    }
+    known->second.push_back(std::move(range));
+}
+
+json::Value callsAsJson(std::vector<std::pair<json::Value, json::Array>>& calls, const char* name)
+{
+    json::Array result;
+    for (auto& [function, ranges] : calls)
+    {
+        result.push_back(json::Object{{name, std::move(function)}, {"fromRanges", std::move(ranges)}});
+    }
+    return result;
+}
+
 /// Everything with a name in a file, also inside of `extern "C"`.
 void forEachItem(const SyntaxTree& tree, const std::function<void(const Node*)>& visit)
 {
@@ -754,6 +799,94 @@ void forEachItem(const SyntaxTree& tree, const std::function<void(const Node*)>&
 }
 
 } // namespace
+
+json::Value Answers::callItem(const Module& module, uint32_t offset)
+{
+    const auto& tokens = module.tree.source.tokens;
+    const Node* found = nullptr;
+    bool isMember = false;
+    const std::function<void(const Node*)> look = [&](const Node* node)
+    {
+        if (node->endToken > node->firstToken && tokens[node->firstToken].range.begin <= offset &&
+            offset < tokens[node->endToken - 1].range.end)
+        {
+            isMember = found != nullptr;
+            found = node;
+            std::ranges::for_each(membersOf(node), look);
+        }
+    };
+    forEachItem(module.tree, look);
+    const auto* test = as<TestDecl>(found);
+    if (found == nullptr || (test == nullptr && !nameOf(found)))
+    {
+        return nullptr;
+    }
+    const uint32_t token = test != nullptr ? test->name : nameOf(found).token;
+    const std::string text = test != nullptr ? "test " + std::string(module.file->text(tokens[token].range)) : titleOf(module.tree, found);
+    return json::Object{{"name", json::fixUTF8(text)}, {"kind", symbolKind(found, isMember)}, {"detail", module.name},
+        {"uri", addressOf(pathOf(module))},
+        {"range", rangeOf(module, {tokens[found->firstToken].range.begin, tokens[found->endToken - 1].range.end})},
+        {"selectionRange", rangeOf(module, tokens[token].range)}};
+}
+
+json::Value Answers::callItems(const std::string& path, EditorPosition position)
+{
+    const Place place = find(path, position);
+    if (!isFunction(place.definition))
+    {
+        return nullptr;
+    }
+    json::Value item = callItem(*place.definition->module, place.definition->range.begin);
+    return item == nullptr ? json::Value(nullptr) : json::Array{std::move(item)};
+}
+
+json::Value Answers::callsTo(const json::Object& item)
+{
+    const Place place = placeOf(item);
+    if (place.definition == nullptr)
+    {
+        return nullptr;
+    }
+    std::vector<std::pair<json::Value, json::Array>> callers;
+    for (const Use& use : usesEverywhere(place))
+    {
+        // An import says the name as well, but is in no function.
+        json::Value caller = use.isDeclaration ? json::Value(nullptr) : callItem(*use.module, use.range.begin);
+        if (caller != nullptr)
+        {
+            addCall(callers, std::move(caller), rangeOf(*use.module, use.range));
+        }
+    }
+    return callsAsJson(callers, "from");
+}
+
+json::Value Answers::callsFrom(const json::Object& item)
+{
+    const Place place = placeOf(item);
+    if (place.definition == nullptr || place.module == nullptr)
+    {
+        return nullptr;
+    }
+    std::vector<std::pair<json::Value, json::Array>> called;
+    const json::Object* range = item.getObject("range");
+    const uint32_t begin = workspace.offsetOf(*place.module->file, positionIn(range != nullptr ? range->getObject("start") : nullptr));
+    const uint32_t end = workspace.offsetOf(*place.module->file, positionIn(range != nullptr ? range->getObject("end") : nullptr));
+    if (const auto uses = place.view->index.uses.find(place.module); uses != place.view->index.uses.end())
+    {
+        for (auto use = uses->second.lower_bound(begin); use != uses->second.end() && use->first < end; ++use)
+        {
+            const Definition* definition = use->second.definition;
+            if (isFunction(definition) && !(definition->module == place.module && definition->range.begin == use->first))
+            {
+                if (json::Value target = callItem(*definition->module, definition->range.begin); target != nullptr)
+                {
+                    addCall(called, std::move(target), rangeOf(*place.module, use->second.range));
+                }
+            }
+        }
+    }
+    return callsAsJson(called, "to");
+}
 
 json::Value Answers::symbols(const std::string& path)
 {

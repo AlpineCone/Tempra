@@ -1,0 +1,188 @@
+// Puts the changes of two people to the same file together, as far as they do not touch.
+import text.documents;
+import text.places;
+
+/// Lines of the older text that became others. The ends do not belong to it.
+public struct Difference
+{
+    public usize start;
+    public usize end;
+    public usize newStart;
+    public usize newEnd;
+}
+
+/// How many pairs of lines are looked at. Beyond that, all in between counts as changed.
+usize mostPairs = 4_000_000;
+
+List<string> linesOf(str text)
+{
+    var result = List<string>();
+    for (line in text.split("\n"))
+    {
+        result.add(string(line));
+    }
+    return result;
+}
+
+/// What has to change in the older lines to get the newer ones, from the top to the bottom.
+public List<Difference> compare([]string older, []string newer)
+{
+    var usize start = 0;
+    while (start < older.length && start < newer.length && older[start] == newer[start])
+    {
+        start += 1;
+    }
+    var usize same = 0; // At the end.
+    while (same < older.length - start && same < newer.length - start && older[older.length - 1 - same] == newer[newer.length - 1 - same])
+    {
+        same += 1;
+    }
+    val rows = older.length - same - start;
+    val columns = newer.length - same - start;
+    var result = List<Difference>();
+    if (rows == 0 && columns == 0)
+    {
+        return result;
+    }
+    if (rows == 0 || columns == 0 || rows * columns > mostPairs)
+    {
+        result.add(Difference { start = start, end = start + rows, newStart = start, newEnd = start + columns });
+        return result;
+    }
+    // How many lines the rests from here on have in common.
+    val width = columns + 1;
+    var common = new [cast<uint32>(0); (rows + 1) * width];
+    var row = rows;
+    while (row > 0)
+    {
+        row -= 1;
+        var column = columns;
+        while (column > 0)
+        {
+            column -= 1;
+            common[row * width + column] = if (older[start + row] == newer[start + column]) common[(row + 1) * width + column + 1] + 1
+                else max(common[(row + 1) * width + column], common[row * width + column + 1]);
+        }
+    }
+    var usize column = 0;
+    row = 0;
+    while (row < rows || column < columns)
+    {
+        val from = Difference { start = start + row, end = 0, newStart = start + column, newEnd = 0 };
+        while ((row < rows || column < columns) && !(row < rows && column < columns && older[start + row] == newer[start + column]))
+        {
+            val goesDown = column == columns || row < rows && common[(row + 1) * width + column] >= common[row * width + column + 1];
+            row += if (goesDown) 1 else 0;
+            column += if (goesDown) 0 else 1;
+        }
+        if (start + row > from.start || start + column > from.newStart)
+        {
+            result.add(Difference { start = from.start, end = start + row, newStart = from.newStart, newEnd = start + column });
+        }
+        while (row < rows && column < columns && older[start + row] == newer[start + column])
+        {
+            row += 1;
+            column += 1;
+        }
+    }
+    return result;
+}
+
+/// The changes to `mine` that bring in what became of `before` in `theirs`. Null if both have
+/// changed the same lines, or lines next to each other, in different ways.
+public ?List<documents.Change> merge(str before, str mine, str theirs)
+{
+    val oldLines = linesOf(before);
+    val myLines = linesOf(mine);
+    val theirLines = linesOf(theirs);
+    val my = compare(oldLines, myLines);
+    var changes = List<documents.Change>();
+    var usize next = 0; // The first of my differences that is not above.
+    var usize removed = 0; // By those above, and what they have added.
+    var usize added = 0;
+    for (their in compare(oldLines, theirLines))
+    {
+        while (next < my.length && my[next].end < their.start)
+        {
+            removed += my[next].end - my[next].start;
+            added += my[next].newEnd - my[next].newStart;
+            next += 1;
+        }
+        if (next < my.length && my[next].start <= their.end)
+        {
+            val isSame = my[next].start == their.start && my[next].end == their.end &&
+                myLines[my[next].newStart..my[next].newEnd] == theirLines[their.newStart..their.newEnd];
+            if (!isSame)
+            {
+                return null;
+            }
+            continue;
+        }
+        changes.add(changeFor(their.start + added - removed, their.end + added - removed, theirLines[their.newStart..their.newEnd], myLines));
+    }
+    return changes;
+}
+
+/// Replaces whole lines, of which there may be none on either side.
+documents.Change changeFor(usize start, usize end, []string lines, []string all)
+{
+    var text = string("");
+    for (index, line in lines)
+    {
+        text.append(if (index == 0) "" else "\n");
+        text.append(line);
+    }
+    if (end < all.length)
+    {
+        // The first line behind them stays where it is.
+        text.append(if (lines.isEmpty) "" else "\n");
+        return documents.Change { span = places.Span { start = placeAt(start, 0), end = placeAt(end, 0) }, text = text };
+    }
+    val last = all.length - 1;
+    val finish = placeAt(last, all[last].length);
+    if (start == 0)
+    {
+        return documents.Change { span = places.Span { start = placeAt(0, 0), end = finish }, text = text };
+    }
+    // At the end, the line break in front goes with them.
+    val before = placeAt(start - 1, all[start - 1].length);
+    return documents.Change { span = places.Span { start = before, end = finish }, text = if (lines.isEmpty) string("") else "\n{text}" };
+}
+
+places.Place placeAt(usize line, usize column)
+{
+    return places.Place { line = line, column = column };
+}
+
+/// The text after a merge, or 'conflict'.
+string merged(str before, str mine, str theirs)
+{
+    val changes = merge(before, mine, theirs) ?? return string("conflict");
+    var document = documents.Document(mine);
+    document.beginStep([]);
+    for (i in 0..changes.length)
+    {
+        val change = &changes[changes.length - 1 - i];
+        _ = document.replace(change.span, change.text);
+    }
+    document.endStep([]);
+    return document.wholeText();
+}
+
+test "changes of two people"
+{
+    val before = "a\nb\nc\nd\ne\nf";
+    expect(merged(before, "a\nB\nc\nd\ne\nf", "a\nb\nc\nd\nE\nf") == "a\nB\nc\nd\nE\nf");
+    expect(merged(before, "a\nx\ny\nb\nc\nd\ne\nf", "a\nb\nc\nd\ne\nf\ng") == "a\nx\ny\nb\nc\nd\ne\nf\ng");
+    expect(merged(before, "a\nd\ne\nf", "a\nb\nc\nd\ne") == "a\nd\ne");
+    expect(merged(before, "a\nb\nc\nd\ne\nF", "b\nc\nd\ne\nf") == "b\nc\nd\ne\nF");
+    expect(merged(before, "a\nb\nc\nd\ne\nf\n", "0\na\nb\nc\nd\ne\nf") == "0\na\nb\nc\nd\ne\nf\n");
+    // The same change on both sides is one.
+    expect(merged(before, "a\nb\nC\nd\ne\nF", "a\nb\nC\nd\ne\nf") == "a\nb\nC\nd\ne\nF");
+    // Nobody knows which one is right.
+    expect(merged(before, "a\nb\nC\nd\ne\nf", "a\nb\nx\nd\ne\nf") == "conflict");
+    expect(merged(before, "a\nB\nc\nd\ne\nf", "a\nb\nC\nd\ne\nf") == "conflict");
+    expect(merged("", "a", "b") == "conflict");
+    expect(merged("a", "a", "") == "");
+    expect(merged(before, before, "") == "");
+}

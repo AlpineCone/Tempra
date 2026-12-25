@@ -27,6 +27,7 @@ Nothing here asks the system whether a path exists. [`std.files`](std.files.md) 
 | [`folder`](#folder) | Everything in front of the last part, such as "a/b" of "a/b/c.txt". |
 | [`extension`](#extension) | What follows the last point in the name, such as "txt". |
 | [`withoutExtension`](#withoutextension) | The path without the last point in the name and what follows it. |
+| [`simplify`](#simplify) | The path without `.` and `..`, as far as it can go without them. |
 | [`isAbsolute`](#isabsolute) | Whether the path does not depend on the current folder. |
 
 ### isSeparator
@@ -81,6 +82,16 @@ str withoutExtension(str path)
 ```
 
 The path without the last point in the name and what follows it.
+
+### simplify
+
+```tempra declaration
+string simplify(str path)
+```
+
+The path without `.` and `..`, as far as it can go without them.
+
+    paths.simplify("photos/../texts/./a.txt") == "texts/a.txt"
 
 ### isAbsolute
 

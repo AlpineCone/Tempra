@@ -35,6 +35,7 @@ extern "C"
     int32 pipe(raw *var int32 ends);
     int32 dup2(int32 file, int32 place);
     int32 chdir(raw *char8 folder);
+    int32 setenv(raw *char8 name, raw *char8 value, int32 replaces);
     int32 setpgid(int32 process, int32 group);
     int32 kill(int32 process, int32 number);
     isize signal(int32 number, isize action);
@@ -49,6 +50,8 @@ extern "C"
     // Of Windows
     uint32 GetModuleFileNameW(isize module, raw *var char16 buffer, uint32 size);
     uint32 GetEnvironmentVariableW(raw *char16 name, raw *var char16 buffer, uint32 size);
+    raw *char16 GetEnvironmentStringsW();
+    int32 FreeEnvironmentStringsW(raw *char16 all);
     int32 CreateProcessW(?raw *char16 program, raw *var char16 command, ?raw *void security, ?raw *void threadSecurity,
         int32 inheritsHandles, uint32 flags, ?raw *void environment, ?raw *char16 folder, raw *void start, raw *var void result);
     uint32 WaitForSingleObject(isize handle, uint32 milliseconds);
@@ -154,6 +157,9 @@ public struct StartOptions
 {
     /// The folder that the program works in. Without it, that of this program.
     public string folder = "";
+    /// Environment variables that the program gets besides those of this program, or with
+    /// another value than here.
+    public Map<string, string> environment = Map<string, string>();
     /// Whether this program writes what the other one reads.
     public bool connectsInput = false;
     /// Whether this program reads what the other one writes.
@@ -360,6 +366,15 @@ isize handleOf(?files.File end)
 
 // ---------------------------------------------------------- Linux and macOS
 
+ProcessError!system.CText nameOfVariable(str name)
+{
+    if (name.isEmpty || name.contains('='))
+    {
+        fail .WrongName;
+    }
+    return try system.CText(name);
+}
+
 ProcessError!Process startWithFork([]str command, StartOptions options)
 {
     // After 'fork' only few functions may be called, so everything is made before.
@@ -372,6 +387,12 @@ ProcessError!Process startWithFork([]str command, StartOptions options)
     }
     pointers.add(null);
     val folder = try system.CText(options.folder);
+    var variables = List<system.CText>(); // A name, its value, the next name, and so on.
+    for (name, value in options.environment)
+    {
+        variables.add(try nameOfVariable(name));
+        variables.add(try system.CText(value));
+    }
     val program = arguments[0].pointer;
     val list = pointers.view().pointer;
 
@@ -408,6 +429,11 @@ ProcessError!Process startWithFork([]str command, StartOptions options)
             if (options.joinsErrors)
             {
                 _ = dup2(1, 2);
+            }
+            // A new process has the memory for this, even if other threads were using it.
+            for (index in 0..variables.length / 2)
+            {
+                _ = setenv(variables[index * 2].pointer, variables[index * 2 + 1].pointer, 1);
             }
             if (options.folder.length == 0 || chdir(folder.pointer) == 0)
             {
@@ -480,6 +506,49 @@ void appendBackslashes(var string command, int32 count)
     }
 }
 
+/// The environment of this program with some changes, as Windows wants it: every variable ends
+/// with a zero, and so does the whole.
+ProcessError!List<char16> changedEnvironment(Map<string, string> changes)
+{
+    var result = List<char16>();
+    for (name, value in changes)
+    {
+        if (name.isEmpty || name.contains('='))
+        {
+            fail .WrongName;
+        }
+        result.addAll((try system.WideText("{name}={value}")).view());
+    }
+    val all = unsafe GetEnvironmentStringsW();
+    var usize start = 0;
+    while (unsafe *offset(all, start) != '\0')
+    {
+        var end = start;
+        while (unsafe *offset(all, end) != '\0')
+        {
+            end += 1;
+        }
+        val variable = unsafe sliceFrom(offset(all, start), end - start + 1);
+        var string text = "";
+        text.appendWide(variable);
+        // Upper and lower case are the same in a name.
+        var bool isChanged = false;
+        for (name, _ in changes)
+        {
+            val length = name.length;
+            isChanged = isChanged || text.length > length && text[length] == '=' && text[..length].equalsIgnoringCase(name);
+        }
+        if (!isChanged)
+        {
+            result.addAll(variable);
+        }
+        start = end + 1;
+    }
+    _ = unsafe FreeEnvironmentStringsW(all);
+    result.add('\0');
+    return result;
+}
+
 ProcessError!Process startOnWindows([]str command, StartOptions options)
 {
     var string quoted = "";
@@ -509,7 +578,9 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
         }
         start[7] = cast<uint64>(0x100) << 32; // Uses the three handles.
     }
-    var uint32 flags = 0;
+    var uint32 flags = 0x400; // The environment is in UTF-16.
+    val variables = try changedEnvironment(options.environment);
+    ?raw *void environment = if (options.environment.isEmpty) null else variables.view().pointer;
     if (options.isSeparate)
     {
         flags |= 0x4; // Does not run before it is in the job.
@@ -520,7 +591,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
     }
     ?raw *char16 startFolder = if (options.folder.length > 0) folder.pointer else null;
     var [3]isize result = [0; 3];
-    if (unsafe CreateProcessW(null, wideCommand.varPointer(), null, null, if (usesHandles) 1 else 0, flags, null,
+    if (unsafe CreateProcessW(null, wideCommand.varPointer(), null, null, if (usesHandles) 1 else 0, flags, environment,
         startFolder, &start, &var result) == 0)
     {
         val startError = system.lastError();

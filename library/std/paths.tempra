@@ -71,6 +71,43 @@ public str withoutExtension(str path)
     return if (length == 0) path else path[..path.length - length - 1];
 }
 
+/// The path without `.` and `..`, as far as it can go without them.
+///
+///     paths.simplify("photos/../texts/./a.txt") == "texts/a.txt"
+public string simplify(str path)
+{
+    var parts = List<str>();
+    var usize start = 0;
+    for (index in 0..path.length + 1)
+    {
+        if (index < path.length && !isSeparator(path[index]))
+        {
+            continue;
+        }
+        val part = path[start..index];
+        val isFirst = start == 0;
+        start = index + 1;
+        if (part == ".." && !parts.isEmpty && parts[parts.length - 1] != "..")
+        {
+            // Nothing is above the uppermost folder.
+            if (parts.length > 1 || !isAbsolute(path))
+            {
+                _ = parts.removeLast();
+            }
+        }
+        else if (isFirst || (part != "" && part != "."))
+        {
+            parts.add(part);
+        }
+    }
+    if (parts.length > 1 && parts[0] == ".")
+    {
+        _ = parts.removeAt(0);
+    }
+    val result = parts.join("/");
+    return if (result.isEmpty) string(if (isAbsolute(path)) "/" else ".") else result;
+}
+
 /// Whether the path does not depend on the current folder.
 public bool isAbsolute(str path)
 {

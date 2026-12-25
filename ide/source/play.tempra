@@ -3,7 +3,7 @@
 //     type some letters
 //     key ctrl+shift+p
 //     press Run                a button, menu, row or field with this name
-//     follow List              a name in an explanation that leads further
+//     follow List              a word in an explanation or a page that leads further
 //     menu main.tempra         a file or project, with the right mouse button
 //     click some text          the first letter of this text in the visible file
 //     menuOf some text         the same with the right mouse button
@@ -27,6 +27,9 @@
 //     expectFile some.tempra   is the visible one
 //     expectHover some text    in the explanation
 //     expectAbout some text    in what is said about the chosen suggestion
+//     outside a => b           replaces text in the visible file as another program would
+//     focus                    comes back to the window
+//     crash                    stops without cleaning up
 //     close
 //
 // What is expected may take a while. If it never comes, the editor ends with 1.
@@ -35,7 +38,10 @@ import drawing.shapes;
 import input;
 import picture;
 import std.console;
+import std.files;
+import std.processes;
 import text.places;
+import text.searching;
 import window;
 
 public struct Player
@@ -148,6 +154,15 @@ public struct Player
             }
             "letGo" => _ = editor.handle(.Release(editor.ui.pointer, .Left)),
             "picture" => editor.savePicture(rest),
+            "outside" =>
+            {
+                val both = rest.cut(" => ") ?? return stop(step);
+                val path = editor.views[editor.current].path.clone();
+                val content = files.readText(path) catch (_) return stop(step);
+                files.writeText(path, content.replace(both.before, both.after)) catch (_) return stop(step);
+            }
+            "focus" => _ = editor.handle(.FocusGained),
+            "crash" => processes.exit(if (hasFailed) 1 else 0),
             "close" => editor.isClosing = true,
             else =>
             {
@@ -199,6 +214,11 @@ void click(var app.App editor, shapes.Area area, window.MouseButton button)
     {
         return editor.hover.words.areaOfLink(editor.ui.screen, editor.hoverStartsAt, text);
     }
+    val shown = if (editor.current < editor.views.length) &editor.views[editor.current] else null;
+    if (shown != null && shown.showsPage && shown.page != null)
+    {
+        return shown.page.areaOfLink(editor.ui.screen, shown.pageStart, text);
+    }
     return editor.suggestions.areaOfLink(editor.ui.screen, text);
 }
 
@@ -210,7 +230,7 @@ void click(var app.App editor, shapes.Area area, window.MouseButton button)
         return null;
     }
     val shown = &var editor.views[editor.current];
-    val found = shown.file.find(text, places.Place { line = 0, column = 0 }, true) ?? return null;
+    val found = shown.file.find(text, places.Place { line = 0, column = 0 }, searching.Rules { distinguishesCase = true }) ?? return null;
     // It may be further down, above all in a small window.
     val before = shown.areaOf(found.start);
     val seen = editor.textArea;

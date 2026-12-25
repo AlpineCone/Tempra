@@ -1,0 +1,9 @@
+# Goes on after saving.txt.
+expect void main() // Three, four, six
+expectMessage are back
+outside // Two => // Seven
+press Save
+wait 500
+expect // Seven
+expect void main() // Three, four, six
+close

@@ -116,6 +116,8 @@ jobs:
           mkdir files && cd files
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor projects
+          bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor saving
+          bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor looking
       - name: Debug with the editor
         if: runner.os == 'Linux' # The others have no GDB.
         run: |

@@ -1,6 +1,7 @@
 // Explanations in Markdown: paragraphs, code, and a few words that stand out.
 import drawing.canvas;
 import drawing.shapes;
+import std.math;
 import text.coloring;
 import views.look;
 
@@ -34,6 +35,7 @@ struct Line
 public struct Words
 {
     List<Line> lines = [];
+    List<string> targets = []; // Where the links of a page lead, which count from 1.
     public float32 width = 0;
     public float32 height = 0;
 
@@ -78,6 +80,13 @@ public struct Words
         return 0;
     }
 
+    /// Where a link of a page leads.
+    public ?string targetOf(int64 link)
+    {
+        val index = cast<usize>(max(link, 1)) - 1;
+        return if (index < targets.length) targets[index].clone() else null;
+    }
+
     /// Where a link with this text is, for words that start at 'place'.
     public ?shapes.Area areaOfLink(canvas.Canvas screen, shapes.Point place, str text)
     {
@@ -117,14 +126,32 @@ public struct Words
     }
 }
 
-public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32 mostWidth, Map<string, int64> links)
+Map<string, int64> noLinks = Map<string, int64>();
+
+/// A whole file, with titles of different sizes, tables, and links to other files.
+public Words arrangePage(canvas.Canvas screen, look.Look look, str markdown, float32 mostWidth)
+{
+    return arrange(screen, look, markdown, mostWidth, noLinks, true);
+}
+
+public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32 mostWidth, Map<string, int64> links, bool isPage = false)
 {
     val joined = withoutLineEnds(markdown);
-    var writer = Arranger { mostWidth = mostWidth, words = Words {}, screen = &screen, links = &links };
+    var writer = Arranger { mostWidth = mostWidth, words = Words {}, screen = &screen, links = &links, isPage = isPage };
+    var table = List<str>();
     var bool isCode = false;
     var state = coloring.State.Code;
     for (line in joined.lines())
     {
+        if (isPage && !isCode && line.trimStart().startsWith("|"))
+        {
+            table.add(line);
+            continue;
+        }
+        if (!table.isEmpty)
+        {
+            addTable(var writer, look, exchange(var table, []));
+        }
         if (line.startsWith("```"))
         {
             isCode = !isCode;
@@ -147,12 +174,16 @@ public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32
         else if (hasText(line))
         {
             addWords(var writer, look, line);
-            writer.endLine(look.of(20));
+            writer.endLine(writer.rowHeight);
         }
         else if (!writer.words.lines.isEmpty && writer.lastEmptyHeight() == null)
         {
             writer.endLine(look.of(8));
         }
+    }
+    if (!table.isEmpty)
+    {
+        addTable(var writer, look, exchange(var table, []));
     }
     // Nothing is needed below the last line.
     while (true)
@@ -240,41 +271,147 @@ bool startsParagraph(str line)
     return digits > 0 && digits < 3 && text[digits..].startsWith(". ");
 }
 
+/// The cells in a row of a table.
+List<str> cellsOf(str row)
+{
+    var result = List<str>();
+    val inner = row.trim();
+    var usize start = 1;
+    var bool isCode = false;
+    for (index in 1..inner.length)
+    {
+        isCode = isCode != (inner[index] == '`');
+        if (inner[index] == '|' && !isCode && inner[index - 1] != '\\')
+        {
+            result.add(inner[start..index].trim());
+            start = index + 1;
+        }
+    }
+    return result;
+}
+
+/// Puts the cells of a table below each other. Those that are too long go on in the next line.
+void addTable(var Arranger writer, look.Look look, own List<str> rows)
+{
+    var widths = List<float32>();
+    for (index, row in rows)
+    {
+        for (column, cell in cellsOf(row))
+        {
+            // The second row only says that the first one has the titles.
+            val width = if (index == 1) 0 else writer.screen.widthOf(cell, look.words) + look.of(24);
+            if (column == widths.length)
+            {
+                widths.add(width);
+            }
+            widths[column] = max(widths[column], width);
+        }
+    }
+    // Wide columns share the room that the narrow ones leave.
+    val whole = widths.sum();
+    val narrow = writer.mostWidth / cast<float32>(max(widths.length, 1));
+    var float32 fixed = 0;
+    for (width in widths)
+    {
+        fixed += if (width <= narrow) width else 0;
+    }
+    for (var width in widths)
+    {
+        if (whole > writer.mostWidth && width > narrow)
+        {
+            width = width * (writer.mostWidth - fixed) / (whole - fixed);
+        }
+    }
+    for (index, row in rows)
+    {
+        if (index == 1)
+        {
+            continue;
+        }
+        writer.startRow();
+        var float32 left = 0;
+        for (column, cell in cellsOf(row))
+        {
+            writer.startCell(left, left + widths[column] - look.of(16));
+            addWords(var writer, look, cell, index == 0);
+            writer.endCell();
+            left += widths[column];
+        }
+        writer.endRow();
+    }
+}
+
 /// A paragraph with 'code' and **strong** words in it.
-void addWords(var Arranger writer, look.Look look, str whole)
+void addWords(var Arranger writer, look.Look look, str whole, bool isTitleOfTable = false)
 {
     val isTitle = whole.startsWith("#");
-    val isPoint = whole.trimStart().startsWith("- ") || whole.trimStart().startsWith("* ");
-    val line = if (isTitle) withoutSigns(whole) else if (isPoint) whole.trimStart()[2..] else whole;
-    if (isPoint)
+    val level = whole.find(" ") ?? 0;
+    val trimmed = whole.trimStart();
+    val isPoint = trimmed.startsWith("- ") || trimmed.startsWith("* ");
+    val number = if (writer.isPage && !isTitle && !isPoint && startsParagraph(whole)) trimmed.find(". ") else null;
+    val isQuote = writer.isPage && trimmed.startsWith("> ");
+    val line = if (isTitle) withoutSigns(whole) else if (isPoint || isQuote) trimmed[2..] else if (number != null) trimmed[number + 2..] else whole;
+    val inner = if (writer.isPage) look.of(cast<float32>((whole.length - trimmed.length) / 2) * 16) else 0;
+    if (isPoint || number != null)
     {
-        writer.add("•", look.words, look.theme.faint);
-        writer.startPoint(look.of(14));
+        writer.startPoint(inner);
+        writer.add(if (number != null) trimmed[..number + 1] else "•", look.words, look.theme.faint);
+        writer.startPoint(inner + look.of(if (number != null) 22 else 14));
+    }
+    else if (isQuote)
+    {
+        writer.startPoint(look.of(20));
+    }
+    var title = look.title;
+    writer.rowHeight = look.of(20);
+    if (isTitle && writer.isPage)
+    {
+        val size = switch (level)
+        {
+            1 => cast<float32>(1.8),
+            2 => 1.4,
+            3 => 1.2,
+            else => 1,
+        };
+        title.size = (title.size * size).round();
+        writer.rowHeight = look.of(10 + 18 * size);
     }
     var bool isCode = false;
-    var bool isStrong = false;
+    var bool isStrong = isTitleOfTable;
     var usize start = 0;
     var usize place = 0;
     while (place <= line.length)
     {
+        val link = if (isCode || !writer.isPage) null else linkAt(line, place);
         val isMark = place < line.length && (line[place] == '`' || !isCode && line[place..].startsWith("**"));
-        if (!isMark && place < line.length)
+        if (!isMark && link == null && place < line.length)
         {
             place += 1;
             continue;
         }
-        val style = if (isCode) canvas.Style { face = .Code, size = look.words.size } else if (isStrong || isTitle) look.title else look.words;
-        val color = if (isCode) look.theme.typeName else if (isStrong) look.theme.text else look.theme.text.withAlpha(210);
+        val style = if (isCode) canvas.Style { face = .Code, size = if (isTitle) title.size else look.words.size } else if (isStrong || isTitle) title else look.words;
+        val color = if (isCode) look.theme.typeName else if (isStrong || isTitle) look.theme.text else look.theme.text.withAlpha(if (isQuote) 150 else 210);
         for (word in line[start..place].split(" "))
         {
-            writer.addWord(word, style, color, look.of(20));
+            writer.addWord(word, style, color, writer.rowHeight);
         }
         writer.joinNext();
         if (place == line.length)
         {
             break;
         }
-        if (line[place] == '`')
+        if (link != null)
+        {
+            writer.startLink(link.target);
+            for (word in link.title.split(" "))
+            {
+                writer.addWord(withoutQuotes(word), if (isTitle || isStrong) title else look.words, look.theme.accent, writer.rowHeight);
+            }
+            writer.link = 0;
+            writer.joinNext();
+            place = link.end;
+        }
+        else if (line[place] == '`')
         {
             isCode = !isCode;
             place += 1;
@@ -288,6 +425,47 @@ void addWords(var Arranger writer, look.Look look, str whole)
     }
 }
 
+/// A word of code in the title of a link.
+str withoutQuotes(str word)
+{
+    usize start = if (word.startsWith("`")) 1 else 0;
+    val end = if (word.length > start && word.endsWith("`")) word.length - 1 else word.length;
+    return word[start..end];
+}
+
+ref struct Link
+{
+    str title;
+    str target;
+    usize end; // The place behind it.
+}
+
+/// A link such as '[title](target)', or a picture with '!' in front of it.
+?Link linkAt(str line, usize place)
+{
+    val start = if (line[place..].startsWith("![")) place + 1 else place;
+    if (!line[start..].startsWith("["))
+    {
+        return null;
+    }
+    val middle = line[start..].find("](") ?? return null;
+    val end = line[start + middle..].find(")") ?? return null;
+    val title = line[start + 1..start + middle];
+    if (title.contains("["))
+    {
+        return null;
+    }
+    return Link { title = title, target = line[start + middle + 2..start + middle + end], end = start + middle + end + 1 };
+}
+
+test "links in a page"
+{
+    val link = linkAt("See [the guide](docs/guide.md#a) now", 4) ?? return;
+    expect(link.title == "the guide" && link.target == "docs/guide.md#a" && link.end == 32);
+    expect(linkAt("a[0] (b)", 1) == null && linkAt("x", 1) == null);
+    expect(cellsOf("| a | `b | c` |").length == 2);
+}
+
 ref struct Arranger
 {
     *canvas.Canvas screen;
@@ -299,6 +477,44 @@ ref struct Arranger
     float32 indent = 0; // Of the next lines of a point in a list.
     bool needsSpace = false;
     bool isAfterSpace = false; // Which was added already.
+    bool isPage = false;
+    float32 rowHeight = 0; // Of what is added now.
+    int64 link = 0; // What the next words lead to in a page.
+    // In a table, the lines of the row, and the right edge of the cell.
+    ?usize firstOfRow = null;
+    usize lineOfCell = 0;
+    float32 widthOfPage = 0;
+
+    void startLink(str target) var
+    {
+        words.targets.add(string(target));
+        link = cast<int64>(words.targets.length);
+    }
+
+    /// The cells of a row begin in the same line.
+    void startRow() var
+    {
+        firstOfRow = words.lines.length;
+        widthOfPage = mostWidth;
+    }
+
+    void startCell(float32 left, float32 right) var
+    {
+        lineOfCell = firstOfRow ?? 0;
+        mostWidth = right;
+        startPoint(left);
+    }
+
+    void endCell() var
+    {
+        endLine(rowHeight);
+    }
+
+    void endRow() var
+    {
+        firstOfRow = null;
+        mostWidth = widthOfPage;
+    }
 
     void add(str content, canvas.Style style, shapes.Color color) var
     {
@@ -306,8 +522,8 @@ ref struct Arranger
         {
             // A function can be written with its parentheses.
             val name = if (content.endsWith("()")) content[..content.length - 2] else content;
-            val link = if (style.face == .Code) links.get(name) else null;
-            runs.add(Run { content = string(content), style = style, color = color, x = x, link = if (link != null) *link else 0 });
+            val known = if (style.face == .Code) links.get(name) else null;
+            runs.add(Run { content = string(content), style = style, color = color, x = x, link = if (known != null) *known else link });
             x += screen.widthOf(content, style);
         }
     }
@@ -360,8 +576,18 @@ ref struct Arranger
     void endLine(float32 height) var
     {
         words.width = max(words.width, x);
-        words.height += height;
-        words.lines.add(Line { runs = exchange(var runs, []), height = height });
+        if (firstOfRow != null && lineOfCell < words.lines.length)
+        {
+            // Another cell was here before.
+            val line = &var words.lines[lineOfCell];
+            line.runs.insertAll(line.runs.length, exchange(var runs, []));
+        }
+        else
+        {
+            words.height += height;
+            words.lines.add(Line { runs = exchange(var runs, []), height = height });
+        }
+        lineOfCell += 1;
         x = 0;
         indent = 0;
         needsSpace = false;

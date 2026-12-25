@@ -13,6 +13,7 @@ import pages.dialogs;
 import picture;
 import play;
 import programs;
+import remembered.unsaved;
 import std.console;
 import std.files;
 import std.paths;
@@ -87,6 +88,7 @@ import workspace;
             editor.draw();
         }
     }
+    editor.forgetUnsaved();
     editor.rememberAll();
     return if (player != null && player.hasFailed) 1 else 0;
 }
@@ -94,7 +96,8 @@ import workspace;
 /// Opens projects and files, or what was open the last time.
 void openAtStart(this var app.App editor, []string opened)
 {
-    if (opened.length == 0 && editor.settings.reopens && !editor.settings.projects.isEmpty)
+    val left = unsaved.list(editor.settingsFolder);
+    if (opened.length == 0 && (editor.settings.reopens || !left.isEmpty) && !editor.settings.projects.isEmpty)
     {
         editor.openTogether(editor.settings.projects.length - 1);
         return;

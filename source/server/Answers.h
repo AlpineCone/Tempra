@@ -24,6 +24,11 @@ public:
     llvm::json::Value typeDefinition(const std::string& path, EditorPosition position);
     llvm::json::Value implementations(const std::string& path, EditorPosition position);
     llvm::json::Value references(const std::string& path, EditorPosition position, bool withDeclaration);
+    /// The functions with something at a place: that one itself, those that use it, and those
+    /// that it uses. The last two get an item of the first one.
+    llvm::json::Value callItems(const std::string& path, EditorPosition position);
+    llvm::json::Value callsTo(const llvm::json::Object& item);
+    llvm::json::Value callsFrom(const llvm::json::Object& item);
     llvm::json::Value highlights(const std::string& path, EditorPosition position);
     llvm::json::Value prepareRename(const std::string& path, EditorPosition position);
     /// Sets `problem` if the name cannot be changed.
@@ -107,6 +112,11 @@ private:
         bool isDeclaration = false;
     };
 
+    /// The function, type or test around a place in a file, for a list of calls.
+    llvm::json::Value callItem(const Module& module, uint32_t offset);
+    /// What an item of a list of calls is about.
+    Place placeOf(const llvm::json::Object& item);
+
     /// All uses of what is at a place, each of them once.
     std::vector<Use> usesEverywhere(const Place& place);
     void addProblems(const View& view, bool ofOwn, std::map<std::string, llvm::json::Array>& result);
@@ -126,6 +136,8 @@ private:
 /// The address of a file for the editor, and back.
 std::string addressOf(const std::string& path);
 std::string pathOfAddress(const std::string& address);
+/// Reads a position out of a message. What is missing in it is 0.
+EditorPosition positionIn(const llvm::json::Object* object);
 
 /// Whether this type stands for a function that can be called.
 inline bool isCallable(const Type* type)

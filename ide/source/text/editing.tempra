@@ -5,6 +5,7 @@ import text.coloring;
 import text.documents;
 import text.folding;
 import text.places;
+import text.searching;
 import text.snippets;
 
 /// Something that the language server found.
@@ -1292,7 +1293,7 @@ public struct Editing
             return;
         }
         val wanted = document.textOf(caret.span);
-        val found = find(wanted, caret.span.end, true) ?? return;
+        val found = find(wanted, caret.span.end, searching.Rules { distinguishesCase = true }) ?? return;
         val isKnown = carets.any((each) => each.span == found);
         if (!isKnown)
         {
@@ -1302,7 +1303,7 @@ public struct Editing
     }
 
     /// Where a text comes next, going on at the start after the end. It has to be in one line.
-    public ?places.Span find(str wanted, places.Place start, bool distinguishesCase)
+    public ?places.Span find(str wanted, places.Place start, searching.Rules rules)
     {
         if (wanted.length == 0)
         {
@@ -1313,14 +1314,14 @@ public struct Editing
             val index = (start.line + i) % document.lineCount;
             val line = document.lineAt(index);
             val from = if (i == 0) min(start.column, line.length) else 0;
-            val column = findIn(line, wanted, from, distinguishesCase) ?? continue;
+            val column = searching.findIn(line, wanted, from, rules) ?? continue;
             return spanIn(index, column, wanted.length);
         }
         return null;
     }
 
     /// The same backwards, from the end of the text that would be found.
-    public ?places.Span findBefore(str wanted, places.Place start, bool distinguishesCase)
+    public ?places.Span findBefore(str wanted, places.Place start, searching.Rules rules)
     {
         if (wanted.length == 0)
         {
@@ -1335,7 +1336,7 @@ public struct Editing
             var usize from = 0;
             while (true)
             {
-                val column = findIn(line[..limit], wanted, from, distinguishesCase) ?? break;
+                val column = searching.findIn(line[..limit], wanted, from, rules) ?? break;
                 last = column;
                 from = column + 1;
             }
@@ -1348,7 +1349,7 @@ public struct Editing
     }
 
     /// Every place in some lines that has this text.
-    public List<places.Span> findAll(str wanted, usize firstLine, usize endLine, bool distinguishesCase)
+    public List<places.Span> findAll(str wanted, usize firstLine, usize endLine, searching.Rules rules)
     {
         var result = List<places.Span>();
         if (wanted.length == 0)
@@ -1360,7 +1361,7 @@ public struct Editing
             var usize from = 0;
             while (true)
             {
-                val column = findIn(document.lineAt(index), wanted, from, distinguishesCase) ?? break;
+                val column = searching.findIn(document.lineAt(index), wanted, from, rules) ?? break;
                 result.add(spanIn(index, column, wanted.length));
                 from = column + wanted.length;
             }
@@ -1649,27 +1650,6 @@ public bool hasTypeArguments(str before)
     };
 }
 
-?usize findIn(str line, str wanted, usize start, bool distinguishesCase)
-{
-    if (line.length < start + wanted.length)
-    {
-        return null;
-    }
-    if (distinguishesCase)
-    {
-        val column = line[start..].find(wanted) ?? return null;
-        return start + column;
-    }
-    for (column in start..line.length - wanted.length + 1)
-    {
-        if (line[column..column + wanted.length].equalsIgnoringCase(wanted))
-        {
-            return column;
-        }
-    }
-    return null;
-}
-
 places.Span spanIn(usize line, usize column, usize length)
 {
     return places.Span { start = places.Place { line = line, column = column }, end = places.Place { line = line, column = column + length } };
@@ -1891,10 +1871,10 @@ test "what belongs to a line stays with it when a step is taken back"
 test "searching"
 {
     val editing = editingWith("ab AB\nab", 0, 0);
-    expect((editing.find("ab", places.Place { line = 0, column = 1 }, true) ?? return).start.line == 1);
-    expect((editing.find("ab", places.Place { line = 0, column = 1 }, false) ?? return).start.column == 3);
-    expect((editing.findBefore("ab", places.Place { line = 0, column = 1 }, true) ?? return).start.line == 1);
-    expect(editing.findAll("ab", 0, 2, false).length == 3);
+    expect((editing.find("ab", places.Place { line = 0, column = 1 }, searching.Rules { distinguishesCase = true }) ?? return).start.line == 1);
+    expect((editing.find("ab", places.Place { line = 0, column = 1 }, searching.Rules {}) ?? return).start.column == 3);
+    expect((editing.findBefore("ab", places.Place { line = 0, column = 1 }, searching.Rules { distinguishesCase = true }) ?? return).start.line == 1);
+    expect(editing.findAll("ab", 0, 2, searching.Rules {}).length == 3);
 }
 
 test "the end of a statement"

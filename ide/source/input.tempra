@@ -115,7 +115,7 @@ void press(this var app.App editor, window.Key key, window.Modifiers modifiers)
     {
         return;
     }
-    val command = commands.commandFor(key, modifiers);
+    val command = editor.shortcuts.commandFor(commands.Combination { key = key, modifiers = modifiers });
     if (editor.ui.focused != 0 && (command == null || isForFields(command)))
     {
         // The fields above the text close with it themselves.

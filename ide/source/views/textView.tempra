@@ -8,7 +8,9 @@ import text.coloring;
 import text.documents;
 import text.editing;
 import text.places;
+import text.searching;
 import views.look;
+import views.words;
 
 public struct TextView
 {
@@ -37,18 +39,34 @@ public struct TextView
     float32 restY = 0;
     /// What the person is looking for in this file.
     public string wanted = string("");
-    public bool distinguishesCase = false;
+    public searching.Rules rules = searching.Rules {};
     /// The line where the program has stopped.
     public ?usize stoppedLine = null;
     /// Whether that line is one that only waits for a function to end.
     public bool isWaiting = false;
     /// Whether nobody should change this file here.
     public bool isReadOnly = false;
+    /// What the file contained when it was read or written the last time, with '\n' at the
+    /// ends of lines. If it has something else, another program was there.
+    public string onDisk;
+    /// The version of the text that is kept for the case that the editor stops.
+    public ?int32 keptVersion = null;
+
+    /// What the file shows if it is a picture, and how large. 0 is as large as there is room.
+    public ?canvas.Picture picture = null;
+    public float32 zoom = 0;
+    /// Whether a file in Markdown is shown as people should read it, and how that looks.
+    public bool showsPage = false;
+    public ?words.Words page = null;
+    public int32 pageVersion = -1;
+    public float32 pageWidth = 0;
+    public shapes.Point pageStart = shapes.Point { x = 0, y = 0 };
 
     public this(own string path, str content)
     {
         this.path = path;
         file = editing.Editing(content, coloring.languageOf(this.path));
+        onDisk = file.document.wholeText();
     }
 
     /// The name of the file without its folder.
@@ -57,6 +75,11 @@ public struct TextView
         val cut = path.findLast("/") ?? return path;
         return path[cut + 1..];
     }
+
+    public bool isMarkdown => path.endsWith(".md") || path.endsWith(".markdown");
+
+    /// Whether there is no text to be changed or searched on the screen.
+    public bool hidesText => picture != null || showsPage;
 
     public void showCaret() var
     {
@@ -444,7 +467,7 @@ public struct TextView
         }
         if (wanted.length != 0)
         {
-            for (span in file.findAll(wanted, firstLine, endLine, distinguishesCase))
+            for (span in file.findAll(wanted, firstLine, endLine, rules))
             {
                 fillSpan(var screen, span, colors.found, look.of(3));
             }

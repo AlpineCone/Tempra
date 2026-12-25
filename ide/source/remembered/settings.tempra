@@ -24,6 +24,15 @@ public struct Options
     public int32 explainDelay = 400; // In milliseconds.
 }
 
+/// The parts of the window of which only an edge is there until somebody clicks on it.
+public struct Folded
+{
+    public bool files = false;
+    public bool panel = false;
+    public bool calls = false; // The columns next to the variables in the debugger.
+    public bool breakpoints = false;
+}
+
 public ref struct Option
 {
     public str title;
@@ -89,7 +98,10 @@ public struct Settings
     public string wordsFont = "";
     /// Where the compiler is, if somebody had to show that.
     public string compiler = "";
+    /// Other keys for commands, by the titles of those. An empty text is none at all.
+    public Map<string, string> keys = Map<string, string>();
     public Options options = Options {};
+    public Folded folded = Folded {};
     public float32 treeWidth = 230;
     public float32 panelHeight = 200;
     public int32 windowWidth = 1360;

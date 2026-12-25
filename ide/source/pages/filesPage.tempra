@@ -18,6 +18,10 @@ internal void showFiles(this var app.App editor, shapes.Area area)
     _ = head.takeLeft(editor.ui.of(14));
     _ = head.takeRight(editor.ui.of(4));
     val size = editor.ui.of(28);
+    if (editor.ui.iconButton(widgets.numberOf("foldFiles"), widgets.inMiddle(head.takeRight(size), size), .Left, "Fold the files", 14))
+    {
+        editor.runHere(.FoldFiles);
+    }
     if (editor.ui.iconButton(widgets.numberOf("moreProjects"), widgets.inMiddle(head.takeRight(size), size), .Plus, "Open another project next to this one", 13))
     {
         editor.asked.keepsProjects = true;

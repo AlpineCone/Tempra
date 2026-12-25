@@ -1,0 +1,54 @@
+# Another program changes the file, and the editor stops before somebody could save. Run it with
+# tests/editor.sh, which goes on with savingAgain.txt.
+expect void main()
+wait 300
+
+# Without changes here, the file is as the other program wants it.
+outside main() => main() // One
+focus
+expect void main() // One
+
+# With changes in other lines, both are there.
+click import std.console
+key home
+type // Two
+key enter
+outside // One => // Three
+focus
+expectMessage Both changes are in it now
+expect // Two
+expect void main() // Three
+key ctrl+z
+expect void main() // One
+key ctrl+y
+press Save
+wait 500
+
+# In the same line, somebody has to choose.
+click void main
+key end
+type , four
+outside // Three => // Five
+focus
+expectMessage Saving asks what to keep
+press Save
+expectSeen Take the other
+picture outside.png
+press Cancel
+press Save
+press Take the other
+expect void main() // Five
+key ctrl+z
+expect void main() // Three, four
+outside // Five => // Eight
+press Save
+press Keep mine
+wait 300
+expect void main() // Three, four
+
+# This text is not saved, and comes back.
+click void main
+key end
+type , six
+wait 1500
+crash

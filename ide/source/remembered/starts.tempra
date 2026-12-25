@@ -1,0 +1,86 @@
+// How the program of a project is started: what stands behind its name, its folder, and its
+// environment variables.
+import std.paths;
+
+public struct Start
+{
+    public string arguments = "";
+    public string folder = ""; // From that of the project, which it is without this.
+    public string environment = ""; // Such as 'LOG=all NAME="Ada Lovelace"'.
+
+    public Start clone()
+    {
+        return Start { arguments = arguments.clone(), folder = folder.clone(), environment = environment.clone() };
+    }
+
+    public string folderIn(str project)
+    {
+        return if (folder == "") string(project) else paths.join(project, folder);
+    }
+
+    public Map<string, string> variables()
+    {
+        var result = Map<string, string>();
+        for (word in splitWords(environment))
+        {
+            val parts = word.cut("=") ?? continue;
+            if (!parts.before.isEmpty)
+            {
+                result.set(string(parts.before), string(parts.after));
+            }
+        }
+        return result;
+    }
+}
+
+/// Takes a text apart at its spaces. Those between quotes stay, and so does a quote behind '\'.
+public List<string> splitWords(str text)
+{
+    var result = List<string>();
+    var string word = "";
+    var bool hasWord = false;
+    var bool isQuoted = false;
+    for (index, letter in text)
+    {
+        val isEscaped = index > 0 && text[index - 1] == '\\';
+        if (letter == '"' && !isEscaped)
+        {
+            isQuoted = !isQuoted;
+            hasWord = true; // Two quotes are an empty text.
+        }
+        else if (letter.isSpace() && !isQuoted)
+        {
+            if (hasWord)
+            {
+                result.add(exchange(var word, string("")));
+            }
+            hasWord = false;
+        }
+        else if (letter != '\\' || !text[index + 1..].startsWith("\""))
+        {
+            word.append(text[index..index + 1]);
+            hasWord = true;
+        }
+    }
+    if (hasWord)
+    {
+        result.add(word);
+    }
+    return result;
+}
+
+test "the words of a command"
+{
+    val words = splitWords("--size 5  \"two words\" \"\" c:\\folder say=\\\"hi\\\" name=\"a b\"");
+    expect(words.length == 7 && words[1] == "5" && words[2] == "two words" && words[3] == "");
+    expect(words[4] == "c:\\folder" && words[5] == "say=\"hi\"" && words[6] == "name=a b");
+    expect(splitWords("  ").isEmpty);
+}
+
+test "how a program starts"
+{
+    val start = Start { folder = string("data"), environment = string("A=1 B=\"x y\" C= D") };
+    val variables = start.variables();
+    expect(variables.length == 3 && (variables.get("B") ?? return).view() == "x y");
+    expect(start.folderIn("/game") == paths.join("/game", "data") && Start {}.folderIn("/game") == "/game");
+}

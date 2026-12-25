@@ -4,6 +4,7 @@ import commands;
 import drawing.shapes;
 import pages.bars;
 import programs;
+import std.files;
 import std.math;
 import std.paths;
 import text.documents;
@@ -11,6 +12,7 @@ import text.editing;
 import text.places;
 import views.textView;
 import views.widgets;
+import views.words;
 import window;
 import workspace;
 
@@ -23,6 +25,15 @@ internal void showTabs(this var app.App editor, shapes.Area area)
     var line = area;
     editor.ui.screen.fill(line.takeBottom(1), colors.line);
     var rest = area;
+    if (editor.current < editor.views.length && editor.views[editor.current].isMarkdown)
+    {
+        _ = rest.takeRight(editor.ui.of(8));
+        val title = if (editor.views[editor.current].showsPage) "Change the text" else "Show as a page";
+        if (editor.ui.buttonAtRight(var rest, title, null, widgets.ButtonLook { isSolid = true }))
+        {
+            editor.runHere(.TogglePage);
+        }
+    }
     // If there are too many files, those in front of the visible one are left out.
     var usize first = 0;
     var float32 needed = 0;
@@ -169,14 +180,20 @@ void showFindBar(this var app.App editor, shapes.Area area)
     {
         editor.findNext(true);
     }
-    val isExact = editor.finder.distinguishesCase;
+    val isExact = editor.finder.rules.distinguishesCase;
     if (editor.ui.buttonAtLeft(var row, "Aa", null, widgets.ButtonLook { isSolid = !isExact, isStrong = isExact, hint = "Tell capital letters apart" }))
     {
-        editor.finder.distinguishesCase = !isExact;
+        editor.finder.rules.distinguishesCase = !isExact;
+    }
+    val wholeWords = editor.finder.rules.wholeWords;
+    if (editor.ui.buttonAtLeft(var row, "Words", null, widgets.ButtonLook { isSolid = !wholeWords, isStrong = wholeWords, hint = "Find only whole words" }))
+    {
+        editor.finder.rules.wholeWords = !wholeWords;
     }
     if (editor.ui.buttonAtLeft(var row, "In all files", null, solid))
     {
         editor.panel.search.set(editor.finder.wanted.content);
+        editor.panel.wholeWords = wholeWords;
         editor.searchFiles();
         editor.openPage(.Search);
     }
@@ -187,7 +204,7 @@ void showFindBar(this var app.App editor, shapes.Area area)
     if (editor.finder.wanted.content != "" && editor.current < editor.views.length)
     {
         val file = &editor.views[editor.current].file;
-        val found = file.findAll(editor.finder.wanted.content, 0, file.document.lineCount, editor.finder.distinguishesCase);
+        val found = file.findAll(editor.finder.wanted.content, 0, file.document.lineCount, editor.finder.rules);
         val caret = file.mainCaret.span;
         val number = found.find(caret);
         val text = if (found.isEmpty) string("Not in this file") else if (number == null) "{found.length} found" else "{number + 1} of {found.length}";
@@ -231,6 +248,16 @@ internal void showText(this var app.App editor, shapes.Area area)
         editor.showFindBar(rest.takeTop(editor.ui.of(if (editor.finder.replaces) 72 else 40)));
     }
     editor.textArea = rest;
+    if (editor.views[editor.current].picture != null)
+    {
+        editor.showPicture(rest);
+        return;
+    }
+    if (editor.views[editor.current].showsPage)
+    {
+        editor.showPage(rest);
+        return;
+    }
     val bar = rest.takeRight(editor.ui.of(12));
     editor.useMouse(rest);
     if (editor.current >= editor.views.length)
@@ -240,7 +267,7 @@ internal void showText(this var app.App editor, shapes.Area area)
     val hasFocus = editor.ui.focused == 0 && editor.picker == null && editor.renaming == null && editor.dialog == .Nothing && editor.isFocused;
     val shown = &var editor.views[editor.current];
     shown.wanted = if (editor.finder.isOpen) editor.finder.wanted.content.clone() else string("");
-    shown.distinguishesCase = editor.finder.distinguishesCase;
+    shown.rules = editor.finder.rules;
     shown.file.closesBrackets = editor.settings.options.closesBrackets;
     shown.file.opensBlocks = editor.settings.options.opensBlocks;
     shown.file.endsStatements = editor.settings.options.endsStatements;
@@ -261,6 +288,113 @@ internal void showText(this var app.App editor, shapes.Area area)
         shown.scrollX = x;
         shown.scrollY = y;
         editor.ui.drawAgainAt(editor.ui.now);
+    }
+}
+
+/// A Markdown file as people should read it.
+void showPage(this var app.App editor, shapes.Area area)
+{
+    val look = &editor.ui.look;
+    editor.ui.screen.fill(area, look.theme.background);
+    val shown = &var editor.views[editor.current];
+    var rest = area;
+    val bar = rest.takeRight(editor.ui.of(12));
+    val margin = max((rest.width - editor.ui.of(760)) / 2, editor.ui.of(30)).round();
+    val width = max(rest.width - 2 * margin, editor.ui.of(100));
+    val version = shown.file.document.version;
+    if (shown.page == null || shown.pageVersion != version || shown.pageWidth != width)
+    {
+        shown.page = words.arrangePage(editor.ui.screen, *look, shown.file.document.wholeText(), width);
+        shown.pageVersion = version;
+        shown.pageWidth = width;
+    }
+    val height = shown.page.height + editor.ui.of(60);
+    val step = look.lineHeight * 3;
+    if (editor.ui.isOver(area))
+    {
+        shown.scrollY += editor.ui.wheelY * step * -1;
+    }
+    shown.scrollY = editor.ui.scrollBar(widgets.numberOf("textScroll"), bar, shown.scrollY, rest.height, height).clamp(0, max(height - rest.height, 0));
+    val start = shapes.Point { x = rest.x + margin, y = rest.y + editor.ui.of(24) - shown.scrollY };
+    shown.pageStart = start;
+    editor.ui.screen.clip(rest);
+    var ?string target = null;
+    shown.page.draw(var editor.ui.screen, start);
+    val touch = editor.ui.touch(widgets.numberOf("page"), rest);
+    val link = if (editor.ui.isOver(rest)) shown.page.linkAt(editor.ui.screen, start, editor.ui.pointer) else 0;
+    if (link != 0)
+    {
+        editor.ui.pointerShape = .Hand;
+        target = if (touch.isPressed) shown.page.targetOf(link) else null;
+    }
+    editor.ui.screen.clip(null);
+    if (target != null)
+    {
+        editor.followLink(target);
+    }
+}
+
+/// Opens what a link in a page leads to: another file, or something in the web.
+void followLink(this var app.App editor, str target)
+{
+    if (target.contains("://") || target.startsWith("mailto:"))
+    {
+        window.openInSystem(target);
+        return;
+    }
+    val end = target.find("#") ?? target.length;
+    val file = target[..end];
+    if (file.isEmpty)
+    {
+        return;
+    }
+    val path = paths.simplify(paths.join(paths.folder(editor.views[editor.current].path), file));
+    if (files.isFolder(path) || !files.exists(path))
+    {
+        editor.say("There is no file '{file}'");
+    }
+    else if (editor.open(path) && editor.views[editor.current].isMarkdown)
+    {
+        editor.views[editor.current].showsPage = true;
+    }
+}
+
+/// A picture in the middle, with its size below. The wheel makes it larger and smaller.
+void showPicture(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.ui.screen.fill(area, colors.background);
+    var rest = area;
+    val about = rest.takeBottom(editor.ui.of(34));
+    val shown = &var editor.views[editor.current];
+    if (shown.picture == null)
+    {
+        return;
+    }
+    val room = rest.inside(editor.ui.of(20));
+    val fitting = min(min(room.width / shown.picture.width, room.height / shown.picture.height), 1);
+    if (editor.ui.isOver(rest) && editor.ui.wheelY != 0)
+    {
+        val before = if (shown.zoom == 0) fitting else shown.zoom;
+        shown.zoom = (if (editor.ui.wheelY > 0) before * 1.25 else before / 1.25).clamp(0.02, 40);
+    }
+    val scale = if (shown.zoom == 0) fitting else shown.zoom;
+    val width = (shown.picture.width * scale).round();
+    val height = (shown.picture.height * scale).round();
+    val place = shapes.Area { x = (room.center.x - width / 2).round(), y = (room.center.y - height / 2).round(), width = width, height = height };
+    editor.ui.screen.clip(rest);
+    // What is transparent can be told apart from what has the color of the window.
+    editor.ui.screen.fill(place, colors.raised);
+    editor.ui.screen.drawPicture(shown.picture, place);
+    editor.ui.screen.clip(null);
+    val size = "{shown.picture.width:.0} × {shown.picture.height:.0} pixels, shown at {scale * 100:.0} %";
+    val start = (about.center.x - editor.ui.screen.widthOf(size, editor.ui.look.small) / 2).round();
+    editor.ui.writeSmall(shapes.Area { x = start, y = about.y, width = about.right - start, height = about.height }, size, colors.faint);
+    var row = widgets.inMiddle(about, editor.ui.of(26));
+    _ = row.takeRight(editor.ui.of(12));
+    if (shown.zoom != 0 && editor.ui.buttonAtRight(var row, "Show all of it", null, widgets.ButtonLook { isSolid = true }))
+    {
+        editor.views[editor.current].zoom = 0;
     }
 }
 

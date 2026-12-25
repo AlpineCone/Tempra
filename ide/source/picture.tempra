@@ -1,5 +1,6 @@
 // Draws the whole window, and does at once what the mouse does with each part of it.
 import app;
+import drawing.shapes;
 import pages.bars;
 import pages.dialogs;
 import pages.filesPage;
@@ -10,6 +11,21 @@ import pages.textPage;
 import std.math;
 import views.widgets;
 import window;
+
+/// How wide the edge of a folded part is.
+internal float32 edgeWidth = 26;
+
+/// What is left of a part that is folded to a side. A click anywhere on it brings the part back.
+internal bool showEdge(this var app.App editor, shapes.Area area, bool isLeft, str hint)
+{
+    val colors = editor.ui.look.theme;
+    var rest = area;
+    val isClicked = editor.ui.button(widgets.numberOf(hint), rest, null, "", widgets.ButtonLook { hint = hint });
+    editor.ui.name(hint, rest);
+    _ = rest.takeTop(editor.ui.of(6));
+    editor.ui.screen.drawIcon(if (isLeft) .Right else .Left, rest.takeTop(editor.ui.of(26)), editor.ui.of(14), colors.faint);
+    return isClicked;
+}
 
 internal void draw(this var app.App editor)
 {
@@ -29,18 +45,35 @@ internal void draw(this var app.App editor)
     {
         if (editor.showsTree && !editor.folders.isEmpty)
         {
+            val isFolded = editor.settings.folded.files;
             val width = min(editor.ui.of(editor.settings.treeWidth), (whole.width * 0.6).round());
-            editor.showFiles(rest.takeLeft(width));
-            if (editor.ui.divider(widgets.numberOf("filesEdge"), rest.takeLeft(1), true))
+            if (isFolded)
+            {
+                if (editor.showEdge(rest.takeLeft(editor.ui.of(edgeWidth)), true, "Show the files again"))
+                {
+                    editor.settings.folded.files = false;
+                }
+                editor.ui.screen.fill(rest.takeLeft(1), editor.ui.look.theme.line);
+            }
+            else
+            {
+                editor.showFiles(rest.takeLeft(width));
+            }
+            if (!isFolded && editor.ui.divider(widgets.numberOf("filesEdge"), rest.takeLeft(1), true))
             {
                 editor.settings.treeWidth = ((editor.ui.pointer.x - inside.x) / editor.ui.look.scale).clamp(120, 800);
             }
         }
         if (editor.showsPanel)
         {
-            val height = min(editor.ui.of(editor.settings.panelHeight), (rest.height * 0.8).round());
+            val isFolded = editor.settings.folded.panel;
+            val height = if (isFolded) editor.ui.of(panelPage.titleHeight) else min(editor.ui.of(editor.settings.panelHeight), (rest.height * 0.8).round());
             editor.showPanel(rest.takeBottom(height));
-            if (editor.ui.divider(widgets.numberOf("panelEdge"), rest.takeBottom(1), false))
+            if (isFolded)
+            {
+                editor.ui.screen.fill(rest.takeBottom(1), editor.ui.look.theme.line);
+            }
+            else if (editor.ui.divider(widgets.numberOf("panelEdge"), rest.takeBottom(1), false))
             {
                 editor.settings.panelHeight = ((inside.bottom - editor.ui.pointer.y) / editor.ui.look.scale).clamp(80, 1200);
             }

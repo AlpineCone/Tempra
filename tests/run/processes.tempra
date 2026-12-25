@@ -21,6 +21,7 @@ int32 main([]string arguments)
         "show" => showArguments(arguments[1..]),
         "copy" => copyInput(),
         "folder" => showFolder(),
+        "variables" => showVariables(),
         "exit" => processes.exit(arguments[1].parse<int32>() catch (_) 1),
         "wait" => waitForever(),
         else => 99,
@@ -52,6 +53,17 @@ int32 showFolder()
 {
     val isThere = files.exists("inner.txt");
     console.print("{isThere}");
+    return 0;
+}
+
+int32 showVariables()
+{
+    for (name in ["TEMPRA_ONE", "TEMPRA_TWO", "PATH"])
+    {
+        val value = processes.environment(name) ?? "nothing";
+        val shown = if (name == "PATH") "{value != "nothing"}" else value.clone();
+        console.print(" {shown}");
+    }
     return 0;
 }
 
@@ -100,6 +112,17 @@ processes.ProcessError!void testAll()
     }
     _ = try inFolder.wait();
 
+    // Other environment variables
+    var environment = Map<string, string>();
+    environment.set("TEMPRA_ONE", "1 = one");
+    environment.set("TEMPRA_TWO", "zwei 🙂");
+    var withVariables = try processes.start([program, "variables"], processes.StartOptions { environment = environment, connectsOutput = true });
+    if (withVariables.output != null)
+    {
+        console.printLine("variables:{try withVariables.output.readText()}");
+    }
+    _ = try withVariables.wait();
+
     // Ends a program that would never end.
     for (isSeparate in [false, true])
     {
@@ -126,6 +149,7 @@ processes.ProcessError!void testAll()
 // 2: second
 // copier: 0
 // in the folder: true
+// variables: 1 = one zwei 🙂 true
 // stopped: 137
 // stopped: 137
 // no program: it does not exist

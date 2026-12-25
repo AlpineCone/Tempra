@@ -1,6 +1,8 @@
 // What a program in the debugger does: the running functions, their variables, and where it stops.
 import app;
+import drawing.icons;
 import drawing.shapes;
+import picture;
 import programs;
 import std.math;
 import std.paths;
@@ -12,13 +14,29 @@ internal void showDebugger(this var app.App editor, shapes.Area area)
 {
     val colors = editor.ui.look.theme;
     var rest = area;
-    val calls = rest.takeLeft((area.width * 0.25).round());
+    val folded = editor.settings.folded;
+    val edge = editor.ui.of(picture.edgeWidth);
+    val calls = rest.takeLeft(if (folded.calls) edge else (area.width * 0.25).round());
     editor.ui.screen.fill(rest.takeLeft(1), colors.line);
-    val stops = rest.takeRight((area.width * 0.25).round());
+    val stops = rest.takeRight(if (folded.breakpoints) edge else (area.width * 0.25).round());
     editor.ui.screen.fill(rest.takeRight(1), colors.line);
-    editor.showCalls(calls);
+    if (!folded.calls)
+    {
+        editor.showCalls(calls);
+    }
+    else if (editor.showEdge(calls, true, "Show the functions again"))
+    {
+        editor.settings.folded.calls = false;
+    }
     editor.showVariables(rest);
-    editor.showBreakpoints(stops);
+    if (!folded.breakpoints)
+    {
+        editor.showBreakpoints(stops);
+    }
+    else if (editor.showEdge(stops, false, "Show the breakpoints again"))
+    {
+        editor.settings.folded.breakpoints = false;
+    }
 }
 
 /// The title of a column. Returns what is left of the row.
@@ -27,6 +45,13 @@ shapes.Area showHead(this var app.App editor, var shapes.Area area, str title)
     val head = widgets.withMargin(area.takeTop(editor.ui.of(28)), editor.ui.of(12));
     _ = editor.ui.screen.writeIn(head, title, editor.ui.look.title, editor.ui.look.theme.faint);
     return head;
+}
+
+/// The button that folds a column to its side.
+bool foldButton(this var app.App editor, var shapes.Area head, icons.Icon icon, str hint)
+{
+    val size = editor.ui.of(22);
+    return editor.ui.iconButton(widgets.numberOf(hint), widgets.inMiddle(head.takeRight(size), size), icon, hint, 13);
 }
 
 /// Writes a sentence over several lines.
@@ -55,7 +80,11 @@ void showCalls(this var app.App editor, shapes.Area area)
 {
     val look = editor.ui.look;
     var rest = area;
-    _ = editor.showHead(var rest, "Functions that are running");
+    var head = editor.showHead(var rest, "Functions that are running");
+    if (editor.foldButton(var head, .Left, "Fold the functions"))
+    {
+        editor.settings.folded.calls = true;
+    }
     if (editor.variables.frames.isEmpty)
     {
         editor.writeHelp(rest, if (editor.session != null) "The program runs. It stops at a breakpoint, or with the button Pause." else "Click on Debug at the top to run the program step by step.");
@@ -245,6 +274,10 @@ void showBreakpoints(this var app.App editor, shapes.Area area)
     val look = editor.ui.look;
     var rest = area;
     var head = editor.showHead(var rest, "Breakpoints");
+    if (editor.foldButton(var head, .Right, "Fold the breakpoints"))
+    {
+        editor.settings.folded.breakpoints = true;
+    }
     var all = List<Listed>();
     for (path in editor.filesWithBreakpoints())
     {

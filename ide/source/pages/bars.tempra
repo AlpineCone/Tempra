@@ -49,7 +49,7 @@ internal void showTopBar(this var app.App editor, shapes.Area area)
         }
         val place = widgets.inMiddle(bar.takeRight(editor.ui.of(32)), editor.ui.of(28));
         val entry = commands.entryOf(command);
-        val style = widgets.ButtonLook { hint = commands.describe(command), isEnabled = editor.canDo(command) };
+        val style = widgets.ButtonLook { hint = editor.shortcuts.titleOf(command), isEnabled = editor.canDo(command) };
         editor.ui.name(entry.title, place);
         if (editor.ui.button(widgets.numberOf("tool", cast<usize>(cast<uint8>(command))), place, entry.icon, "", style))
         {
@@ -287,7 +287,7 @@ void showMenu(this var app.App editor, commands.Menu menu, shapes.Area whole)
         if (each != null)
         {
             val entry = commands.entryOf(each);
-            val keys = commands.describeKeys(entry);
+            val keys = editor.shortcuts.describe(entry);
             val space = if (keys != "") editor.ui.screen.widthOf(keys, editor.ui.look.small) + editor.ui.of(30) else 0;
             width = max(width, editor.ui.widthOf(entry.title) + editor.ui.of(56) + space);
         }
@@ -327,7 +327,7 @@ void showMenu(this var app.App editor, commands.Menu menu, shapes.Area whole)
             editor.ui.screen.drawIcon(icon, mark, editor.ui.of(14), faint);
         }
         _ = row.takeRight(editor.ui.of(10));
-        val keys = commands.describeKeys(entry);
+        val keys = editor.shortcuts.describe(entry);
         editor.ui.writeSmall(row.takeRight(editor.ui.screen.widthOf(keys, editor.ui.look.small) + 1), keys, faint);
         editor.ui.write(row, entry.title, if (isEnabled) colors.text else faint);
         chosen = if (touch.isClicked && isEnabled) each else chosen;

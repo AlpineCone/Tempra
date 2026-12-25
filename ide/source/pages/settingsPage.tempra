@@ -1,5 +1,6 @@
 // How the editor looks and what it does by itself. Every change shows at once.
 import app;
+import commands;
 import drawing.canvas;
 import drawing.installedFonts;
 import drawing.shapes;
@@ -18,6 +19,7 @@ internal enum Page
     Colors,
     Fonts,
     Editor,
+    Keys,
 
     str title()
     {
@@ -26,6 +28,7 @@ internal enum Page
             .Colors => "Colors",
             .Fonts => "Fonts and sizes",
             .Editor => "While you write",
+            .Keys => "Keys",
         };
     }
 }
@@ -41,6 +44,9 @@ internal struct State
     rows.Rows wordsRows = rows.Rows {};
     field.Field codeSearch = field.Field {}; // For the name of a font.
     field.Field wordsSearch = field.Field {};
+    rows.Rows keyRows = rows.Rows {};
+    field.Field keySearch = field.Field {};
+    string waitsFor = ""; // The command whose keys are pressed next.
     rows.Rows optionRows = rows.Rows {};
     field.Field number = field.Field {};
     // Where the color is in the picker. The hue of gray is the one that was there before.
@@ -63,7 +69,7 @@ internal void showSettings(this var app.App editor, shapes.Area whole)
     _ = rest.takeLeft(editor.ui.of(20));
     _ = editor.ui.screen.writeIn(side.takeTop(editor.ui.of(26)), "Settings", editor.ui.look.heading, colors.text);
     _ = side.takeTop(editor.ui.of(12));
-    for (index, page in [Page.Colors, .Fonts, .Editor])
+    for (index, page in [Page.Colors, .Fonts, .Editor, .Keys])
     {
         val row = side.takeTop(editor.ui.of(32));
         val touch = editor.ui.row(widgets.numberOf("settingsPage", index), row, row, page == editor.settingsState.page);
@@ -71,6 +77,7 @@ internal void showSettings(this var app.App editor, shapes.Area whole)
         if (touch.isClicked)
         {
             editor.settingsState.page = page;
+            editor.settingsState.waitsFor = "";
             editor.ui.focused = 0;
         }
         editor.ui.write(widgets.withMargin(row, editor.ui.of(12)), page.title(), colors.text);
@@ -96,6 +103,7 @@ internal void showSettings(this var app.App editor, shapes.Area whole)
         .Colors => editor.showColors(rest),
         .Fonts => editor.showFonts(rest),
         .Editor => editor.showOptions(rest),
+        .Keys => editor.showKeys(rest),
     }
 }
 
@@ -118,6 +126,11 @@ void goBackToUsual(this var app.App editor)
             _ = editor.useFont(.Words, "");
         }
         .Editor => editor.settings.options = settings.Options {},
+        .Keys =>
+        {
+            editor.settings.keys.clear();
+            editor.useKeys();
+        }
     }
     editor.setLook();
 }
@@ -447,6 +460,105 @@ void showOptions(this var app.App editor, shapes.Area area)
     }
     _ = list;
     editor.ui.endList();
+}
+
+// --------------------------------------------------------------------- keys
+
+/// All commands with their keys. A click on one waits for others.
+void showKeys(this var app.App editor, shapes.Area area)
+{
+    val colors = editor.ui.look.theme;
+    editor.takeNewKeys();
+    var rest = area;
+    val search = editor.ui.textField(widgets.numberOf("keySearch"), rest.takeTop(editor.ui.of(28)), var editor.settingsState.keySearch, "Search for a command, or for keys");
+    _ = search;
+    _ = rest.takeTop(editor.ui.of(8));
+    editor.ui.write(rest.takeBottom(editor.ui.of(24)), "Click on a command, and press the new keys. Backspace leaves it without any.", colors.faint);
+    val wanted = string(editor.settingsState.keySearch.content.trim());
+    var shown = List<commands.Entry>();
+    for (entry in commands.entries)
+    {
+        val isKnown = shown.any((each) => each.title == entry.title);
+        val fits = entry.title.toLower().contains(wanted.toLower()) || editor.shortcuts.describe(entry).toLower().contains(wanted.toLower());
+        if (!isKnown && fits)
+        {
+            shown.add(entry);
+        }
+    }
+    val list = editor.ui.startList(widgets.numberOf("keys"), var editor.settingsState.keyRows, rest, editor.ui.of(30), shown.length);
+    for (index in editor.settingsState.keyRows.first..editor.settingsState.keyRows.end)
+    {
+        val entry = shown[index];
+        var place = editor.settingsState.keyRows.areaOf(index);
+        val isWaiting = editor.settingsState.waitsFor == entry.title;
+        val isOwn = editor.settings.keys.contains(entry.title);
+        val undo = place.takeRight(editor.ui.of(34));
+        if (isOwn && editor.ui.iconButton(widgets.numberOf("usualKeys", index), widgets.inMiddle(undo, editor.ui.of(24)), .Undo, "The usual keys", 13))
+        {
+            _ = editor.settings.keys.remove(entry.title);
+            editor.useKeys();
+        }
+        val touch = editor.ui.row(widgets.numberOf("keysOf", index), place, list, isWaiting);
+        editor.ui.name("Keys of {entry.title}", place.common(list));
+        if (touch.isClicked)
+        {
+            editor.settingsState.waitsFor = string(if (isWaiting) "" else entry.title);
+            editor.ui.focused = 0;
+        }
+        var row = widgets.withMargin(place, editor.ui.of(8));
+        val keys = if (isWaiting) string("Press the keys…") else editor.shortcuts.describe(entry);
+        editor.ui.write(row.takeRight(editor.ui.of(150)), keys, if (isWaiting || isOwn) colors.accent else colors.faint);
+        editor.ui.write(row, entry.title, colors.text);
+    }
+    editor.ui.endList();
+}
+
+/// Gives the command that waits for it the keys that were pressed.
+void takeNewKeys(this var app.App editor)
+{
+    if (editor.settingsState.waitsFor.isEmpty)
+    {
+        return;
+    }
+    for (input in exchange(var editor.ui.inputs, []))
+    {
+        val keys = switch (input)
+        {
+            .Key(key, others) => commands.Combination { key = key, modifiers = others },
+            .Text(_) => commands.Combination {},
+        };
+        if (keys.key == .Other)
+        {
+            continue;
+        }
+        val title = editor.settingsState.waitsFor.clone();
+        val isRemoved = keys.key == .Backspace && !keys.isFree;
+        if (keys.key != .Escape && !isRemoved && !keys.isFree)
+        {
+            editor.say(string("Only together with Ctrl or Alt, because these keys are for writing"));
+            return;
+        }
+        editor.settingsState.waitsFor = "";
+        if (keys.key == .Escape)
+        {
+            return;
+        }
+        val before = if (isRemoved) null else editor.shortcuts.commandFor(keys);
+        if (before != null && commands.entryOf(before).title != title)
+        {
+            // The same keys cannot mean two things.
+            editor.settings.keys.set(string(commands.entryOf(before).title), string(""));
+        }
+        editor.settings.keys.set(title, if (isRemoved) string("") else commands.writeKeys(keys, true));
+        editor.useKeys();
+        return;
+    }
+}
+
+void useKeys(this var app.App editor)
+{
+    editor.shortcuts = commands.Shortcuts(editor.settings.keys);
+    editor.needsPicture = true;
 }
 
 /// What was turned off goes away from the text at once.

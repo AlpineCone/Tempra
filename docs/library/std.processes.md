@@ -89,6 +89,11 @@ How a program is started.
 
   The folder that the program works in. Without it, that of this program.
 
+- `Map<string, string> environment = Map<string, string>()`
+
+  Environment variables that the program gets besides those of this program, or with
+  another value than here.
+
 - `bool connectsInput = false`
 
   Whether this program writes what the other one reads.

@@ -1,0 +1,68 @@
+// How a text is found in a line.
+
+/// What counts as the same text.
+public struct Rules
+{
+    public bool distinguishesCase = false;
+    public bool wholeWords = false;
+}
+
+/// The first place from 'start' on, or null.
+public ?usize findIn(str line, str wanted, usize start, Rules rules)
+{
+    if (wanted.isEmpty || line.length < start + wanted.length)
+    {
+        return null;
+    }
+    var from = start;
+    while (from + wanted.length <= line.length)
+    {
+        val column = findText(line, wanted, from, rules.distinguishesCase) ?? return null;
+        if (!rules.wholeWords || isWhole(line, column, column + wanted.length))
+        {
+            return column;
+        }
+        from = column + 1;
+    }
+    return null;
+}
+
+?usize findText(str line, str wanted, usize start, bool distinguishesCase)
+{
+    if (distinguishesCase)
+    {
+        val column = line[start..].find(wanted) ?? return null;
+        return start + column;
+    }
+    for (column in start..line.length - wanted.length + 1)
+    {
+        if (line[column..column + wanted.length].equalsIgnoringCase(wanted))
+        {
+            return column;
+        }
+    }
+    return null;
+}
+
+/// Whether no word goes on over the start or the end of a part.
+bool isWhole(str line, usize start, usize end)
+{
+    val goesOnBefore = start > 0 && isInWord(line[start - 1]) && isInWord(line[start]);
+    val goesOnAfter = end < line.length && isInWord(line[end - 1]) && isInWord(line[end]);
+    return !goesOnBefore && !goesOnAfter;
+}
+
+/// Letters outside of ASCII have bytes from 128 on.
+bool isInWord(char8 letter)
+{
+    return letter.isLetter() || letter.isDigit() || letter == '_' || cast<uint8>(letter) >= 128;
+}
+
+test "whole words"
+{
+    val whole = Rules { wholeWords = true };
+    expect(findIn("counter count", "count", 0, whole) == 8 && findIn("counter count", "count", 0, Rules {}) == 0);
+    expect(findIn("a.b", ".", 0, whole) == 1 && findIn("recount", "count", 0, whole) == null);
+    expect(findIn("Count", "count", 0, whole) == 0 && findIn("Count", "count", 0, Rules { distinguishesCase = true }) == null);
+    expect(findIn("x", "", 0, whole) == null);
+}

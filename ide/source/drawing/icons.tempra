@@ -7,6 +7,7 @@ public enum Icon
 {
     Close,
     Right, // Something that can be opened.
+    Left,
     Down,
     Up,
     Folder,
@@ -65,6 +66,7 @@ Drawing drawingOf(Icon icon)
     {
         .Close => Drawing { path = "M4 4L12 12M12 4L4 12" },
         .Right => Drawing { path = "M6 4L10 8L6 12" },
+        .Left => Drawing { path = "M10 4L6 8L10 12" },
         .Down => Drawing { path = "M4 6L8 10L12 6" },
         .Up => Drawing { path = "M4 10L8 6L12 10" },
         .Folder => Drawing { path = "M2 13L2 3.5L6 3.5L7.5 5.5L14 5.5L14 13Z" },

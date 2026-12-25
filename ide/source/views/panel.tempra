@@ -103,6 +103,7 @@ public struct Panel
     public PageContent uses = PageContent {};
     public PageContent found = PageContent {};
     public PageContent output = PageContent {};
+    public bool wholeWords = false; // In the search.
     public field.Field search = field.Field {};
     public field.Field replacement = field.Field {};
     public field.Field watched = field.Field {};

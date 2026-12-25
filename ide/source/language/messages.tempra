@@ -41,6 +41,31 @@ public struct Location
     public Range range;
 }
 
+/// A function in an answer about calls.
+public struct Caller
+{
+    public string name;
+    public string uri;
+}
+
+public struct Call
+{
+    public Caller from;
+    public List<Range> fromRanges = [];
+}
+
+/// Asks who calls what has its name here.
+public struct AboutCalls
+{
+    public CallItem item;
+}
+
+public struct CallItem
+{
+    public string uri;
+    public Range selectionRange;
+}
+
 public struct Markup
 {
     public string value = "";

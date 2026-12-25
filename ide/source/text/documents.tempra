@@ -88,6 +88,11 @@ public struct Document
 
     public places.Place lastPlace => places.Place { line = lines.length - 1, column = lines[lines.length - 1].length };
 
+    public places.Span wholeSpan()
+    {
+        return places.Span { start = places.Place { line = 0, column = 0 }, end = lastPlace };
+    }
+
     public bool canUndo => !done.isEmpty;
     public bool canRedo => !undone.isEmpty;
     public bool isChanged => savedAt == null || savedAt != done.length;
@@ -100,7 +105,7 @@ public struct Document
     /// The whole text, with '\n' at the ends of lines.
     public string wholeText()
     {
-        return textOf(places.Span { start = places.Place { line = 0, column = 0 }, end = lastPlace });
+        return textOf(wholeSpan());
     }
 
     /// The whole text as it belongs into the file.

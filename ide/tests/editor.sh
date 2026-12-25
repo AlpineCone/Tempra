@@ -1,9 +1,17 @@
 #!/bin/bash
 # <compiler> <editor> [script]: uses the editor in a real window as the script says, which is
-# editor.txt, projects.txt or debugging.txt. The pictures are left in the current folder.
+# editor.txt or another one in this folder. The pictures are left in the current folder.
 set -e
 folder=$(cd "$(dirname "$0")" && pwd)
 script=${3:-editor}
-rm -rf sample && cp -r "$folder/sample" sample
+rm -rf sample settings && cp -r "$folder/sample" sample
 if [ "$(uname)" = Linux ] && [ -z "$DISPLAY" ]; then run="xvfb-run -a"; fi
-TEMPRA=$1 $run "$2" --play "$folder/$script.txt" sample/source/main.tempra
+play() { TEMPRA=$1 $run "$2" --play "$folder/$3.txt" "${@:4}"; }
+if [ "$script" = saving ]
+then
+    # The editor stops at the end of the first one, and has to know everything afterwards.
+    play "$1" "$2" saving --settings settings sample/source/main.tempra
+    play "$1" "$2" savingAgain --settings settings
+else
+    play "$1" "$2" "$script" sample/source/main.tempra
+fi

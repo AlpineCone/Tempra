@@ -250,6 +250,6 @@ str invitationOf(Purpose purpose)
         .NamesHere => "Name in this file",
         .Line => "Number of a line",
         .Fixes => "What should be changed?",
-        .Programs => "Program to debug",
+        .Programs => "Program to start",
     };
 }

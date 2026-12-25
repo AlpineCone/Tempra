@@ -21,6 +21,7 @@ public enum Reply
     Hover(?messages.Hover hover),
     Signature(?messages.SignatureHelp help),
     Definition(?messages.Location place),
+    Callers(List<messages.Call> calls),
     References(List<messages.Location> places),
     Symbols(List<messages.Symbol> symbols),
     FoundSymbols(List<messages.FoundSymbol> symbols),
@@ -51,6 +52,7 @@ enum Purpose : Copyable
     Signature,
     Definition,
     References,
+    Callers,
     Symbols,
     FoundSymbols,
     Highlights,
@@ -197,6 +199,13 @@ public struct Client
         return ask("textDocument/references", about, .References);
     }
 
+    public int64 askCallers(str path, places.Place place) var
+    {
+        val start = messages.positionOf(place);
+        val item = messages.CallItem { uri = addresses.addressOf(path), selectionRange = messages.Range { start = start, end = start } };
+        return ask("callHierarchy/incomingCalls", messages.AboutCalls { item = item }, .Callers);
+    }
+
     public int64 askHighlights(str path, places.Place place) var
     {
         return ask("textDocument/documentHighlight", aboutPlace(path, place), .Highlights);
@@ -299,6 +308,7 @@ public struct Client
             .Hover => return .Hover(try resultOf<messages.Hover>(text)),
             .Signature => return .Signature(try resultOf<messages.SignatureHelp>(text)),
             .Definition => return .Definition(try resultOf<messages.Location>(text)),
+            .Callers => return .Callers(try listOf<messages.Call>(text)),
             .References => return .References(try listOf<messages.Location>(text)),
             .Symbols => return .Symbols(try listOf<messages.Symbol>(text)),
             .FoundSymbols => return .FoundSymbols(try listOf<messages.FoundSymbol>(text)),

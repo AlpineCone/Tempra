@@ -6,6 +6,8 @@ import programs;
 import projectFiles;
 import remembered.memories;
 import remembered.settings;
+import remembered.starts;
+import remembered.unsaved;
 import std.files;
 import std.paths;
 import std.processes;
@@ -79,6 +81,7 @@ void addProject(this var app.App editor, str folder)
     {
         editor.variables.watch(each);
     }
+    editor.starts.set(string(folder), memory.start.clone());
     if (editor.folders.length == 1)
     {
         editor.mode = app.modeCalled(memory.mode);
@@ -93,6 +96,14 @@ void addProject(this var app.App editor, str folder)
             view.file.goTo(place);
             view.showCaret();
             shown = if (index == memory.current || shown == null) each.path.clone() else shown;
+        }
+    }
+    // If the editor has stopped before somebody could save, that text comes back.
+    for (path in unsaved.list(editor.settingsFolder))
+    {
+        if (projectFiles.isInside(path, folder) && editor.indexOfFile(path) == null && editor.open(path))
+        {
+            shown = shown ?? path.clone();
         }
     }
     // Without a memory, it starts with the program itself, or with the library.
@@ -278,7 +289,7 @@ internal void rememberProjects(this app.App editor)
     }
     for (index, folder in editor.folders)
     {
-        var memory = memories.Memory { folder = folder.clone(), mode = string(editor.mode.title()) };
+        var memory = memories.Memory { folder = folder.clone(), mode = string(editor.mode.title()), start = editor.startOf(folder) };
         for (i, view in editor.views)
         {
             // What belongs to none, such as the standard library, goes with the chosen one.
@@ -311,6 +322,13 @@ internal void rememberProjects(this app.App editor)
         }
         memories.save(editor.settingsFolder, memory);
     }
+}
+
+/// How the program of a project is started.
+internal starts.Start startOf(this app.App editor, str folder)
+{
+    val known = editor.starts.get(folder) ?? return starts.Start {};
+    return known.clone();
 }
 
 void addStops(var memories.Memory memory, str path, []editing.Breakpoint stops)

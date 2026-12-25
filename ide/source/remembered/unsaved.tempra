@@ -1,0 +1,93 @@
+// Keeps text that nobody has saved yet, for the case that the editor or the computer stops.
+import remembered.memories;
+import std.files;
+import std.json;
+import std.paths;
+
+public struct Unsaved
+{
+    public string path;
+    public string text;
+    /// What was in the file when the changes began.
+    public string before;
+}
+
+string fileFor(str settingsFolder, str path)
+{
+    return paths.join(settingsFolder, "unsaved/{memories.nameFor(path)}");
+}
+
+/// Without a folder for the settings, nothing is kept.
+public void keep(str settingsFolder, Unsaved unsaved)
+{
+    if (settingsFolder == "")
+    {
+        return;
+    }
+    files.createFolders(paths.join(settingsFolder, "unsaved")) catch (_) return;
+    val place = fileFor(settingsFolder, unsaved.path);
+    // If it stops while it writes, the one before is still there.
+    files.writeText("{place}.new", json.write(unsaved)) catch (_) return;
+    files.move("{place}.new", place) catch (_)
+    {
+    }
+}
+
+public void forget(str settingsFolder, str path)
+{
+    if (settingsFolder != "")
+    {
+        files.delete(fileFor(settingsFolder, path)) catch (_)
+        {
+        }
+    }
+}
+
+public ?Unsaved find(str settingsFolder, str path)
+{
+    if (settingsFolder == "")
+    {
+        return null;
+    }
+    val text = files.readText(fileFor(settingsFolder, path)) catch (_) return null;
+    val found = json.read<Unsaved>(text) catch (_) return null;
+    return if (found.path == path) found else null;
+}
+
+/// The files that have unsaved text.
+public List<string> list(str settingsFolder)
+{
+    var result = List<string>();
+    if (settingsFolder == "")
+    {
+        return result;
+    }
+    val folder = paths.join(settingsFolder, "unsaved");
+    var all = files.entries(folder) catch (_) return result;
+    for (entry in all)
+    {
+        val text = files.readText(paths.join(folder, entry.name)) catch (_) continue;
+        val found = json.read<Unsaved>(text) catch (_) continue;
+        if (files.isFile(found.path) && !result.contains(found.path))
+        {
+            result.add(found.path.clone());
+        }
+    }
+    result.sort();
+    return result;
+}
+
+test "text that was not saved"
+{
+    val folder = "build/unsavedTest";
+    val path = "build/unsavedTest/a.tempra";
+    keep(folder, Unsaved { path = string(path), text = string("new"), before = string("old") });
+    keep(folder, Unsaved { path = string(path), text = string("newer"), before = string("old") });
+    try files.writeText(path, "old");
+    expect((find(folder, path) ?? panic("nothing is kept")).text == "newer");
+    expect(find(folder, "build/other.tempra") == null);
+    expect(list(folder).length == 1);
+    forget(folder, path);
+    expect(find(folder, path) == null && list(folder).isEmpty);
+    try files.deleteFolder(folder);
+}

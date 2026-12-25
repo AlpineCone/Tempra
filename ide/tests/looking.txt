@@ -1,0 +1,75 @@
+# Pages, pictures, own keys, and who calls a function. Run it with tests/editor.sh.
+expect void main()
+wait 1000
+press shapes.tempra
+rest makeShapes
+click makeShapes
+press Menu Code
+press Who calls this?
+expectSeen main.tempra
+expectMessage One function calls this
+picture callers.png
+
+press docs
+press about.md
+expect # About the sample
+press Show as a page
+expectSeen Change the text
+wait 200
+picture page.png
+follow picture
+expectFile picture.png
+wait 200
+picture picture.png
+press about.md
+follow main
+expectFile main.tempra
+
+# Parts of the window that are folded, and come back with a click.
+press Fold the files
+expectGone about.md
+press Fold this part
+expectSeen Show this part again
+wait 100
+picture folded.png
+press Problems
+expectSeen Fold this part
+press Debugger
+press Fold the functions
+press Fold the breakpoints
+wait 100
+picture columns.png
+press Show the functions again
+press Show the breakpoints again
+press Show the files again
+expectSeen about.md
+key ctrl+shift+b
+expectGone about.md
+key ctrl+shift+b
+expectSeen about.md
+expectSeen Fold this part
+
+# Whole words.
+key ctrl+f
+type list
+expectSeen Words
+press Words
+wait 100
+picture finding.png
+key escape
+
+# Keys that somebody chooses.
+press Menu File
+press Settings…
+press Keys
+press Search for a command, or for keys
+type problems and
+press Keys of Problems and output
+key ctrl+alt+p
+wait 100
+picture keys.png
+press Done
+expectSeen Search
+key ctrl+alt+p
+expectGone Search
+close

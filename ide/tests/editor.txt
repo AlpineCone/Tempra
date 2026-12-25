@@ -191,6 +191,32 @@ expectMessage done
 picture editor.png
 wait 300
 
+# With arguments, in another folder, and with an environment variable.
+press Menu Run
+press Arguments and folder…
+type one "two words"
+key tab
+type source
+key tab
+type SAMPLE="a b"
+picture start.png
+key enter
+press main.tempra
+key ctrl+a
+type import std.console;
+key enter
+type import std.files;
+key enter
+type import std.processes;
+key enter
+key enter
+type void main([]string arguments)
+key enter
+type console.printLine("{arguments.length} {arguments[1]} {files.exists("shapes.tempra")} {processes.environment("SAMPLE") ?? "none"}");
+press Run
+expectOutput 2 two words true a b
+expectMessage done
+
 # A program that asks something.
 press main.tempra
 key ctrl+a
@@ -199,6 +225,7 @@ key enter
 type void main() { console.printLine("hello {console.readLine() ?? "nobody"}"); }
 expect console.printLine("hello {console.readLine() ?? "nobody"}"); }
 press Run
+expectSeen Type something for the program, and press Enter
 press Type something for the program, and press Enter
 type Ada
 key enter

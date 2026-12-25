@@ -5,12 +5,14 @@ import debugging.messages;
 import debugging.session;
 import jobs;
 import pages.dialogs;
+import remembered.starts;
 import std.files;
 import std.paths;
 import text.editing;
 import text.places;
 import views.panel;
 import views.picker;
+import workspace;
 
 // ------------------------------------------------------- building and running
 
@@ -23,7 +25,10 @@ internal void start(this var app.App editor, str what, str about, str title = ""
         return;
     }
     editor.stopPrograms();
-    _ = editor.writeAll();
+    if (!editor.writeAll() && editor.dialog == .ChangedOutside)
+    {
+        return;
+    }
     editor.runsIn = string(editor.folder());
     editor.panel.clearOutput();
     editor.openPage(.Output);
@@ -40,7 +45,7 @@ internal void start(this var app.App editor, str what, str about, str title = ""
     {
         command.add(title);
     }
-    editor.job = jobs.Job(command, folder) catch (error)
+    editor.job = jobs.Job(command, folder, Map<string, string>()) catch (error)
     {
         editor.say("{compiler}: {error}");
         editor.askForCompiler();
@@ -62,14 +67,17 @@ internal void takeOutput(this var app.App editor)
             {
                 editor.panel.finishOutput(editor.runsIn);
                 val code = editor.job.result();
+                val next = exchange(var editor.afterBuild, .Nothing);
+                if (code == 0 && next != .Nothing)
+                {
+                    editor.job = null;
+                    editor.startAfterBuild(next);
+                    continue;
+                }
                 val message = if (code == 0) "{editor.jobTitle}: done" else "{editor.jobTitle}: ended with {code}";
                 editor.panel.addEnd(message, code == 0);
                 editor.say(message);
                 editor.job = null;
-                if (code == 0 && exchange(var editor.debugsAfterBuild, false))
-                {
-                    editor.debugBuilt();
-                }
             }
         }
     }
@@ -77,7 +85,7 @@ internal void takeOutput(this var app.App editor)
 
 internal void stopPrograms(this var app.App editor)
 {
-    editor.debugsAfterBuild = false;
+    editor.afterBuild = .Nothing;
     if (editor.job != null)
     {
         editor.job = null;
@@ -102,11 +110,11 @@ internal void writeToProgram(this var app.App editor, str line)
 
 // ----------------------------------------------------------------- debugging
 
-/// Builds the program and starts it in the debugger.
-internal void startDebugger(this var app.App editor)
+/// Builds the program, and starts it by itself or in the debugger.
+internal void buildFor(this var app.App editor, app.AfterBuild next)
 {
     editor.start("build", "Building");
-    editor.debugsAfterBuild = editor.job != null;
+    editor.afterBuild = if (editor.job != null) next else .Nothing;
 }
 
 internal void step(this var app.App editor, commands.Command command)
@@ -141,7 +149,7 @@ internal void runToLine(this var app.App editor, usize line)
     val goal = panel.Goal { path = path.clone(), span = places.Span { start = place, end = place } };
     if (editor.session == null)
     {
-        editor.startDebugger();
+        editor.buildFor(.Debug);
         editor.stopOnce = goal;
         return;
     }
@@ -179,7 +187,7 @@ internal void watch(this var app.App editor, str expression)
 }
 
 /// Starts the program that a build has made, or asks which one if there are several.
-void debugBuilt(this var app.App editor)
+void startAfterBuild(this var app.App editor, app.AfterBuild next)
 {
     var programs = List<string>();
     for (row in editor.panel.output.items)
@@ -194,23 +202,56 @@ void debugBuilt(this var app.App editor)
     }
     if (programs.isEmpty)
     {
-        editor.say("The project has no program to debug");
+        editor.say("The project has no program to start");
         return;
     }
+    editor.startsForDebugger = next == .Debug;
     if (programs.length == 1)
     {
-        editor.debugProgram(programs[0]);
+        editor.startBuilt(programs[0]);
         return;
     }
     var items = List<picker.Item>();
     for (program in programs)
     {
-        items.add(picker.Item { name = string(paths.fileName(program)), icon = .Bug, choice = .Program(program.clone()) });
+        items.add(picker.Item { name = string(paths.fileName(program)), icon = if (next == .Debug) .Bug else .Play, choice = .Program(program.clone()) });
     }
     editor.picker = picker.Picker(.Programs, items);
 }
 
-internal void debugProgram(this var app.App editor, str program)
+/// Starts a program that was built, with the arguments, folder and environment of the project.
+internal void startBuilt(this var app.App editor, str program)
+{
+    if (editor.startsForDebugger)
+    {
+        editor.debugProgram(program);
+        return;
+    }
+    // What the compiler had to say about the program stays.
+    if (editor.panel.output.items.all((row) => row.content.startsWith("built ")))
+    {
+        editor.panel.clearOutput();
+    }
+    val project = editor.runsIn.clone();
+    val start = editor.startOf(project);
+    val given = starts.splitWords(start.arguments);
+    val compiler = editor.compiler.clone();
+    val mode = editor.mode;
+    // Those for the web run in something else, which the compiler knows.
+    var List<str> command = if (program.endsWith(".js") || program.endsWith(".wasm")) [compiler, "run", mode.option()] else [program];
+    for (each in given)
+    {
+        command.add(each);
+    }
+    editor.jobTitle = string("Running");
+    editor.job = jobs.Job(command, start.folderIn(project), start.variables()) catch (error)
+    {
+        editor.say("The program did not start in {start.folderIn(project)}: {error}");
+        return;
+    };
+}
+
+void debugProgram(this var app.App editor, str program)
 {
     var points = Map<string, List<messages.Breakpoint>>();
     for (path in editor.filesWithBreakpoints())
@@ -226,7 +267,9 @@ internal void debugProgram(this var app.App editor, str program)
     editor.variables.clear();
     editor.panel.clearOutput();
     editor.jobTitle = string("Debugging");
-    editor.session = session.Session(editor.compiler, program, editor.runsIn, points) catch (error)
+    val project = editor.runsIn.clone();
+    val start = editor.startOf(project);
+    editor.session = session.Session(editor.compiler, program, start, project, points) catch (error)
     {
         editor.say("The debugger did not start: {error}");
         return;
