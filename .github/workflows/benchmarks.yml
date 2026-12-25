@@ -1,0 +1,42 @@
+name: Benchmarks
+
+# Measures the compiler that the tests of this commit have built, on each system.
+on:
+  workflow_dispatch:
+    inputs:
+      arguments:
+        description: Options and names of programs, or nothing for all of them
+        default: ""
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.package }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: linux-x64, system: ubuntu-24.04 }
+          - { package: linux-arm64, system: ubuntu-24.04-arm }
+          - { package: macos-x64, system: macos-15-intel }
+          - { package: macos-arm64, system: macos-15 }
+          - { package: windows-x64, system: windows-2025 }
+          - { package: windows-arm64, system: windows-11-arm }
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the compiler
+        run: |
+          run=$(gh run list --workflow test.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$run" --name tempra-${{ matrix.package }} --dir compiler
+          chmod +x compiler/tempra*
+      - run: python3 benchmarks/run.py "$(ls compiler/tempra*)" ${{ inputs.arguments }}

@@ -15,16 +15,35 @@ folder = pathlib.Path(__file__).resolve().parent
 rounds = 5
 
 
+def memory_of(process):
+    """The most memory that a program had on Windows, in KB."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("faults", wintypes.DWORD), *((name, ctypes.c_size_t) for name in ("peak", "now", "a", "b", "c", "d", "e", "f"))]
+
+    counters = Counters(size=ctypes.sizeof(Counters))
+    ctypes.windll.psapi.GetProcessMemoryInfo(wintypes.HANDLE(int(process._handle)), ctypes.byref(counters), counters.size)
+    return counters.peak // 1024
+
+
 def measure(program):
     started = time.perf_counter()
     process = subprocess.Popen([program], stdout=subprocess.PIPE)
     text = process.stdout.read()
-    _, status, usage = os.wait4(process.pid, 0)
-    taken = time.perf_counter() - started
-    process.returncode = os.waitstatus_to_exitcode(status)
+    if os.name == "nt":
+        process.wait()
+        taken = time.perf_counter() - started
+        memory = memory_of(process)
+    else:
+        _, status, usage = os.wait4(process.pid, 0)
+        taken = time.perf_counter() - started
+        process.returncode = os.waitstatus_to_exitcode(status)
+        memory = usage.ru_maxrss // (1024 if sys.platform == "darwin" else 1)
     if process.returncode != 0:
         raise SystemExit(f"{program} ended with {process.returncode}")
-    return taken * 1000, usage.ru_maxrss // 1024, text
+    return taken * 1000, memory // 1024, text.replace(b"\r\n", b"\n")
 
 
 def main():
@@ -41,7 +60,7 @@ def main():
             isC = other.suffix == ".c"
             programs = []
             for kind in kinds:
-                program = f"{place}/{name}-{kind.replace('/', '')}"
+                program = f"{place}/{name}-{kind.replace('/', '')}{'.exe' if os.name == 'nt' else ''}"
                 if kind == "Tempra":
                     command = [compiler, "build", level, str(folder / f"{name}.tempra"), "-o", program]
                 elif kind == "C/C++":
