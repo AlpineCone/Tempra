@@ -2,6 +2,8 @@
 #include <cstdio>
 #include <vector>
 
+#pragma STDC FP_CONTRACT OFF
+
 static double entry(size_t row, size_t column)
 {
     size_t sum = row + column;

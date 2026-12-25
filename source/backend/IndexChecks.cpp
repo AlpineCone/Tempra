@@ -2,12 +2,15 @@
 
 #include <llvm/Analysis/AssumptionCache.h>
 #include <llvm/Analysis/LoopInfo.h>
+#include <llvm/Analysis/LoopIterator.h>
 #include <llvm/Analysis/ScalarEvolution.h>
 #include <llvm/Analysis/ScalarEvolutionExpressions.h>
+#include <llvm/Analysis/ValueTracking.h>
 #include <llvm/IR/Dominators.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/MDBuilder.h>
+#include <llvm/IR/Operator.h>
 #include <llvm/IR/PatternMatch.h>
 #include <llvm/Transforms/Utils/BasicBlockUtils.h>
 #include <llvm/Transforms/Utils/Cloning.h>
@@ -364,6 +367,182 @@ private:
     }
 };
 
+/// Lets a loop load in every round what it only needs in some of them, so that it can work with
+/// vectors. That is only possible where nothing goes wrong: when the loop always uses the memory
+/// right before and right behind it, or the same.
+class EarlyLoads
+{
+public:
+    EarlyLoads(Loop& loop, ScalarEvolution& numbers, DominatorTree& tree, LoopInfo& loops)
+        : loop(loop), numbers(numbers), tree(tree), loops(loops), layout(loop.getHeader()->getDataLayout())
+    {
+    }
+
+    bool make()
+    {
+        BasicBlock* const latch = loop.getLoopLatch();
+        if (latch == nullptr || loop.getExitingBlock() != latch || !collect(latch) || late.empty())
+        {
+            return false;
+        }
+        for (LoadInst* load : late)
+        {
+            if (!isInside(load) || !canMove(load))
+            {
+                return false;
+            }
+        }
+        for (LoadInst* load : late)
+        {
+            move(load);
+        }
+        return true;
+    }
+
+private:
+    /// What is loaded or stored in each round.
+    struct Access
+    {
+        const Value* object;
+        const SCEV* address;
+        uint64_t size;
+    };
+
+    Loop& loop;
+    ScalarEvolution& numbers;
+    DominatorTree& tree;
+    LoopInfo& loops;
+    const DataLayout& layout;
+    std::vector<Access> accesses;
+    std::vector<LoadInst*> late; ///< From the front of the loop to its end.
+
+    /// False if something is in the way that has to stay under its condition.
+    bool collect(const BasicBlock* latch)
+    {
+        LoopBlocksRPO order(&loop);
+        order.perform(&loops);
+        for (BasicBlock* block : order)
+        {
+            const bool isAlways = tree.dominates(block, latch);
+            for (Instruction& each : *block)
+            {
+                auto* const load = dyn_cast<LoadInst>(&each);
+                if (isAlways)
+                {
+                    if (Value* const address = const_cast<Value*>(getLoadStorePointerOperand(&each)))
+                    {
+                        if (const Value* object = objectOf(address))
+                        {
+                            accesses.push_back({object, numbers.getSCEV(address), layout.getTypeStoreSize(getLoadStoreType(&each))});
+                        }
+                    }
+                }
+                else if (load != nullptr && load->isSimple())
+                {
+                    late.push_back(load);
+                }
+                else if (each.mayHaveSideEffects() || each.mayReadFromMemory())
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /// Where the address comes from, if every step on the way stays inside of the same object.
+    const Value* objectOf(const Value* address) const
+    {
+        while (const auto* step = dyn_cast<GEPOperator>(address))
+        {
+            if (!step->isInBounds())
+            {
+                return nullptr;
+            }
+            address = step->getPointerOperand();
+        }
+        return loop.isLoopInvariant(address) ? address : nullptr;
+    }
+
+    bool isInside(LoadInst* load)
+    {
+        const Value* const object = objectOf(load->getPointerOperand());
+        const SCEV* const address = numbers.getSCEV(load->getPointerOperand());
+        const auto size = static_cast<int64_t>(layout.getTypeStoreSize(load->getType()).getFixedValue());
+        bool isBefore = false;
+        bool isBehind = false;
+        for (const Access& access : accesses)
+        {
+            const auto* distance = object == access.object ? dyn_cast<SCEVConstant>(numbers.getMinusSCEV(address, access.address)) : nullptr;
+            if (distance != nullptr)
+            {
+                const int64_t bytes = distance->getAPInt().getSExtValue();
+                isBefore |= bytes >= 0;
+                isBehind |= bytes + size <= static_cast<int64_t>(access.size);
+            }
+        }
+        return isBefore && isBehind;
+    }
+
+    /// The block that always runs and leads to this one.
+    BasicBlock* targetOf(const LoadInst* load) const
+    {
+        BasicBlock* block = const_cast<LoadInst*>(load)->getParent();
+        while (!tree.dominates(block, loop.getLoopLatch()))
+        {
+            block = tree.getNode(block)->getIDom()->getBlock();
+        }
+        return block;
+    }
+
+    /// Whether only values are on the way, and their operands are there early enough.
+    bool canMove(const LoadInst* load) const
+    {
+        BasicBlock* const target = targetOf(load);
+        SmallVector<const Instruction*> needed = {load};
+        for (size_t i = 0; i < needed.size(); ++i)
+        {
+            for (const Value* operand : needed[i]->operands())
+            {
+                const auto* from = dyn_cast<Instruction>(operand);
+                if (from == nullptr || tree.dominates(from->getParent(), target))
+                {
+                    continue;
+                }
+                // Another load is moved before this one.
+                if (needed.size() > 16 || isa<PHINode>(from) || (!isa<LoadInst>(from) && !isSafeToSpeculativelyExecute(from)))
+                {
+                    return false;
+                }
+                needed.push_back(from);
+            }
+        }
+        return true;
+    }
+
+    void move(Instruction* instruction) const
+    {
+        move(instruction, targetOf(cast<LoadInst>(instruction))->getTerminator());
+    }
+
+    void move(Instruction* instruction, Instruction* place) const
+    {
+        if (tree.dominates(instruction->getParent(), place->getParent()))
+        {
+            return;
+        }
+        for (const Use& operand : instruction->operands())
+        {
+            if (auto* const from = dyn_cast<Instruction>(operand))
+            {
+                move(from, place);
+            }
+        }
+        instruction->moveBefore(place->getIterator());
+        instruction->dropUBImplyingAttrsAndMetadata();
+    }
+};
+
 } // namespace
 
 PreservedAnalyses IndexCheckPass::run(Function& function, FunctionAnalysisManager& analyses)
@@ -394,6 +573,10 @@ PreservedAnalyses IndexCheckPass::run(Function& function, FunctionAnalysisManage
         isChanged |= simplifyLoop(loop, &tree, &loops, &numbers, &assumptions, nullptr, false);
         isChanged |= formLCSSARecursively(*loop, tree, &loops, &numbers);
         isChanged |= LoopVersion(*loop, numbers, tree, loops).make();
+    }
+    for (Loop* loop : loops.getLoopsInPreorder())
+    {
+        isChanged |= loop->isInnermost() && EarlyLoads(*loop, numbers, tree, loops).make();
     }
     return isChanged ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }

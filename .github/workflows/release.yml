@@ -44,4 +44,8 @@ jobs:
         working-directory: extensions/vscode
         run: npm ci && npm run package && mv tempra.vsix ../../release
       - run: tempra-linux-x64/tempra version | tee /dev/stderr | grep -qF "Tempra $VERSION "
-      - run: gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "Tempra $VERSION" --generate-notes
+      - name: Release
+        run: |
+          # The part of the newest version, without its heading.
+          awk '/^## /{ if (++count > 1) exit; next } count' docs/changes.md > notes.md
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "Tempra $VERSION" --notes-file notes.md

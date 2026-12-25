@@ -2,7 +2,8 @@
 """<compiler> [-O2] [names...]: measures the programs of this folder against the same ones in C or C++.
 
 Tempra compiles both, so the same LLVM makes the code of both. Clang and GCC are measured as well
-if they are installed. Each number is the shortest of several runs, in milliseconds."""
+if they are installed. No program multiplies and adds in one step, which C allows on some processors
+and which gives other results. Each number is the shortest of several runs, in milliseconds."""
 import os
 import pathlib
 import shutil
@@ -66,7 +67,7 @@ def main():
                 elif kind == "C/C++":
                     command = [compiler, "build", level, str(other), "-o", program]
                 else:
-                    command = [kind if isC else {"clang": "clang++", "gcc": "g++"}[kind], level, *([] if isC else ["-std=c++20"]), str(other), "-lm", "-o", program]
+                    command = [kind if isC else {"clang": "clang++", "gcc": "g++"}[kind], level, *([] if isC else ["-std=c++20"]), "-ffp-contract=off", str(other), *([] if os.name == "nt" else ["-lm"]), "-o", program]
                 subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
                 programs.append(program)
             best = [(float("inf"), 0)] * len(programs)

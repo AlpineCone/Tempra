@@ -1,6 +1,8 @@
 #include <cstdio>
 #include <vector>
 
+#pragma STDC FP_CONTRACT OFF
+
 struct Vector
 {
     float x, y, z;

@@ -1616,7 +1616,10 @@ For this, a program is compiled in parts, about one for each file. `-O1`, `-O2` 
 
 - **Checks of indexes** move in front of a loop where that is possible: `for (i in 0..count)` with `items[i]` looks at `count` once, and the loop runs without checks. If an index is going to be wrong, the loop runs with them and stops at the right place. `for (item in items)` never has any.
 - **Methods of open classes and interfaces** are called directly where the program has only one or two classes that they can belong to.
-- **Memory** on Linux comes from an allocator with a part for each thread.
+- **Conditions in loops** are no reason to go one step at a time: where a loop reads an element only sometimes, but always its neighbors, it can still calculate with vectors.
+- **Memory** comes from an allocator of its own with a part for each thread, on Windows, macOS and Linux. C and C++ code in the same program keeps using the one of the C library, so memory that C allocates also has to be freed by C.
+
+What a program calculates stays the same on every processor and with every option for speed. LLVM never changes the order of calculations with real numbers, and never multiplies and adds in one step, as C may do on some processors.
 
 A program runs on every processor of its kind, back to those of 2003 for `x64`. If it only has to run on newer ones, say so: with `--cpu x86-64-v3`, for computers from about 2015 on, or `cpu = "x86-64-v3"` in the project, loops calculate with larger vectors. `--cpu native` uses all that the machine has on which you build, and then the program may not run on others.
 

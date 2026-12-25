@@ -1,0 +1,47 @@
+# What is new
+
+## 0.1
+
+The first release: the compiler with everything inside, the standard library, the editor, the extension for Visual Studio Code, and the documentation.
+
+New since the last builds, for those who used them:
+
+**Compiler**
+
+- After a change, `tempra build` and `tempra run` only compile what depends on it, on all processors. Without a change, there is nothing to build.
+- `tempra version` says which one this is. `tempra upgrade` gets the newest one, and `tempra upgrade --check` only looks for it.
+- Warnings for variables, imports and values that nothing uses. `--warnings none`, `usual` or `all`, and `--warnings-as-errors`, or `warnings` in the project.
+- `tempra outputs` lists the kinds of files that it can make.
+- An unknown command gets a short answer with the most similar one.
+
+**Language**
+
+- Loops with steps, and backwards: `for (i in 0..10 by 2 reversed)`.
+- `_` stands for a value, a parameter or a variable that has to be there but is not needed.
+
+**Library**
+
+- `Locked.get` and `getWhen` give back a value.
+- `parse` reads `0x1f`, `0b101`, `0o17` and `1_000`.
+- Dates can be written and read in any form.
+- Checksums, Base64, colors in the console, and moving its cursor.
+
+**Speed**
+
+- Memory comes from an allocator of its own on all systems, and not only on Linux.
+- More loops calculate with vectors, such as those that look at the neighbors of an element.
+
+**Packages**
+
+- A project keeps the exact commit of each package, and `tempra update --missing` gets those that are not there yet.
+
+**Editor**
+
+- The files at the side, the panel at the bottom and the parts of the debugger can be folded.
+- If another program changes a file, the editor takes over the changes, puts them together with yours, or asks. Text that was not saved comes back after a crash.
+- Arguments, folder and variables for Run and Debug.
+- Search for whole words, keys of your own, a list of who calls a function, and pages for pictures and Markdown.
+
+**Visual Studio Code**
+
+- An extension with colors, completion, warnings, documentation, renaming, Run and Debug. It is the file `tempra.vsix` of the release, for the command *Install from VSIX*.

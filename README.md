@@ -53,6 +53,7 @@ public struct Inventory
 
 - [Learn Tempra](docs/guide.md) teaches the language from the start, and shows what is different from C++.
 - The [reference](docs/reference.md) has every rule of the language.
+- [What is new](docs/changes.md) lists the changes of each version.
 - The [standard library](docs/library/README.md) lists every type and function.
 
 All examples in there are compiled and run with each change.

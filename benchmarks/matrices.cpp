@@ -1,6 +1,8 @@
 #include <cstdio>
 #include <vector>
 
+#pragma STDC FP_CONTRACT OFF
+
 struct Matrix
 {
     size_t rows, columns;

@@ -1,0 +1,69 @@
+// Loops that look at the neighbors of an element, at some only when others say so.
+import std.console;
+
+/// How many neighbors are taken, and whether the one in the middle is, which only matters sometimes.
+void step([]uint8 cells, []var uint8 next, usize width)
+{
+    for (y in 1..cells.length / width - 1)
+    {
+        for (x in 1..width - 1)
+        {
+            val i = y * width + x;
+            val count = cells[i - width - 1] + cells[i - width] + cells[i - width + 1] + cells[i - 1] + cells[i + 1] + cells[i + width - 1] + cells[i + width] + cells[i + width + 1];
+            next[i] = if (count == 3 || (count == 2 && cells[i] == 1)) 1 else 0;
+        }
+    }
+}
+
+/// Replaces what is far from both neighbors.
+void smooth([]int32 from, []var int32 to)
+{
+    for (i in 1..from.length - 1)
+    {
+        val left = from[i - 1];
+        val right = from[i + 1];
+        to[i] = if (left < right) (if (from[i] > right) right else from[i]) else left;
+    }
+}
+
+void main()
+{
+    usize width = 61;
+    var first = List<uint8>();
+    var second = List<uint8>();
+    var uint32 state = 2463534242;
+    for (_ in 0..width * 40)
+    {
+        state = state *% 1664525 +% 1013904223;
+        first.add(truncate<uint8>(state >> 31));
+        second.add(0);
+    }
+    for (_ in 0..20)
+    {
+        step(first[..], var second, width);
+        step(second[..], var first, width);
+    }
+    var int64 sum = 0;
+    for (i, cell in first)
+    {
+        sum += cast<int64>(cell) * cast<int64>(i);
+    }
+    console.printLine("{sum}");
+    var numbers = List<int32>();
+    var others = List<int32>();
+    for (i in 0..100)
+    {
+        numbers.add((i * 37) % 101);
+        others.add(0);
+    }
+    smooth(numbers[..], var others);
+    var int64 total = 0;
+    for (i, number in others)
+    {
+        total += cast<int64>(number) * cast<int64>(i);
+    }
+    console.printLine("{others[1]} {others[50]} {others[98]} {total}");
+}
+// prints:
+// 613546
+// 37 96 54 291429

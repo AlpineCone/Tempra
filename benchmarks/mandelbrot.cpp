@@ -5,6 +5,8 @@
 #include <thread>
 #include <vector>
 
+#pragma STDC FP_CONTRACT OFF
+
 static int stepsAt(double x, double y)
 {
     double real = 0, imaginary = 0;

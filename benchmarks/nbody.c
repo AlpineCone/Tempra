@@ -2,6 +2,8 @@
 #include <stddef.h>
 #include <stdio.h>
 
+#pragma STDC FP_CONTRACT OFF
+
 struct Body
 {
     double x, y, z, speedX, speedY, speedZ, mass;

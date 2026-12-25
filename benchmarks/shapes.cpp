@@ -2,6 +2,8 @@
 #include <memory>
 #include <vector>
 
+#pragma STDC FP_CONTRACT OFF
+
 class Shape
 {
 public:

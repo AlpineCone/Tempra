@@ -6,6 +6,8 @@
 #include <string>
 #include <string_view>
 
+#pragma STDC FP_CONTRACT OFF
+
 static uint32_t nextNumber(uint32_t& state)
 {
     state ^= state << 13;
