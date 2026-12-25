@@ -612,11 +612,15 @@ void nameSystemParts(const SystemParts& parts, llvm::Module& module)
     };
     for (const std::string& name : parts.libraries)
     {
+        if (!triple.isOSBinFormatELF() && isPartOfGlibc(name))
+        {
+            continue; // Windows and macOS have those in one library.
+        }
         if (triple.isOSWindows())
         {
             add("llvm.linker.options", {"/DEFAULTLIB:" + name + ".lib"});
         }
-        else if (triple.isOSDarwin() && !isPartOfGlibc(name)) // Those are in the system library.
+        else if (triple.isOSDarwin())
         {
             add("llvm.linker.options", {"-l" + name});
         }
