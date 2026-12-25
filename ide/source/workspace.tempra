@@ -9,7 +9,6 @@ import remembered.settings;
 import std.files;
 import std.paths;
 import std.processes;
-import text.documents;
 import text.editing;
 import text.places;
 import trash;
@@ -398,68 +397,6 @@ internal ?string makeProject(this var app.App editor, str folder, str name, bool
     return path.clone();
 }
 
-/// Lets one project use the code of another one, by an entry in its 'project.tempra'.
-internal void useProject(this var app.App editor, str user, str used)
-{
-    val path = paths.join(user, "project.tempra");
-    if (!editor.open(path) || editor.current >= editor.views.length || editor.views[editor.current].path != path)
-    {
-        return;
-    }
-    val name = paths.fileName(used);
-    val shown = &var editor.views[editor.current];
-    val text = shown.file.document.wholeText();
-    if (text.contains("name = \"{name}\""))
-    {
-        editor.say("'{paths.fileName(user)}' uses '{name}' already");
-        return;
-    }
-    val entry = "Package {{ name = \"{name}\", path = \"{relativePath(user, used)}\" }},";
-    val changed = withPackage(text, entry);
-    if (changed == null)
-    {
-        editor.say("Add this to the project: packages = [{entry}]");
-        return;
-    }
-    shown.file.apply([documents.Change { span = places.Span { start = places.Place { line = 0, column = 0 }, end = shown.file.document.lastPlace }, text = changed }]);
-    editor.textChanged();
-    if (editor.write(editor.current))
-    {
-        editor.say("Now 'import {name}...;' works in '{paths.fileName(user)}'");
-    }
-}
-
-/// The text of a 'project.tempra' with one more package, or null if it is not clear where to put it.
-?string withPackage(str text, str entry)
-{
-    val list = text.find("packages = [");
-    if (list != null)
-    {
-        val place = list + "packages = [".length;
-        return "{text[..place]}\n        {entry}{if (text[place..].startsWith("\n")) "" else "\n        "}{text[place..]}";
-    }
-    val end = text.findLast("}};") ?? return null;
-    return "{text[..end]}    packages = [\n        {entry}\n    ],\n{text[end..]}";
-}
-
-/// How one folder is reached from another one.
-string relativePath(str from, str goal)
-{
-    var shared = from;
-    var string upwards = string("");
-    while (!projectFiles.isInside(goal, shared))
-    {
-        val outer = paths.folder(shared);
-        if (outer.length >= shared.length || outer == "")
-        {
-            return string(goal);
-        }
-        shared = outer;
-        upwards.append("../");
-    }
-    return "{upwards}{projectFiles.innerPath(goal, shared)}";
-}
-
 // ------------------------------------------------------------- files and folders
 
 /// Whether every system takes this as the name of one file or folder.
@@ -659,15 +596,6 @@ void noticeFiles(this var app.App editor, str path)
     }
     editor.tree.refresh();
     editor.needsPicture = true;
-}
-
-test "one project that uses another"
-{
-    expect(relativePath("/a/b/game", "/a/lib") == "../../lib" && relativePath("/a", "/a/lib") == "lib");
-    val first = withPackage("Project project = Project\n{{\n    name = \"a\",\n}};\n", "Package {{}},") ?? return expect(false);
-    expect(first.contains("    packages = [\n        Package {{}},\n    ],\n}};"));
-    val second = withPackage(first, "Other {{}},") ?? return expect(false);
-    expect(second.contains("packages = [\n        Other {{}},\n        Package {{}},"));
 }
 
 test "names of files"

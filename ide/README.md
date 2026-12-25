@@ -4,7 +4,7 @@ An editor for Tempra, written in Tempra. Windows, input and drawing go through [
 
 ```
 cd ide
-tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
+tempra update
 tempra build -O2
 build/O2/tempraEditor <folder or file>
 ```
@@ -15,7 +15,7 @@ It finds the compiler by itself if that is in the folder of this repository, in 
 
 Everything is in the menus, on buttons, and in the menus of the right mouse button. Keys are only a shorter way: each menu shows the one for its commands. On a Mac, the command key takes the place of `Ctrl`.
 
-- **Projects**: the start page makes a new program or library, opens a folder, and lists what you had open. Several projects can be open next to each other, and one can use another as a package with *Use another project in it…*. What was open the last time is there again: files, places, breakpoints and watched values.
+- **Projects**: the start page makes a new program or library, opens a folder, and lists what you had open. Several projects can be open next to each other, and *File > Packages…* adds, updates and removes what a project uses: packages by name, Git repositories, and the other open projects. What was open the last time is there again: files, places, breakpoints and watched values.
 - **Files**: new, rename, delete to the trash, copy the path, and show in the file manager, all with the right mouse button in the list on the left.
 - **Writing**: suggestions with explanations next to them, parameters of a call, problems with their fixes while you type, inferred types, several carets, folding, moving and copying of lines. A few letters of a name are enough, such as `i3` for `int32`. Enter behind `void draw()`, `if (isOpen)` or `for (each in list)` adds the braces and goes between them. *Edit* and *Code* also have commands to finish a line, to start a new one above or below, and to select more. Pasted lines get the indentation of their new place. Files are put in order when they are saved.
 - **Reading**: rest the mouse on a name to see what it is. Names in explanations, in suggestions and in comments lead further with a click. What mends a problem is a button above its explanation. Go to the declaration, find all uses, rename everywhere, and find or replace in all files. The field at the top finds files and names.

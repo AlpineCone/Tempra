@@ -1,0 +1,193 @@
+// The packages of a project. The compiler copies them and changes 'project.tempra'.
+import app;
+import std.processes;
+import std.threads;
+import window;
+import workspace;
+
+/// One that a project uses.
+public struct Package
+{
+    public string name;
+    public string version; // Empty if it cannot be read.
+    public string path;
+    public string address; // Empty if it is not a copy.
+
+    /// Whether another package brings it along.
+    public bool isBrought => name.contains(".");
+}
+
+/// What the compiler is asked for, and how that went.
+struct Task
+{
+    string about;
+    bool isGood = true;
+    string text = "";
+}
+
+/// What a dialog shows about the packages of a project.
+public struct State
+{
+    public List<Package> used = [];
+    public string message = ""; // How the last change went.
+    public bool isBad = false;
+    public ?string running = null; // Such as 'Adding sdl'.
+}
+
+threads.Queue<Task> finished = threads.Queue<Task>();
+/// The names that need no address.
+threads.Locked<List<string>> known = threads.Locked<List<string>>(List<string>());
+
+/// Lets the compiler do something in the background.
+void ask(own string compiler, own string folder, own List<string> words, own string about)
+{
+    val thread = threads.start(own () =>
+    {
+        var List<str> command = [compiler];
+        for (word in words)
+        {
+            command.add(word);
+        }
+        var task = Task { about = about.clone() };
+        val options = processes.StartOptions { folder = folder.clone(), connectsOutput = true, joinsErrors = true };
+        task.text = runInside(command, options, var task.isGood) catch (error) "{compiler}: {error}";
+        finished.add(task);
+        window.wake();
+    }) catch (_) return;
+    thread.detach();
+}
+
+processes.ProcessError!string runInside([]str command, processes.StartOptions options, var bool isGood)
+{
+    isGood = false;
+    var program = try processes.start(command, options);
+    var output = exchange(var program.output, null) ?? return string("");
+    val text = try output.readText();
+    isGood = try program.wait() == 0;
+    return text;
+}
+
+/// Finds out what a project uses, and which names there are.
+internal void lookAtPackages(this var app.App editor, str folder)
+{
+    ask(editor.compiler.clone(), string(folder), [string("packages")], string(""));
+    if (editor.knownPackages().isEmpty)
+    {
+        ask(editor.compiler.clone(), string(folder), [string("add"), string("--list")], string("known"));
+    }
+}
+
+/// Adds, updates or removes packages of a project.
+internal void changePackages(this var app.App editor, str folder, own List<string> words, str about)
+{
+    if (editor.packages.running != null)
+    {
+        return;
+    }
+    _ = editor.writeAll(); // The compiler changes the file on the disk.
+    editor.packages.running = string(about);
+    editor.packages.message = "";
+    ask(editor.compiler.clone(), string(folder), words, string(about));
+}
+
+/// Takes over what the compiler has said about packages.
+internal void takePackages(this var app.App editor)
+{
+    while (true)
+    {
+        val task = finished.tryTake() ?? break;
+        editor.needsPicture = true;
+        if (task.about == "")
+        {
+            editor.packages.used = packagesIn(task.text);
+            continue;
+        }
+        if (task.about == "known")
+        {
+            if (task.isGood)
+            {
+                known.use((var list) =>
+                {
+                    list.clear();
+                    for (line in task.text.lines())
+                    {
+                        list.add(string(line.trim()));
+                    }
+                });
+            }
+            continue;
+        }
+        editor.packages.running = null;
+        editor.packages.isBad = !task.isGood;
+        editor.packages.message = messageIn(task.text, task.isGood);
+        editor.say(editor.packages.message.clone());
+        editor.readAgain();
+        editor.lookAtPackages(editor.projectOfSubject());
+    }
+}
+
+/// Names of packages that need no address, without those that a project has.
+internal List<string> knownPackages(this app.App editor)
+{
+    var free = List<string>();
+    known.use((var list) =>
+    {
+        for (name in list)
+        {
+            if (!editor.packages.used.any((each) => each.name == name))
+            {
+                free.add(name.clone());
+            }
+        }
+    });
+    return free;
+}
+
+/// Reads what 'tempra packages' prints.
+List<Package> packagesIn(str text)
+{
+    var found = List<Package>();
+    for (line in text.lines())
+    {
+        var parts = List<str>();
+        for (part in line.split("\t"))
+        {
+            parts.add(part);
+        }
+        if (parts.length == 4)
+        {
+            found.add(Package { name = string(parts[0]), version = string(parts[1]), path = string(parts[2]), address = string(parts[3]) });
+        }
+    }
+    return found;
+}
+
+/// The line that says the most: the first error of the compiler, or else the last line.
+string messageIn(str text, bool isGood)
+{
+    var str last = "";
+    for (line in text.lines())
+    {
+        if (!isGood && line.startsWith("tempra: "))
+        {
+            last = line["tempra: ".length..];
+            break;
+        }
+        last = if (line.trim() != "") line.trim() else last;
+    }
+    return string(last);
+}
+
+test "the packages that the compiler lists"
+{
+    val found = packagesIn("sdl\t3.4\t/a/libraries/sdl\thttps://example.com/x\ngame.sdl\t3.4\t/b\t\ntempra: something is wrong\n");
+    expect(found.length == 2);
+    expect(found[0].name == "sdl" && found[0].version == "3.4" && !found[0].isBrought);
+    expect(found[1].path == "/b" && found[1].address == "" && found[1].isBrought);
+}
+
+test "what is said about a change"
+{
+    expect(messageIn("fatal: no\ntempra: cannot reach 'x'\nmore\n", false) == "cannot reach 'x'");
+    expect(messageIn("there is also 2.0\nupdated 'a' 1.1\n\n", true) == "updated 'a' 1.1");
+}

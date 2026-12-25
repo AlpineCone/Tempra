@@ -36,10 +36,13 @@ expectSeen sample
 
 # The program uses it.
 menu sample
-press Use another project in it…
+press Packages…
+expectSeen Add
 press tools
-expectFile project.tempra
-expect Package { name = "tools", path = "../tools" }
+expectSeen Remove tools
+picture packages.png
+press Close
+press main.tempra
 
 # It has tests.
 press The project for Run, Debug, Test and Build

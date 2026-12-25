@@ -105,7 +105,7 @@ jobs:
       - name: Build the editor
         run: |
           cd ide
-          ../compiler/tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
+          ../compiler/tempra update
           ../compiler/tempra test
           ../compiler/tempra build -O2
       - name: Screen

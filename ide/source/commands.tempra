@@ -89,7 +89,7 @@ public enum Command
     ChooseProject,
     BuildProject,
     TestProject,
-    UseProject,
+    Packages,
     CloseThisProject,
     FindCompiler,
     About,
@@ -196,7 +196,7 @@ public []Entry entries = [
     Entry { command = .ChooseProject, title = "Choose for Run and Debug", icon = .Play },
     Entry { command = .BuildProject, title = "Build this project", icon = .Hammer },
     Entry { command = .TestProject, title = "Run its tests", icon = .Test },
-    Entry { command = .UseProject, title = "Use another project in it…", icon = .Project },
+    Entry { command = .Packages, title = "Packages…", icon = .Project },
     Entry { command = .CloseThisProject, title = "Close this project", icon = .Close },
     Entry { command = .FindCompiler, title = "Choose the compiler…", icon = .Folder },
     Entry { command = .About, title = "About Tempra", icon = .Hint },
@@ -259,7 +259,7 @@ public []?Command commandsOf(Menu menu)
     };
 }
 
-[]?Command inFile = [.NewProject, .OpenFolder, null, .NewFile, .NewFolder, null, .Save, .SaveAll, .CloseFile, null, .Settings, null, .CloseProject, .Leave];
+[]?Command inFile = [.NewProject, .OpenFolder, .Packages, null, .NewFile, .NewFolder, null, .Save, .SaveAll, .CloseFile, null, .Settings, null, .CloseProject, .Leave];
 []?Command inEdit = [
     .Undo, .Redo, null, .Cut, .Copy, .Paste, .SelectAll, .SelectNext, .SelectMore, null, .Find, .Replace, .FindInFiles, null, .GoTo, .ListSymbols, .GoToLine, null,
     .GoBack, .GoForward,
@@ -286,7 +286,7 @@ public []?Command commandsOf(Menu menu)
 []?Command atTab = [.CloseFile, .CloseOthers, null, .CopyPath, .ShowInSystem];
 []?Command atFile = [.NewFile, .NewFolder, null, .RenameFile, .DeleteFile, null, .CopyPath, .ShowInSystem];
 []?Command atProject = [
-    .NewFile, .NewFolder, null, .ChooseProject, .BuildProject, .TestProject, .UseProject, null, .CopyPath, .ShowInSystem, null, .CloseThisProject,
+    .NewFile, .NewFolder, null, .ChooseProject, .BuildProject, .TestProject, .Packages, null, .CopyPath, .ShowInSystem, null, .CloseThisProject,
 ];
 []?Command atSpace = [.NewProject, .OpenFolder];
 
@@ -385,7 +385,7 @@ public bool needsCompiler(Command command)
 {
     return switch (command)
     {
-        .NewProject, .Build, .Run, .Debug, .Test, .BuildProject, .TestProject => true,
+        .NewProject, .Packages, .Build, .Run, .Debug, .Test, .BuildProject, .TestProject => true,
         else => false,
     };
 }

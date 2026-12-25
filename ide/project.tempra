@@ -3,8 +3,15 @@ Project project = Project
     name = "tempraEditor",
     outputs = [Output { name = "tempraEditor", hasConsole = false }],
     packages = [
-        // tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
-        Package { name = "sdl", path = "libraries/sdl", hash = "be104dd39e80eee3b88712bcfa716e27bf8f76a1f7d12038b4fa3e70240f6643" },
+        Package
+        {
+            name = "sdl",
+            path = "libraries/sdl",
+            address = "https://github.com/AlpineCone/TempraPackages",
+            version = "main",
+            folder = "sdl",
+            hash = "be104dd39e80eee3b88712bcfa716e27bf8f76a1f7d12038b4fa3e70240f6643",
+        },
     ],
     // The editor needs windows, one way to draw on each system, and input. This leaves out the rest of SDL.
     definitions = [

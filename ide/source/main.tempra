@@ -6,6 +6,7 @@
 // uses the editor, and '--settings' the folder in which it remembers something.
 import answers;
 import app;
+import packages;
 import input;
 import language.addresses;
 import pages.dialogs;
@@ -77,6 +78,7 @@ import workspace;
         editor.takeOutput();
         editor.takeDebugger();
         editor.takeFound();
+        editor.takePackages();
         editor.doWhatIsDue();
         editor.blink();
         if (editor.needsPicture)

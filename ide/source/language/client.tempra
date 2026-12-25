@@ -148,6 +148,12 @@ public struct Client
         tell("textDocument/didSave", aboutDocument(path));
     }
 
+    /// Files that are not open can be others now.
+    public void forgetFiles() var
+    {
+        tell("workspace/didChangeWatchedFiles", messages.WatchedFiles {});
+    }
+
     public void close(str path) var
     {
         tell("textDocument/didClose", aboutDocument(path));

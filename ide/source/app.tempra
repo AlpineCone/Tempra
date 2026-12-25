@@ -8,6 +8,7 @@ import jobs;
 import language.addresses;
 import language.client;
 import language.messages;
+import packages;
 import pages.dialogs;
 import pages.popups;
 import pages.settingsPage;
@@ -223,6 +224,7 @@ public struct App
     internal ?panel.Goal stopOnce = null;
     internal ?jobs.Job job = null;
     internal string jobTitle = "";
+    internal packages.State packages = packages.State {};
     internal string runsIn = ""; // The project whose program that is.
     internal field.Field programInput = field.Field {};
     internal string message = "";
@@ -593,6 +595,11 @@ public struct App
             each.file.document.markSaved();
             each.file.goTo(caret);
         }
+        textChanged();
+        if (server != null)
+        {
+            server.forgetFiles();
+        }
         tree.refresh();
         needsPicture = true;
     }
@@ -614,7 +621,7 @@ public struct App
         }
         switch (command)
         {
-            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .UseProject, .BreakpointCondition, .BreakpointMessage, .About, .FindCompiler =>
+            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .Packages, .BreakpointCondition, .BreakpointMessage, .About, .FindCompiler =>
                 this.openDialogFor(command),
             .Settings =>
             {
@@ -777,7 +784,7 @@ public struct App
             .RunToLine => hasFile && hasProject && (isStopped || job == null && session == null),
             .Watch => hasFile,
             .RemoveBreakpoints => !closedBreakpoints.isEmpty || views.any((each) => !each.file.breakpoints.isEmpty),
-            .UseProject => folders.length > 1,
+            .Packages => hasProject,
             else => true,
         };
     }

@@ -329,6 +329,11 @@ public Abilities abilities()
     return Abilities { general = GeneralAbilities { positionEncodings = encodings } };
 }
 
+public struct WatchedFiles
+{
+    public List<string> changes = []; // The server looks at all files again without any.
+}
+
 /// What a document says about its changes.
 public List<ContentChange> contentChanges(own List<documents.Change> changes)
 {
