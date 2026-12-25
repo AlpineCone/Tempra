@@ -41,6 +41,10 @@ std::string fileName(const Options& options, const std::string& name, const llvm
     case OutputKind::StaticLibrary: return isWindows ? name + ".lib" : "lib" + name + ".a";
     case OutputKind::SharedLibrary: return isWindows ? name + ".dll" : "lib" + name + (triple.isOSDarwin() ? ".dylib" : ".so");
     }
+    if (isWeb(triple))
+    {
+        return name + ".js"; // Next to it are the program itself and a page.
+    }
     // An app is a library that the phone loads.
     return triple.isAndroid() ? "lib" + name + ".so" : name + (isWindows ? ".exe" : "");
 }
@@ -54,6 +58,33 @@ bool makeTemporaryFile(const char* ending, std::string& path)
     }
     path = std::string(made);
     return true;
+}
+
+/// The name of a program that is gone again when it has run.
+bool makeTemporaryProgram(Options& options)
+{
+    const llvm::Triple triple(tripleOf(options));
+    return makeTemporaryFile(triple.isOSWindows() ? "exe" : isWeb(triple) ? "mjs" : "", options.output);
+}
+
+/// Removes such a program, and for the web the files that go with it.
+void removeProgram(const Options& options)
+{
+    llvm::sys::fs::remove(options.output);
+    if (isWeb(llvm::Triple(tripleOf(options))) && !options.output.empty())
+    {
+        llvm::SmallString<128> start(options.output);
+        llvm::sys::path::replace_extension(start, "");
+        llvm::sys::fs::remove(start + ".wasm");
+        llvm::sys::fs::remove(start + ".html");
+        for (const std::string& object : options.objects)
+        {
+            if (llvm::StringRef(object).ends_with(".js"))
+            {
+                llvm::sys::fs::remove(start + "." + llvm::sys::path::filename(object));
+            }
+        }
+    }
 }
 
 /// Puts the path of this program into the environment of those that it starts.
@@ -147,7 +178,11 @@ bool readProgram(const Options& options, const FileReader& read, Analysis& analy
         chooseLibrary(analysis.options);
     }
     const llvm::Triple triple(tripleOf(analysis.options));
-    analysis.program.hasFloat128 = triple.isOSLinux();
+    analysis.program.hasFloat128 = triple.isOSLinux() || isWeb(triple);
+    if (isWeb(triple))
+    {
+        analysis.program.types.adaptToWeb();
+    }
     analysis.program.target = namesOf(analysis.options.target, triple);
     analysis.headers = std::make_unique<Headers>(cOptions(analysis.options), analysis.program);
     return true;
@@ -317,12 +352,11 @@ std::optional<TestCount> runTests(Options& options, TestedModules& tested)
     const llvm::scope_exit cleanup(
         [&]
         {
-            llvm::sys::fs::remove(options.output);
+            removeProgram(options);
             llvm::sys::fs::remove(progress);
         });
     const size_t testedBefore = tested.size();
-    if (!makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output) ||
-        !makeTemporaryFile("txt", progress) || !compile(options, &tested))
+    if (!makeTemporaryProgram(options) || !makeTemporaryFile("txt", progress) || !compile(options, &tested))
     {
         return std::nullopt;
     }
@@ -575,11 +609,11 @@ int buildAndRun(Options& options, bool isDebugged)
         {
             if (isTemporary)
             {
-                llvm::sys::fs::remove(options.output);
+                removeProgram(options);
             }
         });
     const bool isBuilt = isTemporary
-        ? makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output) && compile(options)
+        ? makeTemporaryProgram(options) && compile(options)
         : buildProgram(options);
     std::string program;
     std::vector<llvm::StringRef> command;

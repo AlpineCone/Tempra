@@ -20,14 +20,14 @@ Generator::Generator(
     Program& program, Middle& middle, llvm::LLVMContext& context, llvm::TargetMachine& target, const TargetOptions& options)
     : program(program), middle(middle), context(context), options(options),
       module(std::make_unique<llvm::Module>(program.file->path(), context)), builder(context), layout(target.createDataLayout()),
-      debug(*module), pointerType(builder.getPtrTy()), sizeType(builder.getInt64Ty()),
+      debug(*module), pointerType(builder.getPtrTy()), sizeType(builder.getIntNTy(program.types.usize->bits)),
       sliceType(llvm::StructType::get(context, {pointerType, sizeType})),
       pairType(llvm::StructType::get(context, {pointerType, pointerType}))
 {
     const llvm::Triple& triple = target.getTargetTriple();
     module->setDataLayout(layout);
     module->setTargetTriple(triple);
-    if (!hasNoSystem(triple))
+    if (!hasNoSystem(triple) && !isWeb(triple))
     {
         module->setPICLevel(llvm::PICLevel::BigPIC);
         if (!triple.isAndroid() && options.kind == OutputKind::Executable)
@@ -156,6 +156,35 @@ llvm::Type* Generator::withLanes(llvm::Type* type, const Code* value)
 
 // ------------------------------------------------------------------- functions
 
+const Type* Generator::onlyFloat(const Type* type)
+{
+    if (type->is(TypeKind::Float))
+    {
+        return type->bits == 32 || type->bits == 64 ? type : nullptr;
+    }
+    if (type->isRow())
+    {
+        return type->length != 0 ? onlyFloat(type->element) : nullptr;
+    }
+    if (!type->is(TypeKind::Struct) || type->structure->isUnion || type->structure->isClass)
+    {
+        return nullptr;
+    }
+    const Type* result = nullptr;
+    uint64_t bytes = 0;
+    for (const Field& field : type->structure->fields)
+    {
+        const Type* lane = onlyFloat(field.type);
+        if (lane == nullptr || (result != nullptr && lane != result))
+        {
+            return nullptr;
+        }
+        result = lane;
+        bytes += sizeOf(field.type);
+    }
+    return bytes == sizeOf(type) ? result : nullptr;
+}
+
 llvm::Type* Generator::carrier(const Type* type, bool isInC)
 {
     if (isInC && hasRulesInC(type))
@@ -171,11 +200,24 @@ llvm::Type* Generator::carrier(const Type* type, bool isInC)
     {
         return nullptr;
     }
+    // As numbers of the wrong kind, floats would go through other registers.
+    if (const Type* lane = onlyFloat(type))
+    {
+        llvm::Type* one = lower(lane);
+        llvm::Type* pair = lane->bits == 32 ? llvm::FixedVectorType::get(one, 2) : one;
+        const uint64_t rest = bytes % 8;
+        std::vector<llvm::Type*> parts(bytes / 8, pair);
+        if (rest != 0)
+        {
+            parts.push_back(one);
+        }
+        return parts.size() == 1 ? parts.front() : llvm::StructType::get(context, parts);
+    }
     if (bytes <= 8)
     {
         return builder.getIntNTy(static_cast<unsigned>(bytes * 8));
     }
-    return llvm::StructType::get(context, {sizeType, builder.getIntNTy(static_cast<unsigned>((bytes - 8) * 8))});
+    return llvm::StructType::get(context, {builder.getInt64Ty(), builder.getIntNTy(static_cast<unsigned>((bytes - 8) * 8))});
 }
 
 Generator::Signature Generator::signatureOf(const Function& function)
@@ -431,16 +473,20 @@ void Generator::addBridges(llvm::Module& whole, std::unique_ptr<llvm::Module> br
     }
 }
 
-/// Decides who can see something that C can use.
+/// Decides who can see something that C can use, when it has its name.
 void Generator::giveOut(llvm::GlobalValue& made, Access access) const
 {
+    if (isWeb(made.getParent()->getTargetTriple()) && llvm::isa<llvm::Function>(made) && access == Access::Public)
+    {
+        llvm::cast<llvm::Function>(made).addFnAttr("wasm-export-name", made.getName()); // JavaScript can call it.
+    }
     if (options.kind == OutputKind::StaticLibrary || options.kind == OutputKind::SharedLibrary)
     {
         if (access != Access::Public)
         {
             made.setVisibility(llvm::GlobalValue::HiddenVisibility);
         }
-        else if (options.kind == OutputKind::SharedLibrary && module->getTargetTriple().isOSWindows())
+        else if (options.kind == OutputKind::SharedLibrary && made.getParent()->getTargetTriple().isOSWindows())
         {
             made.setDLLStorageClass(llvm::GlobalValue::DLLExportStorageClass);
         }
@@ -785,7 +831,7 @@ void Generator::print(std::string_view message)
 llvm::FunctionCallee Generator::writeFunction()
 {
     const bool isWindows = module->getTargetTriple().isOSWindows();
-    llvm::Type* countType = isWindows ? builder.getInt32Ty() : builder.getInt64Ty();
+    llvm::Type* countType = isWindows ? builder.getInt32Ty() : sizeType;
     return module->getOrInsertFunction(
         isWindows ? "_write" : "write", llvm::FunctionType::get(countType, {builder.getInt32Ty(), pointerType, countType}, false));
 }
@@ -948,7 +994,7 @@ llvm::Function* Generator::closureEnder(const Type* captures)
     {
         builder.CreateCall(glueOf(GlueKind::Drop, captures), {function->getArg(0)});
     }
-    const uint64_t alignment = std::max<uint64_t>(alignmentOf(captures).value(), 8);
+    const uint64_t alignment = std::max<uint64_t>(alignmentOf(captures).value(), program.types.addressSize());
     Code* start = builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), function->getArg(0), 0 - alignment);
     builder.CreateCall(coreFunction("releaseMemory"), {start, size(alignment)});
     builder.CreateRetVoid();

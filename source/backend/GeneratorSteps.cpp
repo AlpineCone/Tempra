@@ -508,8 +508,8 @@ void Generator::openEnd(Code* closure)
     BasicBlock* after = block("after");
     builder.CreateCondBr(builder.CreateIsNotNull(variables), some, after);
     builder.SetInsertPoint(some);
-    Code* ender =
-        builder.CreateLoad(pointerType, builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), variables, static_cast<uint64_t>(-8)));
+    const uint64_t before = 0 - uint64_t{program.types.addressSize()};
+    Code* ender = builder.CreateLoad(pointerType, builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), variables, before));
     builder.CreateCall(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false), ender, {variables});
     builder.CreateBr(after);
     builder.SetInsertPoint(after);
@@ -836,10 +836,11 @@ void Generator::closure(const Spot& to, const Value& value)
     // In front of the variables is the function that ends them.
     const Operand& operand = value.operands[0];
     const Type* captures = operand.type;
-    const uint64_t alignment = std::max<uint64_t>(alignmentOf(captures).value(), 8);
+    const uint64_t addressSize = program.types.addressSize();
+    const uint64_t alignment = std::max<uint64_t>(alignmentOf(captures).value(), addressSize);
     Code* memory = builder.CreateCall(coreFunction("allocateMemory"), {size(alignment + sizeOf(captures)), size(alignment)});
     Code* variables = moved(memory, alignment);
-    builder.CreateAlignedStore(closureEnder(captures), moved(memory, alignment - 8), llvm::Align(8));
+    builder.CreateAlignedStore(closureEnder(captures), moved(memory, alignment - addressSize), llvm::Align(addressSize));
     write(operand, {variables, captures, llvm::Align(alignment)});
     store(pair(pairType, function, variables), to);
 }
@@ -860,9 +861,10 @@ void Generator::allocateMemory(const Spot& to, const Value& value)
     Code* count = builder.CreateIntCast(read(operand), wide, plain(operand.type)->isSigned);
     // No memory is that large, also if the count is negative.
     const uint64_t bytes = std::max<uint64_t>(sizeOf(element), 1);
-    Code* isTooLarge = builder.CreateICmpUGT(count, llvm::ConstantInt::get(wide, static_cast<uint64_t>(INT64_MAX) / bytes));
+    const uint64_t most = llvm::maxIntN(program.types.usize->bits);
+    Code* isTooLarge = builder.CreateICmpUGT(count, llvm::ConstantInt::get(wide, most / bytes));
     count = builder.CreateTrunc(count, sizeType);
-    Code* total = builder.CreateSelect(isTooLarge, size(INT64_MAX), builder.CreateMul(count, size(sizeOf(element))));
+    Code* total = builder.CreateSelect(isTooLarge, size(most), builder.CreateMul(count, size(sizeOf(element))));
     Code* memory = builder.CreateCall(allocator, {total, size(alignmentOf(element).value())});
     store(pair(sliceType, memory, count), to);
 }

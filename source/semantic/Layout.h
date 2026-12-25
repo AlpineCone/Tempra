@@ -22,8 +22,8 @@ class Layouts
 public:
     /// Sizes stop growing here, so they cannot overflow.
     static constexpr uint64_t largest = uint64_t{1} << 60;
-    /// The address of the class table, in front of the fields.
-    static constexpr uint64_t headerSize = 8;
+
+    explicit Layouts(const TypeTable& types) : types(types) {}
 
     /// Makes sure that the parts of a struct or enum are known. Only needed while
     /// the program is still being checked.
@@ -51,6 +51,8 @@ public:
     static uint64_t padded(uint64_t size, uint64_t alignment) { return (size + alignment - 1) / alignment * alignment; }
 
 private:
+    const TypeTable& types;
+
     /// Of values in a row, and where number `index` of them starts.
     Layout ofRow(std::span<const Type* const> parts, size_t index, uint64_t& offset);
 };

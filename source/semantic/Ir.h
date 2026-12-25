@@ -520,8 +520,6 @@ struct TargetNames
 /// Everything that code generation needs from all modules.
 struct Program
 {
-    explicit Program(uint16_t pointerBits) : types(pointerBits) {}
-
     const SourceFile* file = nullptr; ///< The first one.
     /// Whether the system has the functions that float128 arithmetic needs.
     bool hasFloat128 = true;

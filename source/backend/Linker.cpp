@@ -1,5 +1,6 @@
 #include "backend/Linker.h"
 
+#include "Library.h"
 #include "c/Clang.h"
 #include "c/SystemLibrary.h"
 
@@ -13,6 +14,9 @@
 #include <clang/Frontend/TextDiagnosticPrinter.h>
 #include <lld/Common/Driver.h>
 #include <llvm/Object/ArchiveWriter.h>
+#include <llvm/Object/ObjectFile.h>
+#include <llvm/Object/Wasm.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
@@ -29,6 +33,7 @@ LLD_HAS_DRIVER(coff)
 LLD_HAS_DRIVER(elf)
 LLD_HAS_DRIVER(macho)
 LLD_HAS_DRIVER(mingw)
+LLD_HAS_DRIVER(wasm)
 
 namespace tempra
 {
@@ -227,6 +232,141 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     return run(command, drivers, problem);
 }
 
+/// Whether a text has this name, and not only as a part of a longer one.
+bool hasWord(llvm::StringRef text, llvm::StringRef word)
+{
+    const auto isInside = [&](size_t at) { return at < text.size() && (llvm::isAlnum(text[at]) || text[at] == '_' || text[at] == '$'); };
+    for (size_t at = text.find(word); at != llvm::StringRef::npos; at = text.find(word, at + 1))
+    {
+        if ((at == 0 || !isInside(at - 1)) && !isInside(at + word.size()))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Puts names into one of the files that go with a program for the web.
+bool writeWebFile(const char* name, const std::vector<std::pair<llvm::StringRef, std::string>>& words, const std::string& path, std::string& problem)
+{
+    const LibraryModule* file = WebFiles;
+    while (llvm::StringRef(file->name) != name)
+    {
+        ++file;
+    }
+    std::string text = file->text;
+    for (const auto& [word, value] : words)
+    {
+        text.replace(text.find(word), word.size(), value);
+    }
+    std::error_code failure;
+    llvm::raw_fd_ostream stream(path, failure);
+    if (failure)
+    {
+        problem = "cannot write '" + path + "': " + failure.message();
+        return false;
+    }
+    stream << text;
+    return true;
+}
+
+/// Links a program for the web. It gets a JavaScript file that starts it, which is the name
+/// of the output, and a page. Functions that no object file has are in the JavaScript
+/// files of the program.
+bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string& problem)
+{
+    std::string folder;
+    if (!findSystemLibrary(triple, folder, problem))
+    {
+        return false;
+    }
+    llvm::SmallString<256> start(options.output);
+    llvm::sys::path::replace_extension(start, "");
+    const std::string program = start.str().str() + ".wasm";
+    // Running out of stack hits the start of the memory, and not something else.
+    std::vector<std::string> command = {"wasm-ld", "--no-entry", "--gc-sections", "--stack-first", "-z", "stack-size=1048576",
+        "--max-memory=4294967296", "--export-table", "--growable-table", "--import-undefined", "--fatal-warnings",
+        "-o", program, folder + "/start.o"};
+    if (!options.keepsDebugInfo)
+    {
+        command.emplace_back("-s");
+    }
+    std::vector<std::pair<std::string, std::unique_ptr<llvm::MemoryBuffer>>> scripts;
+    for (const std::string& object : options.objects)
+    {
+        if (llvm::sys::path::extension(object) != ".js")
+        {
+            command.push_back(object);
+            continue;
+        }
+        llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> text = llvm::MemoryBuffer::getFile(object);
+        if (!text)
+        {
+            problem = "cannot read '" + object + "': " + text.getError().message();
+            return false;
+        }
+        const llvm::StringRef name = llvm::sys::path::filename(object);
+        if (llvm::any_of(scripts, [&](const auto& script) { return llvm::sys::path::filename(script.first) == name; }))
+        {
+            problem = "two files are called '" + name.str() + "'";
+            return false;
+        }
+        scripts.emplace_back(object, std::move(*text));
+    }
+    for (const std::string& name : options.libraries)
+    {
+        if (!llvm::is_contained({"m", "c", "pthread", "dl", "rt"}, name))
+        {
+            command.push_back("-l" + name);
+        }
+    }
+    command.push_back(folder + "/libc.a");
+    static constexpr lld::DriverDef drivers[] = {{lld::Wasm, &lld::wasm::link}};
+    if (!run(command, drivers, problem))
+    {
+        return false;
+    }
+
+    // What is missing has to be in one of the scripts.
+    llvm::Expected<llvm::object::OwningBinary<llvm::object::ObjectFile>> made = llvm::object::ObjectFile::createObjectFile(program);
+    if (!made)
+    {
+        problem = llvm::toString(made.takeError());
+        return false;
+    }
+    for (const llvm::wasm::WasmImport& wanted : llvm::cast<llvm::object::WasmObjectFile>(made->getBinary())->imports())
+    {
+        const bool isKnown =
+            wanted.Module != "env" || llvm::any_of(scripts, [&](const auto& script) { return hasWord(script.second->getBuffer(), wanted.Field); });
+        if (!isKnown)
+        {
+            problem += "undefined symbol: " + wanted.Field.str() + "\n";
+        }
+    }
+    if (!problem.empty())
+    {
+        llvm::sys::fs::remove(program);
+        problem += "a function that is written in JavaScript needs its file among those of the program";
+        return false;
+    }
+    const std::string name = llvm::sys::path::filename(start).str();
+    std::string parts;
+    for (const auto& [path, text] : scripts)
+    {
+        const std::string part = name + "." + llvm::sys::path::filename(path).str();
+        const std::string target = (llvm::sys::path::parent_path(start) + (llvm::sys::path::has_parent_path(start) ? "/" : "") + part).str();
+        if (const std::error_code failure = llvm::sys::fs::copy_file(path, target))
+        {
+            problem = "cannot write '" + target + "': " + failure.message();
+            return false;
+        }
+        parts += (parts.empty() ? "" : ", ") + ("\"./" + part + "\"");
+    }
+    return writeWebFile("start.js", {{"@wasm@", name + ".wasm"}, {"@parts@", parts}}, options.output, problem) &&
+        writeWebFile("page.html", {{"@name@", name}, {"@script@", llvm::sys::path::filename(options.output).str()}},
+            start.str().str() + ".html", problem);
+}
+
 /// The same for macOS, where every program uses the library of the system.
 bool linkMacos(const LinkOptions& options, const llvm::Triple& triple, std::string& problem)
 {
@@ -321,7 +461,8 @@ bool link(const LinkOptions& options, const llvm::Triple& triple, std::string& p
 {
     if (options.isSelfContained)
     {
-        return triple.isMusl()   ? linkLinux(options, triple, problem)
+        return triple.isWasm()   ? linkWeb(options, triple, problem)
+            : triple.isMusl()    ? linkLinux(options, triple, problem)
             : triple.isAndroid() ? linkAndroid(options, triple, problem)
             : triple.isOSLinux() ? linkGlibc(options, triple, problem)
             : triple.isMacOSX()  ? linkMacos(options, triple, problem)

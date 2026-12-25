@@ -1,5 +1,6 @@
 // Exceptions of C++, which become errors where the import says so.
 // with: cpp/shapes.cpp
+// not on the web: there is no library of C++
 import std.console as c;
 unsafe import cpp "cpp/shapes.hpp" as x throws;
 

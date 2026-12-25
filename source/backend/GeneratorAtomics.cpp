@@ -40,7 +40,7 @@ bool Generator::defineAtomic(const Function& function)
         const uint32_t parameter = graph->parameters[i];
         Code* place = places[parameter];
         const bool isAddress = i == 0 || graph->variables[parameter].isAddress;
-        Code* value = isAddress ? builder.CreateAlignedLoad(builder.getPtrTy(), place, llvm::Align(8)) : place;
+        Code* value = isAddress ? builder.CreateAlignedLoad(builder.getPtrTy(), place, llvm::Align(program.types.addressSize())) : place;
         return i == 0 ? value : builder.CreateAlignedLoad(unit, value, alignment);
     };
     Code* place = given(0);

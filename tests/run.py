@@ -2,7 +2,10 @@
 """Builds and runs programs, without optimization and with it. The comment at the
 end of each program says what it prints, after `// prints:`. A program that has to
 stop says so with `// stops: line: text`. `// with: file` names C code that belongs to it. `// tests: 5 tests, 3 failed` says how its
-tests end, and the lines after `// reports:` what they write to the error output."""
+tests end, and the lines after `// reports:` what they write to the error output.
+
+With `--web`, the programs run as WebAssembly in Node, except those with a line
+`// not on the web: reason`. Those with `// only on the web` run only then."""
 
 import concurrent.futures
 import pathlib
@@ -12,6 +15,8 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).parent / "run"
 LEVELS = ["-O0", "-O2"]
+isWeb = "--web" in sys.argv
+TARGET = ["--target", "web"] if isWeb else []
 
 
 def expectations(text: str) -> tuple[str, str | None]:
@@ -36,7 +41,7 @@ def additions(path: pathlib.Path) -> list[pathlib.Path]:
 
 def runTests(compiler: str, path: pathlib.Path, level: str, text: str) -> list[str]:
     wanted, reports = text.split("// tests: ", 1)[1].split("\n// reports:\n")
-    done = subprocess.run([compiler, "test", level, path.name], cwd=path.parent, capture_output=True, text=True, encoding="utf-8", timeout=300)
+    done = subprocess.run([compiler, "test", level, *TARGET, *(["--runner", "node"] if isWeb else []), path.name], cwd=path.parent, capture_output=True, text=True, encoding="utf-8", timeout=300)
     problems = []
     if done.stdout.strip() != wanted:
         problems.append(f"{path.name} {level}: '{done.stdout.strip()}' and not '{wanted}'\n{done.stderr}")
@@ -52,12 +57,12 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
         return runTests(compiler, path, level, text)
     output, stop = expectations(text)
     with tempfile.TemporaryDirectory() as folder:
-        program = pathlib.Path(folder) / "program.exe"
+        program = pathlib.Path(folder) / ("program.js" if isWeb else "program.exe")
         try:
-            built = subprocess.run([compiler, "build", level, "-o", program, path, *additions(path)], capture_output=True, text=True, encoding="utf-8", timeout=300)
+            built = subprocess.run([compiler, "build", level, *TARGET, "-o", program, path, *additions(path)], capture_output=True, text=True, encoding="utf-8", timeout=300)
             if built.returncode != 0:
                 return [f"{name}: does not build ({built.returncode})\n{built.stdout}{built.stderr}"]
-            done = subprocess.run([program], cwd=folder, capture_output=True, encoding="utf-8", timeout=60)
+            done = subprocess.run((["node"] if isWeb else []) + [program], cwd=folder, capture_output=True, encoding="utf-8", timeout=60)
         except subprocess.TimeoutExpired as slow:
             return [f"{name}: '{slow.cmd[0]}' takes too long"]
     problems = [f"{name}: {built.stderr}"] if "warning:" in built.stderr else []
@@ -79,8 +84,10 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
 
 
 def main() -> int:
-    compiler = sys.argv[1]
-    paths = [path for path in sorted(ROOT.glob("*.tempra")) if len(sys.argv) < 3 or path.stem in sys.argv[2:]]
+    compiler, *names = [argument for argument in sys.argv[1:] if argument != "--web"]
+    paths = [path for path in sorted(ROOT.glob("*.tempra")) if not names or path.stem in names]
+    left = "\n// not on the web: " if isWeb else "\n// only on the web\n"
+    paths = [path for path in paths if left not in path.read_text(encoding="utf-8")]
     # The first one also compiles the C library, which the others can use then.
     jobs = [(path, level) for path in paths for level in LEVELS]
     problems = run(compiler, *jobs[0]) if jobs else []

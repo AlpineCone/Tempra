@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -47,6 +48,8 @@ struct Handle
 class Memory
 {
 public:
+    explicit Memory(uint64_t addressSize);
+
     enum class Problem : uint8_t
     {
         None,
@@ -69,6 +72,8 @@ public:
     /// Returns false if this memory was not allocated.
     bool release(Address address);
     uint64_t heapSize = 0;
+    /// Whether there are addresses left for this much more. Never false for 64 bits.
+    bool hasSpace(uint64_t size) const { return size < end - nextObject && nextObject < end - 4096; }
 
     // ---- handles
     Address handle(Handle::Kind kind, const void* what);
@@ -81,18 +86,35 @@ public:
     void setStackTop(Address top) { used = top - stackStart; }
 
     /// Returns false if the stack is full.
-    bool reserve(Address end);
+    bool reserve(Address stackEnd);
 
-    static bool isOnStack(Address address) { return address >= stackStart && address < handleStart; }
+    bool isOnStack(Address address) const { return address >= stackStart && address < handleStart; }
 
-    /// Whether these 8 bytes look like an address from here. All of them start
-    /// with bits that nothing else is likely to have.
-    static bool isAddress(uint64_t number) { return number >> 48 == stackStart >> 48; }
+    /// Whether this looks like an address from here.
+    bool isAddress(uint64_t number) const { return number >= stackStart && number < end; }
+
+    // ---- where addresses are
+    // Those of 64 bits start with bits that nothing else is likely to have. Those of 32
+    // bits look like any other number, so there the places are noted that hold one.
+    const bool isNoted;
+
+    /// Whether the address that these bytes look like really is one.
+    bool holdsAddress(const uint8_t* place) const { return !isNoted || notes.contains(place); }
+
+    /// A number was written to a place, which may be an address.
+    void note(const uint8_t* place, uint64_t number);
+    /// Other bytes were written.
+    void forget(const uint8_t* start, uint64_t size);
+    /// The addresses in some bytes, as distances from the start.
+    std::vector<uint64_t> notesIn(const uint8_t* start, uint64_t size) const;
+    /// Copies bytes, and what is known about addresses in them.
+    void copy(uint8_t* to, const uint8_t* from, uint64_t size);
 
 private:
-    static constexpr Address stackStart = 0x7EC7'0000'0000'0000;
-    static constexpr Address handleStart = stackStart + (uint64_t{1} << 40);
-    static constexpr Address heapStart = handleStart + (uint64_t{1} << 40);
+    const Address stackStart;
+    const Address handleStart;
+    const Address heapStart;
+    const Address end;
     /// Between objects, so that an address right after one is not in the next.
     static constexpr uint64_t space = 16;
     static constexpr uint64_t largestStack = uint64_t{64} << 20;
@@ -100,10 +122,11 @@ private:
     std::vector<uint8_t> stack;
     uint64_t used = 0;
     std::map<Address, Object> objects;
-    Address nextObject = heapStart;
+    Address nextObject;
     std::pair<Address, Object*> last{}; ///< The object that was found the last time.
     std::vector<Handle> handles;
     std::map<std::pair<Handle::Kind, const void*>, Address> handleOf;
+    std::set<const uint8_t*, std::less<>> notes;
 };
 
 } // namespace tempra

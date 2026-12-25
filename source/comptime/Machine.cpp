@@ -151,7 +151,8 @@ const StructInfo& Machine::classOf(Address object)
 
 // ----------------------------------------------------------------------- calls
 
-Machine::Machine(ComptimeSetup& setup) : setup(setup), program(setup.program), stepLimit(UsualStepLimit)
+Machine::Machine(ComptimeSetup& setup)
+    : setup(setup), program(setup.program), addressSize(program.types.addressSize()), memory(addressSize), stepLimit(UsualStepLimit)
 {
     properties.resolve = setup.layouts.resolve;
 }
@@ -295,7 +296,7 @@ void Machine::call(const Function& function, std::vector<Argument> arguments, co
 
 Address Machine::allocate(uint64_t size, uint64_t alignment)
 {
-    if (size > LargestHeap || memory.heapSize + size > LargestHeap)
+    if (size > LargestHeap || memory.heapSize + size > LargestHeap || !memory.hasSpace(size))
     {
         fail("it needs too much memory");
     }
@@ -304,6 +305,12 @@ Address Machine::allocate(uint64_t size, uint64_t alignment)
     uint64_t offset = 0;
     memory.find(address, offset)->isAllocated = true;
     return address;
+}
+
+Address Machine::create(const Layout& layout)
+{
+    require(memory.hasSpace(layout.size), "it needs too much memory");
+    return memory.create(layout.size, layout.alignment, true);
 }
 
 void Machine::release(Address address)
@@ -320,7 +327,7 @@ bool Machine::callKnown(const Function& function, const std::vector<Argument>& a
     {
         const uint64_t size = word(arguments[0]);
         const uint64_t alignment = word(arguments[1]);
-        const bool isTooLarge = size > static_cast<uint64_t>(INT64_MAX);
+        const bool isTooLarge = size > static_cast<uint64_t>(llvm::maxIntN(static_cast<int64_t>(addressSize * 8)));
         require(!isTooLarge || name == "tryAllocateMemory", "there is no more memory");
         putWord(result.address, isTooLarge ? 0 : allocate(size, alignment));
         return true;
@@ -359,7 +366,7 @@ bool Machine::callKnown(const Function& function, const std::vector<Argument>& a
         if (size != 0)
         {
             uint8_t* to = at(word(arguments[0]), size, true);
-            std::memmove(to, at(word(arguments[1]), size, false), size);
+            memory.copy(to, at(word(arguments[1]), size, false), size);
         }
         give(word(arguments[0]));
         return true;
@@ -372,7 +379,7 @@ bool Machine::callKnown(const Function& function, const std::vector<Argument>& a
         uint64_t offset = 0;
         if (const Object* old = before != 0 ? memory.find(before, offset) : nullptr; old != nullptr && old->bytes != nullptr)
         {
-            std::memcpy(at(made, size, true), old->bytes.get(), std::min(size, old->size));
+            memory.copy(at(made, size, true), old->bytes.get(), std::min(size, old->size));
         }
         release(before);
         give(made);

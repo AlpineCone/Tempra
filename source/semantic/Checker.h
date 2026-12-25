@@ -1190,6 +1190,11 @@ private:
     Expr* callFunction(Function& function, const Candidates& candidates, const CallExpr& node, Arguments& given);
     /// Picks one of several overloads, or reports why that is not possible.
     Function* pickOverload(const Candidates& candidates, const CallExpr& node, const Type* wanted, Arguments& given);
+    /// Whether a short function fits these modes. Where it writes the type of a
+    /// parameter, it has written `var` and `own` as well, or left them out for a reason.
+    static bool hasModes(const LambdaExpr& lambda, std::span<const PassMode> modes);
+    /// Whether the short functions in a call can be what a generic function wants.
+    static bool mayTake(const FunctionDecl& generic, const CallExpr& node);
     /// How well an argument goes with a parameter: 0 if it has that type. Below
     /// 0 if it does not fit.
     int distanceTo(const Node* node, const Expr* value, const Local& parameter, bool isReceiver);
@@ -1235,9 +1240,9 @@ private:
     Expr* checkVolatile(const CallExpr& node, std::string_view name);
     static Expr* place(Expr* expr, SourceRange range);
 
-    Layouts layouts;
+    Layouts layouts{program.types};
     ComptimeSetup comptime{program, layouts};
-    /// Size and alignment on 64-bit targets.
+    /// Size and alignment on the target.
     Layout layoutOf(const Type* type);
 
     // ---- operators

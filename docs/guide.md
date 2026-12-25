@@ -27,7 +27,8 @@ Two more pages help later. The [reference](reference.md) has every rule of the l
 19. [Doing several things at once](#doing-several-things-at-once)
 20. [Code that runs while compiling](#code-that-runs-while-compiling)
 21. [Using C and C++](#using-c-and-c)
-22. [From C++ to Tempra](#from-c-to-tempra)
+22. [Programs for the web](#programs-for-the-web)
+23. [From C++ to Tempra](#from-c-to-tempra)
 
 ## First steps
 
@@ -1832,6 +1833,61 @@ void main()
 
 Keep `unsafe` in a few small functions, with a safe one around them. The rest of the program then never needs the word. The [reference](reference.md#unsafe-code) says exactly what it allows.
 
+## Programs for the web
+
+The same program can run in a browser. The compiler makes WebAssembly out of it, with a page around it:
+
+```
+tempra build -O2 --strip --target web hello.tempra
+```
+
+There are three files then. `hello.html` is the page, `hello.js` starts the program, and `hello.wasm` is the program. What it prints is shown in the page and in the console of the browser. A browser loads them only from a server, and any will do: `python3 -m http.server` in that folder, for example. Without a page, `node hello.js` runs it too.
+
+A program reaches the page through functions that are written in JavaScript. Declare them as if they came from C:
+
+```tempra
+import std.atomics;
+
+extern "C"
+{
+    void setTitle(raw *char8 text, usize length);
+    void everySecond(raw void() callback);
+}
+
+atomics.Atomic<int32> seconds = atomics.Atomic<int32>(0);
+
+void countOn()
+{
+    val title = "{seconds.add(1) + 1} seconds";
+    unsafe setTitle(title[..].pointer, title.length);
+}
+
+void main()
+{
+    unsafe everySecond(countOn);
+}
+```
+
+A file of JavaScript that is given to the compiler as well has these functions. It gets the object `web`, which reads the memory of the program and calls back into it:
+
+```js
+// page.js
+export default (web) => ({
+  setTitle(text, length) {
+    document.title = web.text(text, length);
+  },
+  everySecond(callback) {
+    web.stayAlive(); // The program goes on after `main`.
+    setInterval(() => web.call(callback), 1000);
+  },
+});
+```
+```
+tempra build --target web clock.tempra page.js
+```
+
+`main` has to come to its end, because the browser shows nothing new before that. So a game has no loop that waits: it draws one picture whenever the browser calls, as `countOn` does here. The [reference](reference.md#programs-for-the-web) lists what `web` can do, and what programs for the web cannot do yet.
+
 ## From C++ to Tempra
 
 If you know C++, this chapter alone gets you quite far.
@@ -2000,6 +2056,6 @@ struct WordCounter
 - An `enum` with data, together with a `switch` that must know every case.
 - `null` only where a `?` says so.
 - Any size for a number: `uint3`, `int44`, `float24`.
-- The compiler brings a build system, a formatter, a test runner, a documentation tool and a language server, and builds for Windows, Linux, macOS and Android from any of them.
+- The compiler brings a build system, a formatter, a test runner, a documentation tool and a language server, and builds for Windows, Linux, macOS, Android and the web from any of them.
 
 You now know most of the language. The [reference](reference.md) has the rest, and the [standard library](library/README.md) is worth a look before you write something yourself.

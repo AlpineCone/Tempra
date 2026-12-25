@@ -54,6 +54,7 @@ struct Type
     bool isSigned = false; ///< Integer.
     bool isPointerSized = false; ///< usize and isize.
     bool isBrain = false; ///< bfloat16, which has the exponent of float32.
+    bool isMissing = false; ///< The processor does not know it, so it is a float32 while nobody stores it.
     bool isMutable = false; ///< Pointer, InterfacePointer and Slice: whether it can be written through.
     /// Pointer, InterfacePointer, Slice and Function. An owned one can always
     /// be written through. A raw function is an address of C, without variables.
@@ -105,7 +106,7 @@ uint32_t exponentBitsOf(const Type* type);
 class TypeTable
 {
 public:
-    explicit TypeTable(uint16_t pointerBits);
+    TypeTable();
     TypeTable(const TypeTable&) = delete;
     TypeTable& operator=(const TypeTable&) = delete;
 
@@ -122,6 +123,12 @@ public:
     const Type* char8;
     const Type* char32;
     const Type* text; ///< `str`, which is `[]char8`.
+
+    /// How many bytes an address takes.
+    uint32_t addressSize() const { return usize->bits / 8; }
+
+    /// Changes the types to those of WebAssembly, before anything is made of them.
+    void adaptToWeb();
 
     /// A built-in type by name, or null.
     const Type* find(std::string_view name) const;

@@ -1,4 +1,5 @@
 // Threads, and what they use together.
+// not on the web: programs there have one thread
 import std.console;
 import std.atomics;
 import std.threads;

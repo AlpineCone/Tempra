@@ -14,7 +14,7 @@ struct Analysis
 {
     Options options; ///< Changed to what the imports of the program need.
     ModuleSet set;
-    Program program{64};
+    Program program;
     std::unique_ptr<Headers> headers;
     Middle middle;
 };

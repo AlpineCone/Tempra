@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@name@</title>
+<style>
+html, body { margin: 0; height: 100%; background: #14161a; color: #e6e6e6; }
+canvas { display: block; width: 100vw; height: 100vh; outline: none; touch-action: none; }
+canvas ~ #output, canvas[hidden] { display: none; }
+#output { padding: 1rem; font: 14px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+#output .error { color: #ff8a80; }
+</style>
+</head>
+<body>
+<div id="output"></div>
+<script type="module" src="@script@"></script>
+</body>
+</html>

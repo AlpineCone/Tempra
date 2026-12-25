@@ -12,6 +12,7 @@ namespace tempra
 
 Layout Layouts::of(const Type* type)
 {
+    const uint64_t address = types.addressSize();
     switch (type->kind)
     {
     case TypeKind::Bool: return {1, 1};
@@ -25,9 +26,9 @@ Layout Layouts::of(const Type* type)
         const uint64_t alignment = std::min<uint64_t>(std::bit_ceil(size), 16);
         return {padded(size, alignment), alignment};
     }
-    case TypeKind::Function: return {type->isRaw() ? 8u : 16u, 8};
+    case TypeKind::Function: return {type->isRaw() ? address : 2 * address, address};
     case TypeKind::InterfacePointer:
-    case TypeKind::Slice: return {16, 8};
+    case TypeKind::Slice: return {2 * address, address};
     case TypeKind::Array:
     {
         const Layout element = of(type->element);
@@ -90,7 +91,7 @@ Layout Layouts::of(const Type* type)
             resolve(type);
         }
         return of(*type->structure);
-    default: return {8, 8};
+    default: return {address, address};
     }
 }
 
@@ -104,7 +105,9 @@ Layout Layouts::of(StructInfo& info)
     Layout whole{0, info.alignment};
     if (hasHeader(info))
     {
-        whole = {headerSize, std::max(info.alignment, headerSize)};
+        // The address of the class table, in front of the fields.
+        const uint64_t header = types.addressSize();
+        whole = {header, std::max(info.alignment, header)};
     }
     if (info.base != nullptr)
     {

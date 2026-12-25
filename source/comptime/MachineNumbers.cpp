@@ -14,7 +14,7 @@ using llvm::APFloat;
 using llvm::APInt;
 using llvm::APSInt;
 
-unsigned Machine::bitsOf(const Type* type)
+unsigned Machine::bitsOf(const Type* type) const
 {
     switch (type->kind)
     {
@@ -22,11 +22,11 @@ unsigned Machine::bitsOf(const Type* type)
     case TypeKind::Integer:
     case TypeKind::Character:
     case TypeKind::Float: return type->bits;
-    default: return 64; // An address
+    default: return static_cast<unsigned>(addressSize * 8);
     }
 }
 
-APSInt Machine::loadNumber(const uint8_t* from, const Type* type)
+APSInt Machine::loadNumber(const uint8_t* from, const Type* type) const
 {
     const unsigned bits = bitsOf(type);
     if (bits <= 64)
@@ -47,6 +47,11 @@ void Machine::storeNumber(uint8_t* to, const APInt& number, const Type* type)
     const auto bits = static_cast<unsigned>(size * 8);
     const APInt wide = type->isSigned ? number.sextOrTrunc(bitsOf(type)).sextOrTrunc(bits) : number.zextOrTrunc(bitsOf(type)).zextOrTrunc(bits);
     std::memcpy(to, wide.getRawData(), size);
+    memory.forget(to, size);
+    if (size == addressSize && (type->isPointerSized || !type->isNumber()))
+    {
+        memory.note(to, wide.getZExtValue());
+    }
 }
 
 APFloat Machine::loadReal(const uint8_t* from, const Type* type)

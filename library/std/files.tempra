@@ -180,7 +180,7 @@ public FileError!File open(str path, OpenMode mode = .Read)
     else
     {
         val pathInC = try system.CText(path);
-        val isLinux = target.system == .Linux;
+        val isLinux = target.system.isLikeLinux;
         val create = if (isLinux) 0x40 else 0x200;
         val onlyNew = if (isLinux) 0x80 else 0x800;
         val empty = if (isLinux) 0x200 else 0x400;
@@ -532,9 +532,9 @@ public FileError!FileInformation information(str path)
     else
     {
         val pathInC = try system.CText(path);
-        val isLinux = target.system == .Linux;
+        val isLinux = target.system.isLikeLinux;
         var int32 result = 0;
-        comptime if (target.system == .Linux)
+        comptime if (target.system.isLikeLinux)
         {
             result = unsafe statx(-100, pathInC.pointer, 0, 0x7FF, &var fields.words);
         }
@@ -800,8 +800,8 @@ public FileError!List<FolderEntry> entries(str path)
         val pathInC = try system.CText(start);
         val folder = unsafe opendir(pathInC.pointer) ?? fail system.lastError();
         defer _ = unsafe closedir(folder);
-        usize kindPosition = if (target.system == .Linux) 18 else if (target.architecture == .X64) 6 else 20;
-        usize namePosition = if (target.system == .Linux) 19 else if (target.architecture == .X64) 8 else 21;
+        usize kindPosition = if (target.system.isLikeLinux) 18 else if (target.architecture == .X64) 6 else 20;
+        usize namePosition = if (target.system.isLikeLinux) 19 else if (target.architecture == .X64) 8 else 21;
         while (true)
         {
             // An error looks like the end, apart from the error number.

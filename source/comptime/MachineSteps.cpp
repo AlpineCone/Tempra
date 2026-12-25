@@ -27,19 +27,26 @@ bool hasPlace(const Action& action)
 uint64_t Machine::wordAt(Address address)
 {
     uint64_t result = 0;
-    std::memcpy(&result, at(address, sizeof result, false), sizeof result);
+    std::memcpy(&result, at(address, addressSize, false), addressSize);
     return result;
 }
 
 void Machine::putWord(Address address, uint64_t value)
 {
-    std::memcpy(at(address, sizeof value, true), &value, sizeof value);
+    storeWord(at(address, addressSize, true), value);
+}
+
+void Machine::storeWord(uint8_t* to, uint64_t value)
+{
+    std::memcpy(to, &value, addressSize);
+    memory.forget(to, addressSize);
+    memory.note(to, value);
 }
 
 void Machine::putPair(const Spot& to, uint64_t first, uint64_t second)
 {
     putWord(to.address, first);
-    putWord(to.address + 8, second);
+    putWord(to.address + addressSize, second);
 }
 
 bool Machine::readBool(Address address)
@@ -94,7 +101,7 @@ void Machine::put(const Spot& spot, const uint8_t* bytes)
         const uint64_t size = sizeOf(spot.type);
         if (size != 0)
         {
-            std::memmove(at(spot.address, size, true), bytes, size);
+            memory.copy(at(spot.address, size, true), bytes, size);
         }
         return;
     }
@@ -161,7 +168,7 @@ Machine::Spot Machine::next(const Spot& base, const Step& step)
         if (type->is(TypeKind::Slice))
         {
             result.isRun = true;
-            result.length = wordAt(base.address + 8);
+            result.length = wordAt(base.address + addressSize);
         }
         return result;
     }
@@ -218,7 +225,7 @@ llvm::APSInt Machine::numberIn(const Operand& operand)
 std::string Machine::textIn(const Operand& operand)
 {
     const Spot text = spotOf(operand);
-    const uint64_t length = wordAt(text.address + 8);
+    const uint64_t length = wordAt(text.address + addressSize);
     if (length == 0)
     {
         return {};
@@ -310,7 +317,7 @@ void Machine::drop(const Action& action)
     { return known->is(TypeKind::Struct) && Layouts::hasHeader(*known->structure) ? classOf(object).type : known; };
     const auto tableAt = [&](Address pointer)
     {
-        const Handle* found = memory.handleAt(wordAt(pointer + 8));
+        const Handle* found = memory.handleAt(wordAt(pointer + addressSize));
         require(found != nullptr && found->kind == Handle::Kind::Table, "this pointer to an interface has no methods");
         return static_cast<const MethodTable*>(found->what)->type;
     };
@@ -339,7 +346,7 @@ void Machine::drop(const Action& action)
         dropExactly(exactly(known, object), object, object);
         return;
     }
-    if (const Address variables = wordAt(place.address + 8); variables != 0)
+    if (const Address variables = wordAt(place.address + addressSize); variables != 0)
     {
         uint64_t offset = 0;
         const Object* object = memory.find(variables, offset);
@@ -382,7 +389,7 @@ void Machine::callFrom(const Action& action)
         const auto& function = *static_cast<const Function*>(found->what);
         if (!function.captures.empty())
         {
-            arguments.insert(arguments.begin(), {.address = wordAt(callee.address + 8)});
+            arguments.insert(arguments.begin(), {.address = wordAt(callee.address + addressSize)});
         }
         this->call(function, std::move(arguments), to);
         return;
@@ -395,7 +402,7 @@ void Machine::callFrom(const Action& action)
     const Function* method = nullptr;
     if (call.kind == CallKind::Interface)
     {
-        const Handle* found = memory.handleAt(wordAt(arguments[0].from.address + 8));
+        const Handle* found = memory.handleAt(wordAt(arguments[0].from.address + addressSize));
         require(found != nullptr && found->kind == Handle::Kind::Table, "this pointer to an interface has no methods");
         method = static_cast<const MethodTable*>(found->what)->methods[call.slot];
         if (method != nullptr && method->isVirtual)
@@ -473,7 +480,7 @@ void Machine::assign(const Spot& to, const Value& value)
         for (uint64_t i = 0; i < to.type->length && size != 0; ++i)
         {
             uint8_t* target = at(to.address + i * size, size, true);
-            std::memcpy(target, at(from.address, size, false), size);
+            memory.copy(target, at(from.address, size, false), size);
         }
         break;
     }
@@ -506,7 +513,7 @@ void Machine::assign(const Spot& to, const Value& value)
         break;
     }
     case ValueKind::Slice: slice(to, value); break;
-    case ValueKind::Length: putWord(to.address, wordAt(spotOf(value.place).address + 8)); break;
+    case ValueKind::Length: putWord(to.address, wordAt(spotOf(value.place).address + addressSize)); break;
     case ValueKind::Data: putWord(to.address, wordAt(spotOf(value.place).address)); break;
     case ValueKind::Tag:
     {
@@ -539,7 +546,7 @@ void Machine::assign(const Spot& to, const Value& value)
     {
         const Spot left = spotOf(operand(0));
         const Spot right = spotOf(operand(1));
-        const uint64_t size = wordAt(left.address + 8) * sizeOf(operand(0).type->element);
+        const uint64_t size = wordAt(left.address + addressSize) * sizeOf(operand(0).type->element);
         step(size / 64);
         putBool(to, size == 0 || std::memcmp(at(wordAt(left.address), size, false), at(wordAt(right.address), size, false), size) == 0);
         break;
@@ -645,7 +652,7 @@ void Machine::allocateFor(const Spot& to, const Value& value)
         return;
     }
     const APSInt count = numberIn(value.operands[0]);
-    const uint64_t most = static_cast<uint64_t>(INT64_MAX) / std::max<uint64_t>(element.size, 1);
+    const uint64_t most = llvm::maxIntN(static_cast<int64_t>(addressSize * 8)) / std::max<uint64_t>(element.size, 1);
     if (count.isNegative() || count.getActiveBits() > 63 || count.getZExtValue() > most)
     {
         require(value.isChecked, "there is no more memory");
@@ -659,7 +666,7 @@ void Machine::slice(const Spot& to, const Value& value)
 {
     const Spot whole = spotOf(value.operands[0]);
     const Address data = wordAt(whole.address);
-    uint64_t end = wordAt(whole.address + 8);
+    uint64_t end = wordAt(whole.address + addressSize);
     const auto upTo = [&](uint64_t length) { return length == UINT64_MAX ? length : length + 1; };
     if (value.operands.size() == 3)
     {

@@ -22,7 +22,7 @@ Address Machine::addressOf(const Expr& constant)
         return found->second;
     }
     const Layout layout = layoutOf(constant.type);
-    const Address made = memory.create(layout.size, layout.alignment, true);
+    const Address made = create(layout);
     uint64_t offset = 0;
     uint8_t* bytes = memory.find(made, offset)->bytes.get(); // These stay where they are.
     constants[&constant] = made;
@@ -36,7 +36,7 @@ Address Machine::zeroOf(const Type* type)
     if (isNew)
     {
         const Layout layout = layoutOf(type);
-        found->second = memory.create(layout.size, layout.alignment, true);
+        found->second = create(layout);
     }
     return found->second;
 }
@@ -53,7 +53,7 @@ Address Machine::addressOf(const Global& global)
         stop(Evaluation::Status::Broken);
     }
     const Layout layout = layoutOf(global.type);
-    const Address made = memory.create(layout.size, layout.alignment, true);
+    const Address made = create(layout);
     globals[&global] = made;
     uint64_t offset = 0;
     Object& object = *memory.find(made, offset);
@@ -75,7 +75,7 @@ Address Machine::addressOfText(std::string_view text)
     if (isNew)
     {
         // C needs a zero at the end.
-        found->second = memory.create(text.size() + 1, 1, true);
+        found->second = create({text.size() + 1, 1});
         uint64_t offset = 0;
         std::ranges::copy(text, memory.find(found->second, offset)->bytes.get());
     }
@@ -101,8 +101,11 @@ void Machine::writeConstant(const Expr& expr, uint8_t* to)
     const Type* type = expr.type;
     const auto putWords = [&](uint64_t first, uint64_t second)
     {
-        const std::array words{first, second};
-        std::memcpy(to, words.data(), std::min<uint64_t>(sizeOf(type), sizeof words));
+        storeWord(to, first);
+        if (sizeOf(type) > addressSize)
+        {
+            storeWord(to + addressSize, second);
+        }
     };
     const auto wordOf = [&](const Expr& other) { return wordAt(addressOf(other)); };
     switch (expr.kind)
@@ -129,8 +132,7 @@ void Machine::writeConstant(const Expr& expr, uint8_t* to)
         sizeOf(type); // This places the fields.
         if (Layouts::hasHeader(*type->structure))
         {
-            const uint64_t object = memory.handle(Handle::Kind::Class, type->structure);
-            std::memcpy(to, &object, sizeof(object));
+            storeWord(to, memory.handle(Handle::Kind::Class, type->structure));
         }
         for (size_t i = 0; i < expr.items.size(); ++i)
         {
@@ -185,7 +187,7 @@ void Machine::writeConstant(const Expr& expr, uint8_t* to)
             }
             else
             {
-                std::memcpy(to + i * size, to, size);
+                memory.copy(to + i * size, to, size);
             }
         }
         break;
@@ -295,7 +297,7 @@ Expr* Machine::toExpr(Address from, const Type* type)
     }
     case TypeKind::InterfacePointer:
     {
-        const Handle* found = memory.handleAt(wordAt(from + 8));
+        const Handle* found = memory.handleAt(wordAt(from + addressSize));
         require(found != nullptr && found->kind == Handle::Kind::Table, "this pointer to an interface has no methods");
         const auto* table = static_cast<const MethodTable*>(found->what);
         Expr* expr = make(ExprKind::Convert, type);
@@ -389,7 +391,7 @@ Expr* Machine::rowExpr(Address from, const Type* type)
 Expr* Machine::sliceExpr(Address from, const Type* type)
 {
     const Address data = wordAt(from);
-    const uint64_t length = wordAt(from + 8);
+    const uint64_t length = wordAt(from + addressSize);
     const Type* element = type->element;
     const bool isText = element->is(TypeKind::Character) && element->bits == 8;
     if (isText && !type->isMutable && !type->isOwned())
@@ -439,17 +441,17 @@ Global& Machine::newGlobal(const Type* type, uint64_t alignment)
 Expr* Machine::pointerExpr(Address address, const Type* type, uint64_t length)
 {
     const Type* element = type->element;
-    if (type->isRaw() && !Memory::isAddress(address))
+    if (type->isRaw() && !memory.isAddress(address))
     {
         // Only a number, as in a list without memory.
         Expr* expr = make(ExprKind::Bytes, type);
-        std::string text(sizeof address, '\0');
-        std::memcpy(text.data(), &address, sizeof address);
+        std::string text(addressSize, '\0');
+        std::memcpy(text.data(), &address, addressSize);
         expr->text = program.texts.emplace_back(std::move(text));
         return expr;
     }
     uint64_t offset = 0;
-    const bool isOnStack = Memory::isOnStack(address);
+    const bool isOnStack = memory.isOnStack(address);
     const Object* object = isOnStack ? nullptr : memory.find(address, offset);
     if (object != nullptr && object->global != nullptr)
     {
@@ -495,7 +497,7 @@ const Global* Machine::keep(Address start, const Object& object)
 
 Expr* Machine::bytesExpr(Address from, uint64_t size, const Type* type)
 {
-    step(size / 8);
+    step(size / addressSize);
     Expr* expr = make(ExprKind::Bytes, type);
     if (size == 0)
     {
@@ -504,11 +506,11 @@ Expr* Machine::bytesExpr(Address from, uint64_t size, const Type* type)
     const uint8_t* bytes = at(from, size, false);
     std::string text(reinterpret_cast<const char*>(bytes), size);
     std::vector<Expr*> items;
-    for (uint64_t offset = 0; offset + 8 <= size; ++offset)
+    for (uint64_t offset = 0; offset + addressSize <= size; ++offset)
     {
         uint64_t number = 0;
-        std::memcpy(&number, text.data() + offset, sizeof number);
-        if (!Memory::isAddress(number))
+        std::memcpy(&number, text.data() + offset, addressSize);
+        if (!memory.isAddress(number) || !memory.holdsAddress(bytes + offset))
         {
             continue;
         }
@@ -541,15 +543,19 @@ Expr* Machine::bytesExpr(Address from, uint64_t size, const Type* type)
         else
         {
             uint64_t inside = 0;
-            const Object* object = Memory::isOnStack(number) ? nullptr : memory.find(number, inside);
+            const Object* object = memory.isOnStack(number) ? nullptr : memory.find(number, inside);
+            if (object == nullptr && memory.isNoted)
+            {
+                continue; // Some other number of the same size.
+            }
             require(object != nullptr, "the result points to a value that is gone");
             const Global* global = object->global != nullptr ? object->global : keep(number - inside, *object);
             target = globalExpr(*global, inside, pointer);
         }
-        std::memset(text.data() + offset, 0, sizeof number);
+        std::memset(text.data() + offset, 0, addressSize);
         items.push_back(sizeExpr(offset));
         items.push_back(target);
-        offset += 7;
+        offset += addressSize - 1;
     }
     expr->text = program.texts.emplace_back(std::move(text));
     expr->items = program.arena.copy(items);

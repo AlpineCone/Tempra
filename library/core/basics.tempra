@@ -199,13 +199,17 @@ public enum CppError
     Exception(string message),
 }
 
-/// The system that a program runs on. It is `.None` for a machine without one.
+/// The system that a program runs on. It is `.None` for a machine without one, and `.Web` in a browser.
 public enum System
 {
     Linux,
     MacOs,
     Windows,
+    Web,
     None,
+
+    /// Whether the functions of C take the same numbers as on Linux, which holds for the web too.
+    public bool isLikeLinux => this == .Linux || this == .Web;
 }
 
 /// The kind of processor.
@@ -213,6 +217,7 @@ public enum Architecture
 {
     X64,
     Arm64,
+    Wasm32, // Its addresses have 32 bits.
 }
 
 /// How much the compiler works on speed or size. Without an option, this is `.None`.

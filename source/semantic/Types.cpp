@@ -27,15 +27,15 @@ uint32_t exponentBitsOf(const Type* type)
     return known[std::size(known) - 1].second;
 }
 
-TypeTable::TypeTable(uint16_t pointerBits)
+TypeTable::TypeTable()
 {
     error = arena.create<Type>(Type{.kind = TypeKind::Error, .name = "<error>"});
     typeType = arena.create<Type>(Type{.kind = TypeKind::Type, .name = "Type"});
     voidType = builtin("void", {.kind = TypeKind::Void});
     never = builtin("never", {.kind = TypeKind::Never});
     boolean = builtin("bool", {.kind = TypeKind::Bool, .bits = 1});
-    isize = builtin("isize", {.kind = TypeKind::Integer, .bits = pointerBits, .isSigned = true, .isPointerSized = true});
-    usize = builtin("usize", {.kind = TypeKind::Integer, .bits = pointerBits, .isPointerSized = true});
+    isize = builtin("isize", {.kind = TypeKind::Integer, .bits = 64, .isSigned = true, .isPointerSized = true});
+    usize = builtin("usize", {.kind = TypeKind::Integer, .bits = 64, .isPointerSized = true});
     builtin("bfloat16", {.kind = TypeKind::Float, .bits = 16, .isBrain = true});
     char8 = builtin("char8", {.kind = TypeKind::Character, .bits = 8});
     builtin("char16", {.kind = TypeKind::Character, .bits = 16});
@@ -45,6 +45,15 @@ TypeTable::TypeTable(uint16_t pointerBits)
     float64 = find("float64");
     text = slice(char8, false);
     builtins.emplace("str", text);
+}
+
+void TypeTable::adaptToWeb()
+{
+    const_cast<Type*>(find("bfloat16"))->isMissing = true;
+    for (const Type* type : {usize, isize})
+    {
+        const_cast<Type*>(type)->bits = 32;
+    }
 }
 
 const Type* TypeTable::builtin(std::string_view name, Type type) const

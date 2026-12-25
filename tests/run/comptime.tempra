@@ -106,7 +106,7 @@ void main()
     }
     console.printLine("{words.length} {words[1]}");
     console.printLine("{fieldsOf<Prime>()}");
-    comptime if (target.system == .Windows || target.system == .Linux || target.system == .MacOs)
+    comptime if (target.system != .None)
     {
         console.printLine("a known system");
     }

@@ -243,7 +243,7 @@ int64 steadyTime()
     }
     else
     {
-        return readClock(if (target.system == .Linux) 1 else 6);
+        return readClock(if (target.system.isLikeLinux) 1 else 6);
     }
 }
 
