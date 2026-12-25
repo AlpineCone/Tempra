@@ -536,6 +536,21 @@ public NumberError!I parse<I : Integer>(this str text, uint32 radix)
     {
         fail .Empty;
     }
+    // Numbers with fewer digits than the largest one need no checks on the way.
+    comptime usize safeLength = if (sizeOf<I>() == 1) 2 else if (sizeOf<I>() == 2) 4 else if (sizeOf<I>() == 4) 9 else 18;
+    if (radix == 10 && !isNegative && text.length - start <= safeLength)
+    {
+        var uint64 sum = 0;
+        for (i in start..text.length)
+        {
+            if (!text[i].isDigit())
+            {
+                fail .WrongCharacter(i);
+            }
+            sum = sum * 10 + (text[i] - '0');
+        }
+        return cast<I>(sum);
+    }
     // A negative number is put together below zero, because the lowest one has no opposite.
     var I number = 0;
     var isTooLarge = false;
@@ -588,13 +603,11 @@ NumberError!R parseReal<R : Number>(str text)
     {
         return cast<R>(infinity - infinity);
     }
-    val decimal = try readDecimal(text, start);
-    val size = switch (sizeOf<R>())
-    {
-        2 => nearestReal(decimal, 11, -24, 5),
-        4 => nearestReal(decimal, 24, -149, 104),
-        else => nearestReal(decimal, 53, -1074, 971),
-    };
+    int32 mantissaDigits = if (sizeOf<R>() == 2) 11 else if (sizeOf<R>() == 4) 24 else 53;
+    int32 lowestExponent = if (sizeOf<R>() == 2) -24 else if (sizeOf<R>() == 4) -149 else -1074;
+    int32 highestExponent = if (sizeOf<R>() == 2) 5 else if (sizeOf<R>() == 4) 104 else 971;
+    val size = readShortReal(text[start..], mantissaDigits, lowestExponent, highestExponent)
+        ?? nearestReal(try readDecimal(text, start), mantissaDigits, lowestExponent, highestExponent);
     if (size == infinity)
     {
         fail .TooLarge;
@@ -711,22 +724,6 @@ float64 nearestReal(DecimalDigits decimal, int32 mantissaDigits, int32 lowestExp
         return infinity;
     }
     val exponent = cast<int32>(decimal.exponent);
-    if (mantissaDigits == 53 && digitCount <= 15 && exponent >= -22 && exponent <= 22)
-    {
-        // Both numbers are exact, so there is only one rounding.
-        var float64 number = 0.0;
-        for (digit in decimal.digits[..decimal.digitCount])
-        {
-            number = number * 10.0 + cast<float64>(digit);
-        }
-        var power = 1.0;
-        for (_ in 0..exponent.abs())
-        {
-            power *= 10.0;
-        }
-        return if (exponent < 0) number / power else number * power;
-    }
-
     // The number is numerator / denominator * 2^power. The quotient gets one binary digit
     // after the other.
     var numerator = LongInteger {};
@@ -795,16 +792,14 @@ float64 nearestReal(DecimalDigits decimal, int32 mantissaDigits, int32 lowestExp
 /// The result must be exact.
 float64 timesPowerOfTwo(uint64 mantissa, int32 exponent)
 {
-    var result = cast<float64>(mantissa);
-    for (_ in 0..exponent)
-    {
-        result *= 2.0;
-    }
-    for (_ in 0..-exponent)
-    {
-        result *= 0.5;
-    }
-    return result;
+    // Two steps, because the smallest numbers are below every power of two with all digits.
+    val first = clamp(exponent, -1000, 1000);
+    return cast<float64>(mantissa) * powerOfTwo(first) * powerOfTwo(exponent - first);
+}
+
+float64 powerOfTwo(int32 exponent)
+{
+    return unsafe bitCast<float64>(cast<uint64>(exponent + 1023) << 52);
 }
 
 /// A whole number with room for 780 decimal digits times 10^330.

@@ -333,6 +333,10 @@ extern "C"
     ?raw *var void realloc(?raw *var void memory, usize size);
     void free(?raw *var void memory);
     ?raw *var void memmove(raw *var void to, raw *void from, usize size);
+    int32 memcmp(raw *void left, raw *void right, usize size);
+    // Every processor has an instruction for these.
+    @name("llvm.ctlz.i64")
+    uint64 countLeadingZeros(uint64 value, bool isNeverZero);
 }
 
 /// Memory for a value that is not there yet. Whoever puts one in has to take it out again,
@@ -397,19 +401,40 @@ public uint64 mixHash(uint64 first, uint64 second)
 /// What `hashOf` gives for a slice of numbers or characters.
 uint64 hashBytes(raw *void start, usize size)
 {
-    var hash = mixHash(size, 0);
-    var position = unsafe bitCast<raw *char8>(start);
-    var left = size;
-    while (left > 0)
+    val bytes = unsafe bitCast<raw *char8>(start);
+    if (size < 8)
     {
-        val count = if (left < 8) left else 8;
         var uint64 word = 0;
-        unsafe copyMemory(&var word, position, count);
-        hash = mixHash(hash, word);
-        position = unsafe offset(position, count);
-        left -= count;
+        unsafe
+        {
+            if (size >= 4)
+            {
+                word = readWord<uint32>(bytes) | cast<uint64>(readWord<uint32>(offset(bytes, size - 4))) << 32;
+            }
+            else if (size > 0)
+            {
+                word = cast<uint64>(*bytes) | cast<uint64>(*offset(bytes, size / 2)) << 8 | cast<uint64>(*offset(bytes, size - 1)) << 16;
+            }
+        }
+        return mixHash(size, word);
     }
-    return hash;
+    var uint64 hash = size;
+    var usize position = 0;
+    while (position + 8 < size)
+    {
+        hash = mixHash(hash, unsafe readWord<uint64>(offset(bytes, position)));
+        position += 8;
+    }
+    // The last eight, of which some may be there twice.
+    return mixHash(hash, unsafe readWord<uint64>(offset(bytes, size - 8)));
+}
+
+/// Reads a number at any address.
+unsafe W readWord<W>(raw *char8 start)
+{
+    var word = unsafe uninitialized<W>();
+    unsafe copyMemory(&var word, start, sizeOf<W>());
+    return word;
 }
 
 // ----------------------------------------------------------------------- text
@@ -471,18 +496,22 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
     /// Makes space for a text with this many bytes.
     public void reserve(usize length) var
     {
-        if (length <= capacity)
+        if (length > capacity)
         {
-            return;
+            grow(length);
         }
-        val size = if (length < usedLength * 2) usedLength * 2 else length;
-        val memory = unsafe bitCast<raw *var char8>(allocateMemory(size, 1));
-        unsafe copyMemory(memory, data, usedLength);
-        if (capacity != 0)
+    }
+
+    void grow(usize length) var
+    {
+        val size = max(length, max(usedLength * 2, 16));
+        // What is in a literal stays there.
+        val memory = unsafe (if (capacity == 0) malloc(size) else realloc(data, size)) ?? panic("there is no more memory");
+        if (capacity == 0)
         {
-            unsafe releaseMemory(data, 1);
+            unsafe copyMemory(memory, data, usedLength);
         }
-        data = memory;
+        data = unsafe bitCast<raw *var char8>(memory);
         capacity = size;
     }
 
@@ -497,6 +526,16 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Order
     /// Adds one letter in UTF-8.
     public void appendCharacter(char32 character) var
     {
+        if (cast<uint32>(character) < 0x80)
+        {
+            reserve(usedLength + 1);
+            unsafe
+            {
+                *offset(data, usedLength) = cast<char8>(character);
+            }
+            usedLength += 1;
+            return;
+        }
         var letters = NumberText {};
         letters.addCharacter(character);
         append(letters.writtenText());
@@ -574,18 +613,12 @@ string formatText(Format text)
 /// Which text comes first, by the numbers of their bytes.
 public Order compareTexts(str left, str right)
 {
-    for (i, c in left)
-    {
-        if (i == right.length)
-        {
-            return .Greater;
-        }
-        if (c != right[i])
-        {
-            return if (c < right[i]) .Less else .Greater;
-        }
-    }
-    return if (left.length < right.length) .Less else .Equal;
+    val difference = unsafe memcmp(left.pointer, right.pointer, min(left.length, right.length));
+    return if (difference < 0) .Less
+        else if (difference > 0) .Greater
+        else if (left.length < right.length) .Less
+        else if (left.length > right.length) .Greater
+        else .Equal;
 }
 
 // ------------------------------------------------------------ text formatting
@@ -734,6 +767,11 @@ public str enumValueName<E : Copyable>(E value)
 /// Text with spaces around it, up to a width.
 public void writePadded(*var TextWriter writer, str text, FormatOptions options, Alignment usualAlignment)
 {
+    if (options.width == 0)
+    {
+        writer.writeText(text);
+        return;
+    }
     var uint32 letterCount = 0;
     for (c in text)
     {
@@ -792,7 +830,7 @@ void writeMany(*var TextWriter writer, str letters, uint32 count)
 /// the point and 800 after it.
 struct NumberText : TextWriter
 {
-    [1120]char8 letters = ['\0'; 1120];
+    [1120]char8 letters = unsafe uninitialized<[1120]char8>(); // Nobody reads more than was written.
     usize usedLength = 0;
 
     /// Keeps a text for the end, when its width is known.
@@ -802,6 +840,21 @@ struct NumberText : TextWriter
         {
             addLetter(c);
         }
+    }
+
+    /// Adds a whole number with at least this many digits.
+    void addNumber(uint64 number, usize digitCount) var
+    {
+        var digits = unsafe uninitialized<[20]char8>();
+        var first = digits.length;
+        var rest = number;
+        while (rest != 0 || digits.length - first < digitCount)
+        {
+            first -= 1;
+            digits[first] = cast<char8>(48 + rest % 10);
+            rest /= 10;
+        }
+        writeText(digits[first..]);
     }
 
     void addLetter(char8 letter) var
@@ -875,6 +928,12 @@ void writeInteger(*var TextWriter writer, bool isNegative, uint128 value, Format
     {
         numberText.addLetter('-');
     }
+    if (value >> 64 == 0 && options.notation != .Hexadecimal && options.notation != .Binary)
+    {
+        numberText.addNumber(truncate<uint64>(value), 1);
+        writePadded(writer, numberText.writtenText(), options, .Right);
+        return;
+    }
     val start = numberText.usedLength;
     uint128 radix = switch (options.notation)
     {
@@ -902,7 +961,7 @@ void writeInteger(*var TextWriter writer, bool isNegative, uint128 value, Format
 }
 
 // Real numbers are written exactly. Without a precision they get as few digits
-// as it takes to tell them from their neighbours, after Steele and White.
+// as it takes to tell them from their neighbours, which `shortestDecimal` does.
 
 /// A whole number without an upper limit that matters here.
 struct LargeInteger
@@ -1047,9 +1106,23 @@ struct LargeInteger
 /// The number 0.DIGITS * 10^pointPosition.
 struct DecimalNumber
 {
-    [801]uint8 digits = [0; 801];
+    [801]uint8 digits = unsafe uninitialized<[801]uint8>(); // Only the first `digitCount` are read.
     usize digitCount = 0;
     int32 pointPosition = 0;
+
+    /// digits * 10^exponent
+    static DecimalNumber fromInteger(uint64 digits, int32 exponent)
+    {
+        var text = NumberText {};
+        text.addNumber(digits, 1);
+        var result = DecimalNumber {};
+        for (letter in text.writtenText())
+        {
+            result.addDigit(letter - '0');
+        }
+        result.pointPosition = cast<int32>(result.digitCount) + exponent;
+        return result;
+    }
 
     uint32 digitAt(int32 i)
     {
@@ -1101,9 +1174,11 @@ struct BinaryNumber
         {
             return BinaryNumber { mantissa = 0, exponent = 0, isSmallerNeighbourCloser = false };
         }
-        var digits = if (storedExponent == 0) fraction else fraction | 1 << 52;
-        var power = if (storedExponent == 0) -1074 else storedExponent - 1075;
-        // The smallest step of the type. A type with fewer digits has zeros at the end.
+        // A type with fewer digits has zeros at the end.
+        uint32 unused = if (storedExponent == 0) 0 else cast<uint32>(53 - mantissaDigits);
+        var digits = (if (storedExponent == 0) fraction else fraction | 1 << 52) >> unused;
+        var power = (if (storedExponent == 0) -1074 else storedExponent - 1075) + cast<int32>(unused);
+        // The smallest step of the type.
         int32 smallest = switch (mantissaDigits)
         {
             24 => -149,
@@ -1141,7 +1216,6 @@ struct BinaryNumber
 /// How many digits a real number gets.
 enum Rounding
 {
-    Shortest,
     SignificantDigits(int32 count),
     DecimalPlaces(int32 count),
 }
@@ -1153,19 +1227,12 @@ DecimalNumber toDecimal(BinaryNumber number, Rounding rounding)
     {
         return result;
     }
-    // The number is numerator / denominator * 10^pointPosition. Half the way to
-    // the numbers next to it is 'distanceAbove' and 'distanceBelow', which are
-    // divided by the same denominator.
+    // The number is numerator / denominator * 10^pointPosition.
     var numerator = LargeInteger.fromInteger(number.mantissa);
     var denominator = LargeInteger.fromInteger(1);
-    var distanceAbove = LargeInteger.fromInteger(1);
-    var distanceBelow = LargeInteger.fromInteger(1);
     val upShift = if (number.exponent > 0) number.exponent else 0;
-    val extraShift = if (number.isSmallerNeighbourCloser) 1 else 0;
-    numerator.shiftLeft(upShift + 1 + extraShift);
-    denominator.shiftLeft(upShift - number.exponent + 1 + extraShift);
-    distanceAbove.shiftLeft(upShift + extraShift);
-    distanceBelow.shiftLeft(upShift);
+    numerator.shiftLeft(upShift);
+    denominator.shiftLeft(upShift - number.exponent);
 
     // At most one too small.
     val scaled = (number.exponent + number.mantissaLength() - 1) * 30103;
@@ -1177,53 +1244,17 @@ DecimalNumber toDecimal(BinaryNumber number, Rounding rounding)
     else
     {
         numerator.multiplyByPowerOfTen(-result.pointPosition);
-        distanceAbove.multiplyByPowerOfTen(-result.pointPosition);
-        distanceBelow.multiplyByPowerOfTen(-result.pointPosition);
     }
-    val isShortest = switch (rounding)
-    {
-        .Shortest => true,
-        else => false,
-    };
-    // Reading rounds a number in the middle to an even mantissa.
-    int32 edge = if (number.mantissa % 2 == 0) 0 else 1;
-    while (if (isShortest) numerator.compareAfterAdding(distanceAbove, denominator) >= edge
-        else numerator.compareWith(denominator) >= 0)
+    while (numerator.compareWith(denominator) >= 0)
     {
         denominator.multiplyBy(10);
         result.pointPosition += 1;
     }
 
-    if (isShortest)
-    {
-        while (true)
-        {
-            numerator.multiplyBy(10);
-            distanceAbove.multiplyBy(10);
-            distanceBelow.multiplyBy(10);
-            val digit = numerator.divideBy(denominator);
-            val isLow = numerator.compareWith(distanceBelow) <= -edge;
-            val isHigh = numerator.compareAfterAdding(distanceAbove, denominator) >= edge;
-            if (!isLow && !isHigh)
-            {
-                result.addDigit(digit);
-                continue;
-            }
-            val half = numerator.compareAfterAdding(numerator, denominator);
-            val goesUp = isHigh && (!isLow || half > 0 || (half == 0 && digit % 2 == 1));
-            result.addDigit(digit);
-            if (goesUp)
-            {
-                result.roundUp();
-            }
-            return result;
-        }
-    }
     var digitCount = switch (rounding)
     {
         .SignificantDigits(wanted) => wanted,
         .DecimalPlaces(wanted) => result.pointPosition + wanted,
-        .Shortest => 0,
     };
     if (digitCount < 0)
     {
@@ -1265,17 +1296,30 @@ void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, Form
     val number = BinaryNumber.fromReal(value, mantissaDigits);
     if (options.notation == .Scientific)
     {
-        val decimal = toDecimal(number, if (options.precision < 0) .Shortest else .SignificantDigits(options.precision + 1));
+        val decimal = if (options.precision < 0) shortestDecimal(number) else toDecimal(number, .SignificantDigits(options.precision + 1));
         addWithExponent(var numberText, decimal, options.precision);
     }
     else if (options.precision >= 0)
     {
-        val decimal = toDecimal(number, .DecimalPlaces(options.precision));
-        addWithoutExponent(var numberText, decimal, options.precision);
+        val short = roundToPlaces(number, options.precision);
+        if (short != null)
+        {
+            numberText.addNumber(short.whole, 1);
+            if (options.precision > 0)
+            {
+                numberText.addLetter('.');
+                numberText.addNumber(short.fraction, cast<usize>(options.precision));
+            }
+        }
+        else
+        {
+            val decimal = toDecimal(number, .DecimalPlaces(options.precision));
+            addWithoutExponent(var numberText, decimal, options.precision);
+        }
     }
     else
     {
-        val decimal = toDecimal(number, .Shortest);
+        val decimal = shortestDecimal(number);
         if (decimal.digitCount > 0 && (decimal.pointPosition < -3 || decimal.pointPosition > 16))
         {
             addWithExponent(var numberText, decimal, -1);

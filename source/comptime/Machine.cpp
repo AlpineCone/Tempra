@@ -6,6 +6,7 @@
 #include "semantic/Module.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -369,6 +370,19 @@ bool Machine::callKnown(const Function& function, const std::vector<Argument>& a
             memory.copy(to, at(word(arguments[1]), size, false), size);
         }
         give(word(arguments[0]));
+        return true;
+    }
+    if (name == "memcmp")
+    {
+        const uint64_t size = word(arguments[2]);
+        step(size / 64);
+        give(size == 0 ? 0 : static_cast<uint64_t>(static_cast<int64_t>(std::memcmp(at(word(arguments[0]), size, false), at(word(arguments[1]), size, false), size))));
+        return true;
+    }
+    if (name == "llvm.ctpop.i64" || name == "llvm.ctlz.i64" || name == "llvm.cttz.i64")
+    {
+        const uint64_t value = word(arguments[0]);
+        give(static_cast<uint64_t>(name == "llvm.ctpop.i64" ? std::popcount(value) : name == "llvm.ctlz.i64" ? std::countl_zero(value) : std::countr_zero(value)));
         return true;
     }
     if (name == "realloc")

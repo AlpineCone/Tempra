@@ -1,0 +1,146 @@
+// Sorting many items of all kinds, and numbers from the shortest text and back.
+import std.console;
+
+struct Item
+{
+    int32 key;
+    int32 place;
+}
+
+/// Random numbers that are the same each time.
+struct Dice
+{
+    uint64 state;
+
+    uint64 next() var
+    {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state;
+    }
+}
+
+/// Counts what is wrong after sorting lists of many lengths.
+int32 sortNumbers<I : Integer>(var Dice dice, I(uint64) make)
+{
+    var int32 mistakes = 0;
+    for (count in [cast<usize>(0), 1, 2, 3, 5, 17, 64, 100, 255, 256, 257, 1000, 5000])
+    {
+        var numbers = List<I>();
+        var other = List<I>();
+        for (_ in 0..count)
+        {
+            val number = make(dice.next());
+            numbers.add(number);
+            other.add(number);
+        }
+        numbers.sort();
+        // This one does not look at the bits of the numbers.
+        other.sortBy((a, b) => a < b);
+        mistakes += if (numbers == other) 0 else 1;
+        for (i in 1..numbers.length)
+        {
+            mistakes += if (numbers[i - 1] <= numbers[i]) 0 else 1;
+        }
+    }
+    return mistakes;
+}
+
+/// Items with the same key stay as they were.
+int32 sortItems(var Dice dice, usize count)
+{
+    var items = List<Item>();
+    for (i in 0..count)
+    {
+        items.add(Item { key = cast<int32>(dice.next() % 20), place = cast<int32>(i) });
+    }
+    items.sortBy((a, b) => a.key < b.key);
+    var int32 mistakes = 0;
+    for (i in 1..items.length)
+    {
+        val before = items[i - 1];
+        val item = items[i];
+        mistakes += if (before.key < item.key || (before.key == item.key && before.place < item.place)) 0 else 1;
+    }
+    return mistakes;
+}
+
+N read<N : Number>(str text)
+{
+    return text.parse<N>() catch (_) panic("no number: {text}");
+}
+
+/// Writes numbers and reads them again.
+int32 writeNumbers(var Dice dice, int32 count)
+{
+    var int32 mistakes = 0;
+    for (_ in 0..count)
+    {
+        val number = bitCast<float64>(dice.next());
+        if (number == number && read<float64>(string("{number}")) != number)
+        {
+            mistakes += 1;
+        }
+        val small = bitCast<float32>(truncate<uint32>(dice.next()));
+        if (small == small && read<float32>(string("{small}")) != small)
+        {
+            mistakes += 1;
+        }
+    }
+    return mistakes;
+}
+
+void main()
+{
+    var dice = Dice { state = 88172645463325252 };
+    val bytes = sortNumbers<int8>(var dice, (x) => truncate<int8>(x));
+    val shorts = sortNumbers<uint16>(var dice, (x) => truncate<uint16>(x));
+    val integers = sortNumbers<int32>(var dice, (x) => truncate<int32>(x));
+    val equal = sortNumbers<int32>(var dice, (x) => cast<int32>(x % 3) - 1);
+    val longs = sortNumbers<int64>(var dice, (x) => bitCast<int64>(x));
+    val words = sortNumbers<uint64>(var dice, (x) => x);
+    val odd = sortNumbers<int20>(var dice, (x) => truncate<int20>(x));
+    val wide = sortNumbers<int128>(var dice, (x) => cast<int128>(x) * 1_000_000_007 - 5_000_000_000_000_000_000_000_000_000);
+    console.printLine("{bytes} {shorts} {integers} {equal} {longs} {words} {odd} {wide}");
+    console.printLine("{sortItems(var dice, 7)} {sortItems(var dice, 40)} {sortItems(var dice, 3000)}");
+    var names = List<string>();
+    for (_ in 0..500)
+    {
+        names.add(string("{dice.next() % 1000:x}"));
+    }
+    names.sort();
+    var mistakes = 0;
+    for (i in 1..names.length)
+    {
+        mistakes += if (names[i - 1] <= names[i]) 0 else 1;
+    }
+    console.printLine("{mistakes}");
+
+    console.printLine("{writeNumbers(var dice, 3000)}");
+    // The smallest and largest ones, and halfway between two.
+    for (bits in [cast<uint64>(1), 0x000F_FFFF_FFFF_FFFF, 0x0010_0000_0000_0000, 0x7FEF_FFFF_FFFF_FFFF, 0x4340_0000_0000_0001])
+    {
+        console.printLine("{bitCast<float64>(bits)}");
+    }
+    console.printLine("{0.1 + 0.2} {5e-324} {1.7976931348623157e308} {9007199254740993.0} {1e23} {0.3:.20}");
+    console.printLine("{0.5:.0} {1.5:.0} {2.5:.0} {0.125:.2} {0.375:.2} {1e22:.1} {123456789.125:.2}");
+    val long = "0.1000000000000000055511151231257827021181583404541015625";
+    val tie = "9007199254740993";
+    val above = "9007199254740993.00000000000000000000000000000000000001";
+    console.printLine("{read<float64>(long)} {read<float64>(tie)} {read<float64>(above)}");
+}
+
+// prints:
+// 0 0 0 0 0 0 0 0
+// 0 0 0
+// 0
+// 0
+// 5e-324
+// 2.225073858507201e-308
+// 2.2250738585072014e-308
+// 1.7976931348623157e+308
+// 9007199254740994.0
+// 0.3 5e-324 1.7976931348623157e+308 9007199254740992.0 1e+23 0.29999999999999998890
+// 0 2 2 0.12 0.38 10000000000000000000000.0 123456789.12
+// 0.1 9007199254740992.0 9007199254740994.0

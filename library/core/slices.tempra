@@ -116,7 +116,82 @@ public bool all<T>(this []T items, bool(T) test)
 /// Sorts from the smallest to the largest. Equal items keep their order.
 public void sort<T : Ordered>(this []var T items)
 {
+    comptime if (typeInfo<T>().kind == .Integer && typeInfo<T>().bits % 8 == 0 && sizeOf<T>() <= 8)
+    {
+        if (items.length >= 64 * sizeOf<T>())
+        {
+            sortByBytes(items);
+            return;
+        }
+    }
     items.sortBy((a, b) => a < b);
+}
+
+/// Sorts whole numbers without comparing them: by their lowest byte, then by the next one,
+/// and so on. What is in order already stays so.
+void sortByBytes<T : Integer>([]var T items)
+{
+    val count = items.length;
+    comptime val size = sizeOf<T>();
+    unsafe
+    {
+        var counts = [[cast<usize>(0); 256]; size];
+        var isSorted = true;
+        var last = items[0];
+        for (item in items)
+        {
+            isSorted &= !(item < last);
+            last = item;
+            for (i in 0..size)
+            {
+                counts[i][cast<usize>(truncate<uint8>(item >> cast<uint32>(i * 8)))] += 1;
+            }
+        }
+        if (isSorted)
+        {
+            return;
+        }
+        val memory = bitCast<raw *var T>(allocateMemory(count * size, alignOf<T>()));
+        defer releaseMemory(memory, alignOf<T>());
+        raw *var T first = items.pointer;
+        var from = first;
+        var to = memory;
+        for (i in 0..size)
+        {
+            val shift = cast<uint32>(i * 8);
+            // The highest bit of numbers with a sign is 1 for those below zero.
+            uint64 flip = if (i + 1 == size && cast<T>(0) -% 1 < 0) 0x80 else 0;
+            var places = &var counts[i];
+            var usize place = 0;
+            var isEqual = false; // Whether all numbers have the same byte here.
+            for (digit in cast<usize>(0)..256)
+            {
+                val index = digit ^ cast<usize>(flip);
+                val here = places[index];
+                isEqual |= here == count;
+                places[index] = place;
+                place += here;
+            }
+            if (isEqual)
+            {
+                continue;
+            }
+            for (j in 0..count)
+            {
+                val item = *offset(from, j);
+                val target = &var places[cast<usize>(truncate<uint8>(item >> shift))];
+                *offset(to, *target) = item;
+                *target += 1;
+            }
+            val kept = from;
+            from = to;
+            to = kept;
+        }
+        if (from != first)
+        {
+            copyMemory(first, from, count * size);
+        }
+    }
 }
 
 /// Sorts so that no item comes before an earlier one. Items of which neither comes
@@ -125,63 +200,131 @@ public void sort<T : Ordered>(this []var T items)
 ///     people.sortBy((a, b) => a.age < b.age);
 public void sortBy<T>(this []var T items, bool(T, T) comesBefore)
 {
+    // Often there is nothing to do.
+    var usize sorted = 1;
+    while (sorted < items.length && !comesBefore(items[sorted], items[sorted - 1]))
+    {
+        sorted += 1;
+    }
+    if (sorted >= items.length)
+    {
+        return;
+    }
     // While this runs, some items are in two places. The buffer is only memory, so
     // none of them ends twice.
     unsafe
     {
-        val memory = allocateMemory(items.length / 2 * sizeOf<T>(), alignOf<T>());
+        val memory = allocateMemory(items.length * sizeOf<T>(), alignOf<T>());
         defer releaseMemory(memory, alignOf<T>());
-        sortWithBuffer(items, bitCast<raw *var T>(memory), comesBefore);
+        sortInto(items.pointer, bitCast<raw *var T>(memory), items.length, false, comesBefore);
     }
 }
 
-/// Up to here, moving items one by one is faster than anything else.
-usize sortedByInsertion = 12;
-
-unsafe void sortWithBuffer<T>([]var T items, raw *var T buffer, bool(T, T) comesBefore)
+/// Sorts what is in `items`. The result is there as well, or in the buffer if `isMoved`.
+unsafe void sortInto<T>(raw *var T items, raw *var T buffer, usize count, bool isMoved, bool(T, T) comesBefore)
 {
-    if (items.length <= sortedByInsertion)
-    {
-        for (i in 1..items.length)
-        {
-            var position = i;
-            while (position > 0 && comesBefore(items[position], items[position - 1]))
-            {
-                items.swap(position, position - 1);
-                position -= 1;
-            }
-        }
-        return;
-    }
-    val middle = items.length / 2;
-    unsafe sortWithBuffer(&var items[..middle], buffer, comesBefore);
-    unsafe sortWithBuffer(&var items[middle..], buffer, comesBefore);
-    if (!comesBefore(items[middle], items[middle - 1]))
-    {
-        return;
-    }
-    // The first half goes out of the way, and then both are put together.
     unsafe
     {
-        raw *var T start = items.pointer;
-        copyMemory(buffer, start, middle * sizeOf<T>());
-        var usize fromBuffer = 0;
-        var fromItems = middle;
-        var usize target = 0;
-        while (fromBuffer < middle)
+        val target = if (isMoved) buffer else items;
+        if (count < 8)
         {
-            val isLater = fromItems < items.length && comesBefore(*offset(start, fromItems), *offset(buffer, fromBuffer));
-            raw *T source = if (isLater) offset(start, fromItems) else offset(buffer, fromBuffer);
-            copyMemory(offset(start, target), source, sizeOf<T>());
-            if (isLater)
+            var usize sorted = 1;
+            if (count >= 4)
             {
-                fromItems += 1;
+                sortFour(items, buffer, comesBefore);
+                copyMemory(items, buffer, 4 * sizeOf<T>());
+                sorted = 4;
             }
-            else
+            for (i in sorted..count)
             {
-                fromBuffer += 1;
+                // The item is lifted out, and the larger ones move up.
+                var space = uninitialized<Space<T>>();
+                copyMemory(&var space, offset(items, i), sizeOf<T>());
+                raw *T lifted = &space.value;
+                var position = i;
+                while (position > 0 && comesBefore(*lifted, *offset(items, position - 1)))
+                {
+                    copyMemory(offset(items, position), offset(items, position - 1), sizeOf<T>());
+                    position -= 1;
+                }
+                copyMemory(offset(items, position), lifted, sizeOf<T>());
             }
-            target += 1;
+            if (isMoved)
+            {
+                copyMemory(buffer, items, count * sizeOf<T>());
+            }
+            return;
+        }
+        val half = count / 2;
+        sortInto(items, buffer, half, !isMoved, comesBefore);
+        sortInto(offset(items, half), offset(buffer, half), count - half, !isMoved, comesBefore);
+        merge(if (isMoved) items else buffer, target, half, count, comesBefore);
+    }
+}
+
+/// Puts four items in order, with the same steps whatever they are.
+unsafe void sortFour<T>(raw *T items, raw *var T target, bool(T, T) comesBefore)
+{
+    unsafe
+    {
+        // The smaller and the larger one of each pair.
+        val isFirstSwapped = comesBefore(*offset(items, 1), *items);
+        val isSecondSwapped = comesBefore(*offset(items, 3), *offset(items, 2));
+        val a = offset(items, if (isFirstSwapped) 1 else 0);
+        val b = offset(items, if (isFirstSwapped) 0 else 1);
+        val c = offset(items, if (isSecondSwapped) 3 else 2);
+        val d = offset(items, if (isSecondSwapped) 2 else 3);
+        val isThirdLowest = comesBefore(*c, *a);
+        val isSecondHighest = comesBefore(*d, *b);
+        val lowest = if (isThirdLowest) c else a;
+        val highest = if (isSecondHighest) b else d;
+        val left = if (isThirdLowest) a else if (isSecondHighest) c else b;
+        val right = if (isSecondHighest) d else if (isThirdLowest) b else c;
+        val isMiddleSwapped = comesBefore(*right, *left);
+        copyMemory(target, lowest, sizeOf<T>());
+        copyMemory(offset(target, 1), if (isMiddleSwapped) right else left, sizeOf<T>());
+        copyMemory(offset(target, 2), if (isMiddleSwapped) left else right, sizeOf<T>());
+        copyMemory(offset(target, 3), highest, sizeOf<T>());
+    }
+}
+
+/// Puts two sorted halves together, of which the second one can have one item more. That happens
+/// from both ends at the same time, so that neither half can come to its end too early.
+unsafe void merge<T>(raw *T items, raw *var T target, usize half, usize count, bool(T, T) comesBefore)
+{
+    unsafe
+    {
+        if (!comesBefore(*offset(items, half), *offset(items, half - 1)))
+        {
+            copyMemory(target, items, count * sizeOf<T>());
+            return;
+        }
+        var usize left = 0;
+        var right = half;
+        var leftEnd = half; // Behind the last one that is still there.
+        var rightEnd = count;
+        for (i in 0..half)
+        {
+            val isRight = comesBefore(*offset(items, right), *offset(items, left));
+            copyMemory(offset(target, i), offset(items, if (isRight) right else left), sizeOf<T>());
+            right += if (isRight) 1 else 0;
+            left += if (isRight) 0 else 1;
+            val isLeft = comesBefore(*offset(items, rightEnd - 1), *offset(items, leftEnd - 1));
+            copyMemory(offset(target, count - 1 - i), offset(items, if (isLeft) leftEnd - 1 else rightEnd - 1), sizeOf<T>());
+            leftEnd -= if (isLeft) 1 else 0;
+            rightEnd -= if (isLeft) 0 else 1;
+        }
+        if (count % 2 == 1)
+        {
+            val isLeft = left < leftEnd;
+            copyMemory(offset(target, half), offset(items, if (isLeft) left else right), sizeOf<T>());
+            left += if (isLeft) 1 else 0;
+            right += if (isLeft) 0 else 1;
+        }
+        if (left != leftEnd || right != rightEnd)
+        {
+            // Otherwise an item would be there twice.
+            panic("the function says that a comes before b, and also b before a");
         }
     }
 }

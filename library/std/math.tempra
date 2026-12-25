@@ -300,17 +300,42 @@ public I greatestCommonDivisor<I : Integer>(I first, I second)
 
 // --------------------------------------------------------------------- bits
 
+extern "C"
+{
+    @name("llvm.ctpop.i64")
+    uint64 onesInWord(uint64 word);
+    @name("llvm.ctlz.i64")
+    uint64 leadingZerosInWord(uint64 word, bool isNeverZero);
+    @name("llvm.cttz.i64")
+    uint64 trailingZerosInWord(uint64 word, bool isNeverZero);
+}
+
+/// 64 bits of a number. A negative one is filled up with ones.
+uint64 wordOf<I : Integer>(I value, uint32 start)
+{
+    comptime if (typeInfo<I>().bits > 64)
+    {
+        return truncate<uint64>(value >> start);
+    }
+    else
+    {
+        return if (value < 0) ~cast<uint64>(~value) else cast<uint64>(value);
+    }
+}
+
 /// How many bits of the number are 1.
 public uint32 countOnes<I : Integer>(this I value)
 {
-    var uint32 count = 0;
-    var rest = value;
-    while (rest != 0)
+    // A negative number is filled up with ones.
+    val bits = typeInfo<I>().bits;
+    var uint64 count = unsafe onesInWord(wordOf(value, 0));
+    var uint32 done = 64;
+    while (done < bits)
     {
-        rest &= rest -% 1;
-        count += 1;
+        count += unsafe onesInWord(wordOf(value, done));
+        done += 64;
     }
-    return count;
+    return cast<uint32>(count) - (if (value < 0) done - bits else 0);
 }
 
 /// How many bits are 0 in front of the highest one that is 1.
@@ -320,18 +345,27 @@ public uint32 leadingZeros<I : Integer>(this I value)
     {
         return 0;
     }
-    var count = typeInfo<I>().bits;
-    var rest = value;
-    while (rest != 0)
+    val bits = typeInfo<I>().bits;
+    var done = (bits - 1) / 64 * 64;
+    while (done > 0 && wordOf(value, done) == 0)
     {
-        rest >>= 1;
-        count -= 1;
+        done -= 64;
     }
-    return count;
+    return bits + cast<uint32>(unsafe leadingZerosInWord(wordOf(value, done), false)) - done - 64;
 }
 
 /// How many bits are 0 behind the lowest one that is 1.
 public uint32 trailingZeros<I : Integer>(this I value)
 {
-    return if (value == 0) typeInfo<I>().bits else ((value & (0 -% value)) -% 1).countOnes();
+    val bits = typeInfo<I>().bits;
+    if (value == 0)
+    {
+        return bits;
+    }
+    var uint32 done = 0;
+    while (done + 64 < bits && wordOf(value, done) == 0)
+    {
+        done += 64;
+    }
+    return done + cast<uint32>(unsafe trailingZerosInWord(wordOf(value, done), false));
 }

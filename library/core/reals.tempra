@@ -1,0 +1,296 @@
+// Writing and reading real numbers, fast. What is too rare or too long for this is left to the
+// slower functions for text, which can do everything.
+
+/// Powers of ten that have a place in 64 bits.
+[20]uint64 powersOfTen =
+    [
+        1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000, 10_000_000_000, 100_000_000_000,
+        1_000_000_000_000, 10_000_000_000_000, 100_000_000_000_000, 1_000_000_000_000_000, 10_000_000_000_000_000,
+        100_000_000_000_000_000, 1_000_000_000_000_000_000, 10_000_000_000_000_000_000,
+    ];
+
+/// The first 128 binary digits of every 27th power of ten from 10^-303 on, rounded up.
+[24][2]uint64 distantPowers =
+    [
+        [0xAF8E_5410_288E_1B6F, 0x07EC_F0AE_5EE4_4DDA],
+        [0x8DD0_1FAD_907F_FC3B, 0xAE3D_A7D9_7F67_92E4],
+        [0xE51C_79A8_5916_F484, 0x82B7_E127_80E7_401B],
+        [0xB913_1798_99F6_8584, 0x28E2_557B_5984_6E40],
+        [0x9580_869F_0E7A_AC0E, 0xD45D_35E6_AE3D_4DA1],
+        [0xF188_99B1_BC3F_8CA1, 0xDC44_E6C3_CB27_9AC2],
+        [0xC31B_FA0F_E569_8DB8, 0x486E_494F_CFF3_0A63],
+        [0x9D9B_A783_2936_EDC0, 0xD54B_944B_84AA_4C0E],
+        [0xFEA1_26B7_D781_86BC, 0xE2F6_10C8_4987_BFA9],
+        [0xCDB0_2555_6531_31B6, 0x3792_F412_CB06_794E],
+        [0xA627_4BBD_D0FA_DD61, 0xECB1_AD8A_EACD_D58F],
+        [0x8637_BD05_AF6C_69B5, 0xA63F_9A49_C2C1_B110],
+        [0xD8D7_26B7_177A_8000, 0x0000_0000_0000_0000],
+        [0xAF29_8D05_0E43_95D6, 0x9670_B12B_7F41_0000],
+        [0x8D7E_B760_70A0_8AEC, 0xFC1E_1DE5_CF54_3CA3],
+        [0xE498_F455_C38B_997A, 0x0B6D_FB9C_0F95_6448],
+        [0xB8A8_D9BB_E123_F017, 0xB80B_0047_445D_4185],
+        [0x952A_B45C_FA97_A0B2, 0xDD94_5A74_7BF2_6184],
+        [0xF0FD_F2D3_F3C3_0B9F, 0x656D_44A2_A11C_51D6],
+        [0xC2AB_F989_935D_DBFE, 0x6ACF_F893_D00E_A436],
+        [0x9D41_2E08_06E8_8AA5, 0x8E1F_2895_60EE_864F],
+        [0xFE0E_FB53_D30D_D4D7, 0xED23_8CD3_83AA_0111],
+        [0xCD3A_1230_C43F_B26F, 0x28CE_1BD2_E55F_35EC],
+        [0xA5C7_EA73_224D_EFF3, 0x12B9_B522_906C_0801],
+    ];
+
+/// Whether 1 is too much in the result of `scaledPowerOfTen`, one bit for each power.
+[10]uint64 excess =
+    [
+        0x0008_0400_0105_0904, 0x0000_0000_0008_10C0, 0x0300_C680_4400_0000, 0x0402_2007_0008_80C0,
+        0x0000_0004_C110_2000, 0x0000_0000_0000_0000, 0x0020_0000_0040_1400, 0x0000_0200_0000_2021,
+        0x0880_0C00_0000_0000, 0x0000_0001_0000_0680,
+    ];
+
+int32 lowestPower = -292;
+int32 highestPower = 324;
+
+/// The first 126 binary digits of 10^power, and 1 more than that. The power is from
+/// `lowestPower` to `highestPower`.
+uint128 scaledPowerOfTen(int32 power)
+{
+    val distance = cast<uint32>(power + 303);
+    val start = distantPowers[distance / 27];
+    var uint64 fives = 1;
+    for (_ in 0..distance % 27)
+    {
+        fives *= 5;
+    }
+    val low = cast<uint128>(start[1]) * fives;
+    val high = cast<uint128>(start[0]) * fives + (low >> 64);
+    val shift = 66 - leadingZeroCount(high);
+    val digits = if (shift < 64) high << (64 - shift) | truncate<uint64>(low) >> shift else high >> (shift - 64);
+    val index = cast<uint32>(power - lowestPower);
+    return digits + 1 - (excess[index / 64] >> (index % 64) & 1);
+}
+
+/// The largest n with 2^n <= 10^power.
+int32 binaryLogarithm(int32 power)
+{
+    return cast<int32>(cast<int64>(power) * 913_124_641_741 >> 38);
+}
+
+uint32 leadingZeroCount(uint128 value)
+{
+    val high = truncate<uint64>(value >> 64);
+    return cast<uint32>(if (high != 0) unsafe countLeadingZeros(high, true) else 64 + unsafe countLeadingZeros(truncate<uint64>(value), false));
+}
+
+uint64 highProduct(uint64 left, uint64 right)
+{
+    return truncate<uint64>(cast<uint128>(left) * right >> 64);
+}
+
+/// The shortest decimal number that is closer to this one than to its neighbours, and of those
+/// the nearest. This is Schubfach by Raffaello Giulietti, as in `Double.toString` of Java.
+DecimalNumber shortestDecimal(BinaryNumber number)
+{
+    if (number.mantissa == 0)
+    {
+        return DecimalNumber {};
+    }
+    val mantissa = number.mantissa;
+    uint64 edge = mantissa % 2;
+    val scaled = cast<int64>(number.exponent) * 661_971_961_083;
+    val power = cast<int32>((if (number.isSmallerNeighbourCloser) scaled - 274_743_187_321 else scaled) >> 41);
+    val shift = cast<uint32>(number.exponent + binaryLogarithm(-power) + 2);
+    val factor = scaledPowerOfTen(-power);
+    // Four times the number and the ends of its range, in units of 10^power.
+    val middle = roundedProduct(factor, mantissa << (2 + shift));
+    val low = roundedProduct(factor, (mantissa * 4 - (if (number.isSmallerNeighbourCloser) 1 else 2)) << shift) + edge;
+    val high = roundedProduct(factor, (mantissa * 4 + 2) << shift);
+    val digits = middle / 4;
+    if (digits >= 10)
+    {
+        val shorter = digits / 10 * 10;
+        val isLowerInside = low <= shorter * 4;
+        val isUpperInside = (shorter + 10) * 4 + edge <= high;
+        if (isLowerInside != isUpperInside)
+        {
+            return withoutZeros(if (isLowerInside) shorter else shorter + 10, power);
+        }
+    }
+    val isLowerInside = low <= digits * 4;
+    val isUpperInside = (digits + 1) * 4 + edge <= high;
+    if (isLowerInside != isUpperInside)
+    {
+        return withoutZeros(if (isLowerInside) digits else digits + 1, power);
+    }
+    val border = digits * 4 + 2;
+    return withoutZeros(if (middle < border || (middle == border && digits % 2 == 0)) digits else digits + 1, power);
+}
+
+/// factor * number / 2^127, where the last bit says as well whether there is a rest.
+uint64 roundedProduct(uint128 factor, uint64 number)
+{
+    val high = truncate<uint64>(factor >> 63);
+    val low = truncate<uint64>(factor) & 0x7FFF_FFFF_FFFF_FFFF;
+    val product = cast<uint128>(high) * number;
+    val rest = (truncate<uint64>(product) >> 1) + highProduct(low, number);
+    val whole = truncate<uint64>(product >> 64) + (rest >> 63);
+    return whole | (if (rest & 0x7FFF_FFFF_FFFF_FFFF != 0) 1 else 0);
+}
+
+DecimalNumber withoutZeros(uint64 digits, int32 exponent)
+{
+    var short = digits;
+    var power = exponent;
+    while (short % 10 == 0)
+    {
+        short /= 10;
+        power += 1;
+    }
+    return DecimalNumber.fromInteger(short, power);
+}
+
+/// A number with a fixed count of digits behind the point, from 0 to 19.
+struct FixedDecimal
+{
+    uint64 whole;
+    uint64 fraction;
+}
+
+/// Null if the number is too large or has too many binary digits behind the point.
+?FixedDecimal roundToPlaces(BinaryNumber number, int32 places)
+{
+    if (number.exponent >= 0)
+    {
+        return if (number.exponent > 11) null else FixedDecimal { whole = number.mantissa << cast<uint32>(number.exponent), fraction = 0 };
+    }
+    val shift = cast<uint32>(-number.exponent);
+    if (shift > 128 || places > 19)
+    {
+        return null;
+    }
+    // What is behind the point, in units of 2^-128, is multiplied without any rounding.
+    val rest = cast<uint128>(number.mantissa) << (128 - shift);
+    val one = powersOfTen[cast<usize>(places)];
+    val low = cast<uint128>(truncate<uint64>(rest)) * one;
+    val high = (rest >> 64) * one + (low >> 64);
+    val behind = high << 64 | truncate<uint64>(low);
+    val half = cast<uint128>(1) << 127;
+    var whole = if (shift < 64) number.mantissa >> shift else 0;
+    var fraction = truncate<uint64>(high >> 64);
+    val isOdd = (if (places == 0) whole else fraction) % 2 == 1;
+    if (behind > half || (behind == half && isOdd))
+    {
+        fraction += 1;
+        if (fraction == one)
+        {
+            fraction = 0;
+            whole += 1;
+        }
+    }
+    return FixedDecimal { whole = whole, fraction = fraction };
+}
+
+/// digits * 10^power as the nearest number of a type like those of `nearestReal`. Null if that
+/// takes more than this function knows.
+?float64 nearestToProduct(uint64 digits, int32 power, int32 mantissaDigits, int32 lowestExponent, int32 highestExponent)
+{
+    if (digits == 0)
+    {
+        return 0.0;
+    }
+    if (mantissaDigits == 53 && digits >> 53 == 0 && power >= -22 && power <= 22)
+    {
+        // Both numbers are exact, so there is only one rounding.
+        val number = cast<float64>(digits);
+        val distance = cast<usize>(power.abs());
+        val factor = cast<float64>(powersOfTen[min(distance, 19)]) * cast<float64>(powersOfTen[distance - min(distance, 19)]);
+        return if (power < 0) number / factor else number * factor;
+    }
+    if (power < lowestPower || power > highestPower)
+    {
+        return null;
+    }
+    // The power is between factor - 1 and factor, so there are two ends for the product.
+    val zeros = cast<uint32>(unsafe countLeadingZeros(digits, true));
+    val filled = digits << zeros;
+    val factor = scaledPowerOfTen(power);
+    val low = cast<uint128>(truncate<uint64>(factor)) * filled;
+    val high = (factor >> 64) * filled + (low >> 64);
+    val rest = truncate<uint64>(low);
+    val lower = if (rest < filled) high - 1 else high;
+    val exponent = binaryLogarithm(power) - 125 + 64 - cast<int32>(zeros);
+    val cut = 128 - cast<int32>(leadingZeroCount(lower)) - mantissaDigits;
+    if (exponent + cut < lowestExponent)
+    {
+        return null; // Small numbers have fewer digits.
+    }
+    val shift = cast<uint32>(cut);
+    val half = cast<uint128>(1) << (shift - 1);
+    val mantissa = (lower + half) >> shift;
+    // The true product is above `lower`, and below `high + 1`.
+    if ((high + 1 + half) >> shift != mantissa || (lower + half) & (half * 2 - 1) == 0)
+    {
+        return null;
+    }
+    val lastExponent = exponent + cut;
+    if (lastExponent > highestExponent || (lastExponent == highestExponent && mantissa >> cast<uint32>(mantissaDigits) != 0))
+    {
+        return infinity;
+    }
+    return timesPowerOfTwo(truncate<uint64>(mantissa), lastExponent);
+}
+
+/// Reads a number with up to 19 digits. Null if it is longer or not written as it should be.
+?float64 readShortReal(str text, int32 mantissaDigits, int32 lowestExponent, int32 highestExponent)
+{
+    var uint64 digits = 0;
+    var usize digitCount = 0;
+    var usize position = 0;
+    var usize point = text.length;
+    while (position < text.length)
+    {
+        val letter = text[position];
+        if (letter.isDigit())
+        {
+            digits = digits *% 10 +% (letter - '0');
+            digitCount += if (digitCount == 0 && letter == '0') 0 else 1;
+        }
+        else if (letter == '.' && point == text.length)
+        {
+            point = position;
+        }
+        else
+        {
+            break;
+        }
+        position += 1;
+    }
+    val hasPoint = point < position;
+    if (digitCount > 19 || (hasPoint && position == 1) || position == 0)
+    {
+        return null;
+    }
+    var power = if (hasPoint) -cast<int32>(min(position - point - 1, 1000)) else 0;
+    if (position < text.length)
+    {
+        if (text[position] != 'e' && text[position] != 'E')
+        {
+            return null;
+        }
+        val sign = if (position + 1 < text.length) text[position + 1] else '0';
+        val start = if (sign == '-' || sign == '+') position + 2 else position + 1;
+        if (start == text.length || text.length - start > 4)
+        {
+            return null;
+        }
+        var int32 written = 0;
+        for (letter in text[start..])
+        {
+            if (!letter.isDigit())
+            {
+                return null;
+            }
+            written = written * 10 + cast<int32>(letter - '0');
+        }
+        power += if (sign == '-') -written else written;
+    }
+    return nearestToProduct(digits, power, mantissaDigits, lowestExponent, highestExponent);
+}

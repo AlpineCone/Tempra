@@ -158,6 +158,13 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
         }
         unsafe
         {
+            if (capacity != 0 && alignOf<T>() <= 16)
+            {
+                // Large lists can grow where they are.
+                start = bitCast<raw *var T>(realloc(start, size * sizeOf<T>()) ?? return false);
+                capacity = size;
+                return true;
+            }
             val memory = bitCast<raw *var T>(tryAllocateMemory(size * sizeOf<T>(), alignOf<T>()) ?? return false);
             copyMemory(memory, start, usedLength * sizeOf<T>());
             releaseSpace();
@@ -399,6 +406,13 @@ public ref struct VarMapEntries<K, V>
     public []var V values;
 }
 
+/// Where to look for a key: its position and 1, or 0 if there is none.
+struct Slot
+{
+    uint32 position;
+    uint32 hash; // The lower half, which decides where the slot is.
+}
+
 /// Values that are found by a key. The keys keep the order in which they were added,
 /// until one is removed: then the last one takes its place.
 ///
@@ -410,8 +424,7 @@ public struct Map<K : Hashable, V>
 {
     List<K> keyList;
     List<V> valueList;
-    List<uint64> hashes;
-    List<uint32> slots; // The position of a key and 1, or 0. As many as a power of 2.
+    List<Slot> slots; // As many as a power of 2.
     [0]own void() notEquatable = [];
 
     /// An empty map, which needs no memory yet.
@@ -419,8 +432,7 @@ public struct Map<K : Hashable, V>
     {
         keyList = List<K>();
         valueList = List<V>();
-        hashes = List<uint64>();
-        slots = List<uint32>();
+        slots = List<Slot>();
     }
 
     /// How many keys there are.
@@ -525,13 +537,11 @@ public struct Map<K : Hashable, V>
         val position = find(key, hashOf(key)) ?? return null;
         val lastPosition = keyList.length - 1;
         val hole = slotOf(position);
-        slots[hole] = 0;
-        closeGap(hole); // While every position still has the hash that belongs to it.
         if (position != lastPosition)
         {
-            slots[slotOf(lastPosition)] = cast<uint32>(position + 1);
+            slots[slotOf(lastPosition)].position = cast<uint32>(position + 1);
         }
-        hashes.swapRemoveAt(position);
+        closeGap(hole);
         keyList.swapRemoveAt(position);
         return valueList.swapRemoveAt(position);
     }
@@ -541,7 +551,6 @@ public struct Map<K : Hashable, V>
     {
         keyList.clear();
         valueList.clear();
-        hashes.clear();
         slots.clear();
     }
 
@@ -552,49 +561,53 @@ public struct Map<K : Hashable, V>
             return null;
         }
         val mask = slots.length - 1;
-        var slot = truncate<usize>(hash) & mask;
-        while (slots[slot] != 0)
+        val short = truncate<uint32>(hash);
+        var slot = cast<usize>(short) & mask;
+        while (true)
         {
-            val position = cast<usize>(slots[slot]) - 1;
-            if (hashes[position] == hash && keyList[position] == key)
+            val here = unsafe *offset(slots.start, slot);
+            if (here.position == 0)
             {
-                return position;
+                return null;
+            }
+            if (here.hash == short && keyList[cast<usize>(here.position) - 1] == key)
+            {
+                return cast<usize>(here.position) - 1;
             }
             slot = (slot + 1) & mask;
         }
-        return null;
     }
 
     /// The slot of the key at a position.
     usize slotOf(usize position)
     {
         val mask = slots.length - 1;
-        var slot = truncate<usize>(hashes[position]) & mask;
-        while (cast<usize>(slots[slot]) != position + 1)
+        var slot = truncate<usize>(hashOf(keyList[position])) & mask;
+        while (cast<usize>(slots[slot].position) != position + 1)
         {
             slot = (slot + 1) & mask;
         }
         return slot;
     }
 
-    /// Moves the keys behind a slot that is empty now, so that a search still finds them.
+    /// Empties a slot, and moves those behind it so that a search still finds them.
     void closeGap(usize emptySlot) var
     {
         val mask = slots.length - 1;
         var hole = emptySlot;
         var slot = (hole + 1) & mask;
-        while (slots[slot] != 0)
+        while (slots[slot].position != 0)
         {
-            val wanted = truncate<usize>(hashes[cast<usize>(slots[slot]) - 1]) & mask;
+            val wanted = cast<usize>(slots[slot].hash) & mask;
             // Whether the hole is on the way from the wanted slot to this one.
             if (((slot -% wanted) & mask) >= ((slot -% hole) & mask))
             {
                 slots[hole] = slots[slot];
-                slots[slot] = 0;
                 hole = slot;
             }
             slot = (slot + 1) & mask;
         }
+        slots[hole].position = 0;
     }
 
     void addNew(own K key, own V value, uint64 hash) var
@@ -605,8 +618,7 @@ public struct Map<K : Hashable, V>
         }
         keyList.add(key);
         valueList.add(value);
-        hashes.add(hash);
-        fillSlot(hashes.length - 1);
+        fillSlot(Slot { position = cast<uint32>(keyList.length), hash = truncate<uint32>(hash) });
     }
 
     void addSlots() var
@@ -616,24 +628,26 @@ public struct Map<K : Hashable, V>
         {
             panic("a map can have no more keys than this");
         }
-        own []uint32 empty = new [0; slotCount];
-        slots = List<uint32>(empty);
-        for (position in 0..hashes.length)
+        val old = exchange(var slots, List<Slot>(new [Slot { position = 0, hash = 0 }; slotCount]));
+        for (each in old)
         {
-            fillSlot(position);
+            if (each.position != 0)
+            {
+                fillSlot(each);
+            }
         }
     }
 
-    /// Makes the key at a position known to the search.
-    void fillSlot(usize position) var
+    /// Makes a key known to the search.
+    void fillSlot(Slot filled) var
     {
         val mask = slots.length - 1;
-        var slot = truncate<usize>(hashes[position]) & mask;
-        while (slots[slot] != 0)
+        var slot = cast<usize>(filled.hash) & mask;
+        while (slots[slot].position != 0)
         {
             slot = (slot + 1) & mask;
         }
-        slots[slot] = cast<uint32>(position + 1);
+        slots[slot] = filled;
     }
 }
 

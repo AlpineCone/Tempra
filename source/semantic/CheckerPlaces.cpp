@@ -44,6 +44,10 @@ bool Checker::isInPacked(const Expr* place)
 uint64_t Checker::alignmentOf(const Expr* place)
 {
     const uint64_t natural = isAbstract(place->type) ? 1 : layoutOf(place->type).alignment;
+    if (place->kind == ExprKind::Element && isAbstract(place->a->type))
+    {
+        return isInPacked(place) ? 1 : natural;
+    }
     if (place->kind == ExprKind::Element)
     {
         return std::min(natural, alignmentOf(place->a));

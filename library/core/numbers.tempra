@@ -93,6 +93,18 @@ public ?I trySubtract<I : Integer>(this I first, I second)
 /// The product, or null if it does not fit.
 public ?I tryMultiply<I : Integer>(this I first, I second)
 {
+    comptime if (typeInfo<I>().bits <= 64)
+    {
+        // With twice as many bits, nothing gets lost.
+        comptime if (typeInfo<I>().bits <= 32)
+        {
+            return (cast<int64>(first) *% cast<int64>(second)).tryCast<I>();
+        }
+        else
+        {
+            return (cast<int128>(first) *% cast<int128>(second)).tryCast<I>();
+        }
+    }
     if (first == 0 || second == 0)
     {
         return 0;
