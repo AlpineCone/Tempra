@@ -104,6 +104,10 @@ private:
     /// How a value goes to a function or comes back. Null if by its address.
     llvm::Type* carrier(const Type* type, bool isInC = false);
 
+    /// The float32 or float64 that a value has any number of and nothing else, not
+    /// even space between them. Null for all other types.
+    const Type* onlyFloat(const Type* type);
+
     bool isIndirect(const Type* type, bool isInC = false) { return !isNothing(type) && carrier(type, isInC) == nullptr; }
 
     struct Signature

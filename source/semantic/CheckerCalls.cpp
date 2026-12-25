@@ -405,6 +405,35 @@ Checker::Arguments Checker::checkEarly(const CallExpr& node, Expr* receiver)
     return given;
 }
 
+bool Checker::hasModes(const LambdaExpr& lambda, std::span<const PassMode> modes)
+{
+    return std::ranges::equal(lambda.parameters, modes,
+        [](const Parameter& each, PassMode mode) { return each.type == nullptr || modeOf(each.mode, each.type) == mode; });
+}
+
+bool Checker::mayTake(const FunctionDecl& generic, const CallExpr& node)
+{
+    for (size_t i = 0; i < std::min(node.arguments.size(), generic.parameters.size()); ++i)
+    {
+        const auto* lambda = as<LambdaExpr>(node.arguments[i]);
+        const auto* wanted = as<FunctionType>(generic.parameters[i].type);
+        if (lambda == nullptr || wanted == nullptr)
+        {
+            continue;
+        }
+        std::vector<PassMode> modes;
+        for (const ParameterType& each : wanted->parameters)
+        {
+            modes.push_back(modeOf(each.mode, each.type));
+        }
+        if (!hasModes(*lambda, modes))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 int Checker::distanceTo(const Node* node, const Expr* value, const Local& parameter, bool isReceiver)
 {
     constexpr int never = -1;
@@ -419,7 +448,7 @@ int Checker::distanceTo(const Node* node, const Expr* value, const Local& parame
     {
         if (const auto* lambda = as<LambdaExpr>(node))
         {
-            return inner->is(TypeKind::Function) && inner->parameters.size() == lambda->parameters.size() ? 1 : never;
+            return inner->is(TypeKind::Function) && hasModes(*lambda, inner->modes) ? 1 : never;
         }
         if (as<ArrayLiteral>(node) != nullptr || as<ArrayFill>(node) != nullptr)
         {
@@ -573,6 +602,7 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
     };
 
     std::vector<Fit> fits;
+    std::vector<Function*> likely; // Generic ones, which take such short functions.
     for (Function* function : candidates.functions)
     {
         const int farness = !function->isExtension || function->module == module ? 0 : function->module == &set.core ? 2 : 1;
@@ -585,6 +615,11 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
         }
         if (function->isTemplate)
         {
+            if (!mayTake(*function->declaration, node))
+            {
+                continue;
+            }
+            likely.push_back(function);
             const Quiet quiet(*this);
             fit.function = inferArguments(*function, node, candidates.written, wanted, fit.given);
         }
@@ -647,7 +682,19 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
         if (std::ranges::all_of(fits, [&](const Fit& other) { return &other == &fit || isBetter(fit, other); }))
         {
             given = std::move(fit.given);
+            // What failed was only tried out. The call checks it again and reports it.
+            std::ranges::replace_if(given, [](const Expr* value) { return value != nullptr && value->kind == ExprKind::Error; }, nullptr);
             return fit.function;
+        }
+    }
+    if (fits.empty() && likely.size() == 1)
+    {
+        // A mistake inside of a short function says more than a list of functions.
+        const size_t before = errorsFound;
+        inferArguments(*likely.front(), node, candidates.written, wanted, given);
+        if (errorsFound != before)
+        {
+            return nullptr;
         }
     }
     std::string list;
@@ -1289,7 +1336,11 @@ Expr* Checker::checkBuiltinCall(const CallExpr& node, const NameExpr& callee)
     }
     if (name == "bitCast")
     {
-        requireUnsafe(range, name);
+        // All bytes are a number.
+        if (!laneOf(from)->isNumber() || !laneOf(type)->isNumber())
+        {
+            requireUnsafe(range, name);
+        }
         if (isAbstract(from) || isAbstract(type))
         {
             return make(ExprKind::Unknown, type, range);

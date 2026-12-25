@@ -56,6 +56,50 @@ void remove(*var ?int32 number)
     *number = null;
 }
 
+// The `var` of a short function tells these apart.
+void visit<A, B>(var A first, var B second, void(A, B) work)
+{
+    console.print("reads: ");
+    work(first, second);
+}
+
+void visit<A, B>(var A first, var B second, void(var A, B) work)
+{
+    console.print("changes: ");
+    work(var first, second);
+}
+
+/// Numbers that a function gets in registers for floats.
+struct Point
+{
+    float32 x;
+    float32 y;
+    float32 z;
+}
+
+struct Weighted
+{
+    Point place;
+    [1]float32 weight;
+}
+
+struct Range
+{
+    float64 low;
+    float64 high;
+}
+
+Weighted moved(Weighted from, Range by)
+{
+    val low = cast<float32>(by.low);
+    return Weighted { place = Point { x = from.place.x + low, y = from.place.y, z = from.place.z - low }, weight = [cast<float32>(by.high)] };
+}
+
+Range turned(Range range, Point point)
+{
+    return Range { low = range.high, high = range.low + cast<float64>(point.z) };
+}
+
 void main()
 {
     var numbers = List<own *int32>();
@@ -74,7 +118,19 @@ void main()
     console.print("{maybe ?? 0} ");
     remove(&var maybe);
     console.printLine("{maybe ?? 0}");
+
+    var count = 5;
+    var text = "a";
+    visit(var count, var text, (var int32 number, str name) => { number += 1; console.printLine("{number}{name}"); });
+    visit(var count, var text, (int32 number, str name) => { console.printLine("{number}{name}"); });
+
+    val all = moved(Weighted { place = Point { x = 1, y = 2, z = 3 }, weight = [4] }, Range { low = 0.5, high = 8 });
+    val range = turned(Range { low = 1, high = 2 }, all.place);
+    console.printLine("{all.place.x} {all.place.y} {all.place.z} {all.weight[0]} {range.low} {range.high}");
 }
 
 // prints:
 // own *int32 number list of 1: owned int32; maybe int32; 5 0
+// changes: 6a
+// reads: 6a
+// 1.5 2.0 2.5 8.0 2.0 3.5

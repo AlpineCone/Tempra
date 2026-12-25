@@ -79,3 +79,19 @@ void takenValues(own Shape shape)
         }
     }
 }
+
+void visit<T>(T value, void(T) work)
+{
+    work(value);
+}
+
+void visit<T>(var T value, void(var T) work)
+{
+    work(var value);
+}
+
+void changedInside()
+{
+    var count = 1;
+    visit(count, (int32 number) => { number += 1; }); //! 'number' is immutable
+}

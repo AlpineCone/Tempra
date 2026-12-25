@@ -156,6 +156,35 @@ llvm::Type* Generator::withLanes(llvm::Type* type, const Code* value)
 
 // ------------------------------------------------------------------- functions
 
+const Type* Generator::onlyFloat(const Type* type)
+{
+    if (type->is(TypeKind::Float))
+    {
+        return type->bits == 32 || type->bits == 64 ? type : nullptr;
+    }
+    if (type->isRow())
+    {
+        return type->length != 0 ? onlyFloat(type->element) : nullptr;
+    }
+    if (!type->is(TypeKind::Struct) || type->structure->isUnion || type->structure->isClass)
+    {
+        return nullptr;
+    }
+    const Type* result = nullptr;
+    uint64_t bytes = 0;
+    for (const Field& field : type->structure->fields)
+    {
+        const Type* lane = onlyFloat(field.type);
+        if (lane == nullptr || (result != nullptr && lane != result))
+        {
+            return nullptr;
+        }
+        result = lane;
+        bytes += sizeOf(field.type);
+    }
+    return bytes == sizeOf(type) ? result : nullptr;
+}
+
 llvm::Type* Generator::carrier(const Type* type, bool isInC)
 {
     if (isInC && hasRulesInC(type))
@@ -170,6 +199,19 @@ llvm::Type* Generator::carrier(const Type* type, bool isInC)
     if (bytes == 0 || bytes > 16)
     {
         return nullptr;
+    }
+    // As numbers of the wrong kind, floats would go through other registers.
+    if (const Type* lane = onlyFloat(type))
+    {
+        llvm::Type* one = lower(lane);
+        llvm::Type* pair = lane->bits == 32 ? llvm::FixedVectorType::get(one, 2) : one;
+        const uint64_t rest = bytes % 8;
+        std::vector<llvm::Type*> parts(bytes / 8, pair);
+        if (rest != 0)
+        {
+            parts.push_back(one);
+        }
+        return parts.size() == 1 ? parts.front() : llvm::StructType::get(context, parts);
     }
     if (bytes <= 8)
     {

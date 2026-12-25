@@ -134,7 +134,11 @@ void optimize(llvm::Module& module, llvm::TargetMachine& target, const TargetOpt
     llvm::FunctionAnalysisManager functions;
     llvm::CGSCCAnalysisManager components;
     llvm::ModuleAnalysisManager modules;
-    llvm::PassBuilder passes(&target);
+    // LLVM only does this when it is asked to: it computes neighbors, such as the
+    // parts of a vector in a struct, with one instruction.
+    llvm::PipelineTuningOptions tuning;
+    tuning.SLPVectorization = options.optimization != Optimization::Some;
+    llvm::PassBuilder passes(&target, tuning);
     passes.registerModuleAnalyses(modules);
     passes.registerCGSCCAnalyses(components);
     passes.registerFunctionAnalyses(functions);

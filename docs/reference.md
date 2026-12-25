@@ -618,6 +618,8 @@ The caller then cannot change or end these values as long as the result is used.
 
 Functions in one module can have the same name if the types of their parameters differ. The one that fits best is called: first one that takes exactly these types, then one that needs a conversion, and one that says more about its parameters before one that says less. If two fit equally well, the call is an error. The type of the result does not count.
 
+Where a [short function](#short-functions) writes the types of its parameters, its `var` and `own` count too: `(var int32 a) => { a += 1; }` only goes to a function that wants a `void(var int32)`.
+
 ### Functions like methods
 
 With `this` in front of its first parameter, a function can be called on a value:
@@ -1458,7 +1460,7 @@ These need no import, and the ones in the lower part are `unsafe`:
 | `expect(condition)` | Makes a test fail |
 | `embed("path")` | The bytes of a file, as a part of the program |
 | `compileError("message")` | An error of the compiler, if this code is compiled |
-| `bitCast<To>(value)` | The same bytes as another type. Only `unsafe` for types that do not allow all bytes |
+| `bitCast<To>(value)` | The same bytes as another type. It needs `unsafe` if one of the two is not a number or a vector of numbers |
 | `uninitialized<T>()` | A value of any bytes, which has to be written before it is read |
 | `offset(pointer, count)` | The address so many values further |
 | `sliceFrom(pointer, length)` | A slice of what begins at an address |
