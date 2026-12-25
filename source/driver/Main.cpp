@@ -21,7 +21,7 @@ namespace
 constexpr std::string_view Usage = R"(Usage: tempra <command> [options] [file]
 
 Commands for the project in this folder, or for one Tempra file with C and C++ files, objects
-and libraries:
+and libraries, or only for C and C++ files:
   build    Build everything, or only the outputs of the project that are named
   run      Build a program and run it; what follows the file is for the program
   debug    Build a program and run it in GDB or LLDB
@@ -52,6 +52,8 @@ Options:
   --emit <kind>               executable, static-library, shared-library, object, assembly or llvm
   --target <target>           x64 or arm64, and linux, windows, macos, android or none, as in arm64-linux,
                               or web
+  --cpu <name>                The oldest processor that has to run it, such as x86-64-v3, or native
+                              for this one (default: all of them)
   --overflow <stop|wrap>      What a number does that gets too large (default: stop with -O0, or else wrap)
   -g                          Add debug information (always with -O0)
   --strip                     Leave out debug information and names

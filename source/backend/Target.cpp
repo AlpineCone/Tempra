@@ -1,12 +1,16 @@
 #include "backend/Target.h"
 
+#include "backend/IndexChecks.h"
+
 #include <llvm/Analysis/CGSCCPassManager.h>
 #include <llvm/Analysis/LoopAnalysisManager.h>
 #include <llvm/IR/DiagnosticInfo.h>
 #include <llvm/IR/DiagnosticPrinter.h>
 #include <llvm/IR/LegacyPassManager.h>
+#include <llvm/MC/MCSubtargetInfo.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/CommandLine.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Support/raw_ostream.h>
@@ -99,6 +103,13 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
         llvm::InitializeAllTargetMCs();
         llvm::InitializeAllAsmPrinters();
         llvm::InitializeAllAsmParsers();
+        // LLVM thinks that putting single values into a vector is cheaper than it is. Where
+        // it expects to win next to nothing, the code gets slower, often a lot.
+        const auto threshold = llvm::cl::getRegisteredOptions().find("slp-threshold");
+        if (threshold != llvm::cl::getRegisteredOptions().end())
+        {
+            static_cast<llvm::cl::opt<int>*>(threshold->second)->setValue(6);
+        }
         return true;
     }();
     static_cast<void>(isReady);
@@ -118,13 +129,37 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
         : options.optimization == Optimization::Most              ? llvm::CodeGenOptLevel::Aggressive
                                                                   : llvm::CodeGenOptLevel::Default;
     // The oldest processors that systems still support.
-    const char* processor = triple.isX86() ? "x86-64" : triple.isOSDarwin() ? "apple-m1" : "generic";
+    std::string processor = triple.isX86() ? "x86-64" : triple.isOSDarwin() ? "apple-m1" : "generic";
+    std::string features = isWeb(triple) ? WebFeatures : "";
+    if (options.processor == "native")
+    {
+        if (llvm::Triple(llvm::sys::getProcessTriple()).getArch() != triple.getArch())
+        {
+            problem = "'native' is the processor of this machine, which is not of the kind that the target needs";
+            return nullptr;
+        }
+        processor = llvm::sys::getHostCPUName().str();
+        for (const auto& [name, isThere] : llvm::sys::getHostCPUFeatures())
+        {
+            features += (features.empty() ? "" : ",") + std::string(isThere ? "+" : "-") + name.str();
+        }
+    }
+    else if (!options.processor.empty())
+    {
+        const std::unique_ptr<llvm::MCSubtargetInfo> known(target->createMCSubtargetInfo(triple, "", ""));
+        if (isWeb(triple) || !known->isCPUStringValid(options.processor))
+        {
+            problem = std::format("LLVM knows no processor '{}' for this target; 'native' is the one of this machine", options.processor);
+            return nullptr;
+        }
+        processor = options.processor;
+    }
     llvm::TargetOptions machineOptions;
     machineOptions.UseInitArray = true; // Systems do not run the older `.ctors` any more.
     machineOptions.FunctionSections = true;
     machineOptions.DataSections = true;
     return std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(
-        triple, processor, isWeb(triple) ? WebFeatures : "", machineOptions,
+        triple, processor, features, machineOptions,
         hasNoSystem(triple) || isWeb(triple) ? llvm::Reloc::Static : llvm::Reloc::PIC_, std::nullopt, level));
 }
 
@@ -144,6 +179,15 @@ void optimize(llvm::Module& module, llvm::TargetMachine& target, const TargetOpt
     passes.registerFunctionAnalyses(functions);
     passes.registerLoopAnalyses(loops);
     passes.crossRegisterProxies(loops, functions, components, modules);
+    // Loops have their final form there, and vectors come next.
+    passes.registerVectorizerStartEPCallback(
+        [](llvm::FunctionPassManager& manager, llvm::OptimizationLevel level)
+        {
+            if (level != llvm::OptimizationLevel::O1)
+            {
+                manager.addPass(IndexCheckPass());
+            }
+        });
     using Level = llvm::OptimizationLevel;
     if (options.optimization == Optimization::None)
     {

@@ -1559,6 +1559,7 @@ test "adding"
 | `-o <file>` | The name of the output |
 | `--emit <kind>` | `executable`, `static-library`, `shared-library`, `object`, `assembly` or `llvm` |
 | `--target <target>` | `x64` or `arm64`, with `linux`, `windows`, `macos`, `android` or `none`: `arm64-linux`. Or `web`, see [programs for the web](#programs-for-the-web) |
+| `--cpu <name>` | The oldest processor that has to run it, such as `x86-64-v3`, or `native` for the one of this machine. See [fast programs](#fast-programs) |
 | `--overflow <stop\|wrap>` | What a number does that gets too large |
 | `-g` | Debug information. It is always there with `-O0` |
 | `--strip` | No debug information and no names |
@@ -1566,7 +1567,21 @@ test "adding"
 | `--no-console` | No console window, on Windows |
 | `-l<library>` `-I<folder>` `-D<name>` `--framework <name>` `--sysroot <folder>` | For C and the linker |
 
+The commands also take files in C and C++ alone, so `tempra build -O2 main.c shapes.cpp -o shapes` is a complete C and C++ compiler. In a project, `source = "c/main.c"` says the same about an output.
+
 Every compiler builds for every target. Only C code for macOS that uses Apple's own headers needs those, with `--sysroot`.
+
+### Fast programs
+
+`-O2` is for programs that others use, and `-O3` makes a few of them faster, with more code. LLVM does the work for both, as it does for C++. Tempra adds a few things of its own:
+
+- **Checks of indexes** move in front of a loop where that is possible: `for (i in 0..count)` with `items[i]` looks at `count` once, and the loop runs without checks. If an index is going to be wrong, the loop runs with them and stops at the right place. `for (item in items)` never has any.
+- **Methods of open classes and interfaces** are called directly where the program has only one or two classes that they can belong to.
+- **Memory** on Linux comes from an allocator with a part for each thread.
+
+A program runs on every processor of its kind, back to those of 2003 for `x64`. If it only has to run on newer ones, say so: with `--cpu x86-64-v3`, for computers from about 2015 on, or `cpu = "x86-64-v3"` in the project, loops calculate with larger vectors. `--cpu native` uses all that the machine has on which you build, and then the program may not run on others.
+
+The folder [`benchmarks`](https://github.com/AlpineCone/Tempra/tree/main/benchmarks) has programs in Tempra and in C or C++ that do the same, with the times of both.
 
 ## When a check fails
 

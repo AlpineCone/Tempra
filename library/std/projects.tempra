@@ -27,7 +27,8 @@ public struct Output
     /// A program, unless this says something else.
     public OutputKind kind = .Executable;
     /// The file that the program starts with. Without it, that is `main.tempra` for a
-    /// program and a file with the name of the output for everything else.
+    /// program and a file with the name of the output for everything else. This can also be a
+    /// file in C or C++, for an output without any Tempra.
     public string source = "";
     /// C, C++ and Objective-C files, object files and libraries that only this output needs.
     /// `c/*.c` means all of these files in a folder.
@@ -40,6 +41,10 @@ public struct Output
     /// Whether Windows opens a console for the program. Those with windows of their own do
     /// not need one.
     public bool hasConsole = true;
+    /// The oldest processor that has to run this, as LLVM calls it, such as `x86-64-v3` for
+    /// computers from about 2015 on. Newer ones calculate with larger vectors. `native` is the
+    /// one of the machine that builds. Without this, everything runs.
+    public string cpu = "";
     /// Where everything goes in memory. Only for programs that need it.
     public string linkerScript = "";
 }
@@ -139,6 +144,7 @@ internal string describe(Project project)
         describeTexts(var text, "library", output.libraries);
         describeTexts(var text, "framework", output.frameworks);
         describeText(var text, "hasConsole", "{output.hasConsole}");
+        describeText(var text, "cpu", output.cpu);
         describeText(var text, "linkerScript", output.linkerScript);
     }
     return text;

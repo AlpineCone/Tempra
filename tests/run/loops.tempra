@@ -1,0 +1,109 @@
+// Loops over slices, whose indexes are looked at in front of them where that is possible.
+import std.console;
+
+struct Grid
+{
+    usize width;
+    usize height;
+    own []int32 cells;
+
+    int32 at(usize x, usize y)
+    {
+        return cells[y * width + x];
+    }
+
+    int32 around(usize x, usize y)
+    {
+        return at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1);
+    }
+}
+
+int64 total([]int32 numbers, usize from, usize to)
+{
+    var int64 sum = 0;
+    for (i in from..to)
+    {
+        sum += numbers[i];
+    }
+    return sum;
+}
+
+int64 everyOther([]int32 numbers, usize count)
+{
+    var int64 sum = 0;
+    for (i in 0..count)
+    {
+        sum += numbers[i * 2 + 1];
+    }
+    return sum;
+}
+
+void reverse([]int32 from, []var int32 to)
+{
+    var i = from.length;
+    while (i > 0)
+    {
+        i -= 1;
+        to[to.length - 1 - i] = from[i];
+    }
+}
+
+/// Never gets to the items that are not there.
+usize find([]int32 numbers, int32 wanted)
+{
+    for (i in cast<usize>(0)..1_000_000_000)
+    {
+        if (numbers[i] == wanted)
+        {
+            return i;
+        }
+    }
+    return 0;
+}
+
+/// With an index that starts again at 0.
+int64 circle([]int32 numbers, usize steps)
+{
+    var int64 sum = 0;
+    var uint8 place = 250;
+    for (_ in 0..steps)
+    {
+        sum += numbers[place];
+        place = place +% 1;
+    }
+    return sum;
+}
+
+void main()
+{
+    var numbers = List<int32>();
+    for (i in 0..300)
+    {
+        numbers.add(i * i % 101);
+    }
+    console.printLine("{total(numbers, 0, 300)} {total(numbers, 299, 300)} {total(numbers, 40, 20)}");
+    console.printLine("{everyOther(numbers, 150)} {everyOther(numbers, 0)}");
+    var other = new [cast<int32>(0); numbers.length];
+    reverse(numbers, &var other[..]);
+    console.printLine("{other[0]} {other[299]} {other[100]} {numbers[199]}");
+    console.printLine("{find(numbers, 0)} {find(numbers, 100)}");
+    console.printLine("{circle(numbers, 5)} {circle(numbers, 1000)}");
+    val grid = Grid { width = 50, height = 6, cells = new [cast<int32>(3); 300] };
+    var int64 sum = 0;
+    for (y in 1..grid.height - 1)
+    {
+        for (x in 1..grid.width - 1)
+        {
+            sum += grid.around(x, y);
+        }
+    }
+    console.printLine("{sum}");
+}
+
+// prints:
+// 15136 16 0
+// 7571 0
+// 16 0 9 9
+// 0 10
+// 390 50247
+// 2304

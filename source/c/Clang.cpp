@@ -83,6 +83,8 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options
     {
         addAll("/linux/", linuxFiles(), {triple.isOSLinux() || triple.isWasm() ? "" : "builtins/"});
         memory->addFile(folder + "/linux/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(LinuxRuntime));
+        memory->addFile(folder + "/linux/memory.c", 0, llvm::MemoryBuffer::getMemBuffer(LinuxMemory));
+        memory->addFile(folder + "/linux/allocator.c", 0, llvm::MemoryBuffer::getMemBuffer(LinuxAllocator));
     }
     else if (options.isSelfContained && triple.isMusl())
     {
@@ -173,6 +175,10 @@ std::vector<std::string> clangCommand(const COptions& options)
         {
             command.push_back("-nostdlibinc"); // The headers of another system would only confuse.
         }
+    }
+    if (!options.processor.empty())
+    {
+        command.push_back((triple.isX86() ? "-march=" : "-mcpu=") + options.processor);
     }
     if (triple.getOS() == llvm::Triple::UnknownOS)
     {

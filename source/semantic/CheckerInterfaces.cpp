@@ -638,6 +638,7 @@ const MethodTable* Checker::tableOf(const Type* type, const Type* interface)
     {
         table = &program.tables.emplace_back();
         table->type = type;
+        table->interface = &wanted;
         table->name = std::format("{}.{} as {}", info->module->name, info->name, wanted.name);
         for (const Function* slot : wanted.slots)
         {

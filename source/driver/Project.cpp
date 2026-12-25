@@ -184,6 +184,10 @@ private:
         {
             project.outputs.back().hasConsole = value == "true";
         }
+        else if (name == "cpu")
+        {
+            project.outputs.back().processor = value;
+        }
         else if (name == "linkerScript" && !value.empty())
         {
             project.outputs.back().linkerScript = inFolder(value);
@@ -473,19 +477,27 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
     made.target.kind = output.kind;
     made.linkerScript = output.linkerScript.empty() ? options.linkerScript : output.linkerScript;
     made.hasConsole = options.hasConsole && output.hasConsole;
+    made.target.processor = options.target.processor.empty() ? output.processor : options.target.processor;
     made.quietSources = project.packageFiles;
     made.isDynamic = options.isDynamic || project.loadsLibraries;
     const auto append = [](std::vector<std::string>& all, const std::vector<std::string>& more)
     { all.insert(all.end(), more.begin(), more.end()); };
     append(made.includePaths, project.includeFolders);
     append(made.defines, project.definitions);
+    if (isCSource(output.source))
+    {
+        made.cSources.push_back(output.source);
+    }
     if (output.kind != OutputKind::Object)
     {
         for (const ProjectParts* parts : {static_cast<const ProjectParts*>(&output), static_cast<const ProjectParts*>(&project)})
         {
             for (const std::string& file : parts->files)
             {
-                (isCSource(file) ? made.cSources : made.objects).push_back(file);
+                if (file != output.source)
+                {
+                    (isCSource(file) ? made.cSources : made.objects).push_back(file);
+                }
             }
             append(made.libraries, parts->libraries);
             append(made.frameworks, parts->frameworks);

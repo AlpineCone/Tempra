@@ -3,13 +3,16 @@
 #include "semantic/Floats.h"
 #include "semantic/Module.h"
 
+#include <llvm/ADT/SetVector.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Linker/Linker.h>
 #include <llvm/Support/raw_ostream.h>
+#include <llvm/Transforms/Utils/CallPromotionUtils.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
 
 #include <algorithm>
 #include <format>
+#include <unordered_set>
 
 namespace tempra
 {
@@ -88,6 +91,10 @@ std::unique_ptr<llvm::Module> Generator::run()
     {
         // The linker script may be the only one that knows them.
         llvm::appendToUsed(*module, placed);
+    }
+    if (options.optimization == Optimization::More || options.optimization == Optimization::Most)
+    {
+        guessCalls();
     }
     debug.finalize();
     return std::move(module);
@@ -860,7 +867,9 @@ llvm::GlobalVariable* Generator::tableOf(const MethodTable& table)
         methods.push_back(
             method != nullptr ? static_cast<llvm::Constant*>(unpackerOf(*method)) : llvm::ConstantPointerNull::get(pointerType));
     }
-    return tables[&table] = makeTable(table.name, table.type, methods);
+    llvm::GlobalVariable* made = makeTable(table.name, table.type, methods);
+    madeTables.emplace_back(table.interface, made);
+    return tables[&table] = made;
 }
 
 llvm::GlobalVariable* Generator::tableOf(const StructInfo& info)
@@ -885,7 +894,62 @@ llvm::GlobalVariable* Generator::tableOf(const StructInfo& info)
     auto* made = new llvm::GlobalVariable(
         *module, value->getType(), true, llvm::GlobalValue::InternalLinkage, value, "class " + toString(info.type));
     made->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    madeTables.emplace_back(&info, made);
     return classTables[&info] = made;
+}
+
+void Generator::guessCalls()
+{
+    const auto isMeant = [](const TypeInfo& info, const OpenCall& call)
+    {
+        if (info.type->is(TypeKind::Interface))
+        {
+            const std::vector<Function*>& slots = static_cast<const InterfaceInfo&>(info).slots;
+            return call.slot < slots.size() && slots[call.slot] == call.method;
+        }
+        const TypeInfo* each = &info;
+        while (each != nullptr && each != call.method->owner)
+        {
+            each = static_cast<const StructInfo*>(each)->base;
+        }
+        return each != nullptr;
+    };
+    // Objects are mostly of classes at the end of the line. The constructors of
+    // the others need their tables too.
+    std::unordered_set<const TypeInfo*> bases;
+    for (const auto& [info, table] : madeTables)
+    {
+        if (info->type->is(TypeKind::Struct))
+        {
+            bases.insert(static_cast<const StructInfo*>(info)->base);
+        }
+    }
+    for (const OpenCall& call : openCalls)
+    {
+        llvm::SmallSetVector<llvm::Function*, 4> found;
+        for (const auto& [info, table] : madeTables)
+        {
+            if (!bases.contains(info) && isMeant(*info, call))
+            {
+                llvm::Constant* method = table->getInitializer()->getAggregateElement(static_cast<unsigned>(methodSlots + call.slot));
+                if (auto* function = llvm::dyn_cast<llvm::Function>(method))
+                {
+                    found.insert(function);
+                }
+            }
+        }
+        if (found.size() > 2)
+        {
+            continue;
+        }
+        for (llvm::Function* function : found)
+        {
+            if (llvm::isLegalToPromote(*call.code, function))
+            {
+                llvm::promoteCallWithIfThenElse(*call.code, function);
+            }
+        }
+    }
 }
 
 Code* Generator::fromTable(Code* table, size_t slot)

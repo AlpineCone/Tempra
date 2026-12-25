@@ -133,6 +133,7 @@ struct MethodTable
 {
     std::string name;
     const Type* type = nullptr;
+    const InterfaceInfo* interface = nullptr;
     std::vector<const Function*> methods;
 };
 

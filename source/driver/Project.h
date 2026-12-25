@@ -27,6 +27,7 @@ struct ProjectOutput : ProjectParts
     std::string name;
     OutputKind kind = OutputKind::Executable;
     std::string source;
+    std::string processor;
     std::string linkerScript;
     bool hasConsole = true;
 };

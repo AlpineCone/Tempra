@@ -641,10 +641,14 @@ void Generator::call(const Call& call, const Action& action)
     {
         to = slotFor(signature.result);
     }
-    callFunction(target, signature, std::move(arguments), to ? &*to : nullptr, helped);
+    llvm::CallInst* made = callFunction(target, signature, std::move(arguments), to ? &*to : nullptr, helped);
+    if (call.kind == CallKind::Interface || call.kind == CallKind::Virtual)
+    {
+        openCalls.push_back({made, call.function, call.slot});
+    }
 }
 
-Code* Generator::callFunction(
+llvm::CallInst* Generator::callFunction(
     llvm::FunctionCallee target, const Signature& signature, std::vector<Code*> arguments, const Spot* to, Code* helped)
 {
     const bool isLarge = isIndirect(signature.result, signature.isInC);

@@ -219,9 +219,76 @@ namespace
 /// The modules whose tests are done already, in a project with several outputs.
 using TestedModules = std::set<std::string>;
 
+/// Makes the output from the code of the Tempra files and all others.
+bool writeOutputs(const Options& options, llvm::Module& module, llvm::TargetMachine& target)
+{
+    std::string problem;
+    const llvm::Triple& triple = target.getTargetTriple();
+    const OutputKind kind = options.target.kind;
+    if (kind == OutputKind::StaticLibrary)
+    {
+        SystemParts parts{.libraries = options.libraries, .frameworks = options.frameworks};
+        if (triple.isOSLinux() && triple.isGNUEnvironment())
+        {
+            parts.libraries.emplace_back("c"); // So that a program does not use musl with it.
+        }
+        if ((options.usesCpp || std::ranges::any_of(options.cSources, isCppSource)) && !triple.isOSWindows())
+        {
+            parts.libraries.emplace_back(triple.isOSLinux() && !triple.isAndroid() ? "stdc++" : "c++");
+        }
+        nameSystemParts(parts, module);
+    }
+    if (kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate)
+    {
+        return writeOutput(module, target, kind, options.output, problem) || fail(problem);
+    }
+    std::string object;
+    if (!makeTemporaryFile("o", object))
+    {
+        return false;
+    }
+    const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(object); });
+    if (!writeOutput(module, target, OutputKind::Object, object, problem))
+    {
+        return fail(problem);
+    }
+    return finish(options, object, target.getTargetTriple());
+}
+
+/// Builds an output that has no Tempra files.
+bool compileOnlyC(const Options& wanted)
+{
+    Options options = wanted;
+    options.usesCpp = std::ranges::any_of(options.cSources, isCppSource);
+    std::string problem;
+    const std::unique_ptr<llvm::TargetMachine> target = createTarget(options.target, problem);
+    if (target == nullptr)
+    {
+        return fail(problem);
+    }
+    if (options.target.kind == OutputKind::Object)
+    {
+        std::vector<std::string> objects;
+        std::string messages;
+        const bool isGood = compileSources(options.cSources, options.quietSources, cOptions(options), options.target, objects, messages);
+        std::cerr << messages;
+        const std::error_code failure = isGood ? llvm::sys::fs::copy_file(objects[0], options.output) : std::error_code();
+        return isGood && (!failure || fail("cannot write '" + options.output + "': " + failure.message()));
+    }
+    llvm::LLVMContext context;
+    llvm::Module module(options.source, context);
+    module.setTargetTriple(target->getTargetTriple());
+    module.setDataLayout(target->createDataLayout());
+    return writeOutputs(options, module, *target);
+}
+
 /// Builds one output.
 bool compile(const Options& wanted, TestedModules* tested = nullptr)
 {
+    if (isCSource(wanted.source))
+    {
+        return wanted.target.runsTests || compileOnlyC(wanted);
+    }
     Analysis analysis;
     if (!analyze(wanted, analysis))
     {
@@ -265,35 +332,7 @@ bool compile(const Options& wanted, TestedModules* tested = nullptr)
         return fail(problem);
     }
     optimize(*module, *target, options.target);
-    const OutputKind kind = options.target.kind;
-    if (kind == OutputKind::StaticLibrary)
-    {
-        SystemParts parts{.libraries = options.libraries, .frameworks = options.frameworks};
-        if (triple.isOSLinux() && triple.isGNUEnvironment())
-        {
-            parts.libraries.emplace_back("c"); // So that a program does not use musl with it.
-        }
-        if ((options.usesCpp || std::ranges::any_of(options.cSources, isCppSource)) && !triple.isOSWindows())
-        {
-            parts.libraries.emplace_back(triple.isOSLinux() && !triple.isAndroid() ? "stdc++" : "c++");
-        }
-        nameSystemParts(parts, *module);
-    }
-    if (kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate)
-    {
-        return writeOutput(*module, *target, kind, options.output, problem) || fail(problem);
-    }
-    std::string object;
-    if (!makeTemporaryFile("o", object))
-    {
-        return false;
-    }
-    const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(object); });
-    if (!writeOutput(*module, *target, OutputKind::Object, object, problem))
-    {
-        return fail(problem);
-    }
-    return finish(options, object, target->getTargetTriple());
+    return writeOutputs(options, *module, *target);
 }
 
 /// Finds out how to start a program that was built. `command` gets what stands before its
@@ -522,14 +561,27 @@ bool buildProgram(Options& options)
     return buildOutput(options, graph, *programs[0]);
 }
 
+bool checkSource(const Options& options)
+{
+    if (!isCSource(options.source))
+    {
+        Analysis analysis;
+        return analyze(options, analysis);
+    }
+    std::vector<std::string> objects;
+    std::string messages;
+    const bool isGood = compileSources(options.cSources, options.quietSources, cOptions(options), options.target, objects, messages);
+    std::cerr << messages;
+    return isGood;
+}
+
 } // namespace
 
 bool check(const Options& options)
 {
     if (!options.source.empty())
     {
-        Analysis analysis;
-        return analyze(options, analysis);
+        return checkSource(options);
     }
     ProjectGraph graph;
     if (!openProject(".", options.target, graph))
@@ -539,8 +591,7 @@ bool check(const Options& options)
     bool isGood = true;
     for (const ProjectOutput& output : graph.project.outputs)
     {
-        Analysis analysis;
-        isGood &= analyze(optionsFor(options, graph, output), analysis);
+        isGood &= checkSource(optionsFor(options, graph, output));
     }
     return isGood;
 }

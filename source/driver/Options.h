@@ -15,7 +15,7 @@ struct Package;
 /// What the user asks for on the command line.
 struct Options
 {
-    std::string source; ///< The file where the program starts.
+    std::string source; ///< The file where the program starts. If that is one of C, it stands in `cSources` too.
     const Package* package = nullptr; ///< Where the imports lead in a project.
     std::string output;
     std::vector<std::string> outputNames; ///< Those of a project that are asked for.

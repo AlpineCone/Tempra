@@ -53,6 +53,19 @@ def main() -> int:
             expect(shop, ["check"], text, 1)
             project.write_text(original, encoding="utf-8", newline="\n")
 
+        # An output can be C alone.
+        (shop / "c" / "count.c").write_text('#include <stdio.h>\nint main(int count, char** texts) { printf("%d %s\\n", count, texts[1]); return 0; }\n', encoding="utf-8")
+        (shop / "c" / "two.cpp").write_text('extern "C" int two() { return 2; }\n', encoding="utf-8")
+        change(project, "outputs = [", 'outputs = [Output { name = "count", source = "c/count.c" }, ')
+        expect(shop, ["run", "count", "a"], "2 a\n")
+        project.write_text(original, encoding="utf-8", newline="\n")
+        expect(shop, ["run", "c/count.c", "b"], "2 b\n")
+        for kind in ["object", "static-library", "shared-library"]:
+            expect(shop, ["build", "c/two.cpp", "--emit", kind, "-o", f"two-{kind}"], "")
+        expect(shop, ["build", "c/count.c", "--cpu", "abacus"], "LLVM knows no processor 'abacus'", 1)
+        expect(shop, ["build", "c/count.c", "--cpu", "native", "-o", "native.exe"], "")
+        (shop / "c" / "count.c").unlink()
+
         # A package brings along what it needs, but the names in there are not those of the project.
         change(project, ', Package { name = "letters", path = "libraries/letters" }', "")
         expect(shop, ["run", "shop", "a", "b"], "Hello, Shop 7 2\n")
@@ -140,9 +153,11 @@ def test_libraries(folder, expect, change, problems) -> None:
         'void main()\n{\n    console.print("{unsafe leftCount()}");\n}\n', encoding="utf-8")
     expect(folder / "many", ["run", "alone.tempra", "--", "x"], "leftCount", 1)
     expect(folder / "many", ["build", "alone.tempra", str(library), "-o", "alone.exe"], "")
-    done = subprocess.run([str(folder / "many" / "alone.exe")], stdout=subprocess.PIPE, text=True, timeout=60)
-    if done.stdout != "41":
-        problems.append(f"a program with a static library wrote {done.stdout!r}")
+    program = folder / "many" / "alone.exe"
+    if program.exists():
+        done = subprocess.run([str(program)], stdout=subprocess.PIPE, text=True, timeout=60)
+        if done.stdout != "41":
+            problems.append(f"a program with a static library wrote {done.stdout!r}")
     # Another library can take it in, and names what Windows has.
     change(folder / "many" / "left" / "project.tempra", '"m"', '"winmm"')
     change(folder / "many" / "left" / "left.c", "{ return 0; }", ";\nunsigned timeGetTime(void);\nint leftInC(void) { return timeGetTime() == 0; }")

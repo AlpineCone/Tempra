@@ -184,6 +184,21 @@ private:
     llvm::Function* closureEnder(const Type* captures);
     Code* fromTable(Code* table, size_t slot);
 
+    /// A call of a method that is looked up in the table of an object.
+    struct OpenCall
+    {
+        llvm::CallInst* code;
+        const Function* method;
+        size_t slot;
+    };
+
+    std::vector<std::pair<const TypeInfo*, llvm::GlobalVariable*>> madeTables; ///< Of classes, or for interfaces.
+    std::vector<OpenCall> openCalls;
+
+    /// Where only one or two methods can be meant, their address is compared
+    /// first. Then they are called directly, and LLVM can put their code there.
+    void guessCalls();
+
     // ---- constants (GeneratorConstants.cpp)
     struct Part
     {
@@ -291,7 +306,7 @@ private:
     Code* position(Code* index, const Type* type, Code* length, bool isEnd = false);
     void call(const Call& call, const Action& action);
     /// `helped` is the address of a function of C, if `target` only helps to call it.
-    Code* callFunction(
+    llvm::CallInst* callFunction(
         llvm::FunctionCallee target, const Signature& signature, std::vector<Code*> arguments, const Spot* to, Code* helped = nullptr);
     /// What a function gets for the value in a place. For a large one, that is its address.
     Code* carry(const Spot& from);

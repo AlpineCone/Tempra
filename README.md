@@ -101,6 +101,8 @@ Three words carry most of the language, and mean the same on variables, paramete
 | `*T`, `*var T`, `own *T` | A borrowed pointer to read, a borrowed pointer to write, and one that owns a value on the heap |
 | `E!T` | A value or an error. There are no exceptions |
 
+Programs run about as fast as those in C and C++, and often faster where they use memory, maps, texts or sorting. [`benchmarks`](benchmarks) has the programs and the numbers.
+
 The standard library has files, processes, threads, time, math, random numbers and JSON. Structs need nothing extra for that, because code can look at the fields of a type while compiling:
 
 ```tempra
@@ -129,6 +131,7 @@ tempra test stock.tempra                            Run its `test "..." { }` blo
 tempra build -O2 stock.tempra -o stock              Build an executable
 tempra build -O2 --target arm64-windows stock.tempra    The same for another system
 tempra build main.tempra shapes.c -lm               Together with C and C++ files
+tempra build -O2 main.c shapes.cpp -o shapes        Only C and C++, without any Tempra
 ```
 
 Larger programs have a project file. `tempra new stock` makes a folder with one, and then `tempra build`, `tempra run` and `tempra test` need no file. The project file is Tempra as well, and runs while compiling:

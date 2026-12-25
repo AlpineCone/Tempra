@@ -35,6 +35,7 @@ enum class OutputKind : uint8_t
 struct TargetOptions
 {
     std::string triple{}; ///< Empty for this machine.
+    std::string processor{}; ///< The oldest one that has to run it, or `native`. Empty for the usual one.
     Optimization optimization = Optimization::None;
     OutputKind kind = OutputKind::Executable;
     bool checksOverflow = true;

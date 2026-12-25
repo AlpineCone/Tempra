@@ -21,6 +21,7 @@ struct COptions
 {
     std::string triple;
     std::string sysroot; ///< May be empty.
+    std::string processor{}; ///< As in TargetOptions.
     std::vector<std::string> includePaths;
     std::vector<std::string> defines; ///< `NAME` or `NAME=value`.
     /// Whether the C library is the one that the compiler brings along. For Linux, that is

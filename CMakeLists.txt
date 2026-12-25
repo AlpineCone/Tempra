@@ -96,6 +96,7 @@ if(LLVMClangStatic_FOUND)
     source/backend/GeneratorDebug.cpp
     source/backend/GeneratorNumbers.cpp
     source/backend/GeneratorSteps.cpp
+    source/backend/IndexChecks.cpp
     source/backend/Target.cpp
     source/c/Calls.cpp
     source/comptime/Machine.cpp

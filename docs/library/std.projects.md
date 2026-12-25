@@ -52,7 +52,8 @@ A program or library that a project builds.
 - `string source = ""`
 
   The file that the program starts with. Without it, that is `main.tempra` for a
-  program and a file with the name of the output for everything else.
+  program and a file with the name of the output for everything else. This can also be a
+  file in C or C++, for an output without any Tempra.
 
 - `List<string> files = []`
 
@@ -72,6 +73,12 @@ A program or library that a project builds.
 
   Whether Windows opens a console for the program. Those with windows of their own do
   not need one.
+
+- `string cpu = ""`
+
+  The oldest processor that has to run this, as LLVM calls it, such as `x86-64-v3` for
+  computers from about 2015 on. Newer ones calculate with larger vectors. `native` is the
+  one of the machine that builds. Without this, everything runs.
 
 - `string linkerScript = ""`
 

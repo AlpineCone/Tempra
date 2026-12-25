@@ -1,0 +1,23 @@
+// A loop whose last index is wrong runs up to that one.
+import std.console;
+
+void fill([]var int32 numbers, usize count)
+{
+    for (i in 0..count)
+    {
+        numbers[i] = 7;
+    }
+}
+
+void main()
+{
+    var numbers = new [cast<int32>(1); 100];
+    fill(&var numbers[..], 100);
+    console.printLine("{numbers[99]}");
+    fill(&var numbers[..], 101);
+    console.printLine("not reached");
+}
+
+// stops: 8: the index is out of range
+// prints:
+// 7

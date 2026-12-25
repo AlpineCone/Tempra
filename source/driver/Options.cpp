@@ -73,6 +73,7 @@ COptions cOptions(const Options& options)
 {
     return {.triple = tripleOf(options),
         .sysroot = options.sysroot,
+        .processor = options.target.processor,
         .includePaths = options.includePaths,
         .defines = options.defines,
         .isSelfContained = options.isSelfContained,
@@ -265,7 +266,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         const size_t equals = argument.find('=');
         const std::string name = argument.substr(0, equals);
         constexpr std::string_view known[] = {
-            "-o", "--emit", "--target", "--overflow", "--sysroot", "--linker-script", "--runner", "--framework"};
+            "-o", "--emit", "--target", "--cpu", "--overflow", "--sysroot", "--linker-script", "--runner", "--framework"};
         if (std::ranges::find(known, name) == std::end(known) || (runs && (name == "-o" || name == "--emit")) ||
             (!runs && name == "--runner"))
         {
@@ -293,6 +294,10 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         {
             options.targetName = value;
             options.target.triple = fullTriple(value);
+        }
+        else if (name == "--cpu")
+        {
+            options.target.processor = value;
         }
         else if (name == "--overflow")
         {
@@ -323,6 +328,10 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     {
         return fail("'" + options.outputNames[0] + "' is not a Tempra file; those end in '.tempra'");
     }
+    if (options.source.empty() && options.outputNames.empty() && !options.cSources.empty())
+    {
+        options.source = options.cSources[0];
+    }
     const bool isOptimized = options.target.optimization != Optimization::None;
     options.target.checksOverflow = checksOverflow.value_or(!isOptimized);
     options.target.hasDebugInfo = wantsDebugInfo || (!isOptimized && !options.isStripped);
@@ -330,7 +339,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     {
         if (!options.output.empty() || options.target.kind != OutputKind::Executable)
         {
-            return fail("the outputs of a project are described in 'project.tempra', so '-o' and '--emit' need a Tempra file");
+            return fail("the outputs of a project are described in 'project.tempra', so '-o' and '--emit' need a file");
         }
         return true;
     }
@@ -346,8 +355,16 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
 bool checkOptions(const Options& options)
 {
     const OutputKind kind = options.target.kind;
-    if ((kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate) &&
-        !(options.cSources.empty() && options.objects.empty() && options.libraries.empty()))
+    const bool isObject = kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate;
+    if (isCSource(options.source))
+    {
+        if (isObject && (kind != OutputKind::Object || options.cSources.size() != 1 || !options.objects.empty() || !options.libraries.empty()))
+        {
+            return fail(kind == OutputKind::Object ? "an object file is made from one C file, without others and without libraries"
+                                                   : "C files can become an object, a library or a program");
+        }
+    }
+    else if (isObject && !(options.cSources.empty() && options.objects.empty() && options.libraries.empty()))
     {
         return fail("C files and libraries cannot be part of one object file");
     }
