@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Builds and runs programs, without optimization and with it. The comment at the
 end of each program says what it prints, after `// prints:`. A program that has to
-stop says so with `// stops: line: text`. `// with: file` names C code that belongs to it. `// tests: 5 tests, 3 failed` says how its
-tests end, and the lines after `// reports:` what they write to the error output.
+stop says so with `// stops: line: text`. `// with: file` names C code that belongs to it. `// tests: 5 tests, 3
+failed` says how its tests end, and the lines after `// reports:` what they write to the error
+output. Programs in C have the same comments.
 
 With `--web`, the programs run as WebAssembly in Node, except those with a line
 `// not on the web: reason`. Those with `// only on the web` run only then."""
@@ -85,7 +86,7 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
 
 def main() -> int:
     compiler, *names = [argument for argument in sys.argv[1:] if argument != "--web"]
-    paths = [path for path in sorted(ROOT.glob("*.tempra")) if not names or path.stem in names]
+    paths = [path for path in sorted([*ROOT.glob("*.tempra"), *ROOT.glob("*.c")]) if not names or path.stem in names]
     left = "\n// not on the web: " if isWeb else "\n// only on the web\n"
     paths = [path for path in paths if left not in path.read_text(encoding="utf-8")]
     # The first one also compiles the C library, which the others can use then.

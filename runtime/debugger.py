@@ -21,7 +21,7 @@ def describe(value):
     if names == ["pointer", "length"]:
         kind = "text" if value.title() == "str" else "list"
         return kind, value.part("pointer"), value.part("length").number()
-    if names[:3] == ["keyList", "valueList", "hashes"]:
+    if names[:3] == ["keyList", "valueList", "slots"]:
         return "map", value.part("keyList"), value.part("valueList")
     if names == ["map"] and value.title().startswith("Set<"):
         return describe(value.part("map").part("keyList"))
@@ -152,7 +152,7 @@ def isKnown(kind, _):
     return (
         names[1:3] == ["usedLength", "capacity"]
         or names == ["pointer", "length"]
-        or names[:3] == ["keyList", "valueList", "hashes"]
+        or names[:3] == ["keyList", "valueList", "slots"]
         or (names == ["map"] and (kind.GetName() or "").startswith("Set<"))
         or names == ["value", "isPresent"]
         or names[-1:] == ["hasFailed"]

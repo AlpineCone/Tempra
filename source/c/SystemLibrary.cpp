@@ -33,7 +33,7 @@ namespace
 
 /// Changes whenever the same sources are compiled in another way, so that old
 /// results are not used again.
-constexpr llvm::StringRef Recipe = "5 " LLVM_VERSION_STRING;
+constexpr llvm::StringRef Recipe = "6 " LLVM_VERSION_STRING;
 
 /// A file to compile, and its name in the end.
 struct Source
@@ -137,6 +137,20 @@ std::vector<Source> linuxSources(const std::string& processor, const std::vector
         flags.push_back("-I" + std::string(VirtualFolder) + "/linux/musl/" + path);
     }
     addFolders({"musl/src/"}, processor, flags, sources);
+    // Slow parts of musl, which `memory.c` and `allocator.c` stand in for.
+    constexpr llvm::StringRef slow[] = {"string/memcpy.", "string/memmove.", "string/memset.", "string/memcmp.", "string/bcmp.",
+        "malloc/mallocng/", "malloc/lite_malloc.", "malloc/malloc.", "malloc/free.", "malloc/calloc.", "malloc/libc_calloc.", "malloc/realloc."};
+    std::erase_if(sources, [&](const Source& source) {
+        std::string name = source.path;
+        const size_t folder = name.find("/" + processor + "/");
+        if (folder != std::string::npos)
+        {
+            name.erase(folder, processor.size() + 1);
+        }
+        return llvm::any_of(slow, [&](llvm::StringRef each) { return llvm::StringRef(name).contains("/musl/src/" + each.str()); });
+    });
+    sources.push_back({"linux/memory.c", "memory.o", flags});
+    sources.push_back({"linux/allocator.c", "allocator.o", flags});
     sources.push_back({"linux/musl/crt/rcrt1.c", "start.o", flags});
     return sources;
 }
