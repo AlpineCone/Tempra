@@ -1,6 +1,7 @@
 #include "c/Compile.h"
 
 #include "Library.h"
+#include "c/Cache.h"
 
 #include <clang/CodeGen/CodeGenAction.h>
 #include <clang/Driver/Compilation.h>
@@ -13,6 +14,7 @@
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/raw_ostream.h>
@@ -251,15 +253,83 @@ bool compileC(const std::string& source, bool isQuiet, const COptions& options, 
     return compileFile(source, options, flags, output, messages, {}, &readFiles);
 }
 
-bool compileRuntime(const COptions& options, const std::string& output, std::string& messages)
+bool compileRuntime(const COptions& options, const TargetOptions& target, bool hasTempra, bool hasC, std::vector<std::string>& objects,
+    std::string& messages)
 {
-    if (llvm::Triple(options.triple).getOS() == llvm::Triple::UnknownOS)
+    struct Part
     {
-        return compileFile(std::string(VirtualFolder) + "/runtime.c", options, {"-O2", "-fno-builtin"}, output, messages,
-            {{"runtime.c", std::string(WindowsRuntime) + BareRuntime}});
+        std::string text;
+        std::vector<std::string> flags;
+    };
+    const llvm::Triple triple(options.triple);
+    std::vector<Part> parts;
+    if (hasNoSystem(triple))
+    {
+        parts.push_back({std::string(WindowsRuntime) + BareRuntime, {"-O2", "-fno-builtin"}});
     }
-    const char* const text = llvm::Triple(options.triple).isMacOSX() ? MacosRuntime : WindowsRuntime;
-    return compileFile(std::string(VirtualFolder) + "/runtime.c", options, {"-O2"}, output, messages, {{"runtime.c", text}});
+    else if (triple.isWindowsMSVCEnvironment())
+    {
+        parts.push_back({WindowsRuntime, {"-O2"}});
+    }
+    else if (triple.isMacOSX() && hasC)
+    {
+        parts.push_back({MacosRuntime, {"-O2"}});
+    }
+    if (hasTempra && hasOwnAllocator(target, triple))
+    {
+        // Without the headers of the system, the result depends on nothing else.
+        parts.push_back({Allocator, {"-O2", "-ffreestanding", "-fvisibility=hidden"}});
+        if (!triple.isOSWindows())
+        {
+            parts.back().flags.emplace_back("-fPIC");
+        }
+    }
+    COptions plain{.triple = options.triple, .sysroot = options.sysroot, .includePaths = {}, .defines = {}, .isSelfContained = options.isSelfContained};
+    const std::string folder = findCacheFolder("runtime");
+    if (folder.empty())
+    {
+        messages = "there is no folder for object files";
+        return false;
+    }
+    bool hasCompiled = false;
+    for (const Part& part : parts)
+    {
+        std::string all = compilerId() + "\n" + options.triple + "\n" + part.text;
+        for (const std::string& flag : part.flags)
+        {
+            all += "\n" + flag;
+        }
+        const std::string& path = objects.emplace_back(folder + "/" + hashOf(all) + ".o");
+        if (llvm::sys::fs::exists(path))
+        {
+            markAsUsed(path);
+            continue;
+        }
+        // Another compiler may do the same at this time.
+        llvm::SmallString<128> unfinished;
+        if (llvm::sys::fs::createUniqueFile(folder + "/unfinished-%%%%%%%%", unfinished))
+        {
+            messages = "cannot write to '" + folder + "'";
+            return false;
+        }
+        const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(unfinished); });
+        if (!compileFile(std::string(VirtualFolder) + "/runtime.c", plain, part.flags, std::string(unfinished), messages,
+                {{"runtime.c", part.text}}))
+        {
+            return false;
+        }
+        if (llvm::sys::fs::rename(unfinished, path) && !llvm::sys::fs::exists(path))
+        {
+            messages = "cannot write '" + path + "'";
+            return false;
+        }
+        hasCompiled = true;
+    }
+    if (hasCompiled)
+    {
+        removeUnused(folder);
+    }
+    return true;
 }
 
 } // namespace tempra

@@ -70,8 +70,14 @@ These commands are enough for a long time:
 | `tempra build -O2 hello.tempra` | Builds a fast one |
 | `tempra check hello.tempra` | Only looks for errors |
 | `tempra format hello.tempra` | Puts the code into the usual style |
+| `tempra version` | Says which version of Tempra this is |
+| `tempra upgrade` | Gets the newest one |
 
-Tempra also has [its own editor](../ide), which completes code, shows errors while you type, and builds and debugs programs with buttons.
+The first build of a program can take a moment. After that, only what you changed is compiled again.
+
+Tempra also has [its own editor](../ide), which completes code, shows errors while you type, and builds and debugs programs with buttons. If you prefer Visual Studio Code, there is [an extension](../extensions/vscode) that does the same there.
+
+The compiler also gives warnings: about a variable that nothing uses, for example. The program is built anyway. If something has to be there although you do not need it, call it `_`.
 
 A comment begins with `//` and goes to the end of the line. The compiler skips it.
 
@@ -350,6 +356,24 @@ for (i in 1..=5)
 0 1 2 3 4 1 2 3 4 5 
 ```
 
+`by` takes larger steps, and `reversed` goes from the end to the start:
+
+```tempra
+for (i in 0..10 by 3)
+{
+    console.print("{i} ");
+}
+for (i in 0..10 by 3 reversed)
+{
+    console.print("{i} ");
+}
+```
+```text
+0 3 6 9 9 6 3 0 
+```
+
+The smaller number always comes first, also when the loop goes backwards.
+
 Or it can be everything in a list. With two names, you get the position as well, which starts with 0:
 
 ```tempra
@@ -366,6 +390,8 @@ for (i, color in colors)
 ```text
 red green blue 0=red 1=green 2=blue 
 ```
+
+`reversed` works here too: `for (color in colors reversed)`.
 
 `break` leaves a loop, and `continue` goes on with the next round. If there are loops in loops, a name says which one is meant:
 
@@ -1998,6 +2024,8 @@ struct WordCounter
 | `x++;` | `x += 1;` |
 | `a ? b : c` | `if (a) b else c` |
 | `for (int i = 0; i < n; ++i)` | `for (i in 0..n)` |
+| `for (int i = 0; i < n; i += 2)` | `for (i in 0..n by 2)` |
+| `for (int i = n; i-- > 0;)` | `for (i in 0..n reversed)` |
 | `for (const auto& x : list)` | `for (x in list)` |
 | `for (auto& x : list)` | `for (var x in list)` |
 | `do { } while (x);` | `while (true) { … if (!x) { break; } }` |

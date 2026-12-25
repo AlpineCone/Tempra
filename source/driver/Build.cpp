@@ -123,35 +123,25 @@ bool finish(const Options& options, const std::vector<std::string>& pieces, cons
         return false;
     }
     std::string problem;
-    std::string runtime;
-    const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(runtime); });
     LinkOptions linking;
     linking.objects = pieces;
-    const bool needsRuntime = triple.isWindowsMSVCEnvironment() || hasNoSystem(triple) ||
-        (triple.isMacOSX() && !(options.cSources.empty() && options.objects.empty()));
-    if (needsRuntime)
+    const bool hasC = !options.cSources.empty() || !options.objects.empty();
+    if (!compileRuntime(cOptions(options), options.target, !pieces.empty(), hasC, linking.objects, problem))
     {
-        if (!makeTemporaryFile("o", runtime))
-        {
-            return false;
-        }
-        if (!compileRuntime(cOptions(options), runtime, problem))
-        {
-            return fail("the runtime could not be compiled\n" + problem);
-        }
-        linking.objects.push_back(runtime);
+        return fail("the runtime could not be compiled\n" + problem);
     }
+    const size_t runtimeCount = linking.objects.size() - pieces.size();
     linking.objects.insert(linking.objects.end(), fromC.begin(), fromC.end());
     linking.objects.insert(linking.objects.end(), options.objects.begin(), options.objects.end());
     if (options.target.kind == OutputKind::StaticLibrary)
     {
         const std::string ending = triple.isOSWindows() ? ".obj" : ".o";
-        const size_t made = needsRuntime ? 2 : 1; // Libraries are compiled in one piece.
+        const size_t made = 1 + runtimeCount; // Libraries are compiled in one piece.
         std::vector<std::pair<std::string, std::string>> members;
         for (size_t i = 0; i < linking.objects.size(); ++i)
         {
             const std::string name = i == 0 ? llvm::sys::path::stem(options.source).str() + ending
-                : i < made                  ? "tempraRuntime" + ending
+                : i < made                  ? "tempraRuntime" + (i == 1 ? "" : std::to_string(i)) + ending
                 : i < made + fromC.size()   ? llvm::sys::path::filename(options.cSources[i - made]).str() + ending
                                             : llvm::sys::path::filename(linking.objects[i]).str();
             members.emplace_back(name, linking.objects[i]);

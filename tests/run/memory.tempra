@@ -1,0 +1,83 @@
+// Memory of all sizes that grows, moves between threads, and ends in other ones.
+// not on the web: programs there have one thread
+import std.console;
+import std.random;
+import std.threads;
+
+struct Block
+{
+    List<usize> numbers;
+    usize seed;
+
+    /// Whether everything is as `fill` left it.
+    bool isGood()
+    {
+        for (i in 0..numbers.length)
+        {
+            if (numbers[i] != seed + i)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+Block fill(var random.Random chance)
+{
+    // Most are small, some have pages of their own, and a few ask the system.
+    val kind = chance.between<int32>(0, 999);
+    val length = chance.between<usize>(0, if (kind < 900) 60 else if (kind < 998) 5000 else 500_000);
+    val seed = chance.between<usize>(0, 1_000_000);
+    var numbers = List<usize>();
+    for (i in 0..length)
+    {
+        numbers.add(seed + i);
+    }
+    return Block { numbers = numbers, seed = seed };
+}
+
+/// Swaps blocks with those of other threads, and says how many were broken.
+usize work(uint64 seed, threads.Locked<List<?Block>> shared)
+{
+    var chance = random.Random(seed);
+    var usize broken = 0;
+    for (_ in 0..4000)
+    {
+        var ?Block mine = fill(var chance);
+        val place = chance.between<usize>(0, 255);
+        shared.use((blocks) =>
+        {
+            val other = exchange(var blocks[place], exchange(var mine, null));
+            mine = other;
+        });
+        if (mine != null)
+        {
+            broken += if (mine.isGood()) 0 else 1;
+        }
+    }
+    return broken;
+}
+
+!void main()
+{
+    var places = List<?Block>();
+    for (_ in 0..256)
+    {
+        places.add(null);
+    }
+    val shared = threads.Locked<List<?Block>>(places);
+    val broken = threads.Locked<usize>(0);
+    // New threads take over what those before left behind.
+    for (round in 0..3)
+    {
+        threads.forEachIndex(6, (index) =>
+        {
+            val found = work(cast<uint64>(round) * 10 + index, shared);
+            broken.use((count) => { count += found; });
+        });
+    }
+    console.printLine("{broken.copy()} broken");
+}
+// prints:
+// 0 broken

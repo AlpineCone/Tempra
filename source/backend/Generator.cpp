@@ -1164,6 +1164,62 @@ void Generator::releaseMemory(Code* address, const Type* type)
 
 // --------------------------------------------------------------------- program
 
+namespace
+{
+
+/// Decides what `tempraAllocate` and the like are: functions of the runtime, or those of C.
+void chooseAllocator(llvm::Module& module, bool isOwn)
+{
+    constexpr std::pair<const char*, const char*> names[] = {
+        {"tempraAllocate", "malloc"}, {"tempraReallocate", "realloc"}, {"tempraFree", "free"}};
+    for (const auto& [name, nameInC] : names)
+    {
+        llvm::Function* function = module.getFunction(name);
+        if (function == nullptr)
+        {
+            continue;
+        }
+        if (!isOwn)
+        {
+            if (llvm::Function* known = module.getFunction(nameInC))
+            {
+                function->replaceAllUsesWith(known);
+                function->eraseFromParent();
+            }
+            else
+            {
+                function->setName(nameInC);
+            }
+            continue;
+        }
+        // LLVM knows this about the functions of C.
+        const bool gives = function->getReturnType()->isPointerTy();
+        const bool takes = function->arg_begin()->getType()->isPointerTy();
+        llvm::AttrBuilder known(module.getContext());
+        known.addAttribute(llvm::Attribute::NoUnwind);
+        known.addAttribute(llvm::Attribute::WillReturn);
+        known.addAttribute(llvm::Attribute::NoCallback);
+        known.addAttribute("alloc-family", "tempra");
+        known.addMemoryAttr(takes ? llvm::MemoryEffects::inaccessibleOrArgMemOnly() : llvm::MemoryEffects::inaccessibleMemOnly());
+        known.addAllocKindAttr(takes && gives ? llvm::AllocFnKind::Realloc
+                : takes                       ? llvm::AllocFnKind::Free
+                                              : llvm::AllocFnKind::Alloc | llvm::AllocFnKind::Uninitialized);
+        if (gives)
+        {
+            known.addAllocSizeAttr(takes ? 1 : 0, std::nullopt);
+            function->addRetAttr(llvm::Attribute::NoAlias);
+        }
+        function->addFnAttrs(known);
+        if (takes)
+        {
+            function->addParamAttr(0, llvm::Attribute::AllocatedPointer);
+            function->addParamAttr(0, llvm::Attribute::getWithCaptureInfo(module.getContext(), llvm::CaptureInfo::none()));
+        }
+    }
+}
+
+} // namespace
+
 std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::LLVMContext& context, const MakeBridges& makeBridges,
     llvm::TargetMachine& target, const TargetOptions& options, Homes& homes, std::string& problem)
 {
@@ -1195,6 +1251,7 @@ std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::L
     {
         return nullptr;
     }
+    chooseAllocator(*module, hasOwnAllocator(options, target.getTargetTriple()));
     homes = std::move(generator.homes);
     return module;
 }

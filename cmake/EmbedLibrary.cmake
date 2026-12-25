@@ -22,7 +22,7 @@ function(embed_library output)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/bare.c" bare)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/linux.c" linux)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/linuxMemory.c" linuxMemory)
-  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/linuxAllocator.c" linuxAllocator)
+  quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/allocator.c" allocator)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/glibc.c" glibc)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/android.c" android)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/macos.c" macos)
@@ -60,7 +60,7 @@ const char* const WindowsRuntime = @windows@;
 const char* const BareRuntime = @bare@;
 const char* const LinuxRuntime = @linux@;
 const char* const LinuxMemory = @linuxMemory@;
-const char* const LinuxAllocator = @linuxAllocator@;
+const char* const Allocator = @allocator@;
 const char* const GlibcRuntime = @glibc@;
 const char* const AndroidRuntime = @android@;
 const char* const MacosRuntime = @macos@;

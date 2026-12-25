@@ -1928,14 +1928,14 @@ std::string CppReader::writeCatch()
     { return start + std::ranges::find(text->structure->fields, name, &Field::name)->offset; };
     const uint64_t size = layouts.of(error->enumeration->tag).size;
     return std::format(R"(#include <exception>
-extern "C" void* malloc(__SIZE_TYPE__);
+extern "C" void* tempraAllocate(__SIZE_TYPE__);
 static void tempraCatch(unsigned char* error) noexcept
 {{
     const auto keep = [&](const char* text)
     {{
         const __SIZE_TYPE__ length = __builtin_strlen(text);
         const __SIZE_TYPE__ capacity = length == 0 ? 1 : length;
-        void* memory = ::malloc(capacity);
+        void* memory = ::tempraAllocate(capacity);
         if (memory == nullptr) {{ __builtin_trap(); }}
         __builtin_memcpy(memory, text, length);
         *reinterpret_cast<void**>(error + {}) = memory;

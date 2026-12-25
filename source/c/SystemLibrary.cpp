@@ -33,7 +33,7 @@ namespace
 
 /// Changes whenever the same sources are compiled in another way, so that old
 /// results are not used again.
-constexpr llvm::StringRef Recipe = "6 " LLVM_VERSION_STRING;
+constexpr llvm::StringRef Recipe = "7 " LLVM_VERSION_STRING;
 
 /// A file to compile, and its name in the end.
 struct Source
@@ -151,6 +151,7 @@ std::vector<Source> linuxSources(const std::string& processor, const std::vector
     });
     sources.push_back({"linux/memory.c", "memory.o", flags});
     sources.push_back({"linux/allocator.c", "allocator.o", flags});
+    sources.back().flags.emplace_back("-DIN_MUSL");
     sources.push_back({"linux/musl/crt/rcrt1.c", "start.o", flags});
     return sources;
 }

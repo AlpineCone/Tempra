@@ -1,4 +1,5 @@
-// `malloc`, `free` and the like for programs that contain their C library.
+// Memory for programs. Where a program contains its C library, this is `malloc`, `free` and the
+// like. On other systems, only the code in Tempra uses it, under names of its own.
 //
 // Every thread has a heap, so that it needs no lock for its memory. A heap takes chunks from the
 // system, and divides them into pages. One or a few pages in a row are a span, whose blocks all
@@ -7,6 +8,7 @@
 //
 // A block that another thread frees goes into a list of the heap that it comes from. A heap whose
 // thread has ended waits for the next thread. Large blocks have a chunk of their own.
+#ifdef IN_MUSL
 #define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
@@ -16,9 +18,113 @@
 #include <string.h>
 #include <sys/mman.h>
 #include "lock.h"
+#else
+// The headers of the system may not be there, and they would take longer than all of this.
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+void *memcpy(void *restrict to, const void *restrict from, size_t size);
+#endif
 
 #define isLikely(condition) __builtin_expect(!!(condition), 1)
 #define isUnlikely(condition) __builtin_expect(!!(condition), 0)
+
+// The system
+
+#ifdef IN_MUSL
+
+typedef volatile int Lock[1];
+
+#define setError(number) (errno = (number))
+
+static void *mapMemory(void *wish, size_t size) {
+    void *found = __mmap(wish, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return found == MAP_FAILED ? 0 : found;
+}
+
+static void unmapMemory(void *start, size_t size) {
+    const int kept = errno; // `free` leaves it alone.
+    __munmap(start, size);
+    errno = kept;
+}
+
+#elif defined(_WIN32)
+
+#define setError(number) ((void)0)
+
+typedef struct {
+    void *state;
+} Lock[1];
+
+__declspec(dllimport) void *VirtualAlloc(void *start, size_t size, unsigned long kind, unsigned long access);
+__declspec(dllimport) int VirtualFree(void *start, size_t size, unsigned long kind);
+__declspec(dllimport) void AcquireSRWLockExclusive(void *lock);
+__declspec(dllimport) unsigned char TryAcquireSRWLockExclusive(void *lock);
+__declspec(dllimport) void ReleaseSRWLockExclusive(void *lock);
+__declspec(dllimport) int SwitchToThread(void);
+__declspec(dllimport) unsigned long FlsAlloc(void (*atEnd)(void *));
+__declspec(dllimport) int FlsSetValue(unsigned long key, void *value);
+__declspec(dllimport) int FlsFree(unsigned long key);
+int atexit(void (*work)(void));
+
+#define LOCK(lock) AcquireSRWLockExclusive(lock)
+#define UNLOCK(lock) ReleaseSRWLockExclusive(lock)
+
+/// `size` is not needed to give memory back, but only all of it can go at once.
+static void *mapMemory(void *wish, size_t size) {
+    return VirtualAlloc(wish, size, 0x3000, 4); // Reserve and commit; reading and writing.
+}
+
+static void unmapMemory(void *start, size_t size) {
+    (void)size;
+    VirtualFree(start, 0, 0x8000);
+}
+
+#else
+
+#define setError(number) ((void)0)
+#ifdef __APPLE__
+#define MAP_ANONYMOUS 0x1000
+typedef unsigned long Key;
+typedef struct {
+    unsigned state;
+} Lock[1];
+void os_unfair_lock_lock(void *lock);
+void os_unfair_lock_unlock(void *lock);
+#define LOCK(lock) os_unfair_lock_lock(lock)
+#define UNLOCK(lock) os_unfair_lock_unlock(lock)
+#else
+#define MAP_ANONYMOUS 0x20
+#ifdef __ANDROID__
+typedef int Key;
+#else
+typedef unsigned Key;
+#endif
+// The largest that a mutex is on any of these systems. All of them begin with zeros.
+typedef struct {
+    _Alignas(8) char state[64];
+} Lock[1];
+int pthread_mutex_lock(void *lock);
+int pthread_mutex_unlock(void *lock);
+#define LOCK(lock) pthread_mutex_lock(lock)
+#define UNLOCK(lock) pthread_mutex_unlock(lock)
+#endif
+void *mmap(void *start, size_t size, int access, int kind, int file, long offset);
+int munmap(void *start, size_t size);
+int pthread_key_create(Key *key, void (*atEnd)(void *));
+int pthread_setspecific(Key key, const void *value);
+int pthread_key_delete(Key key);
+
+static void *mapMemory(void *wish, size_t size) {
+    void *found = mmap(wish, size, 3, 2 | MAP_ANONYMOUS, -1, 0);
+    return found == (void *)-1 ? 0 : found;
+}
+
+static void unmapMemory(void *start, size_t size) {
+    munmap(start, size);
+}
+
+#endif
 
 #define ChunkSize ((size_t)4 << 20)
 #define PageSize ((size_t)64 << 10)
@@ -70,17 +176,68 @@ typedef struct Heap {
 static const Span noSpan;
 static Heap noHeap = {.spans = {[0 ... ClassCount - 1] = (Span *)&noSpan}};
 static Heap firstHeap;
-static _Thread_local Heap *ownHeap __attribute__((tls_model("initial-exec"))) = &noHeap;
+#ifdef IN_MUSL
+__attribute__((tls_model("initial-exec")))
+#endif
+static _Thread_local Heap *ownHeap = &noHeap;
 
 // Everything from here on needs the lock.
-static volatile int lock[1];
+static Lock lock;
 static Heap *unusedHeaps;
 static bool usesFirstHeap;
 static bool hasKey;
-static pthread_key_t key;
 static Chunk *keptChunks[KeptCount];
 static size_t keptSize;
 
+static void leaveHeap(void *value);
+
+// So that the system calls `leaveHeap` at the end of a thread. A library that is unloaded has to take
+// that back, and then the heaps of its threads stay as they are.
+#ifdef _WIN32
+static unsigned long key;
+static bool isUnloaded;
+
+static void forgetThreads(void) {
+    isUnloaded = true;
+    FlsFree(key); // This calls it for all threads, also for those that still run.
+}
+
+static void watchThread(Heap *heap) {
+    if (!hasKey) {
+        key = FlsAlloc(leaveHeap);
+        hasKey = key != 0xffffffff;
+        if (hasKey) {
+            atexit(forgetThreads);
+        }
+    }
+    if (hasKey) {
+        FlsSetValue(key, heap);
+    }
+}
+#else
+#ifdef IN_MUSL
+static pthread_key_t key;
+#else
+static Key key;
+
+__attribute__((destructor)) static void forgetThreads(void) {
+    if (hasKey) {
+        pthread_key_delete(key);
+    }
+}
+#endif
+
+static void watchThread(Heap *heap) {
+    if (!hasKey) {
+        hasKey = pthread_key_create(&key, leaveHeap) == 0;
+    }
+    if (hasKey) {
+        pthread_setspecific(key, heap);
+    }
+}
+#endif
+
+#ifdef IN_MUSL
 void __malloc_atfork(int who) {
     if (who < 0) {
         LOCK(lock);
@@ -90,6 +247,7 @@ void __malloc_atfork(int who) {
         UNLOCK(lock);
     }
 }
+#endif
 
 /// By the size in units of 16 bytes: four classes up to each power of two, and one for every unit
 /// up to 128 bytes.
@@ -114,41 +272,59 @@ static unsigned pagesOfClass(unsigned class) {
     return size <= PageSize / 8 ? 1 : (unsigned)((size * (size <= PageSize ? 8 : 4) + PageSize - 1) / PageSize);
 }
 
-static void unmap(void *start, size_t size) {
-    const int kept = errno; // `free` leaves it alone.
-    __munmap(start, size);
-    errno = kept;
-}
-
 /// Asks the system for memory so that `offset` bytes behind its start is a multiple of `alignment`.
-static void *map(size_t size, size_t alignment, size_t offset, int access) {
+static void *map(size_t size, size_t alignment, size_t offset) {
     // The place below the last one is often free, and then nothing has to be cut off.
     static _Atomic(uintptr_t) lastPlace;
     const uintptr_t last = __c11_atomic_load(&lastPlace, __ATOMIC_RELAXED);
     const uintptr_t distance = (size + ChunkSize - 1) & -ChunkSize;
     void *wish = last > distance ? (void *)(last - distance) : 0;
-    char *found = __mmap(wish, size, access, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (found == MAP_FAILED) {
+    char *found = mapMemory(wish, size);
+#ifdef _WIN32
+    // Here the wish is an order.
+    if (found == 0) {
+        found = mapMemory(0, size);
+    }
+#endif
+    if (found == 0) {
         return 0;
     }
     if (((uintptr_t)found + offset) % alignment == 0) {
         __c11_atomic_store(&lastPlace, (uintptr_t)found, __ATOMIC_RELAXED);
         return found;
     }
-    __munmap(found, size);
-    found = __mmap(0, size + alignment, access, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (found == MAP_FAILED) {
+    unmapMemory(found, size);
+#ifdef _WIN32
+    // Nothing can be cut off either, so this looks for a place that is large enough and asks again.
+    for (int tries = 0; tries < 100; ++tries) {
+        found = VirtualAlloc(0, size + alignment, 0x2000, 1); // Only reserved, without access.
+        if (found == 0) {
+            return 0;
+        }
+        const size_t before = -((uintptr_t)found + offset) % alignment;
+        unmapMemory(found, 0);
+        found = mapMemory(found + before, size);
+        if (found != 0) {
+            __c11_atomic_store(&lastPlace, (uintptr_t)found & -ChunkSize, __ATOMIC_RELAXED);
+            return found;
+        }
+    }
+    return 0;
+#else
+    found = mapMemory(0, size + alignment);
+    if (found == 0) {
         return 0;
     }
     const size_t before = -((uintptr_t)found + offset) % alignment;
     if (before != 0) {
-        __munmap(found, before);
+        unmapMemory(found, before);
     }
     if (before != alignment) {
-        __munmap(found + before + size, alignment - before);
+        unmapMemory(found + before + size, alignment - before);
     }
     __c11_atomic_store(&lastPlace, (uintptr_t)(found + before) & -ChunkSize, __ATOMIC_RELAXED);
     return found + before;
+#endif
 }
 
 static Chunk *chunkOf(const void *block) {
@@ -170,7 +346,7 @@ static void *allocateLarge(size_t size, size_t alignment) {
     // With a large alignment, the block begins one chunk later than what stands about it.
     const size_t offset = alignment >= ChunkSize ? ChunkSize : alignment > HeaderSize ? alignment : HeaderSize;
     if (size > PTRDIFF_MAX - ChunkSize - alignment) {
-        errno = ENOMEM;
+        setError(ENOMEM);
         return 0;
     }
     const size_t whole = (size + offset + PageSize - 1) & -PageSize;
@@ -188,9 +364,9 @@ static void *allocateLarge(size_t size, size_t alignment) {
         UNLOCK(lock);
     }
     if (chunk == 0) {
-        chunk = map(whole, alignment >= ChunkSize ? alignment : ChunkSize, alignment >= ChunkSize ? ChunkSize : 0, PROT_READ | PROT_WRITE);
+        chunk = map(whole, alignment >= ChunkSize ? alignment : ChunkSize, alignment >= ChunkSize ? ChunkSize : 0);
         if (chunk == 0) {
-            errno = ENOMEM;
+            setError(ENOMEM);
             return 0;
         }
         chunk->size = whole;
@@ -213,9 +389,10 @@ static void freeLarge(Chunk *chunk) {
         }
         UNLOCK(lock);
     }
-    unmap(chunk, chunk->size);
+    unmapMemory(chunk, chunk->size);
 }
 
+#ifdef IN_MUSL
 /// Null if the block cannot be changed, and is as it was.
 static void *resizeLarge(void *block, Chunk *chunk, size_t size) {
     const size_t offset = offsetOf(block);
@@ -226,7 +403,7 @@ static void *resizeLarge(void *block, Chunk *chunk, size_t size) {
     const size_t old = chunk->size;
     if (whole != old && __mremap(chunk, old, whole, 0) == MAP_FAILED) {
         // The system moves its pages, so nothing is copied.
-        char *place = map(whole, ChunkSize, 0, PROT_NONE);
+        char *place = map(whole, ChunkSize, 0);
         if (place == 0) {
             return 0;
         }
@@ -240,6 +417,7 @@ static void *resizeLarge(void *block, Chunk *chunk, size_t size) {
     chunk->isZero = false;
     return (char *)chunk + offset;
 }
+#endif
 
 // Spans
 
@@ -266,7 +444,7 @@ static void takeFromHeap(Heap *heap, Chunk *chunk) {
 #define AllPages (~(uint64_t)1) // The first one is for the chunk itself.
 
 static Chunk *makeChunk(Heap *heap) {
-    Chunk *chunk = map(ChunkSize, ChunkSize, 0, PROT_READ | PROT_WRITE);
+    Chunk *chunk = map(ChunkSize, ChunkSize, 0);
     if (chunk != 0) {
         chunk->heap = heap;
         chunk->freePages = AllPages;
@@ -363,7 +541,7 @@ static void removeSpan(Heap *heap, Chunk *chunk, Span *span, bool keepsChunk) {
             heap->hasEmptyChunk = true;
         } else {
             takeFromHeap(heap, chunk);
-            unmap(chunk, ChunkSize);
+            unmapMemory(chunk, ChunkSize);
         }
     }
 }
@@ -419,6 +597,11 @@ static void takeReturned(Heap *heap) {
 
 /// At the end of a thread: its heap waits for another one.
 static void leaveHeap(void *value) {
+#ifdef _WIN32
+    if (isUnloaded) {
+        return;
+    }
+#endif
     Heap *heap = value;
     ownHeap = &noHeap;
     takeReturned(heap);
@@ -432,11 +615,21 @@ static void leaveHeap(void *value) {
         next = chunk->next;
         if (chunk->freePages == AllPages) {
             takeFromHeap(heap, chunk);
-            unmap(chunk, ChunkSize);
+            unmapMemory(chunk, ChunkSize);
         }
     }
     heap->hasEmptyChunk = false;
+#ifdef _WIN32
+    // At the end of the program, Windows stops all other threads first, even one with the lock.
+    for (int tries = 0; !TryAcquireSRWLockExclusive(lock); ++tries) {
+        if (tries == 1000) {
+            return;
+        }
+        SwitchToThread();
+    }
+#else
     LOCK(lock);
+#endif
     heap->nextUnused = unusedHeaps;
     unusedHeaps = heap;
     UNLOCK(lock);
@@ -445,9 +638,6 @@ static void leaveHeap(void *value) {
 /// Gives this thread its heap. Null if there is no memory.
 static Heap *takeHeap(void) {
     LOCK(lock);
-    if (!hasKey) {
-        hasKey = pthread_key_create(&key, leaveHeap) == 0;
-    }
     Heap *heap = unusedHeaps;
     if (heap != 0) {
         unusedHeaps = heap->nextUnused;
@@ -456,20 +646,17 @@ static Heap *takeHeap(void) {
             usesFirstHeap = true;
             heap = &firstHeap;
         } else {
-            heap = __mmap(0, sizeof(Heap), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            heap = mapMemory(0, sizeof(Heap));
         }
-        for (unsigned i = 0; heap != MAP_FAILED && i < ClassCount; ++i) {
+        for (unsigned i = 0; heap != 0 && i < ClassCount; ++i) {
             heap->spans[i] = (Span *)&noSpan;
         }
     }
+    if (heap != 0) {
+        ownHeap = heap;
+        watchThread(heap);
+    }
     UNLOCK(lock);
-    if (heap == MAP_FAILED) {
-        return 0;
-    }
-    ownHeap = heap;
-    if (hasKey) {
-        pthread_setspecific(key, heap);
-    }
     return heap;
 }
 
@@ -478,7 +665,7 @@ static __attribute__((noinline)) void *allocateFromClass(unsigned class) {
     if (heap == &noHeap) {
         heap = takeHeap();
         if (heap == 0) {
-            errno = ENOMEM;
+            setError(ENOMEM);
             return 0;
         }
     }
@@ -488,7 +675,7 @@ static __attribute__((noinline)) void *allocateFromClass(unsigned class) {
         if (span == &noSpan) {
             span = makeSpan(heap, class);
             if (span == 0) {
-                errno = ENOMEM;
+                setError(ENOMEM);
                 return 0;
             }
         }
@@ -552,16 +739,16 @@ static __attribute__((noinline)) void freeOther(Chunk *chunk, Block *block) {
     } while (!__c11_atomic_compare_exchange_weak(&owner->returned, &others, block, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
 }
 
-// The functions of C
+// What the program calls
 
-void *__libc_malloc(size_t size) {
+void *tempraAllocate(size_t size) {
     if (isLikely(size <= LargestSmall)) {
         return allocateFast(smallClasses[(size + 15) / 16]);
     }
     return allocateOther(size);
 }
 
-void __libc_free(void *block) {
+void tempraFree(void *block) {
     Chunk *chunk = chunkOf(block);
     Heap *heap = ownHeap;
     if (isUnlikely(chunk == block) || isUnlikely(chunk->heap != heap)) {
@@ -569,25 +756,6 @@ void __libc_free(void *block) {
         return;
     }
     freeOwn(heap, chunk, block);
-}
-
-/// Whether there are only zeros in a new block, except where the next one was named.
-static bool isZero(void *block) {
-    Chunk *chunk = chunkOf(block);
-    return chunk->heap == 0 ? chunk->isZero : spanOf(chunk, block)->isUntouched;
-}
-
-void *__libc_calloc(size_t count, size_t size) {
-    size_t whole;
-    if (__builtin_mul_overflow(count, size, &whole)) {
-        errno = ENOMEM;
-        return 0;
-    }
-    void *block = __libc_malloc(whole);
-    if (block != 0) {
-        return memset(block, 0, whole > sizeof(Block) && (whole > 128) && isZero(block) ? sizeof(Block) : whole);
-    }
-    return block;
 }
 
 static size_t usableSize(void *block) {
@@ -598,14 +766,15 @@ static size_t usableSize(void *block) {
     return chunk->heap == 0 ? chunk->size - offsetOf(block) : spanOf(chunk, block)->blockSize;
 }
 
-void *__libc_realloc(void *block, size_t size) {
+void *tempraReallocate(void *block, size_t size) {
     if (block == 0) {
-        return __libc_malloc(size);
+        return tempraAllocate(size);
     }
     const size_t old = usableSize(block);
     if (size <= old && size >= old / 2 && (size > LargestBlock || old <= LargestBlock)) {
         return block;
     }
+#ifdef IN_MUSL
     Chunk *chunk = chunkOf(block);
     if (chunk != block && chunk->heap == 0 && size > LargestBlock) {
         void *resized = resizeLarge(block, chunk, size);
@@ -613,21 +782,43 @@ void *__libc_realloc(void *block, size_t size) {
             return resized;
         }
     }
-    void *made = __libc_malloc(size);
+#endif
+    void *made = tempraAllocate(size);
     if (made != 0) {
         memcpy(made, block, size < old ? size : old);
-        __libc_free(block);
+        tempraFree(block);
     }
     return made;
 }
 
+#ifdef IN_MUSL
+
+/// Whether there are only zeros in a new block, except where the next one was named.
+static bool isZero(void *block) {
+    Chunk *chunk = chunkOf(block);
+    return chunk->heap == 0 ? chunk->isZero : spanOf(chunk, block)->isUntouched;
+}
+
+void *__libc_calloc(size_t count, size_t size) {
+    size_t whole;
+    if (__builtin_mul_overflow(count, size, &whole)) {
+        setError(ENOMEM);
+        return 0;
+    }
+    void *block = tempraAllocate(whole);
+    if (block != 0) {
+        return memset(block, 0, whole > sizeof(Block) && (whole > 128) && isZero(block) ? sizeof(Block) : whole);
+    }
+    return block;
+}
+
 static void *allocateAligned(size_t alignment, size_t size) {
     if ((alignment & (alignment - 1)) != 0) {
-        errno = EINVAL;
+        setError(EINVAL);
         return 0;
     }
     if (alignment <= 16) {
-        return __libc_malloc(size);
+        return tempraAllocate(size);
     }
     if (size <= LargestBlock && alignment <= PageSize) {
         unsigned class = classOf(size < alignment ? alignment : size);
@@ -645,10 +836,15 @@ static size_t usableSizeOrZero(void *block) {
     return block == 0 ? 0 : usableSize(block);
 }
 
-// A program can have its own.
-weak_alias(__libc_malloc, malloc);
-weak_alias(__libc_free, free);
+// musl calls these itself, and a program can have its own of the others.
+weak_alias(tempraAllocate, __libc_malloc);
+weak_alias(tempraFree, __libc_free);
+weak_alias(tempraReallocate, __libc_realloc);
+weak_alias(tempraAllocate, malloc);
+weak_alias(tempraFree, free);
+weak_alias(tempraReallocate, realloc);
 weak_alias(__libc_calloc, calloc);
-weak_alias(__libc_realloc, realloc);
 weak_alias(allocateAligned, aligned_alloc);
 weak_alias(usableSizeOrZero, malloc_usable_size);
+
+#endif

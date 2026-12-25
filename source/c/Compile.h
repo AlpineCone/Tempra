@@ -4,6 +4,7 @@
 #include "c/Clang.h"
 
 #include <string>
+#include <vector>
 
 namespace tempra
 {
@@ -33,8 +34,11 @@ bool assemble(
 bool compileInternal(const std::string& source, const COptions& options, const std::vector<std::string>& flags, const std::string& output,
     std::string& messages);
 
-/// Compiles the functions that programs for Windows need and that its C library
-/// lacks, or that programs for macOS or without an operating system need.
-bool compileRuntime(const COptions& options, const std::string& output, std::string& messages);
+/// Compiles the parts of a program that come from this compiler and not from a library of the
+/// system: functions that LLVM calls and that the system lacks, and the allocator for code
+/// in Tempra. `objects` gets the paths of the object files, which stay in the user's folder for such
+/// files.
+bool compileRuntime(const COptions& options, const TargetOptions& target, bool hasTempra, bool hasC, std::vector<std::string>& objects,
+    std::string& messages);
 
 } // namespace tempra

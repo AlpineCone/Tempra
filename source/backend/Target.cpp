@@ -78,6 +78,13 @@ private:
 
 } // namespace
 
+bool hasOwnAllocator(const TargetOptions& options, const llvm::Triple& triple)
+{
+    const bool isProgram =
+        options.kind == OutputKind::Executable || options.kind == OutputKind::StaticLibrary || options.kind == OutputKind::SharedLibrary;
+    return isProgram && (triple.isOSWindows() || triple.isMacOSX() || (triple.isOSLinux() && triple.isGNUEnvironment()));
+}
+
 TargetNames namesOf(const TargetOptions& options, const llvm::Triple& triple)
 {
     TargetNames names;

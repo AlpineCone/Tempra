@@ -49,6 +49,11 @@ inline bool hasNoSystem(const llvm::Triple& triple)
     return triple.getOS() == llvm::Triple::UnknownOS;
 }
 
+/// Whether the code in Tempra gets its memory from `runtime/allocator.c` under its own names, instead
+/// of from the C library. That is slower on most systems, except for musl, which already contains
+/// the same allocator. Object files do without, so that they fit into any program.
+bool hasOwnAllocator(const TargetOptions& options, const llvm::Triple& triple);
+
 /// What WebAssembly has besides its first version. Every browser with WebGPU knows it.
 constexpr const char* WebFeatures = "+simd128";
 

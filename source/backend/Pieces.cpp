@@ -508,10 +508,11 @@ private:
         }
         if (part == Part::Declared || part == Part::Known)
         {
-            if (!global.isDeclaration())
+            if (!global.isDeclarationForLinker())
             {
                 copy->setDLLStorageClass(llvm::GlobalValue::DefaultStorageClass);
-                copy->setDSOLocal(true);
+                // What C++ headers define can also be in a library of the system, which then counts.
+                copy->setDSOLocal(global.isDSOLocal() || global.isStrongDefinitionForLinker());
             }
             copy->setSection("");
         }

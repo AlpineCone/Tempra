@@ -25,9 +25,10 @@ extern const char* const BareRuntime;
 extern const char* const MacosRuntime;
 /// The text of `runtime/linux.c`.
 extern const char* const LinuxRuntime;
-/// The texts of `runtime/linuxMemory.c` and `runtime/linuxAllocator.c`.
+/// The text of `runtime/linuxMemory.c`.
 extern const char* const LinuxMemory;
-extern const char* const LinuxAllocator;
+/// The text of `runtime/allocator.c`, which is for all systems.
+extern const char* const Allocator;
 /// The text of `runtime/glibc.c`.
 extern const char* const GlibcRuntime;
 /// The text of `runtime/android.c`.

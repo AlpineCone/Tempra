@@ -336,8 +336,12 @@ public ref struct VariantInfo
 
 extern "C"
 {
+    // The compiler gives these names to its own functions or to those of C.
+    @name("tempraAllocate")
     ?raw *var void malloc(usize size);
+    @name("tempraReallocate")
     ?raw *var void realloc(?raw *var void memory, usize size);
+    @name("tempraFree")
     void free(?raw *var void memory);
     ?raw *var void memmove(raw *var void to, raw *void from, usize size);
     int32 memcmp(raw *void left, raw *void right, usize size);

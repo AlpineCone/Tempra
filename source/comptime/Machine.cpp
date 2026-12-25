@@ -350,12 +350,12 @@ bool Machine::callKnown(const Function& function, const std::vector<Argument>& a
             putWord(result.address, value);
         }
     };
-    if (name == "malloc")
+    if (name == "malloc" || name == "tempraAllocate")
     {
         give(allocate(word(arguments[0]), 16));
         return true;
     }
-    if (name == "free")
+    if (name == "free" || name == "tempraFree")
     {
         release(word(arguments[0]));
         return true;
@@ -385,7 +385,7 @@ bool Machine::callKnown(const Function& function, const std::vector<Argument>& a
         give(static_cast<uint64_t>(name == "llvm.ctpop.i64" ? std::popcount(value) : name == "llvm.ctlz.i64" ? std::countl_zero(value) : std::countr_zero(value)));
         return true;
     }
-    if (name == "realloc")
+    if (name == "realloc" || name == "tempraReallocate")
     {
         const Address before = word(arguments[0]);
         const uint64_t size = word(arguments[1]);
