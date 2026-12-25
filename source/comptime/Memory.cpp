@@ -158,9 +158,9 @@ const Handle* Memory::handleAt(Address address) const
     return address >= handleStart && index < handles.size() && address % 16 == 0 ? &handles[index] : nullptr;
 }
 
-bool Memory::reserve(Address end)
+bool Memory::reserve(Address stackEnd)
 {
-    const uint64_t size = end - stackStart;
+    const uint64_t size = stackEnd - stackStart;
     if (size > largestStack)
     {
         return false;

@@ -86,7 +86,7 @@ public:
     void setStackTop(Address top) { used = top - stackStart; }
 
     /// Returns false if the stack is full.
-    bool reserve(Address end);
+    bool reserve(Address stackEnd);
 
     bool isOnStack(Address address) const { return address >= stackStart && address < handleStart; }
 
