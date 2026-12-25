@@ -213,6 +213,7 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     command.push_back(folder + (options.isShared ? "/startLibrary.o" : "/start.o"));
     command.insert(command.end(), options.objects.begin(), options.objects.end());
     std::vector<std::string> libraries = options.libraries;
+    std::erase_if(libraries, isPartOfGlibc); // Those are all in the one library of Windows.
     libraries.insert(libraries.end(), {"kernel32", "user32", "advapi32", "shell32", "ntdll"});
     for (const char* part : {"conio", "convert", "environment", "filesystem", "heap", "locale", "math", "multibyte", "private", "process",
              "runtime", "stdio", "string", "time", "utility"})
@@ -547,7 +548,10 @@ bool link(const LinkOptions& options, const llvm::Triple& triple, std::string& p
     arguments.insert(arguments.end(), options.objects.begin(), options.objects.end());
     for (const std::string& library : options.libraries)
     {
-        arguments.push_back("-l" + library);
+        if (!triple.isOSWindows() || !isPartOfGlibc(library))
+        {
+            arguments.push_back("-l" + library);
+        }
     }
     if (triple.isOSDarwin())
     {

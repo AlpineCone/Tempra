@@ -1547,7 +1547,7 @@ test "adding"
 | `tempra debug` | Builds it and runs it in GDB or LLDB |
 | `tempra test` | Runs the tests |
 | `tempra check` | Only looks for errors |
-| `tempra format` | Puts files into the usual style. `--check` only names them |
+| `tempra format` | Puts files into the usual style, but no packages in `libraries`. `--check` only names them |
 | `tempra docs` | Writes a page in Markdown about each module, from its comments. It reads `source` and writes to `docs`, unless you name others: `tempra docs library -o pages`. If the folder has a `README.md`, the list of modules begins with it |
 | `tempra new` | Makes the folder of a new project. `--library` makes one for others to use |
 | `tempra add`, `tempra update`, `tempra remove`, `tempra packages` | See [packages](#packages) |

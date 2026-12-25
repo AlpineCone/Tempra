@@ -138,7 +138,7 @@ std::vector<Source> linuxSources(const std::string& processor, const std::vector
     }
     addFolders({"musl/src/"}, processor, flags, sources);
     // Slow parts of musl, which `memory.c` and `allocator.c` stand in for.
-    constexpr llvm::StringRef slow[] = {"string/memcpy.", "string/memmove.", "string/memset.", "string/memcmp.", "string/bcmp.",
+    static constexpr llvm::StringRef slow[] = {"string/memcpy.", "string/memmove.", "string/memset.", "string/memcmp.", "string/bcmp.",
         "malloc/mallocng/", "malloc/lite_malloc.", "malloc/malloc.", "malloc/free.", "malloc/calloc.", "malloc/libc_calloc.", "malloc/realloc."};
     std::erase_if(sources, [&](const Source& source) {
         std::string name = source.path;

@@ -4,6 +4,9 @@
 #include "syntax/Format.h"
 #include "text/Diagnostics.h"
 
+#include <llvm/ADT/STLExtras.h>
+#include <llvm/ADT/StringExtras.h>
+
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -67,7 +70,8 @@ void addFiles(const fs::path& folder, std::vector<std::string>& paths)
         const std::string name = entry.filename().string();
         if (fs::is_directory(entry, ignored))
         {
-            const bool isMade = name == "build" && fs::exists(folder / "project.tempra", ignored);
+            // Copies of packages stay as they came, because the project knows their hash.
+            const bool isMade = (name == "build" || name == "libraries") && fs::exists(folder / "project.tempra", ignored);
             if (!isMade && !name.starts_with(".") && !fs::is_symlink(entry, ignored))
             {
                 addFiles(entry, paths);
@@ -130,8 +134,16 @@ int formatFiles(const std::vector<std::string>& arguments)
             isGood = false;
             continue;
         }
-        const std::optional<std::string> made = formatText(path, text);
+        std::optional<std::string> made = formatText(path, text);
         isGood &= made.has_value();
+        if (made && llvm::StringRef(text).split('\n').first.ends_with("\r"))
+        {
+            // Git writes such ends of lines on Windows, so they stay.
+            std::string whole;
+            llvm::raw_string_ostream stream(whole);
+            llvm::interleave(llvm::split(*made, '\n'), stream, "\r\n");
+            made = std::move(whole);
+        }
         if (!made || *made == text)
         {
             continue;
