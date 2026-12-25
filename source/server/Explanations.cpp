@@ -295,7 +295,7 @@ static void addTypes(const View& view, const Type* type, std::map<std::string, D
 }
 
 /// Size and alignment of a type. Nothing for what has none, or where an error left a gap.
-static std::optional<Layout> layoutOf(const Type* type)
+static std::optional<Layout> layoutOf(const View& view, const Type* type)
 {
     const std::function<bool(const Type*)> isKnown = [&](const Type* part) -> bool
     {
@@ -326,7 +326,7 @@ static std::optional<Layout> layoutOf(const Type* type)
         default: return true;
         }
     };
-    return isKnown(type) ? std::optional(Layouts().of(type)) : std::nullopt;
+    return isKnown(type) ? std::optional(Layouts(view.analysis.program.types).of(type)) : std::nullopt;
 }
 
 std::string Answers::codeOf(const View& view, const Definition& definition, Explanation& explanation)
@@ -420,7 +420,7 @@ std::string Answers::codeOf(const View& view, const Definition& definition, Expl
 
     // Fields and variants say most about a type.
     const Type* whole = definition.kind == NameKind::Type ? definition.type : nullptr;
-    const bool hasLayout = whole != nullptr && layoutOf(whole).has_value();
+    const bool hasLayout = whole != nullptr && layoutOf(view, whole).has_value();
     const auto aboutMember = [&](const Node* member) -> std::string
     {
         const std::string_view name = nameOf(member).text;
@@ -431,7 +431,7 @@ std::string Answers::codeOf(const View& view, const Definition& definition, Expl
             const auto found = std::ranges::find(fields, name, &Field::name);
             if (found != fields.end() && found->bitCount == 0)
             {
-                text = bytesAt(Layouts().of(found->type).size, found->offset);
+                text = bytesAt(Layouts(view.analysis.program.types).of(found->type).size, found->offset);
             }
         }
         else if (whole != nullptr && whole->is(TypeKind::Enum))
@@ -668,7 +668,7 @@ Answers::Explanation Answers::describe(const View& view, const Definition& defin
     }
     else if (definition.type != nullptr && (definition.kind == NameKind::Type || isValue))
     {
-        if (const auto layout = layoutOf(definition.type))
+        if (const auto layout = layoutOf(view, definition.type))
         {
             uint64_t unused = 0;
             if (const Type* type = definition.type;
@@ -677,7 +677,7 @@ Answers::Explanation Answers::describe(const View& view, const Definition& defin
                 uint64_t used = 0;
                 for (const Field& field : type->structure->fields)
                 {
-                    used += Layouts().of(field.type).size;
+                    used += Layouts(view.analysis.program.types).of(field.type).size;
                 }
                 unused = used < layout->size ? layout->size - used : 0;
             }

@@ -44,7 +44,8 @@ Options:
   -O0 -O1 -O2 -O3 -Os -Oz     How much to optimize (default: -O0)
   -o <file>                   The name of the output
   --emit <kind>               executable, static-library, shared-library, object, assembly or llvm
-  --target <target>           x64 or arm64, and linux, windows, macos, android or none, as in arm64-linux
+  --target <target>           x64 or arm64, and linux, windows, macos, android or none, as in arm64-linux,
+                              or web
   --overflow <stop|wrap>      What a number does that gets too large (default: stop with -O0, or else wrap)
   -g                          Add debug information (always with -O0)
   --strip                     Leave out debug information and names

@@ -77,8 +77,12 @@ private:
 TargetNames namesOf(const TargetOptions& options, const llvm::Triple& triple)
 {
     TargetNames names;
-    names.operatingSystem = triple.isOSDarwin() ? "MacOs" : triple.isOSWindows() ? "Windows" : triple.isOSLinux() ? "Linux" : "None";
-    names.architecture = triple.isAArch64() ? "Arm64" : "X64";
+    names.operatingSystem = triple.isOSDarwin() ? "MacOs"
+        : triple.isOSWindows()                   ? "Windows"
+        : triple.isOSLinux()                     ? "Linux"
+        : isWeb(triple)                          ? "Web"
+                                                 : "None";
+    names.architecture = triple.isAArch64() ? "Arm64" : isWeb(triple) ? "Wasm32" : "X64";
     constexpr const char* levels[] = {"None", "Some", "More", "Most", "Small", "Smallest"};
     names.optimization = levels[static_cast<size_t>(options.optimization)];
     names.checksOverflow = options.checksOverflow;
@@ -99,9 +103,9 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
     }();
     static_cast<void>(isReady);
     const llvm::Triple triple(options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : llvm::Triple::normalize(options.triple));
-    if (triple.getArch() != llvm::Triple::x86_64 && triple.getArch() != llvm::Triple::aarch64)
+    if (triple.getArch() != llvm::Triple::x86_64 && triple.getArch() != llvm::Triple::aarch64 && triple.getArch() != llvm::Triple::wasm32)
     {
-        problem = std::format("the target '{}' is not supported; use x86_64 or aarch64", triple.str());
+        problem = std::format("the target '{}' is not supported; use x86_64, aarch64 or wasm32", triple.str());
         return nullptr;
     }
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, problem);
@@ -120,7 +124,8 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
     machineOptions.FunctionSections = true;
     machineOptions.DataSections = true;
     return std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(
-        triple, processor, "", machineOptions, hasNoSystem(triple) ? llvm::Reloc::Static : llvm::Reloc::PIC_, std::nullopt, level));
+        triple, processor, isWeb(triple) ? WebFeatures : "", machineOptions,
+        hasNoSystem(triple) || isWeb(triple) ? llvm::Reloc::Static : llvm::Reloc::PIC_, std::nullopt, level));
 }
 
 void optimize(llvm::Module& module, llvm::TargetMachine& target, const TargetOptions& options)

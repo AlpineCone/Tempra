@@ -1,4 +1,5 @@
 // This program starts itself with different arguments, so that it needs no others.
+// not on the web: there are no other programs
 
 import std.console;
 import std.files;

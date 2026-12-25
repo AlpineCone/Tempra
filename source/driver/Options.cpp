@@ -62,6 +62,10 @@ std::string fullTriple(const std::string& name)
     {
         std::swap(processor, system); // 'windows-x64' means the same as 'x64-windows'.
     }
+    if (name == "web")
+    {
+        return "wasm32-unknown-emscripten"; // Libraries in C know the web by this name.
+    }
     const std::string architecture =
         llvm::StringSwitch<std::string>(processor).Case("x64", "x86_64").Case("arm64", "aarch64").Default(processor.str());
     const std::string rest = llvm::StringSwitch<std::string>(system)
@@ -113,7 +117,7 @@ void chooseLibrary(Options& options)
     {
         return;
     }
-    if (triple.isAndroid())
+    if (triple.isAndroid() || isWeb(triple))
     {
         options.isSelfContained = true;
         return;
@@ -152,7 +156,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             {
                 options.cSources.push_back(argument);
             }
-            else if (hasEnding(argument, {".o", ".a", ".so", ".dylib", ".obj", ".lib"}))
+            else if (hasEnding(argument, {".o", ".a", ".so", ".dylib", ".obj", ".lib", ".js"}))
             {
                 options.objects.push_back(argument);
             }
@@ -309,6 +313,15 @@ bool checkOptions(const Options& options)
             std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".a", ".so", ".dylib", ".lib"}); })))
     {
         return fail("a static library cannot contain other libraries; name them where the program is linked");
+    }
+    if (kind == OutputKind::SharedLibrary && isWeb(llvm::Triple(tripleOf(options))))
+    {
+        return fail("programs for the web cannot load libraries; use a static one");
+    }
+    const bool hasScript = std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".js"}); });
+    if (hasScript && (kind != OutputKind::Executable || !isWeb(llvm::Triple(tripleOf(options)))))
+    {
+        return fail("JavaScript files can only be part of a program for the web");
     }
     if (!options.linkerScript.empty() && !llvm::Triple(tripleOf(options)).isOSBinFormatELF())
     {

@@ -1235,9 +1235,9 @@ private:
     Expr* checkVolatile(const CallExpr& node, std::string_view name);
     static Expr* place(Expr* expr, SourceRange range);
 
-    Layouts layouts;
+    Layouts layouts{program.types};
     ComptimeSetup comptime{program, layouts};
-    /// Size and alignment on 64-bit targets.
+    /// Size and alignment on the target.
     Layout layoutOf(const Type* type);
 
     // ---- operators

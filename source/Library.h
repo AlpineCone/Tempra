@@ -29,5 +29,7 @@ extern const char* const LinuxRuntime;
 extern const char* const GlibcRuntime;
 /// The text of `runtime/android.c`.
 extern const char* const AndroidRuntime;
+/// The files in `runtime/web`, by their names there. The last one has no name.
+extern const LibraryModule WebFiles[];
 
 } // namespace tempra

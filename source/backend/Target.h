@@ -48,6 +48,15 @@ inline bool hasNoSystem(const llvm::Triple& triple)
     return triple.getOS() == llvm::Triple::UnknownOS;
 }
 
+/// What WebAssembly has besides its first version. Every browser with WebGPU knows it.
+constexpr const char* WebFeatures = "+simd128";
+
+/// Whether programs for this target run in a browser.
+inline bool isWeb(const llvm::Triple& triple)
+{
+    return triple.isWasm();
+}
+
 /// The names of the target, as the program can ask for them.
 TargetNames namesOf(const TargetOptions& options, const llvm::Triple& triple);
 

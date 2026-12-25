@@ -183,7 +183,7 @@ llvm::DIType* Generator::debugType(const Type* type)
         {
             debugType(type->element);
         }
-        result = debug.createPointerType(debugType(type->element), 64);
+        result = debug.createPointerType(debugType(type->element), program.types.usize->bits);
         break;
     case TypeKind::Array:
     case TypeKind::Vector:
@@ -213,7 +213,7 @@ llvm::DIType* Generator::debugType(const Type* type)
         {
             return debugStruct(type);
         }
-        result = debug.createPointerType(debugSignature(type), 64);
+        result = debug.createPointerType(debugSignature(type), program.types.usize->bits);
         break;
     case TypeKind::Slice:
     case TypeKind::InterfacePointer:
@@ -256,21 +256,23 @@ llvm::DIType* Generator::debugStruct(const Type* type)
     };
     const auto add = [&](std::string_view title, llvm::DIType* partType, uint64_t bytes, uint64_t offset)
     { parts.push_back(member(whole, title, partType, bytes, offset)); };
-    llvm::DIType* const address = debug.createPointerType(nullptr, 64);
+    const uint32_t addressBits = program.types.usize->bits;
+    const uint64_t addressSize = program.types.addressSize();
+    llvm::DIType* const address = debug.createPointerType(nullptr, addressBits);
     llvm::DIType* const flag = debugType(program.types.boolean);
     switch (type->kind)
     {
     case TypeKind::Slice:
-        add("pointer", debug.createPointerType(debugType(type->element), 64), 8, 0);
-        add("length", debugType(program.types.usize), 8, 8);
+        add("pointer", debug.createPointerType(debugType(type->element), addressBits), addressSize, 0);
+        add("length", debugType(program.types.usize), addressSize, addressSize);
         break;
     case TypeKind::Function:
-        add("function", address, 8, 0);
-        add("variables", address, 8, 8);
+        add("function", address, addressSize, 0);
+        add("variables", address, addressSize, addressSize);
         break;
     case TypeKind::InterfacePointer:
-        add("value", address, 8, 0);
-        add("methods", address, 8, 8);
+        add("value", address, addressSize, 0);
+        add("methods", address, addressSize, addressSize);
         break;
     case TypeKind::Optional:
         add("value", debugType(type->element), sizeOf(type->element), 0);

@@ -24,6 +24,13 @@ function(embed_library output)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/glibc.c" glibc)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/android.c" android)
   quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/macos.c" macos)
+  file(GLOB_RECURSE files RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/runtime/web" CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/web/*")
+  set(web "")
+  foreach(name IN LISTS files)
+    quote_file("${CMAKE_CURRENT_SOURCE_DIR}/runtime/web/${name}" text)
+    string(APPEND web "    {\"${name}\", ${text}},\n")
+  endforeach()
   # The core is one module in several files.
   file(GLOB parts CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/library/core/*.tempra")
   set(core "")
@@ -53,6 +60,8 @@ const char* const LinuxRuntime = @linux@;
 const char* const GlibcRuntime = @glibc@;
 const char* const AndroidRuntime = @android@;
 const char* const MacosRuntime = @macos@;
+const LibraryModule WebFiles[] = {
+@web@    {nullptr, nullptr}};
 const char* const CoreSources[] = {
 @core@    nullptr};
 const LibraryModule LibraryModules[] = {

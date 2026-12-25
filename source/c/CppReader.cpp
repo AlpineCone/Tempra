@@ -1872,7 +1872,7 @@ std::string CppReader::write(const Bridge& bridge)
     const auto add = [&](const std::string& more) { parameters += (parameters.empty() || more.empty() ? "" : ", ") + more; };
     add(isObject ? "void* object" : "");
     add(bridge.parameters);
-    Layouts layouts;
+    Layouts layouts(program.types);
     const auto offset = [&](size_t part) { return bridge.fallible != nullptr ? layouts.resultOffset(bridge.fallible, part) : 0; };
     const std::string place = std::format("static_cast<void*>(result + {})", isInMemory ? offset(0) : 0);
     std::string type = "void";
@@ -1921,7 +1921,7 @@ std::string CppReader::writeCatch()
 {
     const Type* error = errorType;
     const Type* text = error->enumeration->variants[0].payload[0];
-    Layouts layouts;
+    Layouts layouts(program.types);
     layouts.of(text);
     const uint64_t start = layouts.dataOffset(error, 0, 0);
     const auto offsetOf = [&](std::string_view name)

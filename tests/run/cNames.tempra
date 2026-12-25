@@ -1,4 +1,5 @@
 // Several functions can stand for the same one in C, each with its own parameters and result.
+// not on the web: a function has only one signature there
 import std.console;
 
 extern "C"

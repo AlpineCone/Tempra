@@ -63,7 +63,7 @@ private:
     llvm::IRBuilder<> builder;
     llvm::DataLayout layout;
     llvm::DIBuilder debug;
-    Layouts layouts;
+    Layouts layouts{program.types};
 
     llvm::PointerType* pointerType;
     llvm::IntegerType* sizeType;

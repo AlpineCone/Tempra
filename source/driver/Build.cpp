@@ -41,6 +41,10 @@ std::string fileName(const Options& options, const std::string& name, const llvm
     case OutputKind::StaticLibrary: return isWindows ? name + ".lib" : "lib" + name + ".a";
     case OutputKind::SharedLibrary: return isWindows ? name + ".dll" : "lib" + name + (triple.isOSDarwin() ? ".dylib" : ".so");
     }
+    if (isWeb(triple))
+    {
+        return name + ".js"; // Next to it are the program itself and a page.
+    }
     // An app is a library that the phone loads.
     return triple.isAndroid() ? "lib" + name + ".so" : name + (isWindows ? ".exe" : "");
 }
@@ -147,7 +151,11 @@ bool readProgram(const Options& options, const FileReader& read, Analysis& analy
         chooseLibrary(analysis.options);
     }
     const llvm::Triple triple(tripleOf(analysis.options));
-    analysis.program.hasFloat128 = triple.isOSLinux();
+    analysis.program.hasFloat128 = triple.isOSLinux() || isWeb(triple);
+    if (isWeb(triple))
+    {
+        analysis.program.types.adaptToWeb();
+    }
     analysis.program.target = namesOf(analysis.options.target, triple);
     analysis.headers = std::make_unique<Headers>(cOptions(analysis.options), analysis.program);
     return true;
@@ -318,10 +326,18 @@ std::optional<TestCount> runTests(Options& options, TestedModules& tested)
         [&]
         {
             llvm::sys::fs::remove(options.output);
+            for (const char* other : {".wasm", ".html"})
+            {
+                if (llvm::StringRef(options.output).ends_with(".mjs"))
+                {
+                    llvm::sys::fs::remove(llvm::StringRef(options.output).drop_back(4) + other);
+                }
+            }
             llvm::sys::fs::remove(progress);
         });
     const size_t testedBefore = tested.size();
-    if (!makeTemporaryFile(llvm::Triple(tripleOf(options)).isOSWindows() ? "exe" : "", options.output) ||
+    const llvm::Triple triple(tripleOf(options));
+    if (!makeTemporaryFile(triple.isOSWindows() ? "exe" : isWeb(triple) ? "mjs" : "", options.output) ||
         !makeTemporaryFile("txt", progress) || !compile(options, &tested))
     {
         return std::nullopt;

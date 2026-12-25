@@ -11,11 +11,19 @@ using llvm::APFloat;
 
 bool hasFormat(const Type* type)
 {
+    if (type->isMissing)
+    {
+        return false;
+    }
     return type->bits == 16 || type->bits == 32 || type->bits == 64 || type->bits == 128;
 }
 
 const llvm::fltSemantics& semanticsOf(const Type* type)
 {
+    if (type->isBrain && type->isMissing)
+    {
+        return APFloat::IEEEsingle();
+    }
     if (type->isBrain)
     {
         return APFloat::BFloat();

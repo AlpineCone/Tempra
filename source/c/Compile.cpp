@@ -213,7 +213,7 @@ std::vector<std::string> flagsFor(const COptions& options, const TargetOptions& 
         flags.push_back("-g");
     }
     if (target.kind != OutputKind::Executable && llvm::Triple(options.triple).getOS() != llvm::Triple::UnknownOS &&
-        !llvm::StringRef(options.triple).contains("windows"))
+        !llvm::StringRef(options.triple).contains("windows") && !llvm::Triple(options.triple).isWasm())
     {
         flags.push_back("-fPIC");
     }

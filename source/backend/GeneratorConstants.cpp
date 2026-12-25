@@ -220,7 +220,7 @@ llvm::Constant* Generator::bytesOf(const Expr& expr)
             addBytes(offset);
             const bool isValue = item.kind == ExprKind::Function && !item.type->isRaw();
             parts.push_back({offset, isValue ? thunkOf(*item.function) : constant(item)});
-            start = offset + 8;
+            start = offset + program.types.addressSize();
         }
         addBytes(expr.text.size());
         return compose(std::move(parts), sizeOf(type));

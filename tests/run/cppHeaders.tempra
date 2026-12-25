@@ -1,5 +1,6 @@
 // Headers of C++: functions, classes, operators and templates, with no bindings.
 // with: cpp/shapes.cpp
+// not on the web: there is no library of C++
 import std.console as c;
 import cpp "cpp/shapes.hpp" as x;
 import cpp "list" as l;

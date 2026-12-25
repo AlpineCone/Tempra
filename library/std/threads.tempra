@@ -42,10 +42,10 @@ extern "C"
     int32 pthread_create(raw *var usize thread, ?raw *void attributes, raw (?raw *var void(?raw *var void)) start, ?raw *var void argument);
     int32 pthread_join(usize thread, ?raw *var void result);
     int32 pthread_detach(usize thread);
-    int64 sysconf(int32 name);
+    isize sysconf(int32 name);
 
     // Of Linux
-    int64 syscall(int64 number, ...);
+    isize syscall(isize number, ...);
 
     // Of macOS
     void os_unfair_lock_lock(raw *var uint32 lock);
@@ -218,7 +218,7 @@ public usize processorCount()
     }
     else
     {
-        return cast<usize>(max(sysconf(if (target.system == .Linux) 84 else 58), 1));
+        return cast<usize>(max(sysconf(if (target.system.isLikeLinux) 84 else 58), 1));
     }
 }
 
@@ -386,7 +386,7 @@ struct Lock : unsafe ThreadSafe
 /// Lets the thread sleep while a number has this value. It may wake up without a reason.
 unsafe void waitWhile(raw *var uint32 place, uint32 value)
 {
-    comptime if (target.system == .Linux)
+    comptime if (target.system.isLikeLinux)
     {
         _ = unsafe syscall(if (target.architecture == .X64) 202 else 98, place, 128, value, cast<usize>(0));
     }
@@ -394,7 +394,7 @@ unsafe void waitWhile(raw *var uint32 place, uint32 value)
 
 unsafe void wake(raw *var uint32 place, int32 count)
 {
-    comptime if (target.system == .Linux)
+    comptime if (target.system.isLikeLinux)
     {
         _ = unsafe syscall(if (target.architecture == .X64) 202 else 98, place, 129, count);
     }

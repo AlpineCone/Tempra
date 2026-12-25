@@ -1,4 +1,5 @@
 // Files and folders, and their paths.
+// not on the web: there are no files in a page
 import std.console;
 import std.files;
 import std.paths;

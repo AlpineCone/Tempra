@@ -14,7 +14,9 @@
 #include <llvm/Support/Program.h>
 #include <llvm/TargetParser/Triple.h>
 
+#include <cassert>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -44,6 +46,20 @@ public:
     std::error_code setCurrentWorkingDirectory(const llvm::Twine&) override { return {}; }
 };
 
+/// The types of C for arm64, changed for addresses with 32 bits.
+std::string typesOfWeb(llvm::StringRef text)
+{
+    std::string made = text.str();
+    for (const auto& [before, after] : {std::pair("#define _Int64 long\n", "#define _Int64 long long\n"), {"0x7fffffffffffffffL", "0x7fffffffL"},
+             {"typedef unsigned wchar_t;", "typedef __WCHAR_TYPE__ wchar_t;"}, {"typedef unsigned wint_t;", "typedef __WINT_TYPE__ wint_t;"}})
+    {
+        const size_t at = made.find(before);
+        assert(at != std::string::npos);
+        made.replace(at, std::strlen(before), after);
+    }
+    return made;
+}
+
 /// The files that the compiler brings along, as far as these options need them.
 llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options)
 {
@@ -63,12 +79,30 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options
     addAll("/include/", clangHeaders(), {""});
     if (options.isLibraryItself)
     {
-        addAll("/linux/", linuxFiles(), {triple.isOSLinux() ? "" : "builtins/"});
+        addAll("/linux/", linuxFiles(), {triple.isOSLinux() || triple.isWasm() ? "" : "builtins/"});
         memory->addFile(folder + "/linux/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(LinuxRuntime));
     }
     else if (options.isSelfContained && triple.isMusl())
     {
         addAll("/linux/", linuxFiles(), {"musl/bits/", "musl/include/"});
+    }
+    if (options.isSelfContained && triple.isWasm())
+    {
+        for (const LibraryModule* file = WebFiles; file->name != nullptr; ++file)
+        {
+            memory->addFile(folder + "/web/" + file->name, 0, llvm::MemoryBuffer::getMemBuffer(file->text));
+        }
+        for (const auto& [name, text] : linuxFiles())
+        {
+            if (name == "musl/bits/aarch64/bits/alltypes.h")
+            {
+                memory->addFile(folder + "/web/include/bits/alltypes.h", 0, llvm::MemoryBuffer::getMemBufferCopy(typesOfWeb(text), name));
+            }
+        }
+        if (!options.isLibraryItself)
+        {
+            addAll("/linux/", linuxFiles(), {"musl/bits/aarch64/", "musl/include/"});
+        }
     }
     if (options.isSelfContained && triple.isAndroid())
     {
@@ -147,6 +181,10 @@ std::vector<std::string> clangCommand(const COptions& options)
             command.push_back("-mno-red-zone");
         }
     }
+    else if (triple.isWasm())
+    {
+        command.push_back("-msimd128"); // See WebFeatures.
+    }
     else if (!triple.isOSWindows())
     {
         command.push_back("-fPIC");
@@ -184,6 +222,13 @@ std::vector<std::string> clangCommand(const COptions& options)
         const std::string folder = std::string(VirtualFolder) + "/linux/musl/";
         command.insert(command.end(),
             {"-nostdlibinc", "-isystem", folder + "bits/" + (triple.isAArch64() ? "aarch64" : "x86_64"), "-isystem", folder + "include"});
+    }
+    if (options.isSelfContained && triple.isWasm())
+    {
+        const std::string folder = VirtualFolder;
+        command.insert(command.end(),
+            {"-nostdlibinc", "-isystem", folder + "/web/include", "-isystem", folder + "/linux/musl/bits/aarch64", "-isystem",
+                folder + "/linux/musl/include"});
     }
     if (options.isSelfContained && triple.isOSWindows())
     {

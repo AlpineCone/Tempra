@@ -31,6 +31,7 @@ private:
     ComptimeSetup& setup;
     Program& program;
     Properties properties;
+    const uint64_t addressSize; ///< In bytes.
     Memory memory;
     Evaluation outcome;
     uint64_t steps = 0;
@@ -105,6 +106,8 @@ private:
     uint64_t word(const Argument& argument);
     double real(const Argument& argument);
     Address allocate(uint64_t size, uint64_t alignment);
+    /// Memory for something that the program has already.
+    Address create(const Layout& layout);
     void release(Address address);
 
     // ---- steps (MachineSteps.cpp)
@@ -120,6 +123,8 @@ private:
     void copy(const Spot& to, const Spot& from);
     uint64_t wordAt(Address address);
     void putWord(Address address, uint64_t value);
+    /// Writes an address or a length to a place in the memory of the compiler.
+    void storeWord(uint8_t* to, uint64_t value);
     void putPair(const Spot& to, uint64_t first, uint64_t second);
     void putNumber(const Spot& to, const APInt& number);
     void putBool(const Spot& to, bool value);
@@ -140,8 +145,8 @@ private:
     void slice(const Spot& to, const Value& value);
 
     // ---- numbers (MachineNumbers.cpp)
-    static unsigned bitsOf(const Type* type);
-    static APSInt loadNumber(const uint8_t* from, const Type* type);
+    unsigned bitsOf(const Type* type) const;
+    APSInt loadNumber(const uint8_t* from, const Type* type) const;
     void storeNumber(uint8_t* to, const APInt& number, const Type* type);
     APFloat loadReal(const uint8_t* from, const Type* type);
     void storeReal(uint8_t* to, const APFloat& number, const Type* type);

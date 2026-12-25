@@ -45,7 +45,7 @@ struct Source
 
 std::string processorOf(const llvm::Triple& triple)
 {
-    return triple.isAArch64() ? "aarch64" : "x86_64";
+    return triple.isWasm() ? "wasm32" : triple.isAArch64() ? "aarch64" : "x86_64";
 }
 
 /// A name for the object file of a source file, without folders.
@@ -105,7 +105,11 @@ void addFolders(const std::vector<llvm::StringRef>& folders, const std::string& 
 void addBuiltins(const std::string& processor, bool hasLong80, const std::vector<std::string>& common, std::vector<Source>& sources)
 {
     std::vector<std::string> flags = common;
-    flags.insert(flags.end(), {"-std=c11", "-fno-builtin", "-DCRT_HAS_128BIT", "-DCOMPILER_RT_HAS_FLOAT16", "-fvisibility=hidden"});
+    flags.insert(flags.end(), {"-std=c11", "-fno-builtin", "-DCRT_HAS_128BIT", "-fvisibility=hidden"});
+    if (processor != "wasm32")
+    {
+        flags.emplace_back("-DCOMPILER_RT_HAS_FLOAT16");
+    }
     std::vector<Source> all;
     addFolders({"builtins/"}, processor, flags, all);
     for (Source& source : all)
@@ -134,6 +138,27 @@ std::vector<Source> linuxSources(const std::string& processor, const std::vector
     }
     addFolders({"musl/src/"}, processor, flags, sources);
     sources.push_back({"linux/musl/crt/rcrt1.c", "start.o", flags});
+    return sources;
+}
+
+/// musl again, with the few parts that ask a system replaced. Its headers for arm64 also fit
+/// processors with 32 bits, where they differ.
+std::vector<Source> webSources(const std::vector<std::string>& common)
+{
+    std::vector<Source> sources;
+    addBuiltins("wasm32", false, common, sources);
+    std::vector<std::string> flags = common;
+    flags.insert(flags.end(), {"-std=c99", "-ffreestanding", "-frounding-math", "-fno-strict-aliasing", "-D_XOPEN_SOURCE=700"});
+    for (const char* path : {"web/arch", "linux/musl/arch/generic", "linux/musl/arch/aarch64", "linux/musl/src/include",
+             "linux/musl/src/internal"})
+    {
+        flags.push_back("-I" + std::string(VirtualFolder) + "/" + path);
+    }
+    addFolders({"musl/src/"}, "wasm32", flags, sources);
+    // These need the stack of a processor, or several threads.
+    std::erase_if(sources, [](const Source& source) { return llvm::StringRef(source.path).contains("/musl/src/ldso/"); });
+    flags.insert(flags.end(), {"-std=gnu11", "-D_GNU_SOURCE"});
+    sources.push_back({"web/runtime.c", "start.o", flags});
     return sources;
 }
 
@@ -258,6 +283,10 @@ std::vector<Source> sourcesOf(const llvm::Triple& triple, llvm::StringRef librar
     if (triple.isAndroid())
     {
         return androidSources(processorOf(triple), common);
+    }
+    if (triple.isWasm())
+    {
+        return webSources(common);
     }
     if (usesGlibc(triple))
     {
@@ -456,17 +485,22 @@ bool isPartOfGlibc(llvm::StringRef library)
 
 bool hasOwnLibrary(const llvm::Triple& triple)
 {
-    return (triple.isOSLinux() || triple.isOSWindows() || triple.isMacOSX()) && triple.isArch64Bit() &&
-        (triple.isX86() || triple.isAArch64());
+    return triple.isWasm() ||
+        ((triple.isOSLinux() || triple.isOSWindows() || triple.isMacOSX()) && triple.isArch64Bit() &&
+            (triple.isX86() || triple.isAArch64()));
 }
 
 bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::string& problem)
 {
     const bool isGlibc = usesGlibc(triple);
     std::string all = Recipe.str() + LinuxRuntime + (isGlibc ? GlibcRuntime : triple.isAndroid() ? AndroidRuntime : "");
+    for (const LibraryModule* file = WebFiles; triple.isWasm() && file->name != nullptr; ++file)
+    {
+        all += file->text;
+    }
     const std::vector<PackedArchive> parts = isGlibc ? std::vector{PackedLinux, PackedGlibc}
         : triple.isAndroid()                         ? std::vector{PackedLinux, PackedAndroid}
-        : triple.isOSLinux()                         ? std::vector{PackedLinux}
+        : triple.isOSLinux() || triple.isWasm()      ? std::vector{PackedLinux}
         : triple.isMacOSX()                          ? std::vector{PackedMacos}
                                                      : std::vector{PackedLinux, PackedWindows};
     for (const PackedArchive& part : parts)
@@ -479,6 +513,7 @@ bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::str
         : triple.isAndroid()           ? "android"
         : triple.isOSLinux()           ? "linux"
         : triple.isMacOSX()            ? "macos"
+        : triple.isWasm()              ? "web"
                                        : "windows";
 
     llvm::SmallString<128> folder;
