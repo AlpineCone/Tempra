@@ -2,10 +2,13 @@
 
 #include "backend/CodeGenerator.h"
 #include "backend/Linker.h"
+#include "backend/Pieces.h"
+#include "c/Cache.h"
 #include "c/Compile.h"
 #include "c/ObjectFiles.h"
 #include "driver/Debug.h"
 #include "driver/Project.h"
+#include "driver/Unchanged.h"
 #include "semantic/Check.h"
 
 #include <llvm/ADT/ScopeExit.h>
@@ -27,6 +30,15 @@ namespace tempra
 
 namespace
 {
+
+/// Warnings of the build, which are shown again when there is nothing to build.
+std::string Said;
+
+void say(const std::string& messages)
+{
+    std::cerr << messages;
+    Said += messages;
+}
 
 /// The name of an output, with what the system adds to it.
 std::string fileName(const Options& options, const std::string& name, const llvm::Triple& triple)
@@ -100,12 +112,12 @@ void showThisCompiler()
 }
 
 /// Compiles the C files and puts everything together.
-bool finish(const Options& options, const std::string& object, const llvm::Triple& triple)
+bool finish(const Options& options, const std::vector<std::string>& pieces, const llvm::Triple& triple)
 {
     std::vector<std::string> fromC;
     std::string messages;
     const bool isGood = compileSources(options.cSources, options.quietSources, cOptions(options), options.target, fromC, messages);
-    std::cerr << messages;
+    say(messages);
     if (!isGood)
     {
         return false;
@@ -114,7 +126,7 @@ bool finish(const Options& options, const std::string& object, const llvm::Tripl
     std::string runtime;
     const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(runtime); });
     LinkOptions linking;
-    linking.objects.push_back(object);
+    linking.objects = pieces;
     const bool needsRuntime = triple.isWindowsMSVCEnvironment() || hasNoSystem(triple) ||
         (triple.isMacOSX() && !(options.cSources.empty() && options.objects.empty()));
     if (needsRuntime)
@@ -134,7 +146,7 @@ bool finish(const Options& options, const std::string& object, const llvm::Tripl
     if (options.target.kind == OutputKind::StaticLibrary)
     {
         const std::string ending = triple.isOSWindows() ? ".obj" : ".o";
-        const size_t made = needsRuntime ? 2 : 1;
+        const size_t made = needsRuntime ? 2 : 1; // Libraries are compiled in one piece.
         std::vector<std::pair<std::string, std::string>> members;
         for (size_t i = 0; i < linking.objects.size(); ++i)
         {
@@ -210,7 +222,7 @@ bool analyze(const Options& options, Analysis& analysis)
     {
         checkProgram(analysis);
     }
-    std::cerr << analysis.set.render();
+    say(analysis.set.render());
     if (const size_t count = analysis.set.countWarnings(); count != 0 && options.warningsAreErrors && !analysis.set.hasErrors())
     {
         return fail(count == 1 ? "there is a warning, and '--warnings-as-errors' was given"
@@ -226,11 +238,16 @@ namespace
 using TestedModules = std::set<std::string>;
 
 /// Makes the output from the code of the Tempra files and all others.
-bool writeOutputs(const Options& options, llvm::Module& module, llvm::TargetMachine& target)
+bool writeOutputs(const Options& options, llvm::Module& module, const Homes& homes, llvm::TargetMachine& target)
 {
     std::string problem;
     const llvm::Triple& triple = target.getTargetTriple();
     const OutputKind kind = options.target.kind;
+    if (kind == OutputKind::Assembly || kind == OutputKind::Intermediate)
+    {
+        optimize(module, target, options.target);
+        return writeOutput(module, target, kind, options.output, problem) || fail(problem);
+    }
     if (kind == OutputKind::StaticLibrary)
     {
         SystemParts parts{.libraries = options.libraries, .frameworks = options.frameworks};
@@ -244,21 +261,17 @@ bool writeOutputs(const Options& options, llvm::Module& module, llvm::TargetMach
         }
         nameSystemParts(parts, module);
     }
-    if (kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate)
-    {
-        return writeOutput(module, target, kind, options.output, problem) || fail(problem);
-    }
-    std::string object;
-    if (!makeTemporaryFile("o", object))
-    {
-        return false;
-    }
-    const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(object); });
-    if (!writeOutput(module, target, OutputKind::Object, object, problem))
+    std::vector<std::string> objects;
+    if (!compilePieces(divide(module, homes, options.target), options.target, objects, problem))
     {
         return fail(problem);
     }
-    return finish(options, object, target.getTargetTriple());
+    if (kind == OutputKind::Object)
+    {
+        const std::error_code failure = llvm::sys::fs::copy_file(objects[0], options.output);
+        return !failure || fail("cannot write '" + options.output + "': " + failure.message());
+    }
+    return finish(options, objects, triple);
 }
 
 /// Builds an output that has no Tempra files.
@@ -277,7 +290,7 @@ bool compileOnlyC(const Options& wanted)
         std::vector<std::string> objects;
         std::string messages;
         const bool isGood = compileSources(options.cSources, options.quietSources, cOptions(options), options.target, objects, messages);
-        std::cerr << messages;
+        say(messages);
         const std::error_code failure = isGood ? llvm::sys::fs::copy_file(objects[0], options.output) : std::error_code();
         return isGood && (!failure || fail("cannot write '" + options.output + "': " + failure.message()));
     }
@@ -285,7 +298,7 @@ bool compileOnlyC(const Options& wanted)
     llvm::Module module(options.source, context);
     module.setTargetTriple(target->getTargetTriple());
     module.setDataLayout(target->createDataLayout());
-    return writeOutputs(options, module, *target);
+    return writeOutputs(options, module, {}, *target);
 }
 
 /// Builds one output.
@@ -331,14 +344,42 @@ bool compile(const Options& wanted, TestedModules* tested = nullptr)
         return analysis.headers->makeBridges(
             context, options.target.optimization != Optimization::None, text, usesHeaders, isWanted, message);
     };
+    // The code is the same without names, and then it does not matter what else is in the program.
+    context.setDiscardValueNames(options.target.kind != OutputKind::Intermediate);
+    Homes homes;
     const std::unique_ptr<llvm::Module> module =
-        generate(analysis.program, analysis.middle, context, makeBridges, *target, options.target, problem);
+        generate(analysis.program, analysis.middle, context, makeBridges, *target, options.target, homes, problem);
     if (module == nullptr)
     {
         return fail(problem);
     }
-    optimize(*module, *target, options.target);
-    return writeOutputs(options, *module, *target);
+    return writeOutputs(options, *module, homes, *target);
+}
+
+/// The same, but only if something has changed since the last time.
+bool compileChanges(const Options& options)
+{
+    const BuildRecord record(options);
+    std::string messages;
+    if (record.isCurrent(messages))
+    {
+        std::cerr << messages;
+        return true;
+    }
+    const InputWatch watch;
+    Said.clear();
+    if (!compile(options))
+    {
+        return false;
+    }
+    std::vector<std::string> files = watch.files();
+    files.insert(files.end(), options.objects.begin(), options.objects.end());
+    if (!options.linkerScript.empty())
+    {
+        files.push_back(options.linkerScript);
+    }
+    record.write(files, Said);
+    return true;
 }
 
 /// Finds out how to start a program that was built. `command` gets what stands before its
@@ -477,7 +518,7 @@ bool buildOutput(Options& made, const ProjectGraph& graph, const ProjectOutput& 
         return fail("cannot make the folder '" + folder.generic_string() + "': " + failure.message());
     }
     made.output = (folder / fileName(made, output.name, llvm::Triple(tripleOf(made)))).generic_string();
-    return checkOptions(made) && compile(made);
+    return checkOptions(made) && compileChanges(made);
 }
 
 bool buildProject(const Options& options)
@@ -617,7 +658,7 @@ bool build(Options& options)
     {
         options.output = fileName(options, llvm::sys::path::stem(options.source).str(), llvm::Triple(tripleOf(options)));
     }
-    return compile(options);
+    return compileChanges(options);
 }
 
 bool listOutputs()

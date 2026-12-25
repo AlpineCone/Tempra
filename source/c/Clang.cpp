@@ -2,6 +2,7 @@
 
 #include "Library.h"
 #include "c/Archives.h"
+#include "c/Cache.h"
 #include "c/SystemLibrary.h"
 
 #include <clang/Basic/Diagnostic.h>
@@ -44,6 +45,23 @@ public:
     using ProxyFileSystem::ProxyFileSystem;
 
     std::error_code setCurrentWorkingDirectory(const llvm::Twine&) override { return {}; }
+};
+
+/// The files of the system. Says which ones Clang reads.
+class WatchedFiles : public llvm::vfs::ProxyFileSystem
+{
+public:
+    using ProxyFileSystem::ProxyFileSystem;
+
+    llvm::ErrorOr<std::unique_ptr<llvm::vfs::File>> openFileForRead(const llvm::Twine& path) override
+    {
+        llvm::ErrorOr<std::unique_ptr<llvm::vfs::File>> file = ProxyFileSystem::openFileForRead(path);
+        if (file)
+        {
+            noteInput(path.str());
+        }
+        return file;
+    }
 };
 
 /// The types of C for arm64, changed for addresses with 32 bits.
@@ -133,7 +151,7 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> createFileSystem(
     // There are thousands of files, and many programs compile more than one.
     static std::mutex lock;
     static std::map<std::tuple<std::string, bool, bool>, llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem>> known;
-    auto result = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(llvm::vfs::getRealFileSystem());
+    auto result = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(llvm::makeIntrusiveRefCnt<WatchedFiles>(llvm::vfs::getRealFileSystem()));
     {
         const std::scoped_lock guard(lock);
         auto& own = known[{options.triple, options.isSelfContained, options.isLibraryItself}];

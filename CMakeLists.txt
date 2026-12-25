@@ -81,6 +81,7 @@ if(LLVMClangStatic_FOUND)
   # The headers of Clang do not compile as C++23 with MSVC.
   add_library(tempraClang OBJECT
     source/backend/Linker.cpp
+  source/backend/Pieces.cpp
     source/c/Archives.cpp
     source/c/Cache.cpp
     source/c/Clang.cpp
@@ -123,7 +124,8 @@ if(LLVMClangStatic_FOUND)
     source/driver/PackageList.cpp
     source/driver/Packages.cpp
     source/driver/Project.cpp
-    source/driver/Upgrade.cpp
+    source/driver/Unchanged.cpp
+  source/driver/Upgrade.cpp
     source/server/Answers.cpp
     source/server/Explanations.cpp
     source/server/Keywords.cpp

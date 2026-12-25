@@ -8,7 +8,7 @@ namespace tempra
 {
 
 /// A number for the content of all files in the folder of a package.
-std::string hashOf(const std::filesystem::path& folder);
+std::string contentHash(const std::filesystem::path& folder);
 
 /// Copies a package from a Git repository into the folder `libraries` of the project, with
 /// what it needs from there, or uses a folder on this computer. Then the project lists it.

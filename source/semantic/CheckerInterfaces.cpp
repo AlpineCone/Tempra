@@ -1,5 +1,7 @@
 #include "semantic/Checker.h"
 
+#include <llvm/Support/xxhash.h>
+
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -693,11 +695,19 @@ Function* Checker::declareFunction(const FunctionDecl& declaration, TypeInfo* ow
     isExtern |= declaration.externToken != 0;
     function.isExtern = isExtern && declaration.body == nullptr;
     function.isExported = isExtern && declaration.body != nullptr;
-    // Overloads differ only in where they are declared.
-    const std::string place = std::format("#{}", declaration.firstToken);
-    function.linkName = isExtern ? std::string(function.name)
-        : owner                  ? std::format("{}.{}.{}{}", module->name, owner->name, function.name, place)
-                                 : std::format("{}.{}{}", module->name, function.name, place);
+    if (isExtern)
+    {
+        function.linkName = function.name;
+        return &function;
+    }
+    // Overloads differ in what stands before the body. Where they are would change more often,
+    // and then code that uses them could not be kept for the next time.
+    const std::vector<Token>& tokens = module->tree.source.tokens;
+    const uint32_t end = declaration.body != nullptr ? declaration.body->firstToken : declaration.endToken;
+    const llvm::StringRef header = module->file->text({tokens[declaration.firstToken].range.begin, tokens[end - 1].range.end});
+    const std::string around = owner == nullptr ? "" : owner->type == nullptr ? std::string(owner->name) + "." : toString(owner->type) + ".";
+    function.linkName = std::format("{}.{}{}#{:x}", module->name, around, function.name,
+        llvm::xxh3_64bits(header) & 0xFFFFFF);
     return &function;
 }
 

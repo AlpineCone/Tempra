@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -50,6 +51,7 @@ public:
     /// The functions that Clang made for calls to and from C become part of the program.
     void addBridges(llvm::Module& whole, std::unique_ptr<llvm::Module> bridges);
 
+    Homes homes; ///< Of what has code or a value here. What Clang made is not in it.
     std::string problem; ///< What the program needs and this compiler cannot do yet.
 
 private:
@@ -137,6 +139,14 @@ private:
     std::map<const Function*, llvm::Function*> doors; ///< Where C enters functions that need help.
     std::vector<llvm::GlobalValue*> placed; ///< What has a section of its own.
 
+    std::set<std::string> namesForClang;
+
+    std::unordered_map<const Type*, uint64_t> meanings;
+
+    uint64_t meaningOf(const Type* type);
+    std::string suffixFor(const Type* type);
+    std::string suffixFor(const Function& function);
+    std::string nameForClang(std::string_view kind, std::string_view meaning);
     llvm::Function* codeOf(const Function& function);
     llvm::Function* declare(const Function& function);
     /// What C knows as this function.

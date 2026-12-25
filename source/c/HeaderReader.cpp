@@ -1184,6 +1184,10 @@ bool HeaderReader::readAll(const Snapshot& snapshot)
     llvm::consumeError(action->Execute());
     for (const auto& [from, to] : snapshot.files)
     {
+        if (!llvm::StringRef(to).starts_with(VirtualFolder))
+        {
+            noteInput(to);
+        }
         const auto file = compiler->getFileManager().getOptionalFileRef(to);
         size_t line = 0;
         if (file && !llvm::StringRef(from).getAsInteger(10, line) && line < roots.size())

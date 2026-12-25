@@ -1,6 +1,8 @@
 #include "c/Calls.h"
 #include "semantic/Checker.h"
 
+#include "c/Cache.h"
+
 #include <algorithm>
 #include <format>
 #include <utility>
@@ -1514,6 +1516,7 @@ Expr* Checker::checkComptimeCall(const CallExpr& node, const NameExpr& callee, s
         error(rangeOf(node.arguments[0]), "'{}' cannot be read: {}", std::string_view(path), file.getError().message());
         return errorExpr(range);
     }
+    noteInput(std::string(path));
     return textExpr((*file)->getBuffer().str(), types.slice(types.find("uint8"), false), range);
 }
 

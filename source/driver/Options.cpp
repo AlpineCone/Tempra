@@ -1,6 +1,7 @@
 #include "driver/Options.h"
 
 #include "backend/Linker.h"
+#include "c/Cache.h"
 #include "c/Compile.h"
 #include "c/SystemLibrary.h"
 
@@ -54,6 +55,7 @@ bool readFile(const std::string& path, std::string& text)
         return false;
     }
     text.assign(std::istreambuf_iterator<char>(file), {});
+    noteInput(path);
     return true;
 }
 

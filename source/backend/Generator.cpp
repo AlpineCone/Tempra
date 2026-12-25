@@ -7,6 +7,7 @@
 #include <llvm/IR/Verifier.h>
 #include <llvm/Linker/Linker.h>
 #include <llvm/Support/raw_ostream.h>
+#include <llvm/Support/xxhash.h>
 #include <llvm/Transforms/Utils/CallPromotionUtils.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
 
@@ -335,6 +336,15 @@ llvm::Function* Generator::codeOf(const Function& function)
     }
     llvm::Function* made = declare(function);
     functions[&function] = made;
+    if (function.body != nullptr && function.module != nullptr)
+    {
+        bool isGeneric = false;
+        for (const Function* each = &function; each != nullptr; each = each->outer)
+        {
+            isGeneric |= !each->arguments.empty() || (each->owner != nullptr && !each->owner->arguments.empty());
+        }
+        homes[made] = {function.module->name, isGeneric && !function.isExported};
+    }
     if (function.body != nullptr)
     {
         pendingFunctions.push_back(&function);
@@ -355,8 +365,9 @@ llvm::Function* Generator::declare(const Function& function)
     llvm::Function* made =
         llvm::Function::Create(lower(signature), isInC ? llvm::GlobalValue::ExternalLinkage : llvm::GlobalValue::InternalLinkage,
             known != nullptr ? ""
-                : isHelped   ? std::format("{}function{}", BridgePrefix, functions.size())
-                             : function.linkName,
+                : isHelped   ? nameForClang("function", function.linkName)
+                : isInC      ? function.linkName
+                             : function.linkName + suffixFor(function),
             *module);
     if (known != nullptr)
     {
@@ -375,7 +386,7 @@ llvm::Function* Generator::declare(const Function& function)
     }
     if (isHelped)
     {
-        const std::string name = std::format("{}door{}", BridgePrefix, doors.size());
+        const std::string name = nameForClang("door", function.linkName);
         calls.addFunction(name, function.type, made->getName());
         // Only its address matters.
         doors[&function] =
@@ -409,6 +420,80 @@ llvm::Function* Generator::declare(const Function& function)
     return made;
 }
 
+/// Tells types apart, also those with the same name in different modules, and is the same in
+/// each program.
+uint64_t Generator::meaningOf(const Type* type)
+{
+    if (const auto known = meanings.find(type); known != meanings.end())
+    {
+        return known->second;
+    }
+    std::string text = toString(type);
+    const auto add = [&](const Type* part)
+    {
+        if (part != nullptr)
+        {
+            text += std::format(" {:x}", meaningOf(part));
+        }
+    };
+    add(type->element);
+    add(type->failure);
+    std::ranges::for_each(type->parameters, add);
+    const TypeInfo* info = type->structure != nullptr ? static_cast<const TypeInfo*>(type->structure)
+        : type->enumeration != nullptr                ? type->enumeration
+                                                      : type->info;
+    if (info != nullptr)
+    {
+        text += std::format(" {}", info->module != nullptr ? std::string_view(info->module->name) : "");
+        for (const GenericArgument& argument : info->arguments)
+        {
+            add(argument.type);
+        }
+    }
+    if (type->is(TypeKind::Enum))
+    {
+        std::ranges::for_each(type->enumeration->members, add);
+    }
+    return meanings[type] = llvm::xxh3_64bits(llvm::StringRef(text));
+}
+
+/// What stands behind the name of a function that is made for this type.
+std::string Generator::suffixFor(const Type* type)
+{
+    return std::format("~{:x}", meaningOf(type) & 0xFFFFFF);
+}
+
+/// The same for a function whose parameters are filled in.
+std::string Generator::suffixFor(const Function& function)
+{
+    std::string meaning;
+    const auto add = [&](const GenericArguments& arguments)
+    {
+        for (const GenericArgument& argument : arguments)
+        {
+            meaning += argument.type != nullptr ? std::format("{:x} ", meaningOf(argument.type)) : "";
+        }
+    };
+    for (const Function* each = &function; each != nullptr; each = each->outer)
+    {
+        add(each->arguments);
+        add(each->owner != nullptr ? each->owner->arguments : GenericArguments());
+    }
+    return meaning.empty() ? "" : std::format("~{:x}", llvm::xxh3_64bits(llvm::StringRef(meaning)) & 0xFFFFFF);
+}
+
+/// A name for C that says as little as possible about the rest of the program, so that the same
+/// code comes out when only others change.
+std::string Generator::nameForClang(std::string_view kind, std::string_view meaning)
+{
+    std::string name = std::format("{}{}{:x}", BridgePrefix, kind, llvm::xxh3_64bits(llvm::StringRef(meaning)));
+    while (!namesForClang.insert(name).second)
+    {
+        name += "_"; // Types can have the same name in different modules.
+    }
+    return name;
+}
+
 llvm::Function* Generator::addressOf(const Function& function)
 {
     llvm::Function* made = codeOf(function);
@@ -421,7 +506,12 @@ llvm::FunctionCallee Generator::callerOf(const Type* function, const Signature& 
     std::string& name = callers[{function, signature.isVariadic, more}];
     if (name.empty())
     {
-        name = std::format("{}call{}", BridgePrefix, callers.size());
+        std::string meaning = std::format("{} {}", meaningOf(function), signature.isVariadic);
+        for (const Type* each : more)
+        {
+            meaning += std::format(" {}", meaningOf(each));
+        }
+        name = nameForClang("call", meaning);
         calls.addCall(name, function, more, signature.isVariadic);
     }
     std::vector<llvm::Type*> parameters = lower(signature)->params().vec();
@@ -578,6 +668,7 @@ llvm::Function* Generator::makeInternal(llvm::FunctionType* type, const std::str
 {
     llvm::Function* made = llvm::Function::Create(type, llvm::GlobalValue::InternalLinkage, name, *module);
     prepare(*made);
+    homes[made] = {"", true};
     return made;
 }
 
@@ -593,7 +684,7 @@ llvm::Function* Generator::thunkOf(const Function& function)
     const bool isHelped = function.isExtern && !function.isBridge && needsClang(function.type);
     llvm::Function* own = codeOf(function);
     const llvm::FunctionCallee target = isHelped ? callerOf(function.type, signature, {}) : own;
-    llvm::Function* const thunk = makeInternal(lower(outer), function.linkName + ".value");
+    llvm::Function* const thunk = makeInternal(lower(outer), function.linkName + suffixFor(function) + ".value");
     made = thunk;
     const Aside aside(*this, *thunk);
     const auto slot = [&](const Type* type)
@@ -653,7 +744,7 @@ llvm::Function* Generator::glueOf(GlueKind kind, const Type* type)
         llvm::Type* result = kind == GlueKind::Drop ? builder.getVoidTy()
             : kind == GlueKind::Equal               ? builder.getInt1Ty()
                                                     : builder.getInt64Ty();
-        made = makeInternal(llvm::FunctionType::get(result, parameters, false), built->name);
+        made = makeInternal(llvm::FunctionType::get(result, parameters, false), built->name + suffixFor(type));
         pendingGlues.emplace_back(built, made);
     }
     return made;
@@ -722,6 +813,7 @@ void Generator::defineStart()
     start = llvm::Function::Create(llvm::FunctionType::get(builder.getInt32Ty(), {builder.getInt32Ty(), pointerType}, false),
         llvm::GlobalValue::ExternalLinkage, "main", *module);
     prepare(*start);
+    homes[start] = {"", false};
     begin(*start);
     builder.CreateStore(code->getArg(0), globalOf(program.coreGlobal("startCount")));
     builder.CreateStore(code->getArg(1), globalOf(program.coreGlobal("startValues")));
@@ -969,7 +1061,7 @@ llvm::Function* Generator::enderOf(unsigned slot, const Type* type)
     const bool isExact = slot >= methodSlots;
     const unsigned wanted = isExact ? slot - methodSlots : slot;
     made = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false),
-        std::format("{} {}{}", wanted == endSlot ? "end" : "endInPlace", toString(type), isExact ? " exactly" : ""));
+        std::format("{} {}{}{}", wanted == endSlot ? "end" : "endInPlace", toString(type), isExact ? " exactly" : "", suffixFor(type)));
     llvm::Function* function = made; // More of them may come up below.
     const Aside aside(*this, *function);
     Code* object = function->getArg(0);
@@ -1008,7 +1100,7 @@ llvm::Function* Generator::unpackerOf(const Function& method)
     const Signature signature = signatureOf(method);
     Signature outer = signature;
     outer.parameters[0] = nullptr;
-    made = makeInternal(lower(outer), method.linkName + ".onHeap");
+    made = makeInternal(lower(outer), method.linkName + suffixFor(method) + ".onHeap");
     llvm::Function* function = made;
     const Aside aside(*this, *function);
     std::vector<Code*> arguments;
@@ -1051,7 +1143,7 @@ llvm::Function* Generator::closureEnder(const Type* captures)
     {
         return made;
     }
-    made = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false), "end " + toString(captures));
+    made = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false), "end " + toString(captures) + suffixFor(captures));
     llvm::Function* function = made;
     const Aside aside(*this, *function);
     if (middle.properties.needsDrop(captures))
@@ -1073,7 +1165,7 @@ void Generator::releaseMemory(Code* address, const Type* type)
 // --------------------------------------------------------------------- program
 
 std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::LLVMContext& context, const MakeBridges& makeBridges,
-    llvm::TargetMachine& target, const TargetOptions& options, std::string& problem)
+    llvm::TargetMachine& target, const TargetOptions& options, Homes& homes, std::string& problem)
 {
     Generator generator(program, middle, context, target, options);
     std::unique_ptr<llvm::Module> module = generator.run();
@@ -1103,6 +1195,7 @@ std::unique_ptr<llvm::Module> generate(Program& program, Middle& middle, llvm::L
     {
         return nullptr;
     }
+    homes = std::move(generator.homes);
     return module;
 }
 

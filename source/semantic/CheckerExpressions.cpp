@@ -142,7 +142,10 @@ Expr* Checker::checkLambda(const LambdaExpr& node, const std::vector<const Type*
     }
     Function& function = *declareFunction(*declaration, nullptr, false);
     const Function* const outer = body.function;
-    function.linkName = std::format("{}.function{}", outer != nullptr ? outer->linkName : module->name, range.begin);
+    function.outer = outer;
+    const bool isInside = outer != nullptr && outer->declaration != nullptr && outer->module == module;
+    const uint32_t start = isInside ? module->tree.source.tokens[outer->declaration->firstToken].range.begin : 0;
+    function.linkName = std::format("{}.function{}", outer != nullptr ? outer->linkName : module->name, range.begin - start);
     if (currentArguments != nullptr)
     {
         function.arguments = *currentArguments;

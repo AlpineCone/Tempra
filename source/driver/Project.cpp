@@ -333,7 +333,7 @@ private:
         {
             return chosen->package; // The project may want another version.
         }
-        if (!listed.hash.empty() && hashOf(listed.path) != listed.hash)
+        if (!listed.hash.empty() && contentHash(listed.path) != listed.hash)
         {
             fail(std::format("the files in '{}' are not those that 'project.tempra' names with the hash of the package '{}'", listed.path,
                 listed.name));
@@ -345,7 +345,7 @@ private:
             {
                 continue;
             }
-            if (hashOf(other.folder) == hashOf(made.folder))
+            if (contentHash(other.folder) == contentHash(made.folder))
             {
                 return other.package;
             }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <format>
 
 namespace tempra
 {
@@ -308,7 +309,8 @@ llvm::GlobalVariable* Generator::globalOf(const Global& global)
     // The checker reports values that depend on themselves.
     llvm::Constant* value = bytesOf(*global.value);
     auto* made = new llvm::GlobalVariable(*module, value->getType(), !global.isMutable && !mayChangeQuietly(global.type),
-        llvm::GlobalValue::InternalLinkage, value, "tempra." + std::string(global.name));
+        llvm::GlobalValue::InternalLinkage, value, std::format("{}.{}", global.module != nullptr ? global.module->name : "tempra", global.name));
+    homes[made] = {global.module != nullptr ? std::string_view(global.module->name) : "", false};
     made->setAlignment(std::max(alignmentOf(global.type), llvm::Align(std::max<uint64_t>(global.alignment, 1))));
     made->setThreadLocal(global.isThreadLocal);
     if (global.isExported)

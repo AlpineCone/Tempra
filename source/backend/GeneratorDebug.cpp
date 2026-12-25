@@ -12,6 +12,17 @@
 namespace tempra
 {
 
+namespace
+{
+
+/// Those that the compiler added have a name with a number.
+bool isShown(const Variable& variable)
+{
+    return variable.local != nullptr && !variable.name.empty() && !variable.name.contains('#');
+}
+
+} // namespace
+
 void Generator::startDebugInfo()
 {
     if (!options.hasDebugInfo)
@@ -68,7 +79,7 @@ void Generator::startDebugScope(const Function& function)
     for (uint32_t i = 1; i < graph->variables.size(); ++i)
     {
         const Variable& variable = graph->variables[i];
-        if (variable.local != nullptr && !variable.name.empty() && variable.scope.end != 0)
+        if (isShown(variable) && variable.scope.end != 0)
         {
             debugBlocks.push_back({.range = variable.scope, .variable = i, .parent = 0, .scope = nullptr});
         }
@@ -128,7 +139,7 @@ void Generator::setLocation(SourceRange range)
 void Generator::showVariable(uint32_t variable)
 {
     const Variable& shown = graph->variables[variable];
-    if (debugScope == nullptr || shown.local == nullptr || shown.name.empty() || places[variable] == nullptr)
+    if (debugScope == nullptr || !isShown(shown) || places[variable] == nullptr)
     {
         return;
     }

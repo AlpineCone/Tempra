@@ -1,5 +1,6 @@
 #include "driver/Packages.h"
 
+#include "c/Cache.h"
 #include "driver/PackageList.h"
 #include "driver/Project.h"
 
@@ -8,8 +9,10 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/SHA256.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <fstream>
 #include <iostream>
@@ -325,7 +328,7 @@ bool collect(Checkout& checkout, const ProjectPackage& wanted, std::vector<Part>
         {
             removeFolder(checkout.folder() / ".git"); // It is not a part of the package.
         }
-        part.listed.hash = hashOf(part.from);
+        part.listed.hash = contentHash(part.from);
     }
     return true;
 }
@@ -480,7 +483,7 @@ int addCopy(const Project& project, ProjectPackage wanted)
         }
         const fs::path goal = project.folder / part.listed.path;
         std::error_code failure;
-        if (fs::exists(goal, failure) && hashOf(goal) != part.listed.hash)
+        if (fs::exists(goal, failure) && contentHash(goal) != part.listed.hash)
         {
             fail("'" + goal.generic_string() + "' exists already with other files; delete it first");
             return 1;
@@ -641,7 +644,7 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
     const std::string shown = "'" + package.name + "'";
     std::error_code failure;
     const bool isThere = fs::exists(package.path, failure);
-    if (isThere && !isForced && hashOf(package.path) != package.hash)
+    if (isThere && !isForced && contentHash(package.path) != package.hash)
     {
         return fail(std::format("{} stays as it is, because its files are not those that were copied, and changes would be lost; "
                                 "'tempra update {} --force' does it anyway",
@@ -663,7 +666,7 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
         return false;
     }
     const Part& made = parts.front();
-    if (isThere && made.listed.hash == hashOf(package.path) && package.hash == made.listed.hash && wanted.version == package.version)
+    if (isThere && made.listed.hash == contentHash(package.path) && package.hash == made.listed.hash && wanted.version == package.version)
     {
         std::cout << std::format("{} is up to date\n", nameAndVersion(made));
         return true;
@@ -689,7 +692,7 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
             continue;
         }
         const fs::path place = project.folder / parts[i].listed.path;
-        if (fs::exists(place, failure) ? hashOf(place) != parts[i].listed.hash && !fail("'" + place.generic_string() + "' exists already with other files")
+        if (fs::exists(place, failure) ? contentHash(place) != parts[i].listed.hash && !fail("'" + place.generic_string() + "' exists already with other files")
                                        : !tempra::place(parts[i], project.folder))
         {
             return false;
@@ -706,9 +709,11 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
 
 } // namespace
 
-std::string hashOf(const fs::path& folder)
+std::string contentHash(const fs::path& folder)
 {
-    std::map<std::string, std::string> files;
+    std::map<std::string, fs::path> files;
+    std::string stamp = fs::absolute(folder).generic_string() + "\n"; ///< Is different after each usual change.
+    fs::file_time_type newest = fs::file_time_type::min();
     std::error_code failure;
     for (fs::recursive_directory_iterator at(folder, failure), end; !failure && at != end; at.increment(failure))
     {
@@ -718,20 +723,48 @@ std::string hashOf(const fs::path& folder)
         }
         else if (at->is_regular_file(failure))
         {
-            std::ifstream file(at->path(), std::ios::binary);
-            std::string text(std::istreambuf_iterator<char>(file), {});
-            // Git may write other ends of lines on Windows.
-            std::erase(text, '\r');
-            files[at->path().lexically_relative(folder).generic_string()] = std::move(text);
+            files[at->path().lexically_relative(folder).generic_string()] = at->path();
         }
     }
-    llvm::SHA256 hash;
-    for (const auto& [name, text] : files)
+    for (const auto& [name, path] : files)
     {
+        const fs::file_time_type time = fs::last_write_time(path, failure);
+        stamp += std::format("{} {} {}\n", name, fs::file_size(path, failure), time.time_since_epoch().count());
+        newest = std::max(newest, time);
+    }
+    // Reading everything takes a while for a large package, and each build asks for this.
+    const std::string kept = findCacheFolder("packages");
+    const std::string record = kept.empty() ? "" : kept + "/" + hashOf(llvm::StringRef(stamp)) + ".txt";
+    std::string known;
+    std::getline(std::ifstream(record, std::ios::binary), known);
+    if (known.size() == 64)
+    {
+        markAsUsed(record);
+        return known;
+    }
+    llvm::SHA256 hash;
+    for (const auto& [name, path] : files)
+    {
+        std::ifstream file(path, std::ios::binary);
+        std::string text(std::istreambuf_iterator<char>(file), {});
+        // Git may write other ends of lines on Windows.
+        std::erase(text, '\r');
         hash.update(std::format("{} {}\n", name, text.size()));
         hash.update(text);
     }
-    return llvm::toHex(hash.final(), true);
+    std::string result = llvm::toHex(hash.final(), true);
+    // Two changes right after each other can have the same time.
+    if (!failure && !record.empty() && newest + std::chrono::seconds(3) < fs::file_time_type::clock::now())
+    {
+        llvm::consumeError(llvm::writeToOutput(record,
+            [&](llvm::raw_ostream& stream)
+            {
+                stream << result << "\n";
+                return llvm::Error::success();
+            }));
+        removeUnused(kept);
+    }
+    return result;
 }
 
 int addPackage(const std::vector<std::string>& given)
@@ -874,7 +907,7 @@ int removePackage(const std::vector<std::string>& arguments)
     std::error_code failure;
     // Only what was copied goes away, and only if nobody has changed it.
     const bool isCopy = fs::path(package->path).parent_path() == project->folder / "libraries";
-    const bool isGone = isCopy && !package->hash.empty() && hashOf(package->path) == package->hash;
+    const bool isGone = isCopy && !package->hash.empty() && contentHash(package->path) == package->hash;
     for (const ProjectPackage& other : project->packages)
     {
         Project user;

@@ -482,6 +482,7 @@ struct Function
     std::vector<Local*> parameters;
     bool isExtension = false; ///< Its first parameter has `this`, so it can be called like a method.
     bool isTest = false;
+    const Function* outer = nullptr; ///< Of a short function: the one that it is in. May be null.
     std::vector<Local*> captures; ///< Of a short function: the variables around it that it uses.
     bool ownsCaptures = false;
     std::vector<ResultSource> sources;

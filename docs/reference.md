@@ -1602,6 +1602,14 @@ The compiler warns about code that works but has something left over. `usual`, t
 
 A project chooses its level with `warnings = .All`. The same level counts for C and C++, where `usual` is what Clang says without options, and `all` is `-Wall -Wextra`. Packages never warn.
 
+### Building again
+
+`tempra build` and `tempra run` only do what is necessary. If no file and no option is different from the last time, there is nothing to build. After a change in one file, the code of most other files is taken from the last time, and only the code that depends on the change is compiled, on all processors. The same is true for C and C++ files and for headers. Switching between options or branches and back is fast as well, because what was compiled before is still there.
+
+All of this lies in the folder for caches of the user, such as `~/.cache/tempra` on Linux, `~/Library/Caches/tempra` on macOS and `%LOCALAPPDATA%\tempra` on Windows. Parts that nobody needs for 30 days go away. The folder can be deleted at any time, and then the next build does everything once.
+
+For this, a program is compiled in parts, about one for each file. `-O1`, `-O2` and `-Os` still put short functions of other files and all generic ones where they are called. `-O3` and `-Oz` compile the whole program at once, which can make it a bit faster or smaller, but each change then takes as long as the first build. Small programs are always compiled at once.
+
 ### Fast programs
 
 `-O2` is for programs that others use, and `-O3` makes a few of them faster, with more code. LLVM does the work for both, as it does for C++. Tempra adds a few things of its own:

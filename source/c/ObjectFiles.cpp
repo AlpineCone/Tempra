@@ -171,6 +171,7 @@ private:
             {
                 return false;
             }
+            noteInput(path.str());
         }
         object = folder + "/" + name.str();
         if (!llvm::sys::fs::exists(object))

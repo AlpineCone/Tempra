@@ -7,9 +7,12 @@
 #include <llvm/Support/Path.h>
 #include <llvm/Support/xxhash.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <mutex>
+#include <set>
 
 namespace tempra
 {
@@ -20,7 +23,18 @@ namespace
 /// How long results stay that nobody uses.
 constexpr std::chrono::hours KeptFor = std::chrono::days(30);
 
-/// What makes this compiler different from others, without reading all of it.
+/// What the watch has seen.
+struct Seen
+{
+    std::mutex lock;
+    std::atomic<bool> isOn = false;
+    std::set<std::string> files;
+};
+
+Seen Inputs;
+
+} // namespace
+
 std::string compilerId()
 {
     static int anchor = 0;
@@ -31,8 +45,6 @@ std::string compilerId()
     }
     return std::to_string(status.getSize()) + " " + std::to_string(status.getLastModificationTime().time_since_epoch().count());
 }
-
-} // namespace
 
 std::string findCacheFolder(const std::string& kind)
 {
@@ -74,6 +86,32 @@ std::string surroundings(bool isAnywhere)
     llvm::SmallString<128> current;
     llvm::sys::fs::current_path(current);
     return result + current.str().str() + "\n"; // Debug information has it.
+}
+
+InputWatch::InputWatch()
+{
+    Inputs.files.clear();
+    Inputs.isOn = true;
+}
+
+InputWatch::~InputWatch()
+{
+    Inputs.isOn = false;
+}
+
+std::vector<std::string> InputWatch::files() const
+{
+    const std::scoped_lock guard(Inputs.lock);
+    return {Inputs.files.begin(), Inputs.files.end()};
+}
+
+void noteInput(const std::string& path)
+{
+    if (Inputs.isOn)
+    {
+        const std::scoped_lock guard(Inputs.lock);
+        Inputs.files.insert(path);
+    }
 }
 
 void markAsUsed(const std::string& path)

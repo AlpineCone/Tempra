@@ -81,6 +81,7 @@ def main() -> int:
         change(project, ', Package { name = "letters", path = "letters" }', "")
         expect(shop, ["check"], "add 'letters' to this project, or tell the authors of 'words'", 1)
 
+        test_changes(pathlib.Path(temporary), expect, change, problems)
         test_libraries(pathlib.Path(temporary), expect, change, problems)
 
         # A new library, copied into a new program.
@@ -170,6 +171,79 @@ def test_libraries(folder, expect, change, problems) -> None:
     windows = "left/build/windows-x64/O0/left.lib"
     expect(folder / "many", ["build", "outer.tempra", windows, "--emit", "static-library", "--target", "windows-x64", "-o", "outer.lib"], "")
     expect(folder / "many", ["build", "alone.tempra", "outer.lib", "--target", "windows-x64", "-o", "alone.exe"], "")
+
+
+def test_changes(folder, expect, change, problems) -> None:
+    """A build only does what is necessary, and never less."""
+    app = write_project(
+        folder / "changing",
+        """Project project = Project
+{
+    name = "changing",
+    includeFolders = ["c"],
+    files = ["c/part.c"],
+    outputs = [Output { name = "app", source = "source/main.tempra" }],
+};
+""",
+        source__main_tempra="""import c "part.h" as part;
+import numbers;
+import std.console;
+
+void main()
+{
+    val unused = 1;
+    console.printLine("{part.fromHeader} {part.fromC()} {numbers.first()} {numbers.second<int32>(2)} {embed("text.txt").length}");
+}
+""",
+        source__numbers_tempra="public int32 first()\n{\n    return 10;\n}\n\npublic T second<T : Integer>(T start)\n{\n    return start;\n}\n",
+        source__text_txt="abc",
+        c__part_h="enum { fromHeader = 1 };\nint fromC(void);\n",
+        c__part_c='#include "part.h"\n#include "value.h"\nint fromC(void) { return VALUE; }\n',
+        c__value_h="#define VALUE 5\n",
+    )
+
+    def build(level: str) -> bool:
+        """Whether the program was written again."""
+        program = app / "build" / level / ("app.exe" if os.name == "nt" else "app")
+        before = program.stat().st_mtime_ns if program.exists() else 0
+        # The same warnings come each time.
+        expect(app, ["build", "-" + level], "'unused' is not used")
+        return program.stat().st_mtime_ns != before
+
+    for level in ("O0", "O2"):
+        expect(app, ["run", "-" + level], "1 5 10 2 3\n")
+        if problems:
+            return
+        for path, old, new, text in [
+            ("source/main.tempra", '}")', '}!")', "1 5 10 2 3!\n"),
+            ("source/numbers.tempra", "return 10", "return 11", "1 5 11 2 3!\n"),
+            ("source/numbers.tempra", "return start", "return start + start", "1 5 11 4 3!\n"),
+            ("source/text.txt", "abc", "abcd", "1 5 11 4 4!\n"),
+            ("c/part.h", "= 1", "= 2", "2 5 11 4 4!\n"),
+            ("c/value.h", "5", "6", "2 6 11 4 4!\n"),
+        ]:
+            if path.startswith("c/"):
+                time.sleep(1.1)  # Clang only compares whole seconds.
+            change(app / path, old, new)
+            if not build(level):
+                problems.append(f"a change in '{path}' did not change the program with -{level}")
+            expect(app, ["run", "-" + level], text)
+        if build(level):
+            problems.append(f"the program was built again with -{level}, although nothing has changed")
+        (app / "source" / "main.tempra").touch()
+        if build(level):
+            problems.append("the program was built again because of a new date")
+        for path, old, new in [
+            ("source/main.tempra", '}!")', '}")'),
+            ("source/numbers.tempra", "return 11", "return 10"),
+            ("source/numbers.tempra", "return start + start", "return start"),
+            ("source/text.txt", "abcd", "abc"),
+            ("c/part.h", "= 2", "= 1"),
+            ("c/value.h", "6", "5"),
+        ]:
+            change(app / path, old, new)
+    shutil.rmtree(app / "build")
+    expect(app, ["run"], "1 5 10 2 3\n")
 
 
 def test_packages(folder, expect, change, problems) -> None:
