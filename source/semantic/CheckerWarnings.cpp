@@ -36,6 +36,30 @@ bool says(const Module& item, const Token& token, std::string_view name)
     return false;
 }
 
+/// Skips the value of a declaration, which can have others with the same name inside.
+std::span<const Token>::iterator afterValue(std::span<const Token> tokens, std::span<const Token>::iterator token)
+{
+    if (token == tokens.end() || token->kind != TokenKind::Assign)
+    {
+        return token;
+    }
+    int depth = 0;
+    for (; token != tokens.end() && depth >= 0 && (depth > 0 || token->kind != TokenKind::Semicolon); ++token)
+    {
+        switch (token->kind)
+        {
+        case TokenKind::LeftBrace:
+        case TokenKind::LeftParen:
+        case TokenKind::LeftBracket: ++depth; break;
+        case TokenKind::RightBrace:
+        case TokenKind::RightParen:
+        case TokenKind::RightBracket: --depth; break;
+        default: break;
+        }
+    }
+    return token;
+}
+
 /// The tokens of a file up to its end. Those from inside its texts follow behind that.
 std::span<const Token> tokensOf(const Module& item)
 {
@@ -116,7 +140,7 @@ void Checker::reportUnusedLocals()
         bool isMentioned = false;
         bool isRead = false;
         int depth = 0;
-        for (auto token = declared + 1; token != tokens.end() && depth >= 0 && !isRead; ++token)
+        for (auto token = afterValue(tokens, declared + 1); token != tokens.end() && depth >= 0 && !isRead; ++token)
         {
             depth += token->kind == TokenKind::LeftBrace ? 1 : token->kind == TokenKind::RightBrace ? -1 : 0;
             if (!says(*item, *token, named.local->name))

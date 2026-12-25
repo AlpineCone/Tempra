@@ -85,7 +85,8 @@ const Checker::TextPieces& Checker::piecesOf(const LiteralExpr& node)
         if (c == '\\' && !isRaw)
         {
             // The braces of '\u{...}' are not for a value.
-            const uint32_t next = source[at + 1] == 'u' ? static_cast<uint32_t>(source.find('}', at)) + 1 : at + 2;
+            const size_t close = source[at + 1] == 'u' ? source.find('}', at) : at + 1;
+            const uint32_t next = close < end ? static_cast<uint32_t>(close) + 1 : end;
             text += source.substr(at, next - at);
             at = next;
             continue;

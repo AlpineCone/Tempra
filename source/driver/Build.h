@@ -34,6 +34,9 @@ bool check(const Options& options);
 /// Builds what the options ask for, or the project of this folder.
 bool build(Options& options);
 
+/// Prints a line for each program and library of the project.
+bool listOutputs();
+
 /// Runs the tests of a program and of the files that it imports, or those of a project.
 /// Returns 1 if one failed.
 int test(Options& options);

@@ -1,0 +1,8 @@
+**
+!build/extension.js
+!syntaxes/**
+!language-configuration.json
+!file.svg
+!icon.png
+!README.md
+!LICENSE

@@ -102,8 +102,8 @@ type each
 key tab
 type list
 key tab
-type total += 1;
-expect                 total += 1;
+type total += each.area();
+expect                 total += each.area();
 expectProblems 0
 key down
 key end

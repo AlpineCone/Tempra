@@ -1,0 +1,79 @@
+{
+    "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+    "name": "Tempra",
+    "scopeName": "source.tempra",
+    "patterns": [{ "include": "#code" }],
+    "repository": {
+        "code": {
+            "patterns": [
+                { "include": "#comments" },
+                { "include": "#strings" },
+                { "name": "constant.numeric.tempra", "match": "\\b(0x[0-9A-Fa-f_]+|0b[01_]+|0o[0-7_]+|\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?)" },
+                { "name": "entity.name.function.decorator.tempra", "match": "[@#][A-Za-z_]\\w*" },
+                {
+                    "match": "\\b(import)\\s+(c|cpp)\\b(?=\\s*\")",
+                    "captures": { "1": { "name": "keyword.control.import.tempra" }, "2": { "name": "keyword.other.tempra" } }
+                },
+                {
+                    "match": "\\b(import)\\s+([\\w.]+)",
+                    "captures": { "1": { "name": "keyword.control.import.tempra" }, "2": { "name": "entity.name.namespace.tempra" } }
+                },
+                {
+                    "match": "(?<!\\.)\\b(struct|class|enum|interface|union|type)\\s+([A-Za-z_]\\w*)",
+                    "captures": { "1": { "name": "storage.type.tempra" }, "2": { "name": "entity.name.type.tempra" } }
+                },
+                { "name": "constant.language.tempra", "match": "(?<!\\.)\\b(true|false|null)\\b" },
+                { "name": "variable.language.tempra", "match": "(?<!\\.)\\b(this|base)\\b" },
+                {
+                    "name": "keyword.control.tempra",
+                    "match": "(?<!\\.)\\b(break|catch|continue|defer|discard|else|errdefer|fail|for|if|in|return|switch|try|while|async|await|yield)\\b"
+                },
+                {
+                    "name": "storage.modifier.tempra",
+                    "match": "(?<!\\.)\\b(abstract|as|asm|comptime|extern|internal|new|operator|override|own|private|protected|public|raw|ref|static|unsafe|val|var|virtual)\\b"
+                },
+                { "name": "storage.modifier.tempra", "match": "\\b(open(?=\\s+class\\b)|packed(?=\\s+struct\\b)|test(?=\\s+\"))" },
+                { "name": "keyword.control.tempra", "match": "(?<=[\\w)\\]] )(by(?= \\w)|reversed(?=\\)))" },
+                {
+                    "name": "storage.type.built-in.tempra",
+                    "match": "\\b(u?int\\d+|b?float\\d+|usize|isize|char(8|16|32)|bool|void|never|string|str)\\b"
+                },
+                { "name": "entity.name.type.tempra", "match": "\\b[A-Z]\\w*\\b" },
+                { "name": "entity.name.function.tempra", "match": "\\b[a-z_]\\w*(?=\\s*(<[\\w\\s,.*?\\[\\]]*>)?\\()" },
+                { "name": "keyword.operator.tempra", "match": "=>|\\?\\?|&&|\\|\\||<=>|[-+*/%&|^~!=<>?]+|\\.\\.=?" }
+            ]
+        },
+        "comments": {
+            "patterns": [
+                { "name": "comment.line.documentation.tempra", "match": "///.*$" },
+                { "name": "comment.line.double-slash.tempra", "match": "//.*$" },
+                { "name": "comment.block.tempra", "begin": "/\\*", "end": "\\*/" }
+            ]
+        },
+        "strings": {
+            "patterns": [
+                { "name": "string.quoted.triple.tempra", "begin": "\"\"\"", "end": "\"\"\"", "patterns": [{ "include": "#values" }] },
+                {
+                    "name": "string.quoted.double.tempra",
+                    "begin": "\"",
+                    "end": "\"|$",
+                    "patterns": [{ "name": "constant.character.escape.tempra", "match": "\\\\(u\\{[0-9A-Fa-f]+\\}|.)" }, { "include": "#values" }]
+                },
+                { "name": "string.quoted.single.tempra", "match": "'(\\\\(u\\{[0-9A-Fa-f]+\\}|x[0-9A-Fa-f]{2}|.)|[^'\\\\])'" }
+            ]
+        },
+        "values": {
+            "patterns": [
+                { "name": "constant.character.escape.tempra", "match": "\\{\\{|\\}\\}" },
+                {
+                    "name": "meta.embedded.tempra",
+                    "begin": "\\{",
+                    "end": "\\}",
+                    "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.tempra" } },
+                    "endCaptures": { "0": { "name": "punctuation.section.embedded.end.tempra" } },
+                    "patterns": [{ "include": "#code" }]
+                }
+            ]
+        }
+    }
+}

@@ -39,7 +39,8 @@ def main() -> int:
         expect(shop, ["build", "nothing"], "the project has no output 'nothing'", 1)
         expect(shop, ["run", "shop", "a", "b"], "Hello, Shop 7 2\n")
         expect(shop, ["run", "stockTool"], "1 7 7\n")
-        expect(shop, ["run"], "give the name of one", 1)
+        expect(shop, ["run"], "give the name of one: shop, stockTool", 1)
+        expect(shop, ["outputs"], "shop\tprogram\tsource/main.tempra\nstockTool\tprogram\tsource/tool.tempra\nshopParts\tlibrary\tsource/parts/prices.tempra\n")
         expect(shop, ["test"], "3 tests, 0 failed")
         expect(shop, ["test", "tool"], "1 test, 0 failed")
 

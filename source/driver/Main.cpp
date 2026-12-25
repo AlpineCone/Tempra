@@ -45,6 +45,7 @@ Other commands:
   update   Get newer versions of the packages, or only of one: tempra update [<name> [version]].
            With --missing, get exactly those that the project lists and does not have
   packages List what the project uses, also through other packages
+  outputs  List the programs and libraries that the project builds
   remove   Take a package out of the project: tempra remove <name>
   language-server
            Help an editor to understand Tempra, with the Language Server Protocol
@@ -88,7 +89,7 @@ int showGraph(const Options& options, std::string_view name)
 }
 
 constexpr std::string_view Commands[] = {"build", "run", "debug", "test", "check", "format", "docs", "new", "add", "update", "packages",
-    "remove", "vendor", "language-server", "debug-adapter", "version", "upgrade", "graph", "help"};
+    "outputs", "remove", "vendor", "language-server", "debug-adapter", "version", "upgrade", "graph", "help"};
 
 /// A short answer to a command that does not exist, because the whole help would hide the mistake.
 int explainUnknown(const std::string& command)
@@ -163,6 +164,10 @@ int main(int count, char** values)
     if (command == "packages")
     {
         return listPackages(arguments);
+    }
+    if (command == "outputs")
+    {
+        return listOutputs() ? 0 : 1;
     }
     if (command == "remove")
     {

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tempra documentation</title>
+<meta name="claude:search" content="Documentation of the Tempra programming language: a beginner's guide with @@CHAPTERS@@ chapters and comparisons to C++, a language reference, and a page for each module of the standard library. Readers search it, jump between chapters in a sidebar and copy colored code examples. It looks like the Tempra editor, dark or light. Also a manual, handbook, tutorial or API docs.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1e2127);--side:light-dark(#f3f4f6,#181b20);--up:light-dark(#fff,#262a32);--line:light-dark(#dadde3,#2c313a);--ink:light-dark(#24292f,#d3d7de);--faint:light-dark(#646c78,#929aa9);--acc:light-dark(#b4530f,#e58f4b);--sel:light-dark(#dce3ee,#303846);
+--k:light-dark(#8a3fb5,#c792ea);--t:light-dark(#0f7b6c,#66c7b4);--f:light-dark(#1f62b8,#7db4f5);--p:light-dark(#3d4b63,#b9c3d4);--n:light-dark(#a8530f,#e5a56b);--s:light-dark(#3a7a24,#9cc98a);--c:light-dark(#6d7580,#808a9a);--m:light-dark(#806300,#d9c07c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:var(--f);text-underline-offset:3px;text-decoration-thickness:1px}
+pre,code{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-variant-ligatures:none}
+code{font-size:.9em;overflow-wrap:anywhere;background:var(--side);border-radius:4px;padding:.1em .3em}
+a code{color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+header{position:sticky;top:0;z-index:5;display:flex;gap:6px 14px;align-items:center;background:var(--side);border-bottom:1px solid var(--line);padding:8px max(16px,2vw)}
+header .home{display:flex;gap:9px;align-items:center;font-weight:700;font-size:18px;color:var(--ink);text-decoration:none;min-height:44px}
+header svg{width:26px;height:26px;flex:none;color:var(--t)}
+#books{display:flex;gap:2px}
+#books a{padding:9px 12px;min-height:44px;color:var(--faint);text-decoration:none;border-bottom:3px solid transparent;font-weight:600}
+#books a[aria-current]{color:var(--ink);border-color:var(--acc)}
+#find{position:relative;flex:1;max-width:460px;margin-left:auto}
+input{width:100%;height:44px;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:0 14px}
+input::placeholder{color:var(--faint)}
+#hits{position:absolute;top:50px;right:0;width:min(560px,calc(100vw - 32px));max-height:min(70vh,560px);overflow-y:auto;background:var(--up);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px #0005;padding:6px}
+#hits a{display:block;padding:8px 12px;border-radius:7px;color:var(--ink);text-decoration:none}
+#hits a.on{background:var(--sel)}
+#hits b{display:flex;justify-content:space-between;gap:12px;font-weight:600}#hits b span{color:var(--faint);font-weight:400;font-size:14px;flex:none}
+#hits small{display:block;color:var(--faint);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#hits mark{background:none;color:var(--acc)}
+#hits p{margin:10px 12px;color:var(--faint)}
+#all{display:grid;grid-template-columns:290px minmax(0,1fr)}
+#all.start{grid-template-columns:minmax(0,1fr)}#all.start nav,#all.start #more{display:none}
+nav{position:sticky;top:61px;height:calc(100vh - 61px);overflow-y:auto;background:var(--side);border-right:1px solid var(--line);padding:16px 10px 40px;font-size:15px}
+nav a{display:block;padding:6px 12px;border-radius:6px;color:var(--ink);text-decoration:none;line-height:1.35}
+nav a:hover{background:var(--sel)}nav a[aria-current]{background:var(--sel);font-weight:600}
+nav a.sub{padding-left:26px;font-size:14px;color:var(--faint)}nav a.sub3{padding-left:38px;font-size:14px;color:var(--faint)}
+#menu{display:none}
+main{padding:30px clamp(16px,4vw,64px) 80px}
+article,#more{max-width:820px;margin-inline:auto}
+article>p,article>ul,article>ol{max-width:72ch}
+h1,h2,h3{line-height:1.15;text-wrap:balance;margin:1.8em 0 .5em}
+h1 code,h2 code,h3 code{background:none;padding:0;font-size:.95em}
+article>:first-child{margin-top:0}h1,article>h2:first-child{font-size:clamp(30px,4vw,40px);letter-spacing:-.02em}h2{font-size:26px}h3{font-size:20px}
+li{margin:.3em 0}
+.code,.out{position:relative;margin:18px 0 0}.code+:not(.out),.out+*,.decl+*{margin-top:18px}
+article h2,article h3{scroll-margin-top:0}.code+h2,.out+h2,.decl+h2{margin-top:1.8em}.code+h3,.out+h3,.decl+h3{margin-top:1.8em}
+pre{margin:0;overflow-x:auto;padding:14px 18px;font-size:14.5px;line-height:1.6;tab-size:4}
+.code pre,.decl{background:var(--side);border:1px solid var(--line);border-radius:8px}
+.decl{margin-top:10px;padding:10px 16px}
+.code>b{position:absolute;right:14px;top:10px;color:var(--faint);font-size:14px}
+.copy{position:absolute;right:6px;top:6px;min-height:32px;padding:4px 12px;font:600 14px Inter,system-ui,sans-serif;color:var(--faint);background:var(--side);border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.copy:hover{color:var(--ink)}
+@media(pointer:coarse){.copy{min-height:44px}}
+.out{margin-top:0;margin-left:18px;border-left:2px solid var(--s);padding:8px 0 4px}
+.out b{padding-left:16px;font-size:14px;color:var(--s)}.out pre{padding:2px 16px 6px}
+i{font-style:normal}.k{color:var(--k)}.t{color:var(--t)}.f{color:var(--f)}.p{color:var(--p)}.n{color:var(--n)}.s{color:var(--s)}.c{color:var(--c)}.m{color:var(--m)}
+blockquote{margin:22px 0;padding:14px 20px;background:light-dark(#fdf1e7,#2b2622);border-radius:8px}
+blockquote>:last-child{margin-bottom:0}blockquote>p{margin:.4em 0}blockquote>b{color:var(--acc)}blockquote code{background:light-dark(#f7e2d0,#3a312a)}
+.scroll{overflow-x:auto;margin:18px 0}table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:8px 14px 8px 0;border-bottom:1px solid var(--line)}th{color:var(--faint);font-weight:600}
+td code{overflow-wrap:normal;word-break:normal}
+#more{display:flex;justify-content:space-between;gap:16px;margin-top:56px;border-top:1px solid var(--line);padding-top:18px}
+#more a{padding:10px 0;font-weight:600}#more a:last-child{text-align:right;margin-left:auto}
+#home{max-width:1240px;margin-inline:auto}
+.top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px;align-items:center;padding:12px 0 44px}
+.top h1{font-size:clamp(36px,5vw,52px);line-height:1.05;margin:0 0 16px}.top p{font-size:18px;max-width:46ch;margin:0 0 22px}
+.go{display:inline-block;background:light-dark(#b4530f,#e58f4b);color:light-dark(#fff,#1e2127);font-weight:700;border-radius:8px;padding:11px 20px;text-decoration:none}
+.win{background:var(--side);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.win div{display:inline-block;padding:9px 18px;border-top:3px solid var(--acc);background:var(--bg);border-right:1px solid var(--line);font-size:14px}
+.win pre{background:var(--bg);font-size:14px;padding-block:16px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px;border-top:1px solid var(--line);padding-top:30px}
+.three h2{margin:0 0 4px;font-size:24px}.three p{margin:0 0 12px;color:var(--faint)}
+.three ul,.three ol{margin:0;padding:0;list-style:none}.three li{margin:0;border-top:1px solid var(--line)}.three li a{display:block;padding:7px 0;color:var(--ink);text-decoration:none}.three li a:hover{color:var(--acc)}
+.note{color:var(--faint);font-size:14px;margin-top:36px}
+[hidden]{display:none!important}
+@media(max-width:960px){.top,.three{grid-template-columns:minmax(0,1fr)}.top{gap:26px}
+header{flex-wrap:wrap}#find{order:3;flex-basis:100%;max-width:none}#books{margin-left:auto}#books a{padding-inline:8px}#hits{left:0;right:0;width:auto}html{scroll-padding-top:128px}
+#all{display:block}nav{position:static;height:auto;border:0;border-bottom:1px solid var(--line);padding:8px 16px}#menu{display:block;width:100%;min-height:44px;text-align:left;font:600 16px Inter,system-ui,sans-serif;color:var(--ink);background:none;border:0;cursor:pointer}#menu::after{content:"Show";float:right;color:var(--acc)}#menu[aria-expanded=true]::after{content:"Hide"}
+#toc{display:none;padding-bottom:8px}#menu[aria-expanded=true]+#toc{display:block}nav a{padding-block:10px}}
+@media(max-width:420px){header .home span{display:none}#books a{font-size:15px}}
+</style></head><body>
+<header><a class="home" href="#start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-label="Tempra"><path d="M12 2l8.7 5v10L12 22l-8.7-5V7z"/><path d="M8 9h8M12 9v7"/></svg><span>Tempra</span></a>
+<div id="books"><a href="#guide" data-b="guide">Guide</a><a href="#reference" data-b="reference">Reference</a><a href="#library" data-b="library">Library</a></div>
+<div id="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search everything" autocomplete="off" spellcheck="false"><div id="hits" hidden></div></div></header>
+<div id="all" class="start"><nav aria-label="Contents"><button id="menu" aria-expanded="false">Contents</button><div id="toc"></div></nav>
+<main><div id="home"><div class="top"><div><h1>Learn and look up Tempra</h1><p>A language with the syntax of C++ that finds memory mistakes before your program runs. The guide starts from zero, and tells people who know C++ what is different.</p><a class="go" href="#guide-first-steps">Start with chapter 1</a></div>
+<div class="win"><div>main.tempra</div><pre>@@HERO@@</pre></div></div>
+<div class="three"><section><h2>Guide</h2><p>@@CHAPTERS@@ chapters, from the first program to threads and C libraries.</p><ol id="l-guide"></ol></section><section><h2>Reference</h2><p>Every rule of the language in one place.</p><ul id="l-reference"></ul></section><section><h2>Standard library</h2><p>Every type and function, by module.</p><ul id="l-library"></ul></section></div>
+<p class="note">Made from the pages in the <a href="https://github.com/AlpineCone/Tempra/tree/main/docs">docs folder on GitHub</a> as of @@DATE@@. The newest text is always there.</p></div>
+@@BODY@@
+<div id="more"></div></main></div>
+<script>
+{
+const nav=@@NAV@@;
+const $=i=>document.getElementById(i),esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const bookNames={guide:'Guide',reference:'Reference',library:'Library'};
+const owner={};
+nav.forEach((s,i)=>{owner[s.id]=i;s.h.forEach(h=>owner[h[0]]=i)});
+for(const b in bookNames)$('l-'+b).innerHTML=nav.filter(s=>s.b==b&&!s.top||s.b=='library'&&b=='library'&&s.id!='library').map(s=>`<li><a href="#${s.id}">${esc(s.t)}</a></li>`).join('');
+let shown=-2;
+function show(scroll){
+  const id=location.hash.slice(1),i=id in owner?owner[id]:-1;
+  if(i!=shown){
+    if(shown>=0)$('v-'+nav[shown].id).hidden=true;
+    $('home').hidden=i>=0;$('all').classList.toggle('start',i<0);
+    if(i>=0){
+      const s=nav[i];$('v-'+s.id).hidden=false;
+      $('toc').innerHTML=nav.filter(o=>o.b==s.b).map(o=>`<a href="#${o.id}"${o==s?' aria-current="page"':''}>${esc(o.top&&o.b!='library'?'About this '+o.b:o.id=='library'?'All modules':o.t)}</a>`+(o==s?o.h.map(h=>`<a class="${h[2]>2&&o.b=='library'?'sub3':'sub'}" href="#${h[0]}">${esc(h[1])}</a>`).join(''):'')).join('');
+      const same=k=>nav[k]&&nav[k].b==s.b?nav[k]:null,p=same(i-1),n=same(i+1);
+      $('more').innerHTML=(p?`<a href="#${p.id}">Back: ${esc(p.t)}</a>`:'')+(n?`<a href="#${n.id}">Next: ${esc(n.t)}</a>`:'');
+      const c=$('toc').querySelector('[aria-current]'),box=c.closest('nav');if(innerWidth>960)box.scrollTop=c.offsetTop-120;
+    }
+    document.querySelectorAll('#books a').forEach(a=>i>=0&&a.dataset.b==nav[i].b?a.setAttribute('aria-current','true'):a.removeAttribute('aria-current'));
+    $('menu').setAttribute('aria-expanded','false');shown=i;
+  }
+  if(i>=0&&nav[i].id!=id)$(id).scrollIntoView();else if(scroll)scrollTo(0,0);
+}
+addEventListener('hashchange',()=>show(true));show(false);
+document.addEventListener('click',ev=>{
+  const a=ev.target.closest('a[href^="#"]');
+  if(a){close();if(a.getAttribute('href')==location.hash)show(true)}
+  if(!ev.target.closest('#find'))close();
+  if(ev.target.className=='copy'){const b=ev.target,say=t=>{b.textContent=t;setTimeout(()=>b.textContent='Copy',1500)};
+    try{navigator.clipboard.writeText(b.nextElementSibling.textContent+'\n').then(()=>say('Copied'),()=>say('Not allowed'))}catch{say('Not allowed')}}
+});
+$('menu').onclick=()=>$('menu').setAttribute('aria-expanded',$('menu').getAttribute('aria-expanded')!='true');
+// Every heading with the text below it.
+let entries;
+function collect(){
+  entries=[];
+  for(const s of nav){
+    let e={id:s.id,t:s.t,s,x:''};entries.push(e);
+    const names=Object.fromEntries(s.h.map(h=>[h[0],h[1]]));
+    for(const n of $('v-'+s.id).children){
+      if(n.id&&names[n.id]){e={id:n.id,t:names[n.id],s,x:''};entries.push(e)}
+      else if(n.id!=s.id)e.x+=n.textContent.replace(/^Copy/,'').replace(/\s+/g,' ')+' ';
+    }
+  }
+  entries.forEach(e=>{e.lt=e.t.toLowerCase();e.lx=e.x.toLowerCase()});
+}
+let on=0;
+const close=()=>{$('hits').hidden=true};
+function search(){
+  const q=$('q').value.trim().toLowerCase();if(!q)return close();
+  if(!entries)collect();
+  const words=q.split(/\s+/),found=[];
+  for(const e of entries){
+    let v=0;
+    for(const w of words){
+      const i=e.lt.indexOf(w);
+      const one=e.lt==w?100:i==0?60:i>0&&/\W/.test(e.lt[i-1])?45:i>0?30:e.s.t.toLowerCase().includes(w)?12:e.lx.includes(w)?8:0;
+      if(!one){v=0;break}v+=one;
+    }
+    if(e.lt==q)v+=60;
+    if(v)found.push([v-e.t.length/50,e]);
+  }
+  found.sort((a,b)=>b[0]-a[0]);on=0;
+  $('hits').innerHTML=found.slice(0,30).map(([,e],n)=>{
+    const w=words.find(w=>e.lx.includes(w)),i=w?e.lx.indexOf(w):0,from=Math.max(0,i-30);
+    const line=w?esc(e.x.slice(from,i))+'<mark>'+esc(e.x.slice(i,i+w.length))+'</mark>'+esc(e.x.slice(i+w.length,i+90)):esc(e.x.slice(0,110));
+    return `<a href="#${e.id}"${n?'':' class="on"'}><b>${esc(e.t)}<span>${bookNames[e.s.b]}${e.s.t!=e.t?', '+esc(e.s.t):''}</span></b><small>${line}</small></a>`}).join('')||'<p>Nothing contains all of these words.</p>';
+  $('hits').hidden=false;$('hits').scrollTop=0;
+}
+$('q').oninput=search;$('q').onfocus=search;
+$('q').onkeydown=ev=>{
+  const a=[...$('hits').querySelectorAll('a')];
+  if(ev.key=='Escape'){close();return}
+  if(!a.length||$('hits').hidden)return;
+  if(ev.key=='ArrowDown'||ev.key=='ArrowUp'){ev.preventDefault();a[on].classList.remove('on');on=(on+(ev.key=='ArrowDown'?1:a.length-1))%a.length;a[on].classList.add('on');a[on].scrollIntoView({block:'nearest'})}
+  if(ev.key=='Enter'){ev.preventDefault();a[on].click();$('q').blur()}
+};
+addEventListener('keydown',ev=>{if(ev.key=='/'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){ev.preventDefault();$('q').focus()}});
+}
+</script></body></html>

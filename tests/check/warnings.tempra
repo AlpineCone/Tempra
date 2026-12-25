@@ -18,6 +18,12 @@ struct Node
     ?own *Node next = null;
 }
 
+enum Place
+{
+    Start(int32 line),
+    Middle(int32 line),
+}
+
 struct Unseen //! nothing in this file uses 'Unseen'
 {
     int32 x;
@@ -78,6 +84,14 @@ void main()
         console.printLine("{inComptime}");
     }
     val double = (int32 x) => x + x; //! 'double' is not used
+    val place = Place.Middle(3);
+    val line = switch (place)
+    {
+        .Start(line) => line,
+        .Middle(line) => line + 1,
+    };
+    console.printLine("one");
+    console.printLine("two {line + 1}");
     val text = "1".parse<int32>() catch (error) 0; //! 'error' is not used
     console.printLine("{generic(first(1, 2))} {text} {"2".parse<int32>() catch (problem) 0}");
 }

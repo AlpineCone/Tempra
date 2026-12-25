@@ -3,6 +3,7 @@
 Usage: debugger.py <path to tempra>
 """
 
+import json
 import pathlib
 import shutil
 import subprocess
@@ -59,6 +60,30 @@ def run(command, folder):
     return done.stdout.decode("utf-8", "replace")
 
 
+def stopsAt(compiler, program, line):
+    """Asks for the program before the breakpoints, as Visual Studio Code does."""
+    requests = [
+        ("initialize", {"adapterID": "tempra"}),
+        ("launch", {"program": program}),
+        ("setBreakpoints", {"source": {"path": str(SOURCE)}, "breakpoints": [{"line": line}]}),
+        ("configurationDone", {}),
+    ]
+    adapter = subprocess.Popen([compiler, "debug-adapter"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    for number, (command, arguments) in enumerate(requests, 1):
+        text = json.dumps({"seq": number, "type": "request", "command": command, "arguments": arguments}).encode()
+        adapter.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(text), text))
+    adapter.stdin.flush()
+    events = []
+    while events[-1:] not in (["stopped"], ["terminated"]):
+        header = adapter.stdout.readline()
+        if not header:
+            break
+        adapter.stdout.readline()
+        events.append(json.loads(adapter.stdout.read(int(header.split(b":")[1]))).get("event"))
+    adapter.kill()
+    return "stopped" in events
+
+
 def main():
     compiler = pathlib.Path(sys.argv[1]).resolve()
     if sys.platform != "linux":
@@ -83,6 +108,9 @@ def main():
             if missing:
                 problems += 1
                 print(f"{command[0]} does not show {missing}:\n{output}")
+        if shutil.which("gdb") and not stopsAt(compiler, f"{folder}/values", stop):
+            problems += 1
+            print("a breakpoint of an editor is not hit")
     print(f"debugger: {problems} problems")
     return 1 if problems else 0
 

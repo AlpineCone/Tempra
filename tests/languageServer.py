@@ -471,6 +471,12 @@ def test_problems(folder):
     expect("formatting", changed == "void main()\n{\n    val x = 1;\n    _ = x;\n}\n" and edits[0]["range"]["end"]["line"] <= 2, edits)
     editor.change(path, "void main() {")
     expect("formatting broken code", editor.ask("textDocument/formatting", {"textDocument": {"uri": address(path)}, "options": {}}) is None)
+    for literal in ("'", "'\\", "'\\x1", "'\\u{D7", '"', '"\\', '"\\x', '"\\u{12', '"{', '"""\n  a'):
+        for rest in (";\n}\n", ""):
+            editor.change(path, f"void main()\n{{\n    val text = {literal}{rest}")
+            expect("the outline with half a literal", len(editor.ask("textDocument/documentSymbol", {"textDocument": {"uri": address(path)}})) == 1, literal)
+            editor.at("hover", path, {"line": 2, "character": 9})
+    editor.change(path, "void main() {")
     expect("syntax errors", len(editor.problems_of(path)) == 1, editor.diagnostics)
     editor.change(path, "void main() {}\n")
     editor.settle()

@@ -1,0 +1,111 @@
+{
+    "name": "tempra",
+    "displayName": "Tempra",
+    "description": "Completion, errors while you type, refactoring, running and debugging for Tempra",
+    "version": "0.1.0",
+    "publisher": "alpinecone",
+    "license": "SEE LICENSE IN LICENSE",
+    "private": true,
+    "icon": "icon.png",
+    "repository": { "type": "git", "url": "https://github.com/AlpineCone/Tempra.git", "directory": "extensions/vscode" },
+    "engines": { "vscode": "^1.91.0" },
+    "categories": ["Programming Languages", "Debuggers", "Formatters"],
+    "keywords": ["tempra"],
+    "main": "./build/extension.js",
+    "activationEvents": ["workspaceContains:project.tempra", "onDebugResolve:tempra", "onTaskType:tempra"],
+    "scripts": {
+        "build": "esbuild source/extension.js --bundle --platform=node --external:vscode --minify --outfile=build/extension.js",
+        "package": "node -e \"fs.copyFileSync('../../LICENSE', 'LICENSE')\" && npm run build && vsce package --skip-license --out tempra.vsix"
+    },
+    "dependencies": {
+        "vscode-languageclient": "12.0.0"
+    },
+    "devDependencies": {
+        "@vscode/vsce": "4.1.1",
+        "esbuild": "0.28.0"
+    },
+    "contributes": {
+        "languages": [
+            {
+                "id": "tempra",
+                "aliases": ["Tempra"],
+                "extensions": [".tempra"],
+                "configuration": "./language-configuration.json",
+                "icon": { "light": "./file.svg", "dark": "./file.svg" }
+            }
+        ],
+        "grammars": [{ "language": "tempra", "scopeName": "source.tempra", "path": "./syntaxes/tempra.tmLanguage.json" }],
+        "breakpoints": [{ "language": "tempra" }, { "language": "c" }, { "language": "cpp" }],
+        "configuration": {
+            "title": "Tempra",
+            "properties": {
+                "tempra.compiler": {
+                    "type": "string",
+                    "default": "tempra",
+                    "scope": "machine-overridable",
+                    "markdownDescription": "The path of the compiler, or its name if it is in `PATH`."
+                }
+            }
+        },
+        "commands": [
+            { "command": "tempra.run", "title": "Run", "category": "Tempra", "icon": "$(play)" },
+            { "command": "tempra.debug", "title": "Debug", "category": "Tempra", "icon": "$(debug-alt)" },
+            { "command": "tempra.build", "title": "Build", "category": "Tempra" },
+            { "command": "tempra.test", "title": "Run the Tests", "category": "Tempra" },
+            { "command": "tempra.restart", "title": "Restart the Language Server", "category": "Tempra" }
+        ],
+        "menus": {
+            "editor/title/run": [
+                { "command": "tempra.run", "when": "resourceLangId == tempra", "group": "navigation@1" },
+                { "command": "tempra.debug", "when": "resourceLangId == tempra", "group": "navigation@2" }
+            ]
+        },
+        "problemMatchers": [
+            {
+                "name": "tempra",
+                "owner": "tempra-build",
+                "source": "tempra",
+                "applyTo": "closedDocuments",
+                "fileLocation": ["autoDetect", "${cwd}"],
+                "pattern": {
+                    "regexp": "^(.*):(\\d+):(\\d+): (error|warning): (.*)$",
+                    "file": 1,
+                    "line": 2,
+                    "column": 3,
+                    "severity": 4,
+                    "message": 5
+                }
+            }
+        ],
+        "taskDefinitions": [
+            {
+                "type": "tempra",
+                "required": ["command"],
+                "properties": {
+                    "command": { "type": "string", "enum": ["build", "run", "test", "check"], "description": "What the compiler does" },
+                    "arguments": { "type": "array", "items": { "type": "string" }, "description": "What follows the command, such as a file, an output or -O2" }
+                }
+            }
+        ],
+        "debuggers": [
+            {
+                "type": "tempra",
+                "label": "Tempra",
+                "languages": ["tempra"],
+                "configurationAttributes": {
+                    "launch": {
+                        "properties": {
+                            "output": { "type": "string", "description": "The output of the project that runs, if there is more than one" },
+                            "file": { "type": "string", "description": "A Tempra file without a project" },
+                            "program": { "type": "string", "description": "A program that is built already" },
+                            "args": { "type": "array", "items": { "type": "string" }, "description": "What the program gets", "default": [] },
+                            "cwd": { "type": "string", "description": "The folder that the program starts in", "default": "${workspaceFolder}" },
+                            "env": { "type": "object", "description": "More variables of the environment", "default": {} }
+                        }
+                    }
+                },
+                "initialConfigurations": [{ "type": "tempra", "request": "launch", "name": "Debug" }]
+            }
+        ]
+    }
+}

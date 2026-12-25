@@ -1566,6 +1566,7 @@ test "adding"
 | `tempra docs` | Writes a page in Markdown about each module, from its comments. It reads `source` and writes to `docs`, unless you name others: `tempra docs library -o pages`. If the folder has a `README.md`, the list of modules begins with it |
 | `tempra new` | Makes the folder of a new project. `--library` makes one for others to use |
 | `tempra add`, `tempra update`, `tempra remove`, `tempra packages` | See [packages](#packages) |
+| `tempra outputs` | Lists the programs and libraries that the project builds, with the file where each one begins |
 | `tempra version` | Says which version of Tempra and LLVM this is, and where it stands |
 | `tempra upgrade` | Replaces this compiler with the newest release, and also the editor if that is next to it. `--check` only looks for one |
 | `tempra language-server`, `tempra debug-adapter` | Help editors |

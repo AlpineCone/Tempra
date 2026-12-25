@@ -236,9 +236,44 @@ def __lldb_init_module(debugger, _):
     debugger.HandleCommand("type category enable tempra")
 
 
+def launchWhenConfigured():
+    """Lets GDB 14 and 15 wait with the program until the editor has sent its breakpoints, as newer versions do."""
+    try:
+        import sys
+
+        # The package has a variable of the same name.
+        import gdb.dap.server
+
+        server = sys.modules["gdb.dap.server"]
+        commands = server._commands
+        if hasattr(server, "DeferredRequest"):
+            return
+        start = commands["launch"]
+        finish = commands["configurationDone"]
+    except (ImportError, AttributeError, KeyError):
+        return
+    waiting = []
+    done = []
+
+    def launch(**arguments):
+        if done:
+            return start(**arguments)
+        waiting.append(arguments)
+
+    def configurationDone(**arguments):
+        finish(**arguments)
+        done.append(True)
+        if waiting:
+            start(**waiting.pop())
+
+    commands["launch"] = launch
+    commands["configurationDone"] = configurationDone
+
+
 try:
     import gdb
 except ImportError:
     import lldb
 else:
     gdb.pretty_printers.append(printerFor)
+    launchWhenConfigured()

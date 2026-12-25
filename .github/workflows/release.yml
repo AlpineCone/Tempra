@@ -40,5 +40,8 @@ jobs:
             esac
           done
           ls -l release tempra-*
+      - name: Pack the extension for Visual Studio Code
+        working-directory: extensions/vscode
+        run: npm ci && npm run package && mv tempra.vsix ../../release
       - run: tempra-linux-x64/tempra version | tee /dev/stderr | grep -qF "Tempra $VERSION "
       - run: gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "Tempra $VERSION" --generate-notes

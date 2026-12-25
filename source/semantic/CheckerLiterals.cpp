@@ -1,6 +1,7 @@
 #include "semantic/Checker.h"
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 #include <utility>
 
@@ -48,6 +49,10 @@ Expr* Checker::checkLiteral(const LiteralExpr& node)
     }
     case TokenKind::Character:
     {
+        if (module->tree.source.tokens[node.firstToken].isBroken)
+        {
+            return errorExpr(range); // The editor asks about programs that are not finished.
+        }
         const std::string bytes = unescape(text.substr(1, text.size() - 2));
         uint32_t code = static_cast<unsigned char>(bytes[0]);
         if (!text.starts_with("'\\x") && code >= 0x80)
@@ -70,6 +75,16 @@ Expr* Checker::checkLiteral(const LiteralExpr& node)
 
 std::string Checker::unescape(std::string_view text)
 {
+    // An escape can be unfinished while somebody writes it.
+    const auto codeAt = [&](size_t from, size_t to)
+    {
+        uint32_t code = 0;
+        if (from < to && to <= text.size())
+        {
+            std::from_chars(text.data() + from, text.data() + to, code, 16);
+        }
+        return code;
+    };
     std::string out;
     for (size_t i = 0; i < text.size(); ++i)
     {
@@ -78,7 +93,11 @@ std::string Checker::unescape(std::string_view text)
             out += text[i];
             continue;
         }
-        const char kind = text[++i];
+        if (++i == text.size())
+        {
+            break;
+        }
+        const char kind = text[i];
         switch (kind)
         {
         case 'n': out += '\n'; break;
@@ -86,13 +105,13 @@ std::string Checker::unescape(std::string_view text)
         case 't': out += '\t'; break;
         case '0': out += '\0'; break;
         case 'x':
-            out += static_cast<char>(std::stoi(std::string(text.substr(i + 1, 2)), nullptr, 16));
+            out += static_cast<char>(codeAt(i + 1, i + 3));
             i += 2;
             break;
         case 'u':
         {
-            const size_t end = text.find('}', i);
-            appendUtf8(out, static_cast<uint32_t>(std::stoul(std::string(text.substr(i + 2, end - i - 2)), nullptr, 16)));
+            const size_t end = std::min(text.find('}', i), text.size());
+            appendUtf8(out, codeAt(i + 2, end));
             i = end;
             break;
         }

@@ -561,7 +561,12 @@ bool buildProgram(Options& options)
     }
     if (programs.size() != 1)
     {
-        return fail(programs.empty() ? "the project builds no program" : "the project builds several programs, so give the name of one");
+        std::string names;
+        for (const ProjectOutput* each : programs)
+        {
+            names += (names.empty() ? "" : ", ") + each->name;
+        }
+        return fail(programs.empty() ? "the project builds no program" : "the project builds several programs, so give the name of one: " + names);
     }
     options = optionsFor(options, graph, *programs[0]);
     return buildOutput(options, graph, *programs[0]);
@@ -613,6 +618,21 @@ bool build(Options& options)
         options.output = fileName(options, llvm::sys::path::stem(options.source).str(), llvm::Triple(tripleOf(options)));
     }
     return compile(options);
+}
+
+bool listOutputs()
+{
+    ProjectGraph graph;
+    if (!openProject(".", TargetOptions(), graph))
+    {
+        return false;
+    }
+    for (const ProjectOutput& output : graph.project.outputs)
+    {
+        const char* const kind = output.kind == OutputKind::Executable ? "program" : "library";
+        std::cout << output.name << "\t" << kind << "\t" << std::filesystem::path(output.source).lexically_relative(graph.project.folder).generic_string() << "\n";
+    }
+    return true;
 }
 
 int test(Options& options)
