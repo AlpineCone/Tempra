@@ -38,3 +38,7 @@ own *var Node f() {}
 int32 await = 5;
 === file a parameter for a value in front of a function
 void f(var this int32 x) {}
+=== body the step comes first
+for (i in 0..10 reversed by 2) {}
+=== body a step without a number
+for (i in 0..10 by) {}

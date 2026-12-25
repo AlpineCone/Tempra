@@ -1,0 +1,5 @@
+#pragma once
+
+// CMake fills this in.
+#define TEMPRA_VERSION "@PROJECT_VERSION@"
+#define TEMPRA_COMMIT "@TEMPRA_COMMIT@" // With its day. Empty without Git.

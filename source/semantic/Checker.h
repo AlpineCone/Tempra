@@ -104,6 +104,16 @@ private:
     using Symbols = std::map<std::string_view, Symbol>;
     std::map<const Module*, Symbols> symbolsOf;
     Module* module = nullptr; ///< Where the code being checked is.
+
+    /// A variable that people have given a name.
+    struct NamedLocal
+    {
+        const Local* local = nullptr;
+        bool cleansUp = false;
+    };
+
+    std::map<std::pair<Module*, uint32_t>, NamedLocal> namedLocals; ///< By where the name begins.
+    std::map<const StructInfo*, bool> cleaningTypes; ///< Whether something happens when a value of them ends.
     std::map<std::string_view, std::vector<Function*>> extensions; ///< The functions of all modules that can be called like methods.
     /// The modules with `unsafe import`, and the headers that they vouch for. Null stands
     /// for all modules, after a public import.
@@ -463,6 +473,8 @@ private:
     bool implements(const Type* type, const TypeInfo& interface);
     /// Whether a pointer to a value of the type can become one to the interface.
     bool hasMethodsOf(const Type* type, const TypeInfo& interface);
+    /// Whether a type is `Owned`, which is the interface here.
+    bool isIndependent(const Type* type, const TypeInfo& interface);
     /// Whether the declaration of the type names the interface.
     bool declares(const Type* type, const TypeInfo& interface);
     /// Whether a value may exist twice. That is not known of a parameter that
@@ -662,7 +674,17 @@ private:
     void resolveGlobal(Global& global);
     /// Whether a name stands before a dot anywhere, also in code for other systems that was left out.
     static bool isMentioned(const Module& module, std::string_view name);
+    /// Whether somebody here can change the file, so that warnings about it help.
+    bool isWatched(const Module& item) const;
+    /// Whether a variable of this type may be there only for what happens at its end.
+    bool cleansUp(const Type* type);
+    /// Whether the name at a token only gets a value.
+    static bool isAssigned(std::span<const Token> tokens, size_t index);
     void reportUnusedImports();
+    void reportUnusedLocals();
+    void reportUnusedParameters();
+    void reportUnusedNames();
+    void reportWarnings();
     /// Whether overloads differ in what they take.
     void checkOverloads();
     void checkOverloads(const std::vector<Function*>& functions);
@@ -788,6 +810,10 @@ private:
     Stmt* checkWhile(const WhileStmt& node);
     Stmt* checkFor(const ForStmt& node);
     const Type* checkRange(const ForStmt& node, Stmt& stmt);
+    /// How far a loop goes in each round, or null if it is always 1.
+    Expr* checkStep(const ForStmt& node, const Type* type);
+    /// Reports that something can only be read from its start to its end.
+    void requireForward(const ForStmt& node, const Expr* sequence);
     /// Whether the type declares 'Iterable', or is a pointer to one that does.
     bool givesItems(const Type* type);
     /// A local that the code cannot name.

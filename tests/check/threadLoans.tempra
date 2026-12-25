@@ -14,3 +14,5 @@ void use()
     threads.changeEach(var values, (value) => { value += others[0]; });
     threads.changeEach(var values, (value) => { value += values[0]; }); //! 'values'
 }
+
+// options: --warnings none

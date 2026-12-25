@@ -1,0 +1,67 @@
+import std.console;
+import std.time;
+
+void main()
+{
+    val date = time.DateTime { year = 2026, month = 3, day = 5, hour = 15, minute = 7, second = 9, nanosecond = 120_000_000 };
+    for (pattern in ["yyyy-MM-dd HH:mm:ss.fff", "d.M.yy H:m", "dddd, MMMM d, yyyy", "ddd, dd MMM yyyy 'at' hh:mm tt", "h tt", "f", "'today'", "", "Q yyyy"])
+    {
+        console.print("[{date.toText(pattern)}] ");
+    }
+    console.printLine("");
+    for (text in ["2026-12-22", "2026-12-22 23:33", "2026-12-22T23:33:21.5", "2026-02-29", "2024-02-29", "2026-1-2", "2026-12-22 25:00", "2026-12-22x", "2026-12-22T23:33:21Z", ""])
+    {
+        val read = time.DateTime.parse(text) catch (error)
+        {
+            console.printLine("{text}: {error}");
+            continue;
+        };
+        console.printLine("{read:.1}");
+    }
+    for (text in ["2026-12-22T23:33:21Z", "2026-12-22 23:33:21.123456789123+01:00", "2026-12-22T23:33:21-0530", "2026-12-22 23:33:21"])
+    {
+        val moment = time.Time.parse(text) catch (error)
+        {
+            console.printLine("{text}: {error}");
+            continue;
+        };
+        console.printLine("{moment.toUtc():.9} {moment.toText()}");
+    }
+    val samples = [["24.12.95 18:30", "dd.MM.yy HH:mm"], ["1/2/2026 12:05 am", "M/d/yyyy h:mm tt"], ["12 PM", "h tt"], ["Tue, 22 dec 2026", "ddd, d MMM yyyy"],
+        ["22 December 2026 at 9.25", "d MMMM yyyy 'at' s.ff"], ["31.04.2026", "dd.MM.yyyy"], ["31-12", "dd.MM"], ["13 pm", "h tt"], ["7", "HH"]];
+    for (sample in samples)
+    {
+        val read = time.DateTime.parse(sample[0], sample[1]) catch (error)
+        {
+            console.printLine("{sample[0]}: {error}");
+            continue;
+        };
+        console.printLine("{read:.2}");
+    }
+}
+
+// prints:
+// [2026-03-05 15:07:09.120] [5.3.26 15:7] [Thursday, March 5, 2026] [Thu, 05 Mar 2026 at 03:07 PM] [3 PM] [1] [today] [] [Q 2026]
+// 2026-12-22 00:00:00.0
+// 2026-12-22 23:33:00.0
+// 2026-12-22 23:33:21.5
+// 2026-02-29: there is no such date
+// 2024-02-29 00:00:00.0
+// 2026-1-2: the character 7 does not belong to a date
+// 2026-12-22 25:00: there is no such date
+// 2026-12-22x: the character 11 does not belong to a date
+// 2026-12-22T23:33:21Z: the character 20 does not belong to a date
+// : the character 1 does not belong to a date
+// 2026-12-22 23:33:21.000000000 2026-12-22T23:33:21Z
+// 2026-12-22 22:33:21.123456789 2026-12-22T22:33:21Z
+// 2026-12-23 05:03:21.000000000 2026-12-23T05:03:21Z
+// 2026-12-22 23:33:21: the character 20 does not belong to a date
+// 1995-12-24 18:30:00.00
+// 2026-01-02 00:05:00.00
+// 1970-01-01 12:00:00.00
+// 2026-12-22 00:00:00.00
+// 2026-12-22 00:00:09.25
+// 31.04.2026: there is no such date
+// 31-12: the character 3 does not belong to a date
+// 13 pm: there is no such date
+// 7: the character 2 does not belong to a date

@@ -628,6 +628,8 @@ KEYWORDS = [  # A program with a '|', names that must be suggested there, and na
     ("!int32 a() { return 1; }\nvoid main() {\n    val b = a() c|\n}\n", "catch", "true"),
     ("void main() {\n    val b = if (true) 1 e|\n}\n", "else", "true"),
     ("void main() {\n    for (a |) {}\n}\n", "in", "true"),
+    ("void main() {\n    for (a in 0..9 |) {}\n}\n", "by reversed", "true"),
+    ("void main() {\n    for (a in 0..9 by 2 |) {}\n}\n", "reversed", "by true"),
     ("void main() {\n    for (|) {}\n}\n", "var", "true"),
     ("enum K { Small(int32 a), Large }\nvoid main() {\n    val k = K.Large;\n    switch (k)\n    {\n        |\n    }\n}\n", ".Small .Large else", "main if"),
     ("enum K { Small, Large }\nvoid main() {\n    K k = |;\n}\n", ".Small .Large K if", "else"),

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "text/Diagnostics.h"
+
 #include <llvm/ADT/IntrusiveRefCntPtr.h>
 #include <llvm/Support/VirtualFileSystem.h>
 
@@ -27,6 +29,8 @@ struct COptions
     /// Whether the C library is the one that the compiler brings along. For Linux, that is
     /// musl or what programs need for glibc, as `triple` says.
     bool isSelfContained = false;
+    WarningLevel warnings = WarningLevel::Usual;
+    bool warningsAreErrors = false;
     bool isLibraryItself = false; ///< Whether this is about files of that library.
     bool keepsComments = false; ///< Whether an editor wants to show those of the headers.
 };

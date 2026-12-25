@@ -501,7 +501,19 @@ The condition is a `bool`. Numbers and pointers are none.
 | `for (key, value in map)` | The keys and values of a map. The value can have `var` |
 | `for (x in iterator)` | What `next()` gives, until it is null |
 
-The start of a range is not behind its end: then the loop does not run at all. The sequence cannot change while a loop goes over it.
+If a range ends before it starts, the loop does not run at all. The sequence cannot change while a loop goes over it.
+
+Behind what a loop goes over, `by` says how far it goes in each round, and `reversed` lets it start at the end:
+
+```tempra
+val items = ["a", "b", "c"];
+for (i in 0..10 by 3) {}            // 0, 3, 6 and 9
+for (i in 0..10 reversed) {}        // 9 down to 0
+for (i in 0..10 by 3 reversed) {}   // 9, 6, 3 and 0: the same ones as without 'reversed'
+for (i, x in items by 2) {}         // Every other item, with its index
+```
+
+The step is above 0. The smaller end of a range always comes first, also with `reversed`. An iterator can only go forwards, one item at a time. `by` and `reversed` can be names everywhere else.
 
 A loop can have a name in front, for a `break` or `continue` from an inner one:
 
@@ -1041,6 +1053,7 @@ These interfaces of the [core library](library/core.basics.md) mean something to
 | `Equatable`, `Hashable` | `==`, and keys of a map. Most types have both by themselves |
 | `Copyable` | Whether the value is copied. The compiler knows that by itself |
 | `Sendable`, `ThreadSafe` | What [threads](#threads) can do with it |
+| `Owned` | It points to nothing that belongs to someone else, so it can be kept for any time |
 
 ## Unions
 
@@ -1513,9 +1526,10 @@ A package is another project that this one uses. Its modules are imported with i
 | Command | What it does |
 |---|---|
 | `tempra add <name>` | Adds a package from [TempraPackages](https://github.com/AlpineCone/TempraPackages). `tempra add --list` shows which there are |
-| `tempra add <git address> [folder in it] [--version <tag or branch>]` | Adds one from any Git repository |
+| `tempra add <git address> [folder in it] [--version <tag, branch or commit>]` | Adds one from any Git repository |
 | `tempra add <folder>` | Uses a project on this computer, where it is |
-| `tempra update [<name> [<version>]]` | Fetches the newest version of one package, or of all, and what is missing |
+| `tempra update [<name> [<version>]]` | Fetches the newest version of one package, or of all |
+| `tempra update --missing` | Fetches what is not in `libraries`, exactly as the project lists it |
 | `tempra remove <name>` | Takes one away, with its copy in `libraries` |
 | `tempra packages` | Lists them |
 
@@ -1524,6 +1538,7 @@ These commands copy the package into `libraries` and change `packages` in `proje
 - **Packages of packages** come along by themselves. Only the project that lists a package can import its modules.
 - **What the project lists itself decides** for everybody. If two packages bring different versions of the same C code, the compiler names both, and adding that package to the project settles it.
 - **`tempra update`** follows a branch to its end. From a version such as `v1.4.0` it goes to the newest one with the same first number, and mentions if there is a higher one. `tempra update lines v2.0.0` goes there. A copy that was changed by hand is left alone, unless you say `--force`.
+- **Every package stays at one commit** until you update it. The project lists the `commit` and a `hash` of the files, so `tempra update --missing` gives everybody the same ones, even if somebody has moved a branch or a tag. If the version is a commit itself, `tempra update` changes nothing.
 
 A static library contains everything that it needs: the C and C++ files of the project, its packages, and other static libraries. It also names the libraries of the system, and linkers read that, so a program that links the library names nothing else. Linkers for Linux other than LLD ignore those names and want them, for example `-lm`.
 
@@ -1551,6 +1566,8 @@ test "adding"
 | `tempra docs` | Writes a page in Markdown about each module, from its comments. It reads `source` and writes to `docs`, unless you name others: `tempra docs library -o pages`. If the folder has a `README.md`, the list of modules begins with it |
 | `tempra new` | Makes the folder of a new project. `--library` makes one for others to use |
 | `tempra add`, `tempra update`, `tempra remove`, `tempra packages` | See [packages](#packages) |
+| `tempra version` | Says which version of Tempra and LLVM this is, and where it stands |
+| `tempra upgrade` | Replaces this compiler with the newest release, and also the editor if that is next to it. `--check` only looks for one |
 | `tempra language-server`, `tempra debug-adapter` | Help editors |
 
 | Option | Meaning |
@@ -1563,6 +1580,8 @@ test "adding"
 | `--overflow <stop\|wrap>` | What a number does that gets too large |
 | `-g` | Debug information. It is always there with `-O0` |
 | `--strip` | No debug information and no names |
+| `--warnings <level>` | `none`, `usual` or `all`. See [warnings](#warnings) |
+| `--warnings-as-errors` | Fails if there is a warning, for tests on a server |
 | `--dynamic` | Uses the C library of the system where the program runs, on Linux |
 | `--no-console` | No console window, on Windows |
 | `-l<library>` `-I<folder>` `-D<name>` `--framework <name>` `--sysroot <folder>` | For C and the linker |
@@ -1570,6 +1589,17 @@ test "adding"
 The commands also take files in C and C++ alone, so `tempra build -O2 main.c shapes.cpp -o shapes` is a complete C and C++ compiler. In a project, `source = "c/main.c"` says the same about an output.
 
 Every compiler builds for every target. Only C code for macOS that uses Apple's own headers needs those, with `--sysroot`.
+
+### Warnings
+
+The compiler warns about code that works but has something left over. `usual`, the level without an option, names
+
+- imports and variables that nothing uses,
+- variables that only get values which nobody reads.
+
+`all` also names parameters that a function does not need, and functions, types and variables of a file that the file does not use and that are not `public`. The name `_` is for what has to be there but is not needed: `for (_ in 0..3)`. A variable whose type has a destructor is never named, because its end does something.
+
+A project chooses its level with `warnings = .All`. The same level counts for C and C++, where `usual` is what Clang says without options, and `all` is `-Wall -Wextra`. Packages never warn.
 
 ### Fast programs
 

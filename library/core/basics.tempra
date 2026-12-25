@@ -143,6 +143,13 @@ public interface ThreadSafe : Sendable
 {
 }
 
+/// Values that contain all that they need, so they can be kept for any time. The compiler
+/// knows this for every type: `string` is one, and `str` is not, because it points to
+/// letters somewhere else.
+public interface Owned
+{
+}
+
 /// Puts another value in a place, and returns the one that was there.
 public T exchange<T>(var T place, own T value)
 {

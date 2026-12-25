@@ -175,3 +175,5 @@ void print(str x)
         print(i);
     }
 }
+
+// options: --warnings none

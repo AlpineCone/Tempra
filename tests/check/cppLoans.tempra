@@ -39,3 +39,5 @@ void main()
         all.clear(); //! 'all' cannot be borrowed again here
     }
 }
+
+// options: --warnings none

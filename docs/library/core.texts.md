@@ -406,7 +406,7 @@ Uses bytes as a text. [`isUtf8`](#isutf8) tells whether they are one.
 ### NumberError
 
 ```tempra declaration
-enum NumberError
+enum NumberError : Formattable
 {
     Empty,
     WrongCharacter(usize position),
@@ -415,6 +415,10 @@ enum NumberError
 ```
 
 Why a text is no number.
+
+- `void format(*var TextWriter writer, FormatOptions options)`
+
+  Writes a short sentence for people, without a point.
 
 ### parse
 
@@ -425,6 +429,8 @@ NumberError!N parse<N : Number>(this str text)
 Reads a number, such as "-12" or "6.02e23". All of the text must belong to it. A type
 with a fraction gets the number that is nearest, and reads "inf" and "nan" as well.
 
+The number can look as it does in code: "0x1F", "0b101", "0o17" and "1_000_000" are good.
+
     val count = "12".parse<int32>() catch (_) 0;
 
 ```tempra declaration
@@ -432,4 +438,4 @@ NumberError!I parse<I : Integer>(this str text, uint32 radix)
 ```
 
 Reads a whole number in another base from 2 to 36, such as "ff" with base 16. There is
-no prefix such as "0x".
+no prefix such as "0x", and no `_`.

@@ -57,3 +57,5 @@ void mapLoops()
     ages.clear(); //! 'ages'
     _ = kept.length;
 }
+
+// options: --warnings none

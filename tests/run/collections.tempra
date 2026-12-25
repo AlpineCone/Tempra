@@ -14,12 +14,6 @@ struct Noisy
     }
 }
 
-struct Person
-{
-    string name;
-    int32 age;
-}
-
 void show([]int32 items)
 {
     for (item in items)

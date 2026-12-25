@@ -103,7 +103,7 @@ std::string PackageList::textOf(const ProjectPackage& package)
     std::string made = "Package\n{\n";
     for (const auto& [name, value] : {std::pair("name", &package.name), std::pair("path", &package.path),
              std::pair("address", &package.address), std::pair("version", &package.version), std::pair("folder", &package.folder),
-             std::pair("hash", &package.hash)})
+             std::pair("commit", &package.commit), std::pair("hash", &package.hash)})
     {
         if (!value->empty())
         {

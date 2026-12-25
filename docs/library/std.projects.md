@@ -15,6 +15,7 @@ It can ask for `target.system`, and cannot do anything outside of its own files.
 | Name | What it is |
 |---|---|
 | [`OutputKind`](#outputkind) | What a build makes. |
+| [`Warnings`](#warnings) | What the compiler has to say besides errors. |
 | [`Output`](#output) | A program or library that a project builds. |
 | [`Package`](#package) | Another project whose modules this one uses. |
 | [`Project`](#project) | The file `project.tempra` has one value of this type, called `project`. |
@@ -32,6 +33,25 @@ enum OutputKind
 ```
 
 What a build makes.
+
+### Warnings
+
+```tempra declaration
+enum Warnings
+```
+
+What the compiler has to say besides errors.
+
+- `None`
+
+- `Usual`
+
+  Imports and variables that nothing uses.
+
+- `All`
+
+  Also parameters that nothing uses, and functions, types and variables of a file that
+  nobody else could use.
 
 ### Output
 
@@ -108,11 +128,15 @@ this, and `tempra update` changes it.
 
 - `string version = ""`
 
-  The version there, which is a tag or a branch.
+  The version there, which is a tag, a branch, or the number of a commit.
 
 - `string folder = ""`
 
   Its folder in that repository, if that has more than the package.
+
+- `string commit = ""`
+
+  The commit that was copied. `tempra update --missing` gets exactly this one again.
 
 - `string hash = ""`
 
@@ -180,3 +204,8 @@ the folder of that file.
   Whether the code loads libraries of the system while it runs, as SDL does for windows
   and sound. Programs for Linux then use the C library of the system where they run. They
   can still be built on every system.
+
+- `Warnings warnings = .Usual`
+
+  What the compiler reports about the files of the project. Those of packages are the
+  business of their authors.

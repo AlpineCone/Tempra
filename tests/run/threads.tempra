@@ -58,6 +58,19 @@ int64 sumOf([]int64 numbers)
         }
     });
     console.printLine("{lengths.load()} {jobs.take() == null}");
+
+    // What a function finds out while nobody else uses the value.
+    val words = threads.Locked<List<string>>(List<string>());
+    threads.together(() =>
+    {
+        words.use((list) => { list.add("one"); });
+        words.use((list) => { list.add("two"); });
+    }, () =>
+    {
+        ?string second = words.getWhen((list) => list.length == 2, (list) => list.removeLast());
+        console.printLine("{second ?? "none"}");
+    });
+    console.printLine("{words.get((list) => list.length)} {words.get((list) => list[0].clone())}");
 }
 
 // prints:
@@ -67,3 +80,5 @@ int64 sumOf([]int64 numbers)
 // 1 7
 // 6 499512
 // 590 true
+// two
+// 1 one

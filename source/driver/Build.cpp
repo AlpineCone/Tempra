@@ -172,6 +172,7 @@ bool readProgram(const Options& options, const FileReader& read, Analysis& analy
         return false;
     }
     analysis.options = options;
+    analysis.set.warnings = options.warnings.value_or(WarningLevel::Usual);
     if (std::ranges::any_of(analysis.set.headers, &Module::isCpp))
     {
         analysis.options.usesCpp = true;
@@ -210,6 +211,11 @@ bool analyze(const Options& options, Analysis& analysis)
         checkProgram(analysis);
     }
     std::cerr << analysis.set.render();
+    if (const size_t count = analysis.set.countWarnings(); count != 0 && options.warningsAreErrors && !analysis.set.hasErrors())
+    {
+        return fail(count == 1 ? "there is a warning, and '--warnings-as-errors' was given"
+                               : std::format("there are {} warnings, and '--warnings-as-errors' was given", count));
+    }
     return !analysis.set.hasErrors();
 }
 

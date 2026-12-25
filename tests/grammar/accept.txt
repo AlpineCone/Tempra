@@ -186,3 +186,8 @@ val a = f() catch (e) { return; }
 int32 b = f() ?? g() catch (_) { fail e; }
 c.d += try f() catch (e) { break; }
 val h = f() catch (e) { return; };
+=== body loops with a step, and backwards
+for (i in 0..10 by 2) { f(i); }
+for (i in a..=b by c + 1 reversed) { f(i); }
+for (i, var x in g(y) reversed) { x = i; }
+for (reversed in by reversed) {}

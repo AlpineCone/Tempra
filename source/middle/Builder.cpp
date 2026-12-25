@@ -1684,6 +1684,147 @@ void Builder::whileStatement(const Stmt& stmt)
     enter(after);
 }
 
+void Builder::countedLoop(const Stmt& stmt, const Type* type, const Place& counter, const Place& last, bool isInclusive, llvm::function_ref<void()> round)
+{
+    const uint32_t test = newBlock();
+    const uint32_t body = newBlock();
+    const uint32_t next = newBlock();
+    const uint32_t after = newBlock();
+    const auto compute = [&](BinaryOperator op, const Type* result, Operand left, Operand right)
+    {
+        const Place made = fresh(result);
+        Value combined = value(ValueKind::Binary, result, {std::move(left), std::move(right)});
+        combined.binary = op;
+        assign(made, std::move(combined));
+        return made;
+    };
+    const auto branchOn = [&](BinaryOperator op, Operand left, Operand right, uint32_t yes, uint32_t no)
+    { finish(ExitKind::Branch, {yes, no}, read(compute(op, program.types.boolean, std::move(left), std::move(right)))); };
+    // Between those two, there are no characters.
+    const auto leaveGap = [&](const Place& place, uint64_t inside, uint64_t outside)
+    {
+        if (!type->is(TypeKind::Character) || type->bits != 32)
+        {
+            return;
+        }
+        const uint32_t skip = newBlock();
+        const uint32_t done = newBlock();
+        branchOn(BinaryOperator::Equal, read(place), number(inside, type), skip, done);
+        enter(skip);
+        assign(place, value(ValueKind::Use, type, {number(outside, type)}));
+        jump(done);
+        enter(done);
+    };
+    const auto move = [&](bool isDown)
+    {
+        assign(counter, value(ValueKind::Use, type, {read(compute(isDown ? BinaryOperator::WrapSubtract : BinaryOperator::WrapAdd, type, read(counter), number(1, type)))}));
+        leaveGap(counter, isDown ? 0xDFFF : 0xD800, isDown ? 0xD7FF : 0xE000);
+    };
+    const auto runBody = [&]
+    {
+        loops.push_back({&stmt, next, after, scopes.size()});
+        enter(body);
+        round();
+        jump(next);
+        loops.pop_back();
+        enter(next);
+    };
+    const BinaryOperator isBefore = isInclusive ? BinaryOperator::LessEqual : BinaryOperator::Less;
+    if (stmt.step != nullptr)
+    {
+        // The rounds are counted, because the number after the last one may not exist.
+        // In the check of generic code, the type is not known yet.
+        const Type* unsignedType = type->is(TypeKind::Parameter) ? type : program.types.integer(type->bits, false);
+        const auto as = [&](const Type* wanted, Operand same)
+        {
+            const Place made = fresh(wanted);
+            Value converted = value(ValueKind::Convert, wanted, {std::move(same)});
+            converted.conversion = Conversion::Truncate;
+            assign(made, std::move(converted));
+            return made;
+        };
+        const Place wanted = fresh(type);
+        assign(wanted, value(ValueKind::Use, type, {operand(*stmt.step)}));
+        if (stmt.step->kind != ExprKind::Integer)
+        {
+            const uint32_t wrong = newBlock();
+            const uint32_t good = newBlock();
+            branchOn(BinaryOperator::Less, read(wanted), number(1, type), wrong, good);
+            enter(wrong);
+            Expr* text = program.arena.create<Expr>();
+            text->kind = ExprKind::String;
+            text->type = program.types.text;
+            text->range = here;
+            text->text = "a loop needs a step above 0";
+            finish(ExitKind::Panic, {}, constant(*text));
+            enter(good);
+        }
+        const Place step = as(unsignedType, read(wanted));
+        const Place first = as(unsignedType, read(counter));
+        const Place rounds = fresh(unsignedType);
+        const Place done = fresh(unsignedType);
+        const uint32_t start = newBlock();
+        branchOn(isBefore, read(counter), read(last), start, after);
+        enter(start);
+        Place distance = compute(BinaryOperator::WrapSubtract, unsignedType, read(as(unsignedType, read(last))), read(first));
+        if (!isInclusive)
+        {
+            distance = compute(BinaryOperator::WrapSubtract, unsignedType, read(distance), number(1, unsignedType));
+        }
+        assign(rounds, value(ValueKind::Use, unsignedType, {read(compute(BinaryOperator::Divide, unsignedType, read(distance), read(step)))}));
+        assign(done, value(ValueKind::Use, unsignedType, {number(0, unsignedType)}));
+        jump(test);
+        enter(test);
+        const Place count = stmt.isReversed ? compute(BinaryOperator::WrapSubtract, unsignedType, read(rounds), read(done)) : done;
+        const Place way = compute(BinaryOperator::WrapMultiply, unsignedType, read(count), read(step));
+        assign(counter, value(ValueKind::Use, type, {read(as(type, read(compute(BinaryOperator::WrapAdd, unsignedType, read(first), read(way)))))}));
+        jump(body);
+        runBody();
+        const uint32_t more = newBlock();
+        branchOn(BinaryOperator::Equal, read(done), read(rounds), after, more);
+        enter(more);
+        assign(done, value(ValueKind::Use, unsignedType, {read(compute(BinaryOperator::WrapAdd, unsignedType, read(done), number(1, unsignedType)))}));
+    }
+    else if (stmt.isReversed)
+    {
+        const Place first = fresh(type);
+        assign(first, value(ValueKind::Use, type, {read(counter)}));
+        const uint32_t start = newBlock();
+        branchOn(isBefore, read(counter), read(last), start, after);
+        enter(start);
+        assign(counter, value(ValueKind::Use, type, {read(last)}));
+        if (!isInclusive)
+        {
+            move(true);
+        }
+        jump(test);
+        enter(test);
+        jump(body);
+        runBody();
+        const uint32_t more = newBlock();
+        branchOn(BinaryOperator::Equal, read(counter), read(first), after, more);
+        enter(more);
+        move(true);
+    }
+    else
+    {
+        jump(test);
+        enter(test);
+        branchOn(isBefore, read(counter), read(last), body, after);
+        runBody();
+        if (isInclusive)
+        {
+            // The number after the last one may not exist.
+            const uint32_t more = newBlock();
+            branchOn(BinaryOperator::Equal, read(counter), read(last), after, more);
+            enter(more);
+        }
+        move(false);
+    }
+    jump(test);
+    enter(after);
+}
+
 void Builder::rangeLoop(const Stmt& stmt)
 {
     push();
@@ -1693,59 +1834,19 @@ void Builder::rangeLoop(const Stmt& stmt)
     assign(counter, value(ValueKind::Use, type, {std::move(bounds[0])}));
     const Place last = fresh(type);
     assign(last, value(ValueKind::Use, type, {std::move(bounds[1])}));
-    const uint32_t test = newBlock();
-    const uint32_t body = newBlock();
-    const uint32_t next = newBlock();
-    const uint32_t after = newBlock();
-    const auto branchOn = [&](BinaryOperator op, uint32_t yes, uint32_t no)
-    {
-        const Place result = fresh(program.types.boolean);
-        Value compared = value(ValueKind::Binary, program.types.boolean, {read(counter), read(last)});
-        compared.binary = op;
-        assign(result, std::move(compared));
-        finish(ExitKind::Branch, {yes, no}, read(result));
-    };
-    jump(test);
-    enter(test);
-    branchOn(stmt.isInclusive ? BinaryOperator::LessEqual : BinaryOperator::Less, body, after);
-    loops.push_back({&stmt, next, after, scopes.size()});
-    enter(body);
-    inScope(
+    countedLoop(stmt, type, counter, last, stmt.isInclusive,
         [&]
         {
-            const uint32_t item = declareLocal(*stmt.local);
-            begin(item);
-            assign(variablePlace(item), value(ValueKind::Use, type, {read(counter)}));
-            endLater(item);
-            statement(*stmt.body);
+            inScope(
+                [&]
+                {
+                    const uint32_t item = declareLocal(*stmt.local);
+                    begin(item);
+                    assign(variablePlace(item), value(ValueKind::Use, type, {read(counter)}));
+                    endLater(item);
+                    statement(*stmt.body);
+                });
         });
-    jump(next);
-    loops.pop_back();
-    enter(next);
-    if (stmt.isInclusive)
-    {
-        // The number after the last one may not exist.
-        const uint32_t step = newBlock();
-        branchOn(BinaryOperator::Equal, after, step);
-        enter(step);
-    }
-    Value more = value(ValueKind::Binary, type, {read(counter), number(1, type)});
-    more.binary = BinaryOperator::WrapAdd;
-    assign(counter, std::move(more));
-    if (type->is(TypeKind::Character) && type->bits == 32)
-    {
-        // Between those two, there are no characters.
-        const Place isGap = fresh(program.types.boolean);
-        Value compared = value(ValueKind::Binary, program.types.boolean, {read(counter), number(0xD800, type)});
-        compared.binary = BinaryOperator::Equal;
-        assign(isGap, std::move(compared));
-        const uint32_t skip = newBlock();
-        finish(ExitKind::Branch, {skip, test}, read(isGap));
-        enter(skip);
-        assign(counter, value(ValueKind::Use, type, {number(0xE000, type)}));
-    }
-    jump(test);
-    enter(after);
     pop();
 }
 
@@ -1771,61 +1872,44 @@ void Builder::elementLoop(const Stmt& stmt)
     assign(length, std::move(count));
     const Place counter = fresh(usize);
     assign(counter, value(ValueKind::Use, usize, {number(0, usize)}));
-    const uint32_t test = newBlock();
-    const uint32_t body = newBlock();
-    const uint32_t next = newBlock();
-    const uint32_t after = newBlock();
-    jump(test);
-    enter(test);
-    const Place isLess = fresh(program.types.boolean);
-    Value compared = value(ValueKind::Binary, program.types.boolean, {read(counter), read(length)});
-    compared.binary = BinaryOperator::Less;
-    assign(isLess, std::move(compared));
-    finish(ExitKind::Branch, {body, after}, read(isLess));
-    loops.push_back({&stmt, next, after, scopes.size()});
-    enter(body);
-    inScope(
+    countedLoop(stmt, usize, counter, length, false,
         [&]
         {
-            const Place index = fresh(usize);
-            assign(index, value(ValueKind::Use, usize, {read(counter)}));
-            const Place part = with(follow(slice, sliceType), {StepKind::Index, index.variable, 0, element});
-            Operand content = stmt.isAlias ? addressOf(part, isMutable)
-                : stmt.byPointer           ? addressOf(part, isMutable, stmt.local->type)
-                                           : read(part);
-            const Type* type = content.type;
-            const uint32_t item = declareLocal(*stmt.local);
-            graph->variables[item].type = type;
-            graph->variables[item].isAddress = stmt.isAlias;
-            begin(item);
-            assign(variablePlace(item), value(ValueKind::Use, type, {std::move(content)}));
-            endLater(item);
-            if (stmt.index != nullptr)
-            {
-                Operand first = read(counter);
-                if (keys)
+            inScope(
+                [&]
                 {
-                    const Place key = with(follow(*keys, keysType), {StepKind::Index, index.variable, 0, keysType->element});
-                    first = stmt.index->isAlias ? addressOf(key, false) : read(key);
-                }
-                const Type* firstType = first.type;
-                const uint32_t shown = declareLocal(*stmt.index);
-                graph->variables[shown].type = firstType;
-                graph->variables[shown].isAddress = stmt.index->isAlias;
-                begin(shown);
-                assign(variablePlace(shown), value(ValueKind::Use, firstType, {std::move(first)}));
-                endLater(shown);
-            }
-            statement(*stmt.body);
+                    const Place index = fresh(usize);
+                    assign(index, value(ValueKind::Use, usize, {read(counter)}));
+                    const Place part = with(follow(slice, sliceType), {StepKind::Index, index.variable, 0, element});
+                    Operand content = stmt.isAlias ? addressOf(part, isMutable)
+                        : stmt.byPointer           ? addressOf(part, isMutable, stmt.local->type)
+                                                   : read(part);
+                    const Type* type = content.type;
+                    const uint32_t item = declareLocal(*stmt.local);
+                    graph->variables[item].type = type;
+                    graph->variables[item].isAddress = stmt.isAlias;
+                    begin(item);
+                    assign(variablePlace(item), value(ValueKind::Use, type, {std::move(content)}));
+                    endLater(item);
+                    if (stmt.index != nullptr)
+                    {
+                        Operand first = read(counter);
+                        if (keys)
+                        {
+                            const Place key = with(follow(*keys, keysType), {StepKind::Index, index.variable, 0, keysType->element});
+                            first = stmt.index->isAlias ? addressOf(key, false) : read(key);
+                        }
+                        const Type* firstType = first.type;
+                        const uint32_t shown = declareLocal(*stmt.index);
+                        graph->variables[shown].type = firstType;
+                        graph->variables[shown].isAddress = stmt.index->isAlias;
+                        begin(shown);
+                        assign(variablePlace(shown), value(ValueKind::Use, firstType, {std::move(first)}));
+                        endLater(shown);
+                    }
+                    statement(*stmt.body);
+                });
         });
-    jump(next);
-    loops.pop_back();
-    enter(next);
-    Value more = value(ValueKind::Binary, usize, {read(counter), number(1, usize)});
-    more.binary = BinaryOperator::WrapAdd;
-    assign(counter, std::move(more));
-    jump(test);
-    enter(after);
     pop();
 }
 

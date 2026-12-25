@@ -250,3 +250,5 @@ enum Shape
 void keep(own string name)
 {
 }
+
+// options: --warnings none

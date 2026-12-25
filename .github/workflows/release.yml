@@ -1,0 +1,44 @@
+name: Release
+
+# Makes a release of the version in CMakeLists.txt out of what the last good test run of this
+# commit has built. `tempra upgrade` gets it from there.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get what the tests have built
+        run: |
+          run=$(gh run list --workflow test.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          if [ -z "$run" ]; then echo "::error::the tests of this commit have not passed yet"; exit 1; fi
+          gh run download "$run" --dir built
+      - name: Pack
+        run: |
+          version=$(sed -n 's/^project(tempra VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir release
+          echo "$version" > release/version.txt
+          for system in linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows-arm64; do
+            name=tempra-$system
+            mkdir "$name"
+            cp LICENSE docs/guide.md "$name/"
+            cp $(find "built/tempra-$system" "built/editor-$system" -type f \( -name tempra -o -name tempra.exe -o -name tempraEditor -o -name tempraEditor.exe \)) "$name/"
+            chmod +x "$name"/tempra*
+            case $system in
+              windows-*) zip -qr "release/$name.zip" "$name" ;;
+              *) tar -czf "release/$name.tar.gz" "$name" ;;
+            esac
+          done
+          ls -l release tempra-*
+      - run: tempra-linux-x64/tempra version | tee /dev/stderr | grep -qF "Tempra $VERSION "
+      - run: gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "Tempra $VERSION" --generate-notes

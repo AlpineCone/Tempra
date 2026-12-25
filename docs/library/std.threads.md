@@ -188,6 +188,18 @@ A value that only one thread can use at a time.
   Waits until the condition holds, and calls the function then. The condition is
   looked at again whenever another thread has used the value.
 
+- `R get<R : Owned>(R(var T) work)`
+
+  The same, and returns what the function gives back. That cannot point into the value.
+
+      val largest = prices.get((list) => list.max() ?? 0);
+
+- `R getWhen<R : Owned>(bool(T) condition, R(var T) work)`
+
+  The same as `useWhen`, and returns what the function gives back.
+
+      val next = waiting.getWhen((list) => list.length > 0, (list) => list.takeAt(0));
+
 - `T exchange(own T newValue)`
 
   Puts another value there, and returns the one that was there.

@@ -39,6 +39,7 @@ struct ProjectPackage
     std::string address{};
     std::string version{};
     std::string folder{};
+    std::string commit{};
     std::string hash{};
 };
 
@@ -54,6 +55,7 @@ struct Project : ProjectParts
     std::vector<std::string> includeFolders;
     std::vector<std::string> definitions;
     bool loadsLibraries = false;
+    WarningLevel warnings = WarningLevel::Usual;
     std::set<std::string> packageFiles; ///< Those of `files` that belong to a package.
 };
 
@@ -77,8 +79,9 @@ struct ProjectGraph
 /// The folder with `project.tempra` that a folder belongs to, if there is one.
 std::optional<std::filesystem::path> findProject(const std::filesystem::path& start);
 
-/// Reads only what stands in the `project.tempra` of a folder. Prints what is wrong with it.
-bool readProject(const std::filesystem::path& folder, const TargetOptions& target, Project& project);
+/// Reads only what stands in the `project.tempra` of a folder. Prints what is wrong with it, without
+/// warnings if somebody else wrote it.
+bool readProject(const std::filesystem::path& folder, const TargetOptions& target, Project& project, bool isOwn = true);
 
 /// Reads the project in a folder and its packages, for one target. Prints what is wrong with it.
 bool loadProject(const std::filesystem::path& folder, const TargetOptions& target, ProjectGraph& graph);

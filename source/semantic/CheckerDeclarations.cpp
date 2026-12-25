@@ -1086,7 +1086,9 @@ void Checker::findSources(Function& function)
             }
             function.sources.push_back({isThis ? -1 : static_cast<int>(found - function.parameters.begin()), true});
         }
-        if (success != nullptr && !success->isError() && !holdsBorrow(success) && !isAbstract(success))
+        // Generic code says it for the types that do point somewhere.
+        const bool isOfGeneric = !function.arguments.empty() || (function.owner != nullptr && !function.owner->arguments.empty());
+        if (success != nullptr && !success->isError() && !holdsBorrow(success) && !isAbstract(success) && !isOfGeneric)
         {
             error(rangeOf(declaration.sources[0]), "{} does not point into anything, so 'from' has no meaning here", quoted(success));
         }
@@ -1260,21 +1262,6 @@ void Checker::resolveGlobal(Global& global)
     global.state = State::Done;
 }
 
-bool Checker::isMentioned(const Module& module, std::string_view name)
-{
-    const auto& tokens = module.tree.source.tokens;
-    for (size_t i = 1; i < tokens.size(); ++i)
-    {
-        // The end of 'import std.name.other;' does not count.
-        if (tokens[i].kind == TokenKind::Dot && module.file->text(tokens[i - 1].range) == name &&
-            (i < 2 || (tokens[i - 2].kind != TokenKind::Dot && tokens[i - 2].kind != TokenKind::Import)))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 void Checker::checkOverloads()
 {
     for (Module& item : set.modules)
@@ -1330,25 +1317,6 @@ void Checker::checkOverloads(const std::vector<Function*>& functions)
                 errorWithHint(range, std::format("this '{}' takes the same as the one on line {}", later.name, line),
                     "functions with one name must differ in the types of their parameters");
                 break;
-            }
-        }
-    }
-}
-
-void Checker::reportUnusedImports()
-{
-    for (Module& item : set.modules)
-    {
-        // With an error somewhere, the use may just not have been reached.
-        if (set.hasErrors())
-        {
-            return;
-        }
-        for (const auto& [name, symbol] : symbolsOf[&item])
-        {
-            if (symbol.import != nullptr && !symbol.isUsed && symbol.access != Access::Public && !item.isSample && !isMentioned(item, name))
-            {
-                item.diagnostics.warning(symbol.range, std::format("the import '{}' is not used", name), "remove it");
             }
         }
     }

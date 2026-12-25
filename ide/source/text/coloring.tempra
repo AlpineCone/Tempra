@@ -245,7 +245,7 @@ ref struct Painter
             return if (cKeywords.contains(word)) .Keyword else if (letterAt(place) == '(') .Function else .Plain;
         }
         val isMember = first > 0 && line[first - 1] == '.' && !line[..first].endsWith("..");
-        if (!isMember && keywords.contains(word))
+        if (!isMember && (keywords.contains(word) || isWordOfLoop(word, first)))
         {
             return .Keyword;
         }
@@ -262,6 +262,18 @@ ref struct Painter
             return if (isMember && !letterAt(first - 2).isLetter()) .EnumValue else .Type;
         }
         return if (isMember) .Property else .Plain;
+    }
+
+    /// Whether this is the 'by' or 'reversed' at the end of a loop. They are names elsewhere.
+    bool isWordOfLoop(str word, usize first)
+    {
+        if ((word != "by" && word != "reversed") || !line[..first].contains(" in "))
+        {
+            return false;
+        }
+        val before = line[..first].trim();
+        val last = before[before.length - 1];
+        return before.length < first && line[..first].contains("for (") && (last.isLetter() || last.isDigit() || last == ')' || last == ']');
     }
 }
 

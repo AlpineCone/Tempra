@@ -52,10 +52,12 @@ struct ModuleSet
     std::deque<Module> modules; ///< The first one is where the program starts.
     std::deque<Module> headers;
     Package own; ///< Where the imports lead when there is no project.
+    WarningLevel warnings = WarningLevel::Usual;
     Module core; ///< What every module can use without an import.
 
     bool hasErrors() const;
     bool hasSyntaxErrors() const;
+    size_t countWarnings() const;
     /// The errors and warnings of all files.
     std::string render() const;
 };

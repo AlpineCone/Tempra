@@ -1,0 +1,20 @@
+import std.console;
+
+void main()
+{
+    var int32 step = 2;
+    for (_ in 0..2)
+    {
+        for (i in 0..5 by step)
+        {
+            console.printLine("{i}");
+        }
+        step -= 2;
+    }
+}
+
+// stops: 8: a loop needs a step above 0
+// prints:
+// 0
+// 2
+// 4

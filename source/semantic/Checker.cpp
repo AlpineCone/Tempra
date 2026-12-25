@@ -142,7 +142,7 @@ void Checker::run()
     module = &set.modules[0];
     checkMain();
     describeProject();
-    reportUnusedImports();
+    reportWarnings();
 }
 
 const Checker::UsePlace* Checker::outerUse() const

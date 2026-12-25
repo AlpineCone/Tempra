@@ -14,6 +14,14 @@ enum class Severity
     Warning
 };
 
+/// What the compiler has to say besides errors.
+enum class WarningLevel
+{
+    None,
+    Usual, ///< Imports and variables that nothing uses.
+    All ///< Also parameters, and what is private to a file.
+};
+
 struct Diagnostic
 {
     Severity severity = Severity::Error;

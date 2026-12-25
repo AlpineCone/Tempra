@@ -1,0 +1,199 @@
+import std.console;
+
+/// Counts what a loop does, for any type.
+void walk<T : Integer + Formattable>(T first, T last, T step)
+{
+    var string text = "";
+    for (i in first..last by step)
+    {
+        text.append("{i} ");
+    }
+    text.append("| ");
+    for (i in first..=last by step)
+    {
+        text.append("{i} ");
+    }
+    text.append("| ");
+    for (i in first..last by step reversed)
+    {
+        text.append("{i} ");
+    }
+    text.append("| ");
+    for (i in first..=last by step reversed)
+    {
+        text.append("{i} ");
+    }
+    text.append("| ");
+    for (i in first..last reversed)
+    {
+        text.append("{i} ");
+    }
+    text.append("| ");
+    for (i in first..=last reversed)
+    {
+        text.append("{i} ");
+    }
+    console.printLine("{text}");
+}
+
+usize half(usize value)
+{
+    console.printLine("asked for the step");
+    return value / 2;
+}
+
+int32 sumDown([]int32 numbers)
+{
+    var int32 sum = 0;
+    for (i in 0..numbers.length reversed)
+    {
+        sum = sum * 2 + numbers[i];
+    }
+    return sum;
+}
+
+void main()
+{
+    walk<int32>(0, 7, 3);
+    walk<int32>(-4, 4, 4);
+    walk<int32>(3, 3, 1);
+    walk<int32>(4, 3, 1);
+    walk<uint8>(250, 255, 2);
+    walk<int8>(-128, -120, 100);
+    walk<int8>(120, 127, 100);
+    walk<uint64>(18446744073709551610, 18446744073709551615, 4);
+
+    // Every number of a type exists only once.
+    var int32 count = 0;
+    for (_ in cast<uint8>(0)..=255 reversed)
+    {
+        count += 1;
+    }
+    for (_ in cast<int8>(-128)..=127 by 1)
+    {
+        count += 1;
+    }
+    console.printLine("{count}");
+
+    // The step is only asked for once.
+    for (i in cast<usize>(1)..6 by half(4))
+    {
+        console.print("{i} ");
+    }
+    console.printLine("");
+
+    for (letter in 'a'..='e' reversed)
+    {
+        console.print("{letter}");
+    }
+    // There are no characters between these two.
+    for (letter in '\u{D7FE}'..'\u{E002}' reversed)
+    {
+        console.print(" {cast<uint32>(letter)}");
+    }
+    console.printLine("");
+
+    // Lists, with the index of the item.
+    var List<string> words = ["one", "two", "three", "four", "five"];
+    for (word in words reversed)
+    {
+        console.print("{word} ");
+    }
+    for (i, word in words by 2)
+    {
+        console.print("{i} {word} ");
+    }
+    for (i, word in words by 3 reversed)
+    {
+        console.print("{i} {word} ");
+    }
+    console.printLine("");
+    for (var word in words by 4)
+    {
+        word.append("!");
+    }
+    for (*var word in &var words reversed)
+    {
+        word.append("?");
+    }
+    for (word in words)
+    {
+        console.print("{word} ");
+    }
+    console.printLine("");
+    val none = List<int32>();
+    for (_ in none by 2 reversed)
+    {
+        console.printLine("never");
+    }
+
+    var ages = Map<string, int32>();
+    ages.set(string("Ada"), 36);
+    ages.set(string("Bob"), 7);
+    ages.set(string("Cy"), 50);
+    for (name, age in ages reversed)
+    {
+        console.print("{name} {age} ");
+    }
+    console.printLine("");
+
+    // Leaving and going on.
+    rows: for (row in 0..6 by 2)
+    {
+        for (column in 0..6 reversed)
+        {
+            if (column == 4)
+            {
+                continue;
+            }
+            if (column < row)
+            {
+                continue rows;
+            }
+            if (row == 4)
+            {
+                break rows;
+            }
+            console.print("{row}{column} ");
+        }
+    }
+    console.printLine("");
+    console.printLine("{sumDown([1, 2, 3, 4])} {comptime sumDown([1, 2, 3, 4])}");
+    comptime for (i, name in ["a", "b", "c", "d"] by 2 reversed)
+    {
+        console.print("{i}{name} ");
+    }
+    comptime for (i in 0..=10 by 5)
+    {
+        console.print("{i} ");
+    }
+
+    // The words are names everywhere else.
+    val by = 3;
+    val reversed = 9;
+    for (i in by..reversed by by reversed)
+    {
+        console.print("{i} ");
+    }
+    console.printLine("");
+}
+
+// prints:
+// 0 3 6 | 0 3 6 | 6 3 0 | 6 3 0 | 6 5 4 3 2 1 0 | 7 6 5 4 3 2 1 0
+// -4 0 | -4 0 4 | 0 -4 | 4 0 -4 | 3 2 1 0 -1 -2 -3 -4 | 4 3 2 1 0 -1 -2 -3 -4
+// | 3 | | 3 | | 3
+// | | | | |
+// 250 252 254 | 250 252 254 | 254 252 250 | 254 252 250 | 254 253 252 251 250 | 255 254 253 252 251 250
+// -128 | -128 | -128 | -128 | -121 -122 -123 -124 -125 -126 -127 -128 | -120 -121 -122 -123 -124 -125 -126 -127 -128
+// 120 | 120 | 120 | 120 | 126 125 124 123 122 121 120 | 127 126 125 124 123 122 121 120
+// 18446744073709551610 18446744073709551614 | 18446744073709551610 18446744073709551614 | 18446744073709551614 18446744073709551610 | 18446744073709551614 18446744073709551610 | 18446744073709551614 18446744073709551613 18446744073709551612 18446744073709551611 18446744073709551610 | 18446744073709551615 18446744073709551614 18446744073709551613 18446744073709551612 18446744073709551611 18446744073709551610
+// 512
+// asked for the step
+// 1 3 5
+// edcba 57345 57344 55295 55294
+// five four three two one 0 one 2 three 4 five 3 four 0 one
+// one!? two? three? four? five!?
+// Cy 50 Bob 7 Ada 36
+// 05 03 02 01 00 25 23 22
+// 49 49
+// 2c 0a 0 5 10 6 3

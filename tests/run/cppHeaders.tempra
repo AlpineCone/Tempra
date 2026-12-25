@@ -141,7 +141,7 @@ void loops()
     {
         c.printLine(name);
     }
-    for (name in new l.std.list<int32>()) { c.printLine("none"); }
+    for (_ in new l.std.list<int32>()) { c.printLine("none"); }
 }
 
 void main()

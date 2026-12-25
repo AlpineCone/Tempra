@@ -299,6 +299,10 @@ Local* Checker::declareLocal(const Name& name, const Type* type, bool isMutable)
     }
     body.locals.push_back(local);
     noteLocal(local->range, *local);
+    if (set.warnings != WarningLevel::None && !name.text.contains('#') && isWatched(*module))
+    {
+        namedLocals.insert_or_assign({module, local->range.begin}, NamedLocal{.local = local, .cleansUp = cleansUp(type)});
+    }
     return local;
 }
 
@@ -665,12 +669,40 @@ Stmt* Checker::checkComptimeFor(const ForStmt& node)
     {
         return nullptr;
     }
+    uint64_t step = 1;
+    if (node.step != nullptr)
+    {
+        const Expr* const wanted = checkConstant(node.step, types.usize, "the step of this loop");
+        if (wanted->kind != ExprKind::Integer)
+        {
+            return nullptr;
+        }
+        step = wanted->integer->getLimitedValue();
+        if (step == 0)
+        {
+            error(wanted->range, "a step is above 0");
+            return nullptr;
+        }
+    }
+    std::vector<size_t> order;
+    for (size_t i = 0; i < elements.size(); i += static_cast<size_t>(std::min<uint64_t>(step, elements.size())))
+    {
+        order.push_back(i);
+    }
+    if (node.isReversed)
+    {
+        std::ranges::reverse(order);
+    }
     std::vector<Stmt*> rounds;
     const size_t scope = body.locals.size();
     const Facts before = body.present;
     body.loops.push_back({nullptr, node.label.text, false, {}});
-    for (size_t i = 0; i < elements.size() && !body.isCutOff; ++i)
+    for (const size_t i : order)
     {
+        if (body.isCutOff)
+        {
+            break;
+        }
         if (node.index)
         {
             declareConstant(node.index, typedInteger(APSInt(APInt(64, i), true), types.usize, range));
@@ -1170,6 +1202,8 @@ Stmt* Checker::checkElements(const ForStmt& node, Expr* sequence, Expr* keys)
     else
     {
         itemType = checkSequence(node, *stmt, sequence);
+        stmt->step = checkStep(node, types.usize);
+        stmt->isReversed = node.isReversed;
     }
     if (node.index)
     {
@@ -1214,9 +1248,48 @@ const Type* Checker::checkRange(const ForStmt& node, Stmt& stmt)
         error(low->range, "a range counts integers or characters, not {}", quoted(type));
         return types.error;
     }
+    if (low->kind == ExprKind::Integer && high->kind == ExprKind::Integer && *high->integer < *low->integer)
+    {
+        errorWithHint(low->range, "this range ends before it starts, so the loop never runs",
+            "to count down, write the smaller number first and 'reversed' at the end, as in '0..10 reversed'");
+    }
     stmt.value = low;
     stmt.end = high;
+    stmt.step = checkStep(node, type);
+    stmt.isReversed = node.isReversed;
     return type;
+}
+
+Expr* Checker::checkStep(const ForStmt& node, const Type* type)
+{
+    if (node.step == nullptr || type->isError())
+    {
+        return nullptr;
+    }
+    if (type->is(TypeKind::Character))
+    {
+        error(rangeOf(node.step), "a loop over characters takes all of them");
+        return nullptr;
+    }
+    Expr* step = checkValue(node.step, type);
+    if (step->kind == ExprKind::Integer)
+    {
+        if (!step->integer->isStrictlyPositive())
+        {
+            errorWithHint(step->range, "a step is above 0", "to count down, write 'reversed' at the end, as in '0..10 by 2 reversed'");
+            return nullptr;
+        }
+    }
+    return coerce(step, type);
+}
+
+void Checker::requireForward(const ForStmt& node, const Expr* sequence)
+{
+    if (node.isReversed || node.step != nullptr)
+    {
+        errorWithHint(sequence->range, std::format("{} gives one item after the other, so a loop takes all of them in this order", quoted(sequence->type)),
+            "put them into a list first");
+    }
 }
 
 bool Checker::givesItems(const Type* type)
@@ -1334,6 +1407,7 @@ Stmt* Checker::checkIteration(const ForStmt& node, Expr* sequence)
     {
         error(rangeOf(node.item.name), "what an iterator gives has no address");
     }
+    requireForward(node, sequence);
     const size_t scope = body.locals.size();
     const Facts before = body.present;
     const bool reachable = body.isReachable;

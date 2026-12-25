@@ -1,0 +1,61 @@
+import std.checksums;
+import std.console;
+import std.encoding;
+
+void main()
+{
+    console.printLine("{checksums.crc32("123456789".bytes()):x} {checksums.crc32("".bytes())}");
+    console.printLine(encoding.toHex(checksums.sha256("".bytes())[..]));
+    console.printLine(encoding.toHex(checksums.sha256("abc".bytes())[..]));
+
+    // In parts of all lengths, it has to be the same.
+    var data = List<uint8>();
+    for (i in 0..300)
+    {
+        data.add(truncate<uint8>(i * 7));
+    }
+    var difference = 0;
+    for (length in 0..200)
+    {
+        val whole = checksums.sha256(data[..length]);
+        var sum = checksums.Sha256 {};
+        var small = checksums.Crc32 {};
+        for (i in 0..length by 13)
+        {
+            val part = data[i..min(i + 13, length)];
+            sum.add(part);
+            small.add(part);
+        }
+        if (sum.result() != whole || small.result() != checksums.crc32(data[..length]))
+        {
+            difference += 1;
+        }
+    }
+    console.printLine("{difference} {encoding.toHex(checksums.sha256(data[..])[..])} {checksums.crc32(data[..])}");
+
+    for (text in ["", "f", "fo", "foo", "foob", "fooba", "foobar", "\u{FF}\u{3FE}?>"])
+    {
+        val wide = encoding.toBase64(text.bytes());
+        val narrow = encoding.toBase64ForUrl(text.bytes());
+        val same = encoding.fromBase64(wide) ?? List<uint8>();
+        val again = encoding.fromBase64(narrow) ?? List<uint8>();
+        console.print("[{wide} {narrow} {same[..].asText() == text && again[..].asText() == text}] ");
+    }
+    console.printLine("");
+    for (text in ["Zm9v\nYg==", "Zm9vYg=", "Z", "Zm9*", "Zg==Zg==", "=", "Zg==="])
+    {
+        console.print("{encoding.fromBase64(text) != null} ");
+    }
+    console.printLine("");
+    val bytes = encoding.fromHex("00fFa1") ?? return;
+    console.printLine("{bytes[0]} {bytes[1]} {bytes[2]} {encoding.toHex(bytes[..])} {encoding.fromHex("0") == null} {encoding.fromHex("+1") == null}");
+}
+
+// prints:
+// cbf43926 0
+// e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+// ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+// 0 9a76b8af8f16f19d60de2b3999c22f9d10be4395c90ea3bfc5eb6cd6254243af 3758141947
+// [  true] [Zg== Zg true] [Zm8= Zm8 true] [Zm9v Zm9v true] [Zm9vYg== Zm9vYg true] [Zm9vYmE= Zm9vYmE true] [Zm9vYmFy Zm9vYmFy true] [w7/Pvj8+ w7_Pvj8- true]
+// true false false false false false false
+// 0 255 161 00ffa1 true true

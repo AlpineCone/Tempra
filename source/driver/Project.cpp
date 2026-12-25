@@ -133,6 +133,10 @@ private:
         {
             project.packages.back().folder = value;
         }
+        else if (name == "commit")
+        {
+            project.packages.back().commit = value;
+        }
         else if (name == "hash")
         {
             project.packages.back().hash = value;
@@ -168,6 +172,10 @@ private:
         else if (name == "loadsLibraries")
         {
             project.loadsLibraries = value == "true";
+        }
+        else if (name == "warnings")
+        {
+            project.warnings = warningLevelOf(value).value_or(WarningLevel::Usual);
         }
         else if (name == "kind")
         {
@@ -303,7 +311,7 @@ private:
             {
                 return chosen->package;
             }
-            const std::string help = isOfProject && !listed.address.empty() ? "; 'tempra update' gets it"
+            const std::string help = isOfProject && !listed.address.empty() ? "; 'tempra update --missing' gets it"
                 : isOfProject                                             ? ""
                                                                           : "; add '" + listed.name + "' to this project, or tell the authors of '" +
                     user.name + "'";
@@ -317,7 +325,7 @@ private:
         }
         Known made{.project = {}, .folder = std::move(folder), .user = user.name};
         graph.files.push_back(fs::path(listed.path) / "project.tempra");
-        if (!readProject(listed.path, target, made.project))
+        if (!readProject(listed.path, target, made.project, false))
         {
             return nullptr;
         }
@@ -444,11 +452,12 @@ std::optional<fs::path> findProject(const fs::path& start)
     return std::nullopt;
 }
 
-bool readProject(const fs::path& folder, const TargetOptions& target, Project& project)
+bool readProject(const fs::path& folder, const TargetOptions& target, Project& project, bool isOwn)
 {
     Options options;
     options.source = (folder / "project.tempra").generic_string();
     options.target = target;
+    options.warnings = isOwn ? WarningLevel::Usual : WarningLevel::None;
     Analysis analysis;
     return analyze(options, analysis) && ProjectReader(folder, project).read(analysis.program.project);
 }
@@ -480,6 +489,7 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
     made.target.processor = options.target.processor.empty() ? output.processor : options.target.processor;
     made.quietSources = project.packageFiles;
     made.isDynamic = options.isDynamic || project.loadsLibraries;
+    made.warnings = options.warnings.value_or(project.warnings);
     const auto append = [](std::vector<std::string>& all, const std::vector<std::string>& more)
     { all.insert(all.end(), more.begin(), more.end()); };
     append(made.includePaths, project.includeFolders);

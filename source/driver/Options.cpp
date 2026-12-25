@@ -1,8 +1,6 @@
 #include "driver/Options.h"
 
 #include "backend/Linker.h"
-
-#include "backend/Linker.h"
 #include "c/Compile.h"
 #include "c/SystemLibrary.h"
 
@@ -77,6 +75,8 @@ COptions cOptions(const Options& options)
         .includePaths = options.includePaths,
         .defines = options.defines,
         .isSelfContained = options.isSelfContained,
+        .warnings = options.warnings.value_or(WarningLevel::Usual),
+        .warningsAreErrors = options.warningsAreErrors,
         .keepsComments = options.isForEditor};
 }
 
@@ -131,6 +131,15 @@ std::optional<Optimization> levelOf(const std::string& argument)
 }
 
 } // namespace
+
+std::optional<WarningLevel> warningLevelOf(const std::string& name)
+{
+    return llvm::StringSwitch<std::optional<WarningLevel>>(name)
+        .Case("none", WarningLevel::None)
+        .Case("usual", WarningLevel::Usual)
+        .Case("all", WarningLevel::All)
+        .Default(std::nullopt);
+}
 
 void addSystemParts(Options& options)
 {
@@ -247,6 +256,11 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             options.isDynamic = true;
             continue;
         }
+        if (argument == "--warnings-as-errors")
+        {
+            options.warningsAreErrors = true;
+            continue;
+        }
         if (argument == "--no-console")
         {
             options.hasConsole = false;
@@ -266,7 +280,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         const size_t equals = argument.find('=');
         const std::string name = argument.substr(0, equals);
         constexpr std::string_view known[] = {
-            "-o", "--emit", "--target", "--cpu", "--overflow", "--sysroot", "--linker-script", "--runner", "--framework"};
+            "-o", "--emit", "--target", "--cpu", "--overflow", "--sysroot", "--linker-script", "--runner", "--framework", "--warnings"};
         if (std::ranges::find(known, name) == std::end(known) || (runs && (name == "-o" || name == "--emit")) ||
             (!runs && name == "--runner"))
         {
@@ -306,6 +320,14 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
                 return fail("'--overflow' takes stop or wrap, not '" + value + "'");
             }
             checksOverflow = value == "stop";
+        }
+        else if (name == "--warnings")
+        {
+            options.warnings = warningLevelOf(value);
+            if (!options.warnings)
+            {
+                return fail("'--warnings' takes none, usual or all, not '" + value + "'");
+            }
         }
         else if (name == "--sysroot")
         {

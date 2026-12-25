@@ -1975,6 +1975,21 @@ private:
         }
         accept(TokenKind::In);
         parseSequence(*node);
+        // These two are words only here, so they can still be names.
+        if (at(TokenKind::Name) && text(position) == "by")
+        {
+            advance();
+            node->step = parseBinary(orLevel);
+        }
+        if (at(TokenKind::Name) && text(position) == "reversed")
+        {
+            advance();
+            node->isReversed = true;
+            if (at(TokenKind::Name) && text(position) == "by")
+            {
+                errorHere("the step stands in front of 'reversed'", "write 'by 2 reversed'");
+            }
+        }
         expect(TokenKind::RightParen);
         node->body = parseBody();
         return finish(node, first);

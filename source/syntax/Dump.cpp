@@ -539,6 +539,11 @@ private:
         {
             node(n.sequence);
         }
+        if (n.step != nullptr)
+        {
+            wrap("by", n.step);
+        }
+        flag(n.isReversed, "reversed");
         node(n.body);
         close();
     }

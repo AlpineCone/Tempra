@@ -2,7 +2,9 @@
 
 #include "backend/Target.h"
 #include "c/Clang.h"
+#include "text/Diagnostics.h"
 
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -39,6 +41,8 @@ struct Options
     bool usesCpp = false; ///< Whether the program imports headers of C++.
     bool isSelfContained = false; ///< Whether nothing comes from the system where the program is built.
     bool hasConsole = true;
+    std::optional<WarningLevel> warnings; ///< Without one, the project decides.
+    bool warningsAreErrors = false;
     bool isForEditor = false; ///< Whether someone wants to read the comments of C headers.
 };
 
@@ -65,6 +69,9 @@ bool readFile(const std::string& path, std::string& text);
 
 /// Whether the name of a file has one of these endings.
 bool hasEnding(const std::string& path, std::initializer_list<std::string_view> endings);
+
+/// `none`, `usual` or `all`.
+std::optional<WarningLevel> warningLevelOf(const std::string& name);
 
 /// `x64-windows` or `windows-x64` and the like, or a triple as other compilers use it.
 std::string fullTriple(const std::string& name);

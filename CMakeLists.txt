@@ -12,6 +12,17 @@ endif()
 # The program needs no other files, and this is how LLVM is built.
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
 
+# What 'tempra version' says. A new commit runs this file again.
+find_package(Git QUIET)
+if(Git_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+  execute_process(COMMAND ${GIT_EXECUTABLE} log -1 "--format=%h, %cs"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE TEMPRA_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git/logs/HEAD")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS .git/logs/HEAD)
+  endif()
+endif()
+configure_file(cmake/Version.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h")
+
 option(TEMPRA_SANITIZE "Build with the address and undefined-behavior sanitizers" OFF)
 
 add_library(tempraSyntax STATIC
@@ -26,7 +37,7 @@ add_library(tempraSyntax STATIC
   source/text/CommentText.cpp
   source/text/Diagnostics.cpp
   source/text/SourceFile.cpp)
-target_include_directories(tempraSyntax PUBLIC source)
+target_include_directories(tempraSyntax PUBLIC source "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(MSVC)
   target_compile_options(tempraSyntax PUBLIC /W4 /utf-8 /permissive-)
 else()
@@ -112,6 +123,7 @@ if(LLVMClangStatic_FOUND)
     source/driver/PackageList.cpp
     source/driver/Packages.cpp
     source/driver/Project.cpp
+    source/driver/Upgrade.cpp
     source/server/Answers.cpp
     source/server/Explanations.cpp
     source/server/Keywords.cpp
@@ -147,6 +159,7 @@ if(LLVMClangStatic_FOUND)
     source/semantic/CheckerText.cpp
     source/semantic/CheckerThreads.cpp
     source/semantic/CheckerTypeNames.cpp
+    source/semantic/CheckerWarnings.cpp
     source/semantic/Floats.cpp
     source/semantic/Index.cpp
     source/semantic/Layout.cpp

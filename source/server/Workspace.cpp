@@ -288,6 +288,7 @@ std::shared_ptr<View> Workspace::check(
         options.package = &entry.project->packages.front();
         options.includePaths = entry.project->project.includeFolders;
         options.defines = entry.project->project.definitions;
+        options.warnings = entry.project->project.warnings;
         if (entry.project->project.loadsLibraries)
         {
             options.isDynamic = true;

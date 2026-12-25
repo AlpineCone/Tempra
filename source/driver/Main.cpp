@@ -4,11 +4,15 @@
 #include "driver/Format.h"
 #include "driver/Packages.h"
 #include "driver/Project.h"
+#include "driver/Upgrade.h"
 #include "server/LanguageServer.h"
 
+#include <llvm/ADT/StringRef.h>
 #include <llvm/Support/Signals.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,15 +39,19 @@ Other commands:
            Without a folder, it reads 'source' and writes to 'docs'
   new      Make the folder of a new project: tempra new [--library] <folder>
   add      Add a package to the project: tempra add <name>, for those in 'tempra add --list'.
-           Or tempra add <git address> [folder in it] [--version <tag or branch>], or
+           Or tempra add <git address> [folder in it] [--version <tag, branch or
+           commit>], or
            tempra add <folder> for a project on this computer
-  update   Get newer versions of the packages, or only of one: tempra update [<name> [version]]
+  update   Get newer versions of the packages, or only of one: tempra update [<name> [version]].
+           With --missing, get exactly those that the project lists and does not have
   packages List what the project uses, also through other packages
   remove   Take a package out of the project: tempra remove <name>
   language-server
            Help an editor to understand Tempra, with the Language Server Protocol
   debug-adapter
            Help an editor to debug, with the Debug Adapter Protocol
+  version  Say which version of Tempra and LLVM this is
+  upgrade  Get the newest version of Tempra. With --check, only look for one
   graph    Show a function as the compiler sees it: tempra graph <file> <function>
 
 Options:
@@ -56,6 +64,8 @@ Options:
                               for this one (default: all of them)
   --overflow <stop|wrap>      What a number does that gets too large (default: stop with -O0, or else wrap)
   -g                          Add debug information (always with -O0)
+  --warnings <level>          none, usual or all, which adds what nothing in a file uses (default: usual)
+  --warnings-as-errors        Fail if there is a warning
   --strip                     Leave out debug information and names
   --dynamic                   Use the C library of the system where the program runs (Linux)
   --no-console                Open no console for the program (Windows)
@@ -77,6 +87,36 @@ int showGraph(const Options& options, std::string_view name)
     return isGood ? 0 : 1;
 }
 
+constexpr std::string_view Commands[] = {"build", "run", "debug", "test", "check", "format", "docs", "new", "add", "update", "packages",
+    "remove", "vendor", "language-server", "debug-adapter", "version", "upgrade", "graph", "help"};
+
+/// A short answer to a command that does not exist, because the whole help would hide the mistake.
+int explainUnknown(const std::string& command)
+{
+    if (command.ends_with(".tempra"))
+    {
+        fail(std::format("write what should happen with the file, as in 'tempra run {}'", command));
+        return 2;
+    }
+    const llvm::StringRef typed = llvm::StringRef(command).ltrim('-');
+    std::string_view nearest;
+    auto distance = static_cast<unsigned>((typed.size() + 1) / 3 + 1);
+    for (const std::string_view each : Commands)
+    {
+        // The start of a command is as good as a command with a mistake.
+        const bool isStart = typed.size() > 1 && each.starts_with(std::string_view(typed));
+        if (const unsigned found = isStart ? 0 : typed.edit_distance(each, true, distance); found < distance)
+        {
+            nearest = each;
+            distance = found;
+        }
+    }
+    const std::string kind = command.starts_with("-") ? "an option in front of the command" : "a command";
+    fail(std::format("'{}' is not {}{}", command, kind, nearest.empty() ? "" : std::format("; did you mean 'tempra {}'?", nearest)));
+    std::fputs("'tempra help' lists what there is\n", stderr);
+    return 2;
+}
+
 } // namespace
 
 int main(int count, char** values)
@@ -84,6 +124,14 @@ int main(int count, char** values)
     llvm::sys::PrintStackTraceOnErrorSignal(count > 0 ? values[0] : "");
     const std::string_view command = count > 1 ? values[1] : "";
     std::vector<std::string> arguments(values + std::min(count, 2), values + count);
+    if (command == "version" || command == "--version" || command == "-v")
+    {
+        return showVersion();
+    }
+    if (command == "upgrade")
+    {
+        return upgrade(arguments);
+    }
     if (command == "new")
     {
         return createProject(arguments);
@@ -125,10 +173,19 @@ int main(int count, char** values)
         return vendor(arguments);
     }
     const bool isKnown = command == "build" || command == "run" || command == "debug" || command == "test" || command == "check" || command == "graph";
-    if (!isKnown || (command == "graph" && arguments.size() < 2))
+    if (command == "help" || command == "--help" || command == "-h" || command.empty())
     {
-        std::fputs(Usage.data(), command == "help" || command == "--help" ? stdout : stderr);
-        return command == "help" || command == "--help" ? 0 : 2;
+        std::fputs(Usage.data(), command.empty() ? stderr : stdout);
+        return command.empty() ? 2 : 0;
+    }
+    if (!isKnown)
+    {
+        return explainUnknown(std::string(command));
+    }
+    if (command == "graph" && arguments.size() < 2)
+    {
+        fail("write 'tempra graph <file> <function>'");
+        return 2;
     }
     std::string shown;
     if (command == "graph")

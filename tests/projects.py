@@ -33,6 +33,9 @@ def main() -> int:
         expect(shop, ["check"], "")
         expect(shop, ["build"], "built build/O0/shop")
         expect(shop / "source", ["build", "--target", "arm64-linux", "-O2", "shop"], "built ../build/arm64-linux/O2/shop")
+        change(shop / "source" / "main.tempra", "{\n", "{\n    val unused = 1;\n")
+        expect(shop, ["check"], "'unused' is not used")
+        expect(shop, ["check", "--warnings-as-errors"], "--warnings-as-errors", 1)
         expect(shop, ["build", "nothing"], "the project has no output 'nothing'", 1)
         expect(shop, ["run", "shop", "a", "b"], "Hello, Shop 7 2\n")
         expect(shop, ["run", "stockTool"], "1 7 7\n")
@@ -207,11 +210,38 @@ def test_packages(folder, expect, change, problems) -> None:
     expect(app, ["update", "adding", "v2.0", "--force"], "updated 'adding'")
     expect(app, ["run"], "25\n")
     shutil.rmtree(app / "libraries")
-    expect(app, ["run"], "'tempra update' gets it", 1)
+    expect(app, ["run"], "'tempra update --missing' gets it", 1)
+    expect(app, ["update", "--missing"], "got 'adding' 1.10")
+    expect(app, ["update", "--missing"], "nothing is missing")
+    expect(app, ["run"], "25\n")
+    shutil.rmtree(app / "libraries")
     expect(app, ["update"], "got 'adding' 1.10")
     expect(app, ["run"], "25\n")
     expect(app, ["update", "nothing"], "does not use 'nothing'", 1)
     expect(app, ["add", adding.as_uri() + "x"], "cannot reach", 1)
+
+    # A branch goes on, but the project stays at its commit. A commit as the version never changes.
+    def newest(repository: pathlib.Path) -> str:
+        return subprocess.run([*git, "rev-parse", "HEAD"], cwd=repository, check=True, capture_output=True, text=True).stdout.strip()
+
+    listing = app / "project.tempra"
+    first = newest(adding)
+    expect(app, ["update", "adding", "main"], "updated 'adding'")
+    change(code, "+ 20", "+ 21")
+    commit(adding)
+    shutil.rmtree(app / "libraries")
+    expect(app, ["update", "--missing"], "got 'adding'")
+    expect(app, ["run"], "25\n")
+    if f'commit = "{first}"' not in listing.read_text(encoding="utf-8"):
+        problems.append("the project does not list its commit")
+    expect(app, ["update"], "updated 'adding'")
+    expect(app, ["run"], "26\n")
+    expect(app, ["update", "adding", first], "updated 'adding'")
+    expect(app, ["update"], "'adding' 1.10 is up to date")
+    expect(app, ["run"], "25\n")
+    expect(app, ["update", "adding", "0" * 40], "cannot get commit", 1)
+    change(code, "+ 21", "+ 20")
+    commit(adding)
 
     # A repository with many packages, some of which need others.
     many = folder / "repository"
@@ -233,6 +263,9 @@ def test_packages(folder, expect, change, problems) -> None:
         problems.append("'add' left something in 'libraries'")
     expect(app, ["add", many.as_uri(), "numbers/nothing"], "has no folder 'numbers/nothing'; it has basis, numbers, other", 1)
     expect(app, ["add", many.as_uri(), "../other"], "is not the name of a folder", 2)
+    shutil.rmtree(app / "libraries" / "summing")
+    expect(app, ["update", "--missing"], "got 'summing' 0.1.0")
+    expect(app, ["run"], "35\n")
     expect(app, ["remove", "basis"], "'summing' needs 'basis'", 1)
     expect(app, ["remove", "summing"], "does not use 'summing' anymore")
     expect(app, ["remove", "basis"], "does not use 'basis' anymore")

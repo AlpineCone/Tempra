@@ -28,7 +28,9 @@ In the lists of a type, `var` behind the parentheses means that a function chang
 | [`core.slices`](core.slices.md) | Functions for slices. |
 | [`core.texts`](core.texts.md) | Functions for text. |
 | [`std.atomics`](std.atomics.md) | Single values that several threads can use and change at the same time. |
+| [`std.checksums`](std.checksums.md) | Short numbers that tell whether data is still the same. |
 | [`std.console`](std.console.md) | Text for the user of the program, and from the user. |
+| [`std.encoding`](std.encoding.md) | Bytes as text that survives everywhere, and back. |
 | [`std.files`](std.files.md) | Files and folders. |
 | [`std.json`](std.json.md) | Reads and writes JSON. |
 | [`std.math`](std.math.md) | Calculations with numbers, beyond the operators. |

@@ -459,6 +459,8 @@ struct ForStmt : NodeOf<NodeKind::ForStmt>
     bool isRange = false;
     bool isInclusive = false;
     Node* rangeEnd = nullptr;
+    Node* step = nullptr; ///< After `by`. May be null.
+    bool isReversed = false;
     Block* body = nullptr;
 };
 

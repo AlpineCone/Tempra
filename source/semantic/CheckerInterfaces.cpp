@@ -184,6 +184,10 @@ bool Checker::implements(const Type* type, const TypeInfo& interface)
     {
         return isSendable(type);
     }
+    if (isCore(interface, "Owned"))
+    {
+        return isIndependent(type, interface);
+    }
     if (isCore(interface, "Hashable") && isHashable(type))
     {
         return true;
@@ -198,6 +202,22 @@ bool Checker::implements(const Type* type, const TypeInfo& interface)
         return true;
     }
     return declares(type, interface);
+}
+
+bool Checker::isIndependent(const Type* type, const TypeInfo& interface)
+{
+    const auto isGood = [&](const Type* part) { return isIndependent(part, interface); };
+    switch (type->kind)
+    {
+    case TypeKind::Parameter: return declares(type, interface);
+    case TypeKind::Array:
+    case TypeKind::Optional: return isGood(type->element);
+    case TypeKind::Result: return isGood(type->element) && isGood(type->failure);
+    case TypeKind::Struct:
+        return !holdsBorrow(type) &&
+            std::ranges::all_of(type->structure->arguments, [&](const GenericArgument& each) { return each.type == nullptr || isGood(each.type); });
+    default: return !holdsBorrow(type);
+    }
 }
 
 bool Checker::hasMethodsOf(const Type* type, const TypeInfo& interface)

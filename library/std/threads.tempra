@@ -547,15 +547,38 @@ public struct Locked<T : Sendable> : unsafe ThreadSafe
     {
         lock.take();
         defer leave();
-        unsafe
+        waitFor(condition);
+        unsafe work(var *place());
+    }
+
+    /// The same, and returns what the function gives back. That cannot point into the value.
+    ///
+    ///     val largest = prices.get((list) => list.max() ?? 0);
+    public R get<R : Owned>(R(var T) work)
+    {
+        lock.take();
+        defer leave();
+        return unsafe work(var *place());
+    }
+
+    /// The same as `useWhen`, and returns what the function gives back.
+    ///
+    ///     val next = waiting.getWhen((list) => list.length > 0, (list) => list.takeAt(0));
+    public R getWhen<R : Owned>(bool(T) condition, R(var T) work)
+    {
+        lock.take();
+        defer leave();
+        waitFor(condition);
+        return unsafe work(var *place());
+    }
+
+    void waitFor(bool(T) condition)
+    {
+        while (!unsafe condition(*place()))
         {
-            while (!condition(*place()))
-            {
-                waitingCount.addUnordered(1);
-                changed.waitWith(lock);
-                waitingCount.subtract(1);
-            }
-            work(var *place());
+            waitingCount.addUnordered(1);
+            changed.waitWith(lock);
+            waitingCount.subtract(1);
         }
     }
 

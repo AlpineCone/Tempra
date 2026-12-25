@@ -130,7 +130,7 @@ struct Walker
 
     void below(const WhileStmt& node) { all(node.condition, node.body); }
 
-    void below(const ForStmt& node) { all(node.sequence, node.rangeEnd, node.body); }
+    void below(const ForStmt& node) { all(node.sequence, node.rangeEnd, node.step, node.body); }
 
     void below(const DeferStmt& node) { all(node.body); }
 

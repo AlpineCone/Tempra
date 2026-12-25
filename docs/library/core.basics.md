@@ -46,6 +46,7 @@ true 7 b
 | [`VarSequence`](#varsequence) | The same for items that can be changed, as in `list[2] = x` and `for (var x in list)`. |
 | [`Sendable`](#sendable) | Values that other threads can use. |
 | [`ThreadSafe`](#threadsafe) | Values that several threads can use and change at once, such as `Atomic` and `Locked`. |
+| [`Owned`](#owned) | Values that contain all that they need, so they can be kept for any time. |
 | [`exchange`](#exchange) | Puts another value in a place, and returns the one that was there. |
 | [`moveToHeap`](#movetoheap) | Puts a value into memory of its own. |
 | [`giveUp`](#giveup) | Lets nobody own what the pointer leads to, for example to give it to C. |
@@ -230,6 +231,16 @@ interface ThreadSafe : Sendable
 
 Values that several threads can use and change at once, such as [`Atomic`](std.atomics.md#atomic) and [`Locked`](std.threads.md#locked).
 The compiler cannot check that, so a type has to say `unsafe ThreadSafe`.
+
+### Owned
+
+```tempra declaration
+interface Owned
+```
+
+Values that contain all that they need, so they can be kept for any time. The compiler
+knows this for every type: [`string`](#string) is one, and `str` is not, because it points to
+letters somewhere else.
 
 ### exchange
 

@@ -21,6 +21,16 @@ bool ModuleSet::hasSyntaxErrors() const
     return std::ranges::any_of(modules, &Module::hasSyntaxErrors);
 }
 
+size_t ModuleSet::countWarnings() const
+{
+    size_t count = 0;
+    for (const Module& module : modules)
+    {
+        count += static_cast<size_t>(std::ranges::count(module.diagnostics.all(), Severity::Warning, &Diagnostic::severity));
+    }
+    return count;
+}
+
 std::string ModuleSet::render() const
 {
     std::string out;

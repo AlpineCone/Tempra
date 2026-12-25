@@ -631,6 +631,30 @@ private:
                 }
                 return;
             }
+            if (is(before(count), {TokenKind::Name, TokenKind::Integer, TokenKind::RightParen, TokenKind::RightBracket}) && !isWord(count, "by"))
+            { // Behind the sequence.
+                result.isNewName = true;
+                const auto isSaid = [&](std::string_view word)
+                {
+                    for (size_t i = opener; i < count; ++i)
+                    {
+                        if (tokens[i].kind == TokenKind::Name && isWord(i + 1, word))
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                if (!isSaid("reversed"))
+                {
+                    if (!isSaid("by"))
+                    {
+                        result.keywords.push_back({"by", {}, "how far to go in each round"});
+                    }
+                    result.keywords.push_back({"reversed", {}, "from the last one to the first"});
+                }
+                return;
+            }
         }
         inValue();
     }

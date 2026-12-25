@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks programs with the compiler, and compares the errors with those that the
 programs expect. A line that ends with `//! text` must have an error that
-contains the text, and no other line may have one."""
+contains the text, and no other line may have one. A last line
+`// options: ...` gives the compiler more."""
 
 import concurrent.futures
 import pathlib
@@ -15,15 +16,17 @@ ERROR = re.compile(r"^(?P<file>[^\n]*?):(?P<line>\d+):\d+: (?:error|warning): (?
 
 
 def run(compiler: str, path: pathlib.Path) -> list[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    options = lines[-1].removeprefix("// options: ").split() if lines[-1].startswith("// options: ") else []
     try:
-        done = subprocess.run([compiler, "check", path], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        done = subprocess.run([compiler, "check", path, *options], capture_output=True, text=True, encoding="utf-8", timeout=60)
     except subprocess.TimeoutExpired:
         return [f"{path.name}: no answer after 60 seconds"]
     problems = []
     if done.returncode not in (0, 1):
         problems.append(f"{path.name}: the compiler ended with {done.returncode}")
     expected = {}
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for number, line in enumerate(lines, 1):
         if mark := MARK.search(line):
             expected[number] = mark[1]
     found = {}

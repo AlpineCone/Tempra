@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <format>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -89,7 +90,9 @@ public:
 
     bool compile(const std::string& source, bool isQuiet, std::string& object, std::string& messages)
     {
-        const std::string record = folder + "/" + hashOf(common + (isQuiet ? "quiet\n" : "\n") + source) + ".txt";
+        const std::string warnings =
+            isQuiet ? "quiet\n" : std::format("{} {}\n", static_cast<int>(options.warnings), options.warningsAreErrors);
+        const std::string record = folder + "/" + hashOf(common + warnings + source) + ".txt";
         if (find(record, object, messages))
         {
             return true;

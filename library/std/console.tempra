@@ -18,10 +18,16 @@ import std.system;
 extern "C"
 {
     isize read(int32 file, raw *var void buffer, usize size);
+    int32 isatty(int32 file);
+    int32 ioctl(int32 file, usize request, ...);
+    ?raw *char8 getenv(raw *char8 name);
 
     // Of Windows
     int32 ReadFile(isize handle, raw *var void buffer, uint32 size, raw *var uint32 doneSize, ?raw *void overlapped);
     int32 GetConsoleMode(isize handle, raw *var uint32 mode);
+    int32 SetConsoleMode(isize handle, uint32 mode);
+    uint32 GetEnvironmentVariableW(raw *char16 name, raw *var char16 buffer, uint32 size);
+    int32 GetConsoleScreenBufferInfo(isize handle, raw *var [11]int16 result);
     int32 ReadConsoleW(isize handle, raw *var char16 buffer, uint32 size, raw *var uint32 doneSize, ?raw *void control);
 }
 
@@ -89,6 +95,224 @@ public void printErrorLine(Format text)
 public void printError(Format text)
 {
     writeFormatted(system.standardErrorOutput, text, "");
+}
+
+// ------------------------------------------------------- colors and the cursor
+
+/// The colors that every console has. What they look like is up to the settings of the user.
+public enum Color
+{
+    Black,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    White,
+    Gray,
+    BrightRed,
+    BrightGreen,
+    BrightYellow,
+    BrightBlue,
+    BrightMagenta,
+    BrightCyan,
+    BrightWhite,
+
+    int32 code => if (cast<int32>(this) < 8) 30 + cast<int32>(this) else 82 + cast<int32>(this);
+}
+
+/// A text with a color, for `print` and `printLine`. `colored` makes it.
+public ref struct ColoredText : Formattable
+{
+    str text;
+    Color color;
+
+    /// Writes the text, and the color only if the console shows colors.
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        val isShown = hasColors();
+        if (isShown)
+        {
+            writer.write("\u{1B}[{color.code}m");
+        }
+        writePadded(writer, text, options, .Left);
+        if (isShown)
+        {
+            writer.writeText("\u{1B}[39m");
+        }
+    }
+}
+
+/// Gives a text a color. If the output goes into a file or another program, it stays without.
+///
+///     console.printLine("{console.colored("Error:", .Red)} there is no such file");
+public ColoredText colored(str text, Color color) from text
+{
+    return ColoredText { text = text, color = color };
+}
+
+/// Whether a person sees the output, and not a file or another program.
+public bool isShown()
+{
+    comptime if (target.system == .Windows)
+    {
+        var uint32 mode = 0;
+        val handle = system.standardHandle(system.standardOutput);
+        // Consoles know the codes for colors and the cursor, but only after this.
+        return unsafe GetConsoleMode(handle, &var mode) != 0 && unsafe SetConsoleMode(handle, mode | 4) != 0;
+    }
+    else if (target.system == .None)
+    {
+        return false;
+    }
+    else
+    {
+        return unsafe isatty(system.standardOutput) != 0;
+    }
+}
+
+/// Whether the output shows colors. People turn them off with the variable `NO_COLOR` of the
+/// environment.
+public bool hasColors()
+{
+    if (!isShown())
+    {
+        return false;
+    }
+    comptime if (target.system == .Windows)
+    {
+        val name = system.WideText("NO_COLOR") catch (_) return true;
+        var [2]char16 value = ['\0'; 2];
+        return unsafe GetEnvironmentVariableW(name.pointer, &var value[0], 2) == 0;
+    }
+    else if (target.system == .None)
+    {
+        return false;
+    }
+    else
+    {
+        val name = system.CText("NO_COLOR") catch (_) return true;
+        return unsafe getenv(name.pointer) == null;
+    }
+}
+
+/// Everything that follows gets this color, until `resetColors`.
+public void setColor(Color color)
+{
+    if (hasColors())
+    {
+        print("\u{1B}[{color.code}m");
+    }
+}
+
+/// Everything that follows gets this color behind it, until `resetColors`.
+public void setBackground(Color color)
+{
+    if (hasColors())
+    {
+        print("\u{1B}[{color.code + 10}m");
+    }
+}
+
+/// Goes back to the usual colors.
+public void resetColors()
+{
+    if (hasColors())
+    {
+        print("\u{1B}[0m");
+    }
+}
+
+/// Moves the cursor, where the next text goes. The place at the top left is 0 and 0. This and
+/// the others here do nothing if nobody sees the output.
+public void moveCursor(int32 column, int32 row)
+{
+    writeCode("{max(row, 0) + 1};{max(column, 0) + 1}H");
+}
+
+/// Moves the cursor to the start of a line that is so many lines above.
+public void moveCursorUp(int32 lineCount)
+{
+    if (lineCount > 0)
+    {
+        writeCode("{lineCount}F");
+    }
+}
+
+/// Hides the cursor or shows it again. A program should show it before it ends.
+public void showCursor(bool isVisible)
+{
+    writeCode(if (isVisible) "?25h" else "?25l");
+}
+
+/// Removes everything, and moves the cursor to the top left.
+public void clear()
+{
+    writeCode("2J");
+    writeCode("H");
+}
+
+/// Empties the line with the cursor and moves the cursor to its start, so that the next text
+/// replaces it.
+///
+///     for (i in 0..=100)
+///     {
+///         console.clearLine();
+///         console.print("{i} %");
+///     }
+public void clearLine()
+{
+    writeCode("2K");
+    writeCode("G");
+}
+
+void writeCode(Format code)
+{
+    if (isShown())
+    {
+        writeFormatted(system.standardOutput, "\u{1B}[", "");
+        writeFormatted(system.standardOutput, code, "");
+    }
+}
+
+/// How many letters have place in the console.
+public struct ConsoleSize
+{
+    /// The letters next to each other.
+    public int32 width;
+    /// The lines.
+    public int32 height;
+}
+
+/// The size of the console now, or null if nobody sees the output.
+public ?ConsoleSize size()
+{
+    if (!isShown())
+    {
+        return null;
+    }
+    comptime if (target.system == .Windows)
+    {
+        // Two numbers each for the size, the cursor, the visible part with its corners, and more.
+        var [11]int16 numbers = [0; 11];
+        if (unsafe GetConsoleScreenBufferInfo(system.standardHandle(system.standardOutput), &var numbers) == 0)
+        {
+            return null;
+        }
+        return ConsoleSize { width = numbers[7] - numbers[5] + 1, height = numbers[8] - numbers[6] + 1 };
+    }
+    else
+    {
+        var [4]uint16 numbers = [0; 4];
+        comptime usize request = if (target.system == .MacOs) 0x4008_7468 else 0x5413;
+        raw *var uint16 place = &var numbers[0];
+        if (unsafe ioctl(system.standardOutput, request, place) != 0 || numbers[0] == 0)
+        {
+            return null;
+        }
+        return ConsoleSize { width = numbers[1], height = numbers[0] };
+    }
 }
 
 // -------------------------------------------------------------------- input

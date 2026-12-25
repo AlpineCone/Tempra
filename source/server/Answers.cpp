@@ -1186,8 +1186,10 @@ json::Value Answers::colors(const std::string& path)
 
     std::vector<Piece> pieces;
     const std::string_view text = module->file->text();
+    TokenKind previous = TokenKind::EndOfFile;
     for (const Token& token : module->tree.source.tokens)
     {
+        const TokenKind last = std::exchange(previous, token.kind);
         if (token.kind == TokenKind::Name)
         {
             if (const NameUse* use = view->index.find(module, token.range.begin); use != nullptr && use->range.begin == token.range.begin)
@@ -1195,6 +1197,11 @@ json::Value Answers::colors(const std::string& path)
                 const Definition& known = *use->definition;
                 const bool isValue = known.kind == NameKind::Local || known.kind == NameKind::Parameter || known.kind == NameKind::Global;
                 pieces.push_back({token.range, colorOf(known.kind), isValue && !known.isMutable});
+            }
+            else if (const std::string_view word = module->file->text(token.range);
+                last != TokenKind::Dot && (word == "by" || word == "reversed" || word == "packed" || word == "open"))
+            { // Words that are names in other places.
+                pieces.push_back({token.range, Color::Keyword, false});
             }
         }
         else if (token.kind == TokenKind::String || token.kind == TokenKind::RawString || token.kind == TokenKind::Character)

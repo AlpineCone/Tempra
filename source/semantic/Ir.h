@@ -423,6 +423,7 @@ struct Stmt
     Expr* target = nullptr;
     Expr* value = nullptr;
     Expr* end = nullptr; ///< ForRange.
+    Expr* step = nullptr; ///< ForRange and ForEach: above 0, or null for 1.
     Expr* keys = nullptr; ///< ForEach over a map: a slice, and `index` is an element of it. Else null.
     Stmt* body = nullptr;
     Stmt* elseBody = nullptr;
@@ -432,6 +433,7 @@ struct Stmt
     BinaryOperator binary = BinaryOperator::Add;
     bool isCompound = false;
     bool isInclusive = false; ///< ForRange.
+    bool isReversed = false; ///< ForRange and ForEach: the last one comes first.
     bool onErrorOnly = false; ///< Defer.
     bool isAlias = false; ///< ForEach: `local` is another name for the element.
     bool byPointer = false; ///< ForEach: `local` is a pointer to the element.

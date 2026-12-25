@@ -12,11 +12,15 @@
 //
 //     val landing = time.DateTime { year = 1969, month = 7, day = 20, hour = 20, minute = 17 };
 //     console.printLine("{landing} was a {landing.weekday()}.");
+//
+//     val birthday = time.DateTime.parse("24.12.1995", "dd.MM.yyyy") catch (_) return;
+//     console.printLine(birthday.toText("dddd, MMMM d, yyyy"));
 // }
 // ```
 // ```text
 // true
 // 1969-07-20 20:17:00 was a Sunday.
+// Sunday, December 24, 1995
 // ```
 
 extern "C"
@@ -286,6 +290,27 @@ public struct Time : Ordered
         return DateTime.fromNanoseconds(nanoseconds);
     }
 
+    /// Reads a moment as other programs write it, with the difference to UTC or a `Z` for
+    /// none: "2026-12-22T23:33:21Z" or "2026-12-22 23:33:21.5+01:00".
+    public static DateError!Time parse(str text)
+    {
+        var reader = DateReader { text = text };
+        val date = try reader.date();
+        val difference = try reader.difference();
+        try reader.end();
+        if (date.year < 1678 || date.year > 2261)
+        {
+            fail .NoSuchDate; // Not for a `Time`.
+        }
+        return date.utcTime() + difference * -1;
+    }
+
+    /// The moment in UTC as other programs read it, such as "2026-12-22T23:33:21Z".
+    public string toText()
+    {
+        return toUtc().toText("yyyy-MM-ddTHH:mm:ssZ");
+    }
+
     /// The date where the user of this computer is.
     public DateTime toLocal()
     {
@@ -367,14 +392,19 @@ public struct DateTime : Ordered, Formattable
     /// 32 of January is February 1.
     public Time utcTime()
     {
+        val seconds = secondsSince1970();
+        return Time { nanoseconds = seconds * nanosecondsPerSecond + nanosecond };
+    }
+
+    int64 secondsSince1970()
+    {
         val monthsSinceYear0 = cast<int64>(year) * 12 + month - 1;
         val shiftedMonths = monthsSinceYear0 - 2;
         val shiftedYear = shiftedMonths / 12;
         val shiftedMonth = shiftedMonths % 12;
         val dayOfYear = (153 * shiftedMonth + 2) / 5 + day - 1;
         val days = shiftedYear * 365 + shiftedYear / 4 - shiftedYear / 100 + shiftedYear / 400 + dayOfYear - 719_468;
-        val seconds = days * 86_400 + cast<int64>(hour) * 3600 + cast<int64>(minute) * 60 + second;
-        return Time { nanoseconds = seconds * nanosecondsPerSecond + nanosecond };
+        return days * 86_400 + cast<int64>(hour) * 3600 + cast<int64>(minute) * 60 + second;
     }
 
     /// The moment, if this is a date where the user of this computer is.
@@ -386,11 +416,20 @@ public struct DateTime : Ordered, Formattable
         return Time { nanoseconds = asUtc.nanoseconds - differenceToUtc(first).nanoseconds };
     }
 
+    /// Whether the calendar has this day and the clock this time.
+    public bool exists()
+    {
+        val isLeapYear = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        val monthLength = switch (month) { 2 => if (isLeapYear) 29 else 28, 4, 6, 9, 11 => 30, else => 31 };
+        return month >= 1 && month <= 12 && day >= 1 && day <= monthLength && hour >= 0 && hour < 24 && minute >= 0 && minute < 60 && second >= 0 &&
+            second < 60 && nanosecond >= 0 && nanosecond < 1_000_000_000;
+    }
+
     /// Which day of the week it is.
     public Weekday weekday()
     {
         val midnight = DateTime { year = year, month = month, day = day };
-        val days = midnight.utcTime().nanoseconds / nanosecondsPerDay;
+        val days = midnight.secondsSince1970() / 86_400;
         // The first day of 1970 was a Thursday.
         return cast<Weekday>(((days + 3) % 7 + 7) % 7);
     }
@@ -398,7 +437,72 @@ public struct DateTime : Ordered, Formattable
     /// The earlier one comes first.
     public Order operator <=>(DateTime other)
     {
-        return compare(utcTime().nanoseconds, other.utcTime().nanoseconds);
+        val seconds = compare(secondsSince1970(), other.secondsSince1970());
+        return if (seconds != .Equal) seconds else compare(nanosecond, other.nanosecond);
+    }
+
+    /// Reads a date such as "2026-12-22", also with a time such as "2026-12-22 23:33" or
+    /// "2026-12-22T23:33:21.5". `Time.parse` reads those with a difference to UTC.
+    public static DateError!DateTime parse(str text)
+    {
+        var reader = DateReader { text = text };
+        val date = try reader.date();
+        try reader.end();
+        return date;
+    }
+
+    /// Reads a date that looks like the pattern. What the pattern does not have is the
+    /// start of the year 1970, or 0 for the time. A `d`, `M`, `H`, `h`, `m` or `s` alone
+    /// reads one or two digits. The names are those in English.
+    ///
+    ///     val date = time.DateTime.parse("24.12.2026 18:30", "dd.MM.yyyy HH:mm") catch (_) return;
+    public static DateError!DateTime parse(str text, str pattern)
+    {
+        var reader = DateReader { text = text };
+        val date = try reader.datePattern(pattern);
+        try reader.end();
+        return date;
+    }
+
+    /// The date in any form. The letters of the pattern stand for these parts:
+    ///
+    /// | Letters | Part |
+    /// |---|---|
+    /// | `yyyy`, `yy` | The year, such as 2026 or 26 |
+    /// | `M`, `MM`, `MMM`, `MMMM` | The month: 3, 03, Mar or March |
+    /// | `d`, `dd`, `ddd`, `dddd` | The day: 5, 05, Thu or Thursday |
+    /// | `H`, `HH` | The hour from 0 to 23 |
+    /// | `h`, `hh`, `tt` | The hour from 1 to 12, and AM or PM |
+    /// | `m`, `mm`, `s`, `ss` | The minute and the second |
+    /// | `f` to `fffffffff` | As many digits after the seconds |
+    /// | `'at'` | Letters that stand for themselves |
+    ///
+    /// Everything else, and every other letter, stays as it is.
+    ///
+    ///     val text = time.now().toLocal().toText("ddd, d MMM yyyy 'at' HH:mm");
+    public string toText(str pattern)
+    {
+        var string text = "";
+        var parts = PatternParts { rest = pattern };
+        while (true)
+        {
+            val part = parts.next() ?? break;
+            val count = part.length;
+            switch (if (parts.isQuoted) '\'' else part[0])
+            {
+                'y' => writeDigits(&var text, if (count == 2) year % 100 else year, cast<int32>(count)),
+                'M' => writePart(&var text, month, count, monthNames[cast<usize>((month + 11) % 12)]),
+                'd' => writePart(&var text, day, count, dayNames[cast<usize>(cast<int32>(weekday()))]),
+                'H' => writeDigits(&var text, hour, cast<int32>(count)),
+                'h' => writeDigits(&var text, (hour + 11) % 12 + 1, cast<int32>(count)),
+                'm' => writeDigits(&var text, minute, cast<int32>(count)),
+                's' => writeDigits(&var text, second, cast<int32>(count)),
+                't' => text.append(halfNames[if (hour < 12) 0 else 1][..min(count, 2)]),
+                'f' => writeFraction(&var text, nanosecond, count),
+                else => text.append(part),
+            }
+        }
+        return text;
     }
 
     /// Writes the date and the time of day, with digits of the second for a precision.
@@ -418,13 +522,267 @@ public struct DateTime : Ordered, Formattable
         if (options.precision > 0)
         {
             writer.writeText(".");
-            var divisor = 100_000_000;
-            for (_ in 0..options.precision)
+            writeFraction(writer, nanosecond, cast<usize>(options.precision));
+        }
+    }
+}
+
+/// The first digits behind the point of the seconds.
+void writeFraction(*var TextWriter writer, int32 nanosecond, usize count)
+{
+    var divisor = 100_000_000;
+    for (_ in 0..count)
+    {
+        writeDigits(writer, if (divisor == 0) 0 else nanosecond / divisor % 10, 1);
+        divisor /= 10;
+    }
+}
+
+[12]str monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+[7]str dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+[2]str halfNames = ["AM", "PM"];
+
+/// Writes a number for one or two letters, the start of the name for three, or the name.
+void writePart(*var TextWriter writer, int32 number, usize count, str name)
+{
+    if (count <= 2)
+    {
+        writeDigits(writer, number, cast<int32>(count));
+    }
+    else
+    {
+        writer.writeText(if (count == 3) name[..3] else name);
+    }
+}
+
+/// Takes a pattern apart, into the same letter several times or a text that stays.
+ref struct PatternParts
+{
+    str rest;
+    bool isQuoted = false;
+
+    ?str next() var
+    {
+        if (rest.isEmpty)
+        {
+            return null;
+        }
+        val first = rest[0];
+        isQuoted = first == '\'';
+        var usize length = 1;
+        if (isQuoted)
+        {
+            val end = rest[1..].find("'") ?? (rest.length - 1);
+            val inside = rest[1..1 + end];
+            rest = rest[min(end + 2, rest.length)..];
+            return inside;
+        }
+        while (length < rest.length && rest[length] == first)
+        {
+            length += 1;
+        }
+        val part = rest[..length];
+        rest = rest[length..];
+        return part;
+    }
+}
+
+/// Why a text is no date.
+public enum DateError : Formattable
+{
+    /// There should be something else at this place.
+    Unexpected(usize position),
+    /// There is no such day or time, as with February 30.
+    NoSuchDate,
+
+    /// Writes a short sentence for people, without a point.
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        switch (this)
+        {
+            .Unexpected(position) => writer.write("the character {position + 1} does not belong to a date"),
+            .NoSuchDate => writer.writeText("there is no such date"),
+        }
+    }
+}
+
+ref struct DateReader
+{
+    str text;
+    usize place = 0;
+
+    bool accept(str wanted) var
+    {
+        if (!text[place..].startsWith(wanted))
+        {
+            return false;
+        }
+        place += wanted.length;
+        return true;
+    }
+
+    DateError!void require(str wanted) var
+    {
+        if (!accept(wanted))
+        {
+            fail .Unexpected(place);
+        }
+    }
+
+    DateError!void end()
+    {
+        if (place < text.length)
+        {
+            fail .Unexpected(place);
+        }
+    }
+
+    DateError!int32 number(usize fewest, usize most) var
+    {
+        val start = place;
+        var result = 0;
+        while (place < text.length && place - start < most && text[place].isDigit())
+        {
+            result = result * 10 + (text[place] - '0');
+            place += 1;
+        }
+        if (place - start < fewest)
+        {
+            fail .Unexpected(place);
+        }
+        return result;
+    }
+
+    /// Digits behind the point of the seconds, as many as there are up to `most`.
+    DateError!int32 fraction(usize most) var
+    {
+        val start = place;
+        var result = try number(1, min(most, 9));
+        for (_ in place - start..9)
+        {
+            result *= 10;
+        }
+        while (place - start < most && place < text.length && text[place].isDigit())
+        {
+            place += 1; // Smaller than a nanosecond.
+        }
+        return result;
+    }
+
+    /// The index of the name that is here.
+    DateError!int32 oneOf([]str names, bool isShort) var
+    {
+        for (i, name in names)
+        {
+            val wanted = if (isShort) name[..3] else name;
+            if (text.length - place >= wanted.length && text[place..place + wanted.length].equalsIgnoringCase(wanted))
             {
-                writeDigits(writer, if (divisor == 0) 0 else nanosecond / divisor % 10, 1);
-                divisor /= 10;
+                place += wanted.length;
+                return cast<int32>(i);
             }
         }
+        fail .Unexpected(place);
+    }
+
+    DateError!DateTime date() var
+    {
+        var result = DateTime { year = try number(4, 4), month = 1, day = 1 };
+        try require("-");
+        result.month = try number(2, 2);
+        try require("-");
+        result.day = try number(2, 2);
+        val hasTime = place + 1 < text.length && (text[place] == 'T' || text[place] == ' ') && text[place + 1].isDigit();
+        if (hasTime)
+        {
+            place += 1;
+            result.hour = try number(2, 2);
+            try require(":");
+            result.minute = try number(2, 2);
+            if (accept(":"))
+            {
+                result.second = try number(2, 2);
+                if (accept("."))
+                {
+                    result.nanosecond = try fraction(maxValue<usize>());
+                }
+            }
+        }
+        return if (result.exists()) result else fail .NoSuchDate;
+    }
+
+    DateError!Duration difference() var
+    {
+        if (accept("Z"))
+        {
+            return minutes(0);
+        }
+        val isEarlier = accept("-");
+        if (!isEarlier)
+        {
+            try require("+");
+        }
+        val hourCount = try number(2, 2);
+        _ = accept(":");
+        val minuteCount = hourCount * 60 + try number(2, 2);
+        return minutes(if (isEarlier) -minuteCount else minuteCount);
+    }
+
+    DateError!DateTime datePattern(str pattern) var
+    {
+        var result = DateTime { year = 1970, month = 1, day = 1 };
+        var isAfternoon = false;
+        var hasHalves = false;
+        var parts = PatternParts { rest = pattern };
+        while (true)
+        {
+            val part = parts.next() ?? break;
+            val count = part.length;
+            val fewest = min(count, 2);
+            switch (if (parts.isQuoted) '\'' else part[0])
+            {
+                'y' =>
+                {
+                    result.year = try number(count, max(count, 2));
+                    if (count <= 2)
+                    {
+                        // As C does it: 69 to 99 are in the last century.
+                        result.year += if (result.year < 69) 2000 else 1900;
+                    }
+                },
+                'M' => result.month = if (count <= 2) try number(count, 2) else try oneOf(monthNames[..], count == 3) + 1,
+                'd' =>
+                {
+                    if (count <= 2)
+                    {
+                        result.day = try number(count, 2);
+                    }
+                    else
+                    {
+                        _ = try oneOf(dayNames[..], count == 3);
+                    }
+                },
+                'H' => result.hour = try number(fewest, 2),
+                'h' =>
+                {
+                    result.hour = try number(fewest, 2);
+                    hasHalves = true;
+                },
+                'm' => result.minute = try number(fewest, 2),
+                's' => result.second = try number(fewest, 2),
+                'f' => result.nanosecond = try fraction(count),
+                't' => isAfternoon = try oneOf(halfNames[..], false) == 1,
+                else => try require(part),
+            }
+        }
+        if (hasHalves)
+        {
+            if (result.hour < 1 || result.hour > 12)
+            {
+                fail .NoSuchDate;
+            }
+            result.hour = result.hour % 12 + (if (isAfternoon) 12 else 0);
+        }
+        return if (result.exists()) result else fail .NoSuchDate;
     }
 }
 

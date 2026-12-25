@@ -3,6 +3,8 @@
 #include "middle/Writer.h"
 #include "semantic/Layout.h"
 
+#include <llvm/ADT/STLFunctionalExtras.h>
+
 #include <map>
 #include <memory>
 #include <optional>
@@ -142,6 +144,9 @@ private:
     void assignStatement(const Stmt& stmt);
     void ifStatement(const Stmt& stmt);
     void whileStatement(const Stmt& stmt);
+    /// Runs `round` for the numbers from `counter` up to `last`, in the steps and the direction
+    /// of the loop. It finds the number in `counter`.
+    void countedLoop(const Stmt& stmt, const Type* type, const Place& counter, const Place& last, bool isInclusive, llvm::function_ref<void()> round);
     void rangeLoop(const Stmt& stmt);
     void elementLoop(const Stmt& stmt);
     void returnStatement(const Stmt& stmt);

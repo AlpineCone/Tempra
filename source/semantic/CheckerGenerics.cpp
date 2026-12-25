@@ -368,6 +368,7 @@ bool Checker::checkBounds(
                     std::format("'{}' must be a type with '{}', and '{}' does not have it", parameters[i].name.text, interface->name,
                         toString(arguments[i].type)),
                     arguments[i].type->is(TypeKind::Parameter) ? std::format("write '{} : {}'", arguments[i].type->name, interface->name)
+                        : isCore(*interface->info, "Owned")    ? "it points to something that can change or end, so make a copy of that"
                                                                : "");
                 return false;
             }
@@ -601,6 +602,7 @@ void Checker::learnFromArguments(
         }
     }
     learnFromBounds(generic, arguments);
+    const GenericArguments sure = arguments;
     if (wanted != nullptr && !wanted->isError())
     {
         const auto* named = as<NamedType>(declaration.result);
@@ -681,6 +683,18 @@ void Checker::learnFromArguments(
         given[i] = checkLambda(*lambda, wantedTypes, nullptr, program.arena.copy(modes));
         if (given[i]->type->is(TypeKind::Function))
         {
+            // What it gives back counts more than the guess from the wanted type.
+            const auto* result = as<NamedType>(pattern->result);
+            const auto guess = result == nullptr || result->path.size() != 1
+                ? arguments.end()
+                : std::ranges::find(arguments, result->path[0].text, &GenericArgument::name);
+            if (guess != arguments.end() && sure[static_cast<size_t>(guess - arguments.begin())].type == nullptr)
+            {
+                const Type* const guessed = std::exchange(guess->type, nullptr);
+                learn(pattern, given[i]->type);
+                guess->type = guess->type == nullptr ? guessed : guess->type;
+                continue;
+            }
             learn(pattern, given[i]->type);
         }
     }

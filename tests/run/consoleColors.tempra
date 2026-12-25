@@ -1,0 +1,20 @@
+import std.console;
+
+void main()
+{
+    // Nobody sees this output, so there are no codes in it.
+    console.printLine("{console.colored("Error:", .Red)} [{console.colored("x", .BrightBlue):>5}] {console.isShown()} {console.hasColors()}");
+    console.setColor(.Green);
+    console.setBackground(.Black);
+    console.moveCursor(3, 4);
+    console.moveCursorUp(2);
+    console.showCursor(true);
+    console.clearLine();
+    console.clear();
+    console.resetColors();
+    console.printLine("{console.size() == null}");
+}
+
+// prints:
+// Error: [    x] false false
+// true

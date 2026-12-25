@@ -154,6 +154,12 @@ struct Versions
     }
 };
 
+/// Whether this is the whole number of a commit, which always means the same files.
+bool isCommit(const std::string& version)
+{
+    return version.size() == 40 && std::ranges::all_of(version, llvm::isHexDigit);
+}
+
 /// A version of a repository, in a folder that is gone again afterwards.
 class Checkout
 {
@@ -170,13 +176,24 @@ public:
     Checkout(const Checkout&) = delete;
     Checkout& operator=(const Checkout&) = delete;
 
-    /// Gets one folder of a version, or everything if `folder` is empty.
+    /// Gets one folder of a version, or everything if `folder` is empty. The version is a tag,
+    /// a branch, or a whole commit.
     bool get(const std::string& address, const std::string& version, const std::string& folder)
     {
         isPart = !folder.empty();
         removeFolder(place);
         std::error_code failure;
         fs::create_directories(place.parent_path(), failure);
+        if (isCommit(version))
+        {
+            fs::create_directories(place, failure);
+            const std::string at = place.string();
+            const bool isThere = runGit({"-C", at, "init", "--quiet"}) && runGit({"-C", at, "remote", "add", "origin", "--", address}) &&
+                (!isPart || (runGit({"-C", at, "config", "extensions.partialClone", "origin"}) && runGit({"-C", at, "sparse-checkout", "init", "--cone"}))) &&
+                runGit({"-C", at, "fetch", "--quiet", "--depth", "1", isPart ? "--filter=blob:none" : "--no-tags", "origin", version}) &&
+                runGit({"-C", at, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"});
+            return isThere ? hasFolder(address, version, folder) : fail(std::format("cannot get commit '{}' of '{}'", version, address));
+        }
         std::vector<std::string> clone = {"-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", version};
         if (isPart)
         {
@@ -188,7 +205,14 @@ public:
         {
             return fail(std::format("cannot get version '{}' of '{}'", version, address));
         }
-        return !isPart || addFolder(folder) || fail(std::format("version '{}' of '{}' has no folder '{}'{}", version, address, folder, others()));
+        return hasFolder(address, version, folder);
+    }
+
+    /// The number of the commit that is here.
+    std::string commit() const
+    {
+        std::string text;
+        return runGit({"-C", place.string(), "rev-parse", "HEAD"}, &text) ? llvm::StringRef(text).trim().str() : "";
     }
 
     /// Gets one more folder. Returns false if there is none with this name.
@@ -223,6 +247,12 @@ public:
 private:
     fs::path place;
     bool isPart = false;
+
+    bool hasFolder(const std::string& address, const std::string& version, const std::string& folder)
+    {
+        return !isPart || addFolder(folder) ||
+            fail(std::format("version '{}' of '{}' has no folder '{}'{}", version, address, folder, others()));
+    }
 
     std::string others() const
     {
@@ -287,8 +317,10 @@ bool collect(Checkout& checkout, const ProjectPackage& wanted, std::vector<Part>
         }
         parts.push_back(std::move(part));
     }
+    const std::string commit = checkout.commit();
     for (Part& part : parts)
     {
+        part.listed.commit = commit;
         if (part.listed.folder.empty())
         {
             removeFolder(checkout.folder() / ".git"); // It is not a part of the package.
@@ -561,6 +593,7 @@ struct Update
 {
     const ProjectPackage* package = nullptr;
     std::string version;
+    bool isExact = false; ///< Gets the commit that the project lists.
 };
 
 /// The version that an update leads to, which is the same one for a branch. Mentions versions
@@ -574,6 +607,10 @@ bool chooseVersion(Update& update, std::map<std::string, Versions>& known)
         return true;
     }
     update.version = package.version;
+    if (update.isExact)
+    {
+        return true;
+    }
     if (!now)
     {
         return true;
@@ -620,7 +657,8 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
     ProjectPackage goal = package;
     goal.path = fs::path(package.path).lexically_relative(project.folder).generic_string();
     goal.version = wanted.version;
-    if (!checkout.get(package.address, wanted.version, package.folder) || !collect(checkout, goal, parts))
+    const std::string& exact = wanted.isExact && !package.commit.empty() ? package.commit : wanted.version;
+    if (!checkout.get(package.address, exact, package.folder) || !collect(checkout, goal, parts))
     {
         return false;
     }
@@ -631,7 +669,8 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
         return true;
     }
     PackageList file(project.folder);
-    if (!file.set(package.name, "version", wanted.version) || !file.set(package.name, "hash", made.listed.hash))
+    if (!file.set(package.name, "version", wanted.version) || !file.set(package.name, "commit", made.listed.commit) ||
+        !file.set(package.name, "hash", made.listed.hash))
     {
         return fail(std::format("'project.tempra' makes its list of packages in a way of its own, so {} stays as it is", shown));
     }
@@ -710,7 +749,7 @@ int addPackage(const std::vector<std::string>& given)
     if (arguments.empty() || arguments.size() > 2 || hasOptions(arguments))
     {
         fail("write 'tempra add <name>', or 'tempra add <address of a Git repository> [folder in it]', or 'tempra add <folder on this computer>'; "
-             "'--version <tag or branch>' asks for a certain one, and 'tempra add --list' shows the names");
+             "'--version <tag, branch or commit>' asks for a certain one, and 'tempra add --list' shows the names");
         return 2;
     }
     std::error_code failure;
@@ -732,9 +771,11 @@ int updatePackages(const std::vector<std::string>& given)
 {
     std::vector<std::string> arguments = given;
     const bool isForced = std::erase(arguments, "--force") != 0;
-    if (arguments.size() > 2 || hasOptions(arguments))
+    const bool isMissing = std::erase(arguments, "--missing") != 0;
+    if (arguments.size() > 2 || hasOptions(arguments) || (isMissing && !arguments.empty()))
     {
-        fail("write 'tempra update' for all packages, or 'tempra update <name> [version]'; the version is a tag or a branch");
+        fail("write 'tempra update' for all packages, 'tempra update <name> [version]' for one, or 'tempra update --missing' for those that "
+             "are not in 'libraries'; the version is a tag, a branch or a commit");
         return 2;
     }
     const std::optional<Project> project = openOwn();
@@ -759,10 +800,16 @@ int updatePackages(const std::vector<std::string>& given)
     {
         for (const ProjectPackage& package : project->packages)
         {
-            if (!package.address.empty())
+            std::error_code failure;
+            if (!package.address.empty() && !(isMissing && fs::exists(package.path, failure)))
             {
-                updates.push_back({.package = &package, .version = {}});
+                updates.push_back({.package = &package, .version = {}, .isExact = isMissing});
             }
+        }
+        if (updates.empty() && isMissing)
+        {
+            std::cout << "nothing is missing\n";
+            return 0;
         }
         if (updates.empty())
         {

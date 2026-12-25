@@ -14,11 +14,15 @@ void main()
 
     val landing = time.DateTime { year = 1969, month = 7, day = 20, hour = 20, minute = 17 };
     console.printLine("{landing} was a {landing.weekday()}.");
+
+    val birthday = time.DateTime.parse("24.12.1995", "dd.MM.yyyy") catch (_) return;
+    console.printLine(birthday.toText("dddd, MMMM d, yyyy"));
 }
 ```
 ```text
 true
 1969-07-20 20:17:00 was a Sunday.
+Sunday, December 24, 1995
 ```
 
 | Name | What it is |
@@ -36,6 +40,7 @@ true
 | [`Time`](#time) | A moment, from the year 1677 to 2262. |
 | [`now`](#now) | What the clock of the computer shows. |
 | [`DateTime`](#datetime) | A date and a time of day. |
+| [`DateError`](#dateerror) | Why a text is no date. |
 | [`Weekday`](#weekday) | A day of the week. |
 | [`differenceToUtc`](#differencetoutc) | How much later clocks show it here than in UTC. |
 
@@ -205,6 +210,15 @@ A moment, from the year 1677 to 2262. The difference of two is a [`Duration`](#d
 
   The date in UTC.
 
+- `static DateError!Time parse(str text)`
+
+  Reads a moment as other programs write it, with the difference to UTC or a `Z` for
+  none: "2026-12-22T23:33:21Z" or "2026-12-22 23:33:21.5+01:00".
+
+- `string toText()`
+
+  The moment in UTC as other programs read it, such as "2026-12-22T23:33:21Z".
+
 - `DateTime toLocal()`
 
   The date where the user of this computer is.
@@ -269,6 +283,10 @@ precision such as `{date:.3}` there are that many digits after the seconds.
 
   The moment, if this is a date where the user of this computer is.
 
+- `bool exists()`
+
+  Whether the calendar has this day and the clock this time.
+
 - `Weekday weekday()`
 
   Which day of the week it is.
@@ -277,9 +295,57 @@ precision such as `{date:.3}` there are that many digits after the seconds.
 
   The earlier one comes first.
 
+- `static DateError!DateTime parse(str text)`
+
+  Reads a date such as "2026-12-22", also with a time such as "2026-12-22 23:33" or
+  "2026-12-22T23:33:21.5". [`Time.parse`](#time) reads those with a difference to UTC.
+
+- `static DateError!DateTime parse(str text, str pattern)`
+
+  Reads a date that looks like the pattern. What the pattern does not have is the
+  start of the year 1970, or 0 for the time. A `d`, `M`, `H`, `h`, `m` or `s` alone
+  reads one or two digits. The names are those in English.
+
+      val date = time.DateTime.parse("24.12.2026 18:30", "dd.MM.yyyy HH:mm") catch (_) return;
+
+- `string toText(str pattern)`
+
+  The date in any form. The letters of the pattern stand for these parts:
+
+  | Letters | Part |
+  |---|---|
+  | `yyyy`, `yy` | The year, such as 2026 or 26 |
+  | `M`, `MM`, `MMM`, `MMMM` | The month: 3, 03, Mar or March |
+  | `d`, `dd`, `ddd`, `dddd` | The day: 5, 05, Thu or Thursday |
+  | `H`, `HH` | The hour from 0 to 23 |
+  | `h`, `hh`, `tt` | The hour from 1 to 12, and AM or PM |
+  | `m`, `mm`, `s`, `ss` | The minute and the second |
+  | `f` to `fffffffff` | As many digits after the seconds |
+  | `'at'` | Letters that stand for themselves |
+
+  Everything else, and every other letter, stays as it is.
+
+      val text = time.now().toLocal().toText("ddd, d MMM yyyy 'at' HH:mm");
+
 - `void format(*var TextWriter writer, FormatOptions options)`
 
   Writes the date and the time of day, with digits of the second for a precision.
+
+### DateError
+
+```tempra declaration
+enum DateError : Formattable
+{
+    Unexpected(usize position), // There should be something else at this place.
+    NoSuchDate,                 // There is no such day or time, as with February 30.
+}
+```
+
+Why a text is no date.
+
+- `void format(*var TextWriter writer, FormatOptions options)`
+
+  Writes a short sentence for people, without a point.
 
 ### Weekday
 

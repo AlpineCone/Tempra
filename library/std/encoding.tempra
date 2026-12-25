@@ -1,0 +1,152 @@
+// Bytes as text that survives everywhere, and back.
+//
+// ```tempra
+// import std.console;
+// import std.encoding;
+//
+// void main()
+// {
+//     val text = encoding.toBase64("Hello, world".bytes());
+//     console.printLine(text);
+//     val bytes = encoding.fromBase64(text) ?? return;
+//     console.printLine("{bytes[..].asText()} {encoding.toHex(bytes[..3])}");
+// }
+// ```
+// ```text
+// SGVsbG8sIHdvcmxk
+// Hello, world 48656c
+// ```
+
+str base64Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+str urlLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+str hexLetters = "0123456789abcdef";
+
+/// Writes three bytes as four letters, as mails and web pages have pictures in them.
+public string toBase64([]uint8 bytes)
+{
+    return encodeBase64(bytes, base64Letters, true);
+}
+
+/// The same with `-` and `_`, and without `=` at the end, for addresses and file names.
+public string toBase64ForUrl([]uint8 bytes)
+{
+    return encodeBase64(bytes, urlLetters, false);
+}
+
+string encodeBase64([]uint8 bytes, str letters, bool hasEnd)
+{
+    var string text = "";
+    text.reserve((bytes.length + 2) / 3 * 4);
+    for (i in 0..bytes.length by 3)
+    {
+        val count = min(bytes.length - i, 3);
+        val second = if (count > 1) bytes[i + 1] else 0;
+        val third = if (count > 2) bytes[i + 2] else 0;
+        val group = cast<uint32>(bytes[i]) << 16 | cast<uint32>(second) << 8 | third;
+        [4]char8 four = [letters[group >> 18], letters[group >> 12 & 63], letters[group >> 6 & 63], letters[group & 63]];
+        text.append(four[..count + 1]);
+        if (hasEnd && count < 3)
+        {
+            text.append(if (count == 1) "==" else "=");
+        }
+    }
+    return text;
+}
+
+/// Reads what `toBase64` or `toBase64ForUrl` has written. Spaces and line ends do not count.
+/// Null if there is something else in the text.
+public ?List<uint8> fromBase64(str text)
+{
+    var bytes = List<uint8>();
+    bytes.reserve(text.length / 4 * 3);
+    var uint32 group = 0;
+    var usize count = 0;
+    var usize endCount = 0;
+    for (letter in text)
+    {
+        if (letter.isSpace())
+        {
+            continue;
+        }
+        if (letter == '=')
+        {
+            endCount += 1;
+            continue;
+        }
+        val digit = valueOfBase64(letter) ?? return null;
+        if (endCount > 0)
+        {
+            return null;
+        }
+        group = group << 6 | digit;
+        count += 1;
+        if (count == 4)
+        {
+            bytes.add(truncate<uint8>(group >> 16));
+            bytes.add(truncate<uint8>(group >> 8));
+            bytes.add(truncate<uint8>(group));
+            group = 0;
+            count = 0;
+        }
+    }
+    if (count == 1 || (endCount > 0 && endCount + count != 4))
+    {
+        return null;
+    }
+    if (count > 1)
+    {
+        bytes.add(truncate<uint8>(if (count == 2) group >> 4 else group >> 10));
+    }
+    if (count == 3)
+    {
+        bytes.add(truncate<uint8>(group >> 2));
+    }
+    return bytes;
+}
+
+?uint8 valueOfBase64(char8 letter)
+{
+    return switch (letter)
+    {
+        'A'..='Z' => letter - 'A',
+        'a'..='z' => letter - 'a' + 26,
+        '0'..='9' => letter - '0' + 52,
+        '+', '-' => 62,
+        '/', '_' => 63,
+        else => null,
+    };
+}
+
+/// Writes each byte as two digits from `0` to `f`.
+public string toHex([]uint8 bytes)
+{
+    var string text = "";
+    text.reserve(bytes.length * 2);
+    for (byte in bytes)
+    {
+        [2]char8 two = [hexLetters[byte >> 4], hexLetters[byte & 15]];
+        text.append(two[..]);
+    }
+    return text;
+}
+
+/// Reads two digits for each byte, in large or small letters. Null if there is something else
+/// in the text, or if a digit is missing.
+public ?List<uint8> fromHex(str text)
+{
+    if (text.length % 2 != 0)
+    {
+        return null;
+    }
+    var bytes = List<uint8>();
+    bytes.reserve(text.length / 2);
+    for (i in 0..text.length by 2)
+    {
+        if (text[i] == '+')
+        {
+            return null; // This would be the sign of a number.
+        }
+        bytes.add(text[i..i + 2].parse<uint8>(16) catch (_) return null);
+    }
+    return bytes;
+}

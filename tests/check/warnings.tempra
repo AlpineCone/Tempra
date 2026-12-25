@@ -1,0 +1,85 @@
+import std.console;
+import std.math; //! the import 'math' is not used
+
+struct Guard
+{
+    int32 id;
+
+    ~this()
+    {
+        console.printLine("bye {id}");
+    }
+}
+
+/// It contains itself, through a pointer.
+struct Node
+{
+    int32 value;
+    ?own *Node next = null;
+}
+
+struct Unseen //! nothing in this file uses 'Unseen'
+{
+    int32 x;
+}
+
+int32 first(int32 a, int32 b) //! the parameter 'b' is not used
+{
+    return a;
+}
+
+void lonely() //! nothing in this file uses 'lonely'
+{
+    lonely();
+}
+
+T generic<T>(own T value)
+{
+    val copy = 5; //! 'copy' is not used
+    return value;
+}
+
+void changeAll(var List<int32> numbers)
+{
+    // These are other names for what is in the list.
+    for (var each in numbers)
+    {
+        each = 1;
+    }
+    for (each in numbers) //! 'each' is not used
+    {
+        console.printLine("one");
+    }
+}
+
+void main()
+{
+    val unused = 5; //! 'unused' is not used
+    val shown = 6;
+    val guard = Guard { id = 1 };
+    var count = 0; //! the value of 'count' is never read
+    count = 3;
+    count += 1;
+    var List<int32> list = [1, 2];
+    changeAll(var list);
+    for (item in list)
+    {
+        console.printLine("{item} {shown:>4} {"{list.length}"}");
+    }
+    for (index, each in list) //! 'index' is not used
+    {
+        _ = each;
+    }
+    val node = Node { value = 3 }; //! 'node' is not used
+    val nodes = [Guard { id = 2 }];
+    val inComptime = 7;
+    comptime if (target.system == .Windows)
+    {
+        console.printLine("{inComptime}");
+    }
+    val double = (int32 x) => x + x; //! 'double' is not used
+    val text = "1".parse<int32>() catch (error) 0; //! 'error' is not used
+    console.printLine("{generic(first(1, 2))} {text} {"2".parse<int32>() catch (problem) 0}");
+}
+
+// options: --warnings all

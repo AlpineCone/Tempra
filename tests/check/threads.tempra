@@ -85,4 +85,6 @@ void use(raw *void pointer, own *Shape shape, own *SentShape sent)
     val e = threads.start(() => { _ = name.length; }) catch (_) return; //! expected an own (void())
     val f = threads.forEachIndex; //! can only be called
     val g = threads.Locked<raw *void>(pointer); //! 'Sendable'
+    val names = threads.Locked<string>("abc");
+    val part = names.get((text) => text[1..2]); //! 'Owned', and 'str' does not have it
 }

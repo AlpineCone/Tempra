@@ -1,0 +1,29 @@
+import std.console;
+
+void main()
+{
+    for (i in 10..0) //! this range ends before it starts
+    {
+        console.printLine("{i}");
+    }
+    for (i in 0..10 by 0) //! a step is above 0
+    {
+        console.printLine("{i}");
+    }
+    for (i in 0..10 by -1) //! a step is above 0
+    {
+        console.printLine("{i}");
+    }
+    for (i in 0..10 by "2") //! int32
+    {
+        console.printLine("{i}");
+    }
+    for (letter in 'a'..'z' by 2) //! a loop over characters takes all of them
+    {
+        console.printLine("{letter}");
+    }
+    for (word in "a b".words() reversed) //! gives one item after the other
+    {
+        console.printLine("{word}");
+    }
+}

@@ -19,6 +19,17 @@ public enum OutputKind
     Object,
 }
 
+/// What the compiler has to say besides errors.
+public enum Warnings
+{
+    None,
+    /// Imports and variables that nothing uses.
+    Usual,
+    /// Also parameters that nothing uses, and functions, types and variables of a file that
+    /// nobody else could use.
+    All,
+}
+
 /// A program or library that a project builds.
 public struct Output
 {
@@ -60,10 +71,12 @@ public struct Package
     public string path;
     /// The Git repository that it was copied from.
     public string address = "";
-    /// The version there, which is a tag or a branch.
+    /// The version there, which is a tag, a branch, or the number of a commit.
     public string version = "";
     /// Its folder in that repository, if that has more than the package.
     public string folder = "";
+    /// The commit that was copied. `tempra update --missing` gets exactly this one again.
+    public string commit = "";
     /// If this is given, the compiler makes sure that nobody changed the files.
     public string hash = "";
 }
@@ -102,6 +115,9 @@ public struct Project
     /// and sound. Programs for Linux then use the C library of the system where they run. They
     /// can still be built on every system.
     public bool loadsLibraries = false;
+    /// What the compiler reports about the files of the project. Those of packages are the
+    /// business of their authors.
+    public Warnings warnings = .Usual;
 }
 
 /// How the compiler reads a project: names and values, each with a zero behind it.
@@ -118,6 +134,13 @@ internal string describe(Project project)
     describeTexts(var text, "includeFolder", project.includeFolders);
     describeTexts(var text, "definition", project.definitions);
     describeText(var text, "loadsLibraries", "{project.loadsLibraries}");
+    val warnings = switch (project.warnings)
+    {
+        .None => "none",
+        .Usual => "usual",
+        .All => "all",
+    };
+    describeText(var text, "warnings", warnings);
     for (package in project.packages)
     {
         describeText(var text, "package", package.name);
@@ -125,6 +148,7 @@ internal string describe(Project project)
         describeText(var text, "address", package.address);
         describeText(var text, "packageVersion", package.version);
         describeText(var text, "packageFolder", package.folder);
+        describeText(var text, "commit", package.commit);
         describeText(var text, "hash", package.hash);
     }
     // What comes behind this belongs to the output.

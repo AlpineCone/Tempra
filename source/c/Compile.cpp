@@ -233,9 +233,20 @@ bool compileC(const std::string& source, bool isQuiet, const COptions& options, 
     std::string& messages, std::vector<std::string>& readFiles)
 {
     std::vector<std::string> flags = flagsFor(target);
-    if (isQuiet)
+    if (isQuiet || options.warnings == WarningLevel::None)
     {
         flags.push_back("-w");
+    }
+    else
+    {
+        if (options.warnings == WarningLevel::All)
+        {
+            flags.insert(flags.end(), {"-Wall", "-Wextra"});
+        }
+        if (options.warningsAreErrors)
+        {
+            flags.push_back("-Werror");
+        }
     }
     return compileFile(source, options, flags, output, messages, {}, &readFiles);
 }
