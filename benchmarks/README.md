@@ -9,27 +9,37 @@ python3 benchmarks/run.py build/tempra -O3 trees    Only some, and with other op
 
 `tempra` compiles both, so the same LLVM makes the code of both. If Clang and GCC are installed, they compile the ones in C and C++ as well.
 
-The shortest of five runs with `-O2`, in milliseconds, in December 2026 on a virtual machine with Linux:
+The shortest of five runs with `-O2`, in milliseconds, in December 2026 on a server of GitHub with Linux on x64:
 
 | | Tempra | C or C++, by `tempra` | Clang 18 | GCC 13 |
 |---|--:|--:|--:|--:|
-| `hashing` | 433 | 428 | 434 | 435 |
-| `life` | 1470 | 1570 | 1300 | 1635 |
-| `mandelbrot` | 145 | 148 | 149 | 149 |
-| `maps` | 233 | 299 | 309 | 332 |
-| `matrices` | 109 | 141 | 113 | 172 |
-| `nbody` | 270 | 277 | 273 | 264 |
-| `pancakes` | 226 | 218 | 221 | 214 |
-| `particles` | 153 | 152 | 284 | 205 |
-| `primes` | 286 | 295 | 271 | 274 |
-| `shapes` | 100 | 165 | 134 | 149 |
-| `sorting` | 484 | 641 | 637 | 738 |
-| `spectral` | 115 | 113 | 118 | 116 |
-| `texts` | 453 | 520 | 574 | 506 |
-| `trees` | 353 | 835 | 849 | 752 |
-| `words` | 188 | 297 | 316 | 323 |
+| `hashing` | 417 | 422 | 427 | 362 |
+| `life` | 48 | 1441 | 1104 | 1500 |
+| `mandelbrot` | 149 | 151 | 149 | 136 |
+| `maps` | 213 | 404 | 420 | 427 |
+| `matrices` | 64 | 66 | 67 | 122 |
+| `nbody` | 300 | 300 | 300 | 286 |
+| `pancakes` | 194 | 190 | 190 | 178 |
+| `particles` | 124 | 121 | 287 | 178 |
+| `primes` | 208 | 211 | 187 | 192 |
+| `shapes` | 77 | 166 | 180 | 180 |
+| `sorting` | 319 | 513 | 516 | 513 |
+| `spectral` | 120 | 122 | 119 | 112 |
+| `texts` | 443 | 472 | 476 | 478 |
+| `trees` | 273 | 644 | 713 | 602 |
+| `words` | 140 | 242 | 246 | 235 |
 
-Tempra takes 0.83 times as long as C and C++ on average. Differences of less than a tenth are chance.
+How long Tempra takes on average, if C and C++ take 1, on the servers of GitHub for each system:
+
+| | All programs | Without `life` |
+|---|--:|--:|
+| Linux on x64 | 0.64 | 0.79 |
+| Linux on ARM | 0.65 | 0.78 |
+| Windows on x64 | 0.54 | 0.66 |
+| Windows on ARM | 0.62 | 0.73 |
+| macOS on ARM | 0.62 | 0.78 |
+
+Differences of less than a tenth are chance. On ARM, `particles` takes up to 1.15 times as long as in C++, which is the most of all.
 
 | Program | What takes the time |
 |---|---|
@@ -47,4 +57,4 @@ Tempra takes 0.83 times as long as C and C++ on average. Differences of less tha
 | `trees` | Millions of small objects on the heap |
 | `words` | Counting words: a `Map` with texts as keys |
 
-What the numbers do not say: where Tempra is a lot faster, that mostly comes from its library, which has a newer allocator, map and sorting than the usual libraries for C++. With the same ones, C++ would be as fast. The other way around, Tempra looks at each index, which C++ does not do here.
+What the numbers do not say: where Tempra is a lot faster, that mostly comes from its library, which has a newer allocator, map and sorting than the usual libraries for C++. With the same ones, C++ would be as fast. In `life`, Tempra finds out by itself that the loop can work with vectors, and C++ would need a different loop for that. The other way around, Tempra looks at each index, which C++ does not do here.
