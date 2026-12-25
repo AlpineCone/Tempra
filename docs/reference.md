@@ -1506,7 +1506,26 @@ Project project = Project
 
 [`std.projects`](library/std.projects.md) describes all fields. The file runs while compiling and has no access to anything, so opening a project is harmless.
 
-`tempra vendor <git address> <version> [folder in it]` copies a library into `libraries` and prints the line for `packages`. A project lists all packages, also those that its packages need. Nothing is downloaded during a build.
+### Packages
+
+A package is another project that this one uses. Its modules are imported with its name in front, `import shapes.circles;`, and the headers of its `includeFolders` with `import c`.
+
+| Command | What it does |
+|---|---|
+| `tempra add <name>` | Adds a package from [TempraPackages](https://github.com/AlpineCone/TempraPackages). `tempra add --list` shows which there are |
+| `tempra add <git address> [folder in it] [--version <tag or branch>]` | Adds one from any Git repository |
+| `tempra add <folder>` | Uses a project on this computer, where it is |
+| `tempra update [<name> [<version>]]` | Fetches the newest version of one package, or of all, and what is missing |
+| `tempra remove <name>` | Takes one away, with its copy in `libraries` |
+| `tempra packages` | Lists them |
+
+These commands copy the package into `libraries` and change `packages` in `project.tempra`, where comments stay. A build downloads nothing.
+
+- **Packages of packages** come along by themselves. Only the project that lists a package can import its modules.
+- **What the project lists itself decides** for everybody. If two packages bring different versions of the same C code, the compiler names both, and adding that package to the project settles it.
+- **`tempra update`** follows a branch to its end. From a version such as `v1.4.0` it goes to the newest one with the same first number, and mentions if there is a higher one. `tempra update lines v2.0.0` goes there. A copy that was changed by hand is left alone, unless you say `--force`.
+
+A static library contains everything that it needs: the C and C++ files of the project, its packages, and other static libraries. It also names the libraries of the system, and linkers read that, so a program that links the library names nothing else. Linkers for Linux other than LLD ignore those names and want them, for example `-lm`.
 
 ## Tests
 
@@ -1531,7 +1550,7 @@ test "adding"
 | `tempra format` | Puts files into the usual style. `--check` only names them |
 | `tempra docs` | Writes a page in Markdown about each module, from its comments. It reads `source` and writes to `docs`, unless you name others: `tempra docs library -o pages`. If the folder has a `README.md`, the list of modules begins with it |
 | `tempra new` | Makes the folder of a new project. `--library` makes one for others to use |
-| `tempra vendor` | Copies a library into the project |
+| `tempra add`, `tempra update`, `tempra remove`, `tempra packages` | See [packages](#packages) |
 | `tempra language-server`, `tempra debug-adapter` | Help editors |
 
 | Option | Meaning |

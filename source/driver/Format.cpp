@@ -9,7 +9,6 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <optional>
 
 namespace tempra
 {
@@ -29,7 +28,8 @@ bool isSame(const TokenList& a, const SourceFile& fileA, const TokenList& b, con
         a.comments.size() == b.comments.size();
 }
 
-/// The text of a file in the style of Tempra, or nothing if it has errors.
+} // namespace
+
 std::optional<std::string> formatText(const std::string& path, const std::string& text)
 {
     const SourceFile file(path, text);
@@ -52,8 +52,6 @@ std::optional<std::string> formatText(const std::string& path, const std::string
     }
     return made;
 }
-
-} // namespace
 
 void addFiles(const fs::path& folder, std::vector<std::string>& paths)
 {

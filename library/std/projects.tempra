@@ -45,15 +45,21 @@ public struct Output
 }
 
 /// Another project whose modules this one uses. They are imported with this name in front:
-/// `import json.parser;`, or `import json;` for the file `json.tempra`.
+/// `import json.parser;`, or `import json;` for the file `json.tempra`. `tempra add` writes
+/// this, and `tempra update` changes it.
 public struct Package
 {
     /// The first word in imports from this package.
     public string name;
-    /// Its folder, which belongs to this project. Nothing is downloaded during a build.
+    /// Its folder. Nothing is downloaded during a build.
     public string path;
-    /// If this is given, the compiler makes sure that nobody changed the files. This is
-    /// what `tempra vendor` prints.
+    /// The Git repository that it was copied from.
+    public string address = "";
+    /// The version there, which is a tag or a branch.
+    public string version = "";
+    /// Its folder in that repository, if that has more than the package.
+    public string folder = "";
+    /// If this is given, the compiler makes sure that nobody changed the files.
     public string hash = "";
 }
 
@@ -69,8 +75,8 @@ public struct Project
     public string sourceFolder = "source";
     /// Without any, the project builds one program that has its name.
     public List<Output> outputs = [];
-    /// Everything that this project uses, with what those packages use themselves. So nothing
-    /// comes in unnoticed.
+    /// What this project uses. What those packages need themselves comes along, unless this
+    /// list has another version of it.
     public List<Package> packages = [];
     /// The systems to build for, such as `arm64-linux`. Without any, that is the one that the
     /// compiler runs on.
@@ -111,6 +117,9 @@ internal string describe(Project project)
     {
         describeText(var text, "package", package.name);
         describeText(var text, "path", package.path);
+        describeText(var text, "address", package.address);
+        describeText(var text, "packageVersion", package.version);
+        describeText(var text, "packageFolder", package.folder);
         describeText(var text, "hash", package.hash);
     }
     // What comes behind this belongs to the output.

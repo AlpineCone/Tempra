@@ -13,7 +13,12 @@
 #include <clang/Driver/Tool.h>
 #include <clang/Frontend/TextDiagnosticPrinter.h>
 #include <lld/Common/Driver.h>
+#include <llvm/IR/MDBuilder.h>
+#include <llvm/Object/Archive.h>
 #include <llvm/Object/ArchiveWriter.h>
+#include <llvm/Object/COFF.h>
+#include <llvm/Object/ELFObjectFile.h>
+#include <llvm/Object/MachO.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Object/Wasm.h>
 #include <llvm/ADT/StringExtras.h>
@@ -81,7 +86,7 @@ bool linkLinux(const LinkOptions& options, const llvm::Triple& triple, std::stri
     {
         return false;
     }
-    std::vector<std::string> command = {"ld.lld", "-static", "-pie", "--no-dynamic-linker", "-z", "text", "-z", "relro", "-z", "now",
+    std::vector<std::string> command = {"ld.lld", "-static", "-pie", "--no-dynamic-linker", "--no-dependent-libraries", "-z", "text", "-z", "relro", "-z", "now",
         "--gc-sections", "--eh-frame-hdr", "-o", options.output};
     if (!options.script.empty())
     {
@@ -115,7 +120,7 @@ bool linkGlibc(const LinkOptions& options, const llvm::Triple& triple, std::stri
         return false;
     }
     std::vector<std::string> command = {"ld.lld", "-z", "relro", "-z", "now", "-z", "noexecstack", "--gc-sections", "--eh-frame-hdr",
-        "--as-needed", "--hash-style=gnu", "-o", options.output};
+        "--as-needed", "--no-dependent-libraries", "--hash-style=gnu", "-o", options.output};
     if (options.isShared)
     {
         // The library uses its own functions even if a program has the same names.
@@ -164,7 +169,7 @@ bool linkAndroid(const LinkOptions& options, const llvm::Triple& triple, std::st
     // Newer phones have larger pages of memory.
     std::vector<std::string> command = {"ld.lld", "-shared", "-soname", llvm::sys::path::filename(options.output).str(), "--no-undefined",
         "-Bsymbolic", "-z", "max-page-size=16384", "-z", "relro", "-z", "now", "-z", "noexecstack", "--gc-sections", "--eh-frame-hdr",
-        "--as-needed", "--hash-style=gnu", "-o", options.output, folder + "/startLibrary.o"};
+        "--as-needed", "--no-dependent-libraries", "--hash-style=gnu", "-o", options.output, folder + "/startLibrary.o"};
     if (!options.keepsDebugInfo)
     {
         command.emplace_back("-s");
@@ -216,6 +221,7 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     }
     for (const std::string& name : libraries)
     {
+        command.push_back("--Xlink=-nodefaultlib:" + name + ".lib"); // An object file may name it as well.
         std::vector<std::string> paths;
         if (!findWindowsLibrary(triple, folder, name, paths, problem))
         {
@@ -531,6 +537,7 @@ bool link(const LinkOptions& options, const llvm::Triple& triple, std::string& p
     {
         arguments.push_back(options.isShared ? "-shared" : "-pie");
         arguments.push_back("-Wl,--gc-sections");
+        arguments.push_back("-Wl,--no-dependent-libraries"); // `options` has them already.
         arguments.push_back("-Wl,-z,relro,-z,now");
     }
     if (!options.script.empty())
@@ -590,10 +597,177 @@ bool link(const LinkOptions& options, const llvm::Triple& triple, std::string& p
     return true;
 }
 
+void nameSystemParts(const SystemParts& parts, llvm::Module& module)
+{
+    llvm::LLVMContext& context = module.getContext();
+    const llvm::Triple& triple = module.getTargetTriple();
+    const auto add = [&](const char* list, std::initializer_list<std::string> words)
+    {
+        std::vector<llvm::Metadata*> all;
+        for (const std::string& word : words)
+        {
+            all.push_back(llvm::MDString::get(context, word));
+        }
+        module.getOrInsertNamedMetadata(list)->addOperand(llvm::MDNode::get(context, all));
+    };
+    for (const std::string& name : parts.libraries)
+    {
+        if (triple.isOSWindows())
+        {
+            add("llvm.linker.options", {"/DEFAULTLIB:" + name + ".lib"});
+        }
+        else if (triple.isOSDarwin() && !isPartOfGlibc(name)) // Those are in the system library.
+        {
+            add("llvm.linker.options", {"-l" + name});
+        }
+        else if (triple.isOSBinFormatELF())
+        {
+            add("llvm.dependent-libraries", {name});
+        }
+    }
+    if (triple.isOSDarwin())
+    {
+        for (const std::string& name : parts.frameworks)
+        {
+            add("llvm.linker.options", {"-framework", name});
+        }
+    }
+}
+
+void readSystemParts(const std::string& library, SystemParts& parts)
+{
+    const auto add = [](std::vector<std::string>& list, llvm::StringRef name)
+    {
+        if (!name.empty() && !llvm::is_contained(list, name))
+        {
+            list.push_back(name.str());
+        }
+    };
+    const auto readObject = [&](const llvm::object::ObjectFile& object)
+    {
+        if (const auto* const file = llvm::dyn_cast<llvm::object::MachOObjectFile>(&object))
+        {
+            for (const auto& command : file->load_commands())
+            {
+                if (command.C.cmd != llvm::MachO::LC_LINKER_OPTION)
+                {
+                    continue;
+                }
+                const llvm::StringRef whole(command.Ptr, command.C.cmdsize);
+                llvm::SmallVector<llvm::StringRef> words;
+                whole.drop_front(sizeof(llvm::MachO::linker_option_command)).split(words, '\0', -1, false);
+                if (words.size() == 2 && words[0] == "-framework")
+                {
+                    add(parts.frameworks, words[1]);
+                }
+                else if (words.size() == 1 && words[0].consume_front("-l"))
+                {
+                    add(parts.libraries, words[0]);
+                }
+            }
+            return;
+        }
+        for (const llvm::object::SectionRef& section : object.sections())
+        {
+            const bool isElf = object.isELF() && llvm::object::ELFSectionRef(section).getType() == llvm::ELF::SHT_LLVM_DEPENDENT_LIBRARIES;
+            llvm::Expected<llvm::StringRef> name = section.getName();
+            const bool isCoff = object.isCOFF() && name && *name == ".drectve";
+            llvm::consumeError(name.takeError());
+            if (!isElf && !isCoff)
+            {
+                continue;
+            }
+            llvm::Expected<llvm::StringRef> text = section.getContents();
+            if (!text)
+            {
+                llvm::consumeError(text.takeError());
+                continue;
+            }
+            llvm::SmallVector<llvm::StringRef> words;
+            text->split(words, isElf ? '\0' : ' ', -1, false);
+            for (llvm::StringRef word : words)
+            {
+                if (isCoff && !word.consume_front_insensitive("/DEFAULTLIB:"))
+                {
+                    continue;
+                }
+                word = word.trim('"');
+                word.consume_back_insensitive(".lib");
+                // The C library has other names here.
+                if (!isCoff || !llvm::is_contained({"libcmt", "libcmtd", "msvcrt", "msvcrtd", "oldnames"}, word.lower()))
+                {
+                    add(parts.libraries, word);
+                }
+            }
+        }
+    };
+    llvm::Expected<llvm::object::OwningBinary<llvm::object::Binary>> binary = llvm::object::createBinary(library);
+    if (!binary)
+    {
+        llvm::consumeError(binary.takeError());
+        return;
+    }
+    const auto* const archive = llvm::dyn_cast<llvm::object::Archive>(binary->getBinary());
+    if (archive == nullptr)
+    {
+        return;
+    }
+    llvm::Error failure = llvm::Error::success();
+    for (const llvm::object::Archive::Child& child : archive->children(failure))
+    {
+        llvm::Expected<std::unique_ptr<llvm::object::Binary>> member = child.getAsBinary();
+        if (!member)
+        {
+            llvm::consumeError(member.takeError());
+        }
+        else if (const auto* const object = llvm::dyn_cast<llvm::object::ObjectFile>(member->get()))
+        {
+            readObject(*object);
+        }
+    }
+    llvm::consumeError(std::move(failure));
+}
+
+namespace
+{
+
+/// Adds everything that is in another static library.
+bool addMembers(const llvm::NewArchiveMember& library, std::vector<llvm::NewArchiveMember>& all,
+    std::vector<std::unique_ptr<llvm::object::Archive>>& open, std::string& problem)
+{
+    llvm::Expected<std::unique_ptr<llvm::object::Archive>> archive = llvm::object::Archive::create(library.Buf->getMemBufferRef());
+    if (!archive)
+    {
+        problem = llvm::toString(archive.takeError());
+        return false;
+    }
+    llvm::Error failure = llvm::Error::success();
+    for (const llvm::object::Archive::Child& child : (*archive)->children(failure))
+    {
+        llvm::Expected<llvm::NewArchiveMember> member = llvm::NewArchiveMember::getOldMember(child, true);
+        if (!member)
+        {
+            problem = llvm::toString(member.takeError());
+            break;
+        }
+        all.push_back(std::move(*member));
+    }
+    if (failure)
+    {
+        problem = llvm::toString(std::move(failure));
+    }
+    open.push_back(std::move(*archive)); // The names of the members are in there.
+    return problem.empty();
+}
+
+} // namespace
+
 bool makeArchive(const std::vector<std::pair<std::string, std::string>>& members, const std::string& output, const llvm::Triple& triple,
     std::string& problem)
 {
     std::vector<llvm::NewArchiveMember> all;
+    std::vector<llvm::NewArchiveMember> libraries;
+    std::vector<std::unique_ptr<llvm::object::Archive>> open;
     for (const auto& [name, path] : members)
     {
         llvm::Expected<llvm::NewArchiveMember> member = llvm::NewArchiveMember::getFile(path, true);
@@ -601,6 +775,15 @@ bool makeArchive(const std::vector<std::pair<std::string, std::string>>& members
         {
             problem = llvm::toString(member.takeError());
             return false;
+        }
+        if (llvm::identify_magic(member->Buf->getBuffer()) == llvm::file_magic::archive)
+        {
+            if (!addMembers(*member, all, open, problem))
+            {
+                return false;
+            }
+            libraries.push_back(std::move(*member));
+            continue;
         }
         member->MemberName = name;
         all.push_back(std::move(*member));

@@ -24,7 +24,7 @@ def main() -> int:
 
     def change(path: pathlib.Path, old: str, new: str) -> None:
         text = path.read_text(encoding="utf-8")
-        assert old in text, (path, old)
+        assert old in text, (path, old, problems)
         path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
     with tempfile.TemporaryDirectory() as temporary:
@@ -43,7 +43,6 @@ def main() -> int:
         project = shop / "project.tempra"
         original = project.read_text(encoding="utf-8")
         for old, new, text in [
-            (', Package { name = "letters", path = "libraries/letters" }', "", "the package 'words' uses 'letters', which this project does not list"),
             ('path = "libraries/letters"', 'path = "libraries/letters", hash = "00"', "are not those that 'project.tempra' names"),
             ("libraries/letters", "libraries/nothing", "the package 'letters' has no file"),
             ('"c/*.c"', '"c/*.cpp"', "there are no files 'c/*.cpp'"),
@@ -54,36 +53,26 @@ def main() -> int:
             expect(shop, ["check"], text, 1)
             project.write_text(original, encoding="utf-8", newline="\n")
 
+        # A package brings along what it needs, but the names in there are not those of the project.
+        change(project, ', Package { name = "letters", path = "libraries/letters" }', "")
+        expect(shop, ["run", "shop", "a", "b"], "Hello, Shop 7 2\n")
+        project.write_text(original, encoding="utf-8", newline="\n")
+        moved = shop / "letters"
+        (shop / "libraries" / "letters").rename(moved)
+        change(project, "libraries/letters", "letters")
+        expect(shop, ["run", "shop", "a", "b"], "Hello, Shop 7 2\n")
+        change(project, ', Package { name = "letters", path = "letters" }', "")
+        expect(shop, ["check"], "add 'letters' to this project, or tell the authors of 'words'", 1)
+
+        test_libraries(pathlib.Path(temporary), expect, change, problems)
+
         # A new library, copied into a new program.
         folder = pathlib.Path(temporary)
         expect(folder, ["new", "--library", "adding"], "made 'adding'")
         expect(folder / "adding", ["test"], "1 test, 0 failed")
         expect(folder, ["new", "app"], "made 'app'")
         expect(folder / "app", ["run"], "Hello, world\n")
-        git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
-        for command in (["init", "--quiet"], ["add", "."], ["commit", "--quiet", "-m", "First"], ["tag", "1.0"]):
-            subprocess.run([*git, *command], cwd=folder / "adding", check=True)
-        copied = expect(folder / "app", ["vendor", (folder / "adding").as_uri(), "1.0"], "copied it to 'libraries/adding'")
-        package = copied.splitlines()[-1].strip()
-        change(folder / "app" / "project.tempra", "};", f"    packages = [{package}],\n}};")
-        change(folder / "app" / "source" / "main.tempra", '"Hello, world"', '"{adding.addNumbers(2, 3)}"')
-        change(folder / "app" / "source" / "main.tempra", "import std.console;", "import adding;\nimport std.console;")
-        expect(folder / "app", ["run"], "5\n")
-        change(folder / "app" / "libraries" / "adding" / "source" / "adding.tempra", "first + second", "first - second")
-        expect(folder / "app", ["run"], "are not those that 'project.tempra' names", 1)
-
-        # A library from a repository that has many of them.
-        many = folder / "many"
-        shutil.copytree(folder / "adding", many / "numbers" / "summing", ignore=shutil.ignore_patterns(".git", "build"))
-        (many / "other").mkdir()
-        (many / "other" / "text.txt").write_text("nothing", encoding="utf-8")
-        for command in (["init", "--quiet"], ["config", "uploadpack.allowFilter", "true"], ["add", "."], ["commit", "--quiet", "-m", "First"], ["tag", "1.0"]):
-            subprocess.run([*git, *command], cwd=many, check=True)
-        expect(folder / "app", ["vendor", many.as_uri(), "1.0", "numbers/summing"], "copied it to 'libraries/summing'")
-        if sorted(path.name for path in (folder / "app" / "libraries").iterdir()) != ["adding", "summing"]:
-            problems.append("'vendor' left something in 'libraries'")
-        expect(folder / "app", ["vendor", many.as_uri(), "1.0", "numbers/nothing"], "has no folder 'numbers/nothing'", 1)
-        expect(folder / "app", ["vendor", many.as_uri(), "1.0", "../other"], "is not the name of a folder", 2)
+        test_packages(folder, expect, change, problems)
 
         # What is kept of C++ headers must follow them when they change.
         headers = folder / "headers"
@@ -103,6 +92,144 @@ def main() -> int:
 
     print("\n".join(problems + [f"projects: {len(problems)} problems"]))
     return 1 if problems else 0
+
+
+def write_project(folder: pathlib.Path, text: str, **files: str) -> pathlib.Path:
+    """Makes a project. The names of files have '__' for '/' and '_' for '.'."""
+    for name, content in {"project_tempra": text, **files}.items():
+        path = folder / name.replace("__", "/").replace("_", ".")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8", newline="\n")
+    return folder
+
+
+def test_libraries(folder, expect, change, problems) -> None:
+    """Libraries that use others, down to one in C."""
+    counter = 'Project project = Project\n{\n    name = "counter",\n    version = "1",\n    files = ["counter.c"],\n    includeFolders = ["."],\n};\n'
+    code = {"counter_h": "int countUp(void);\n", "counter_c": '#include "counter.h"\nint countUp(void) { static int count = 40; return ++count; }\n'}
+    user = ('Project project = Project\n{\n    name = "%s",\n    outputs = [Output { name = "%s", kind = .StaticLibrary, files = ["%s.c"] }],\n'
+        '    libraries = ["m"],\n    packages = [Package { name = "counter", path = "libraries/counter" }],\n};\n')
+    source = ('unsafe import c "counter.h" as counter;\n\nextern "C"\n{\n    int32 %sInC();\n}\n\n'
+        'public extern "C" int32 %sCount()\n{\n    return counter.countUp() + unsafe %sInC();\n}\n')
+    for name in ["left", "right"]:
+        library = write_project(folder / "many" / name, user % (name, name, name),
+            **{f"source__{name}_tempra": source % (name, name, name), f"{name}_c": f"int {name}InC(void) {{ return 0; }}\n"})
+        write_project(library / "libraries" / "counter", counter, **code)
+    app = write_project(folder / "many" / "app",
+        'Project project = Project\n{\n    name = "app",\n    packages = [Package { name = "left", path = "../left" }, Package { name = "right", path = "../right" }],\n};\n',
+        source__main_tempra='import left;\nimport right;\nimport std.console;\n\nvoid main()\n{\n    console.print("{left.leftCount()} {right.rightCount()}");\n}\n')
+    # Both bring the same package, which is there once.
+    expect(app, ["run"], "41 42")
+    names = [line.split("\t")[:2] for line in expect(app, ["packages"], "").splitlines()]
+    if names != [["left", "0.1.0"], ["right", "0.1.0"], ["left.counter", "1"]]:
+        problems.append(f"'packages' lists {names}")
+    change(folder / "many" / "right" / "libraries" / "counter" / "project.tempra", '"1"', '"2"')
+    expect(app, ["check"], "'left' and 'right' use versions 1 and 2 of the package 'counter'; add it to this project", 1)
+    change(app / "project.tempra", "packages = [", 'packages = [Package { name = "counter", path = "../right/libraries/counter" }, ')
+    expect(app, ["run"], "41 42")
+    expect(app, ["remove", "counter"], "the project 'app' does not use 'counter' anymore")
+    expect(app, ["remove", "right"], "does not use 'right'")
+    expect(app, ["add", "../right"], "the project 'app' uses 'right' now")
+    expect(app, ["add", "../right"], "uses 'right' already", 1)
+    expect(app, ["add", "."], "cannot use itself", 1)
+
+    # The library has all of it, for programs that do not know about the project.
+    expect(folder / "many" / "left", ["build"], "built build/O0/")
+    library = next((folder / "many" / "left" / "build" / "O0").iterdir())
+    (folder / "many" / "alone.tempra").write_text('import std.console;\n\nextern "C"\n{\n    int32 leftCount();\n}\n\n'
+        'void main()\n{\n    console.print("{unsafe leftCount()}");\n}\n', encoding="utf-8")
+    expect(folder / "many", ["run", "alone.tempra", "--", "x"], "leftCount", 1)
+    expect(folder / "many", ["build", "alone.tempra", str(library), "-o", "alone.exe"], "")
+    done = subprocess.run([str(folder / "many" / "alone.exe")], stdout=subprocess.PIPE, text=True, timeout=60)
+    if done.stdout != "41":
+        problems.append(f"a program with a static library wrote {done.stdout!r}")
+    # Another library can take it in, and names what Windows has.
+    change(folder / "many" / "left" / "project.tempra", '"m"', '"winmm"')
+    change(folder / "many" / "left" / "left.c", "{ return 0; }", ";\nunsigned timeGetTime(void);\nint leftInC(void) { return timeGetTime() == 0; }")
+    expect(folder / "many" / "left", ["build", "--target", "windows-x64"], "built build/windows-x64/O0/left.lib")
+    (folder / "many" / "outer.tempra").write_text("public int32 one()\n{\n    return 1;\n}\n", encoding="utf-8")
+    windows = "left/build/windows-x64/O0/left.lib"
+    expect(folder / "many", ["build", "outer.tempra", windows, "--emit", "static-library", "--target", "windows-x64", "-o", "outer.lib"], "")
+    expect(folder / "many", ["build", "alone.tempra", "outer.lib", "--target", "windows-x64", "-o", "alone.exe"], "")
+
+
+def test_packages(folder, expect, change, problems) -> None:
+    """Copies packages from Git repositories, updates them and removes them."""
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+
+    def commit(repository: pathlib.Path, *tags: str) -> None:
+        for command in (["add", "."], ["commit", "--quiet", "-m", "More"], *(["tag", tag] for tag in tags)):
+            subprocess.run([*git, *command], cwd=repository, check=True)
+
+    app = folder / "app"
+    adding = folder / "adding"
+    subprocess.run([*git, "init", "--quiet", "--initial-branch=main"], cwd=adding, check=True)
+    commit(adding, "v1.0", "v0.9")
+    expect(app, ["add", adding.as_uri()], "added 'adding' 0.1.0 to 'libraries/adding'")
+    expect(app, ["add", adding.as_uri()], "uses 'adding' already; 'tempra update adding'", 1)
+    change(app / "source" / "main.tempra", '"Hello, world"', '"{adding.addNumbers(2, 3)}"')
+    change(app / "source" / "main.tempra", "import std.console;", "import adding;\nimport std.console;")
+    expect(app, ["run"], "5\n")
+    expect(app, ["update"], "'adding' 0.1.0 is up to date")
+    expect(app, ["format", "--check"], "")
+
+    # Newer versions. One with another first number may need changes in the program.
+    code = adding / "source" / "adding.tempra"
+    change(code, "first + second", "first + second + 10")
+    change(adding / "project.tempra", 'name = "adding",\n', 'name = "adding",\n    version = "1.10",\n')
+    commit(adding, "v1.10", "v1.9")
+    change(code, "+ 10", "+ 20")
+    commit(adding, "v2.0")
+    written = expect(app, ["update"], "updated 'adding' 1.10, which was 0.1.0")
+    if "there is also version v2.0 of 'adding'" not in written:
+        problems.append(f"nothing about the newest version in\n{written}")
+    expect(app, ["run"], "15\n")
+    copy = app / "libraries" / "adding" / "source" / "adding.tempra"
+    change(copy, "+ 10", "+ 11")
+    expect(app, ["run"], "are not those that 'project.tempra' names", 1)
+    expect(app, ["update"], "changes would be lost", 1)
+    expect(app, ["update", "adding", "v2.0"], "changes would be lost", 1)
+    expect(app, ["update", "adding", "v2.0", "--force"], "updated 'adding'")
+    expect(app, ["run"], "25\n")
+    shutil.rmtree(app / "libraries")
+    expect(app, ["run"], "'tempra update' gets it", 1)
+    expect(app, ["update"], "got 'adding' 1.10")
+    expect(app, ["run"], "25\n")
+    expect(app, ["update", "nothing"], "does not use 'nothing'", 1)
+    expect(app, ["add", adding.as_uri() + "x"], "cannot reach", 1)
+
+    # A repository with many packages, some of which need others.
+    many = folder / "repository"
+    shutil.copytree(adding, many / "numbers" / "summing", ignore=shutil.ignore_patterns(".git", "build"))
+    change(many / "numbers" / "summing" / "project.tempra", 'version = "1.10",', 'packages = [Package { name = "basis", path = "../../basis" }],')
+    change(many / "numbers" / "summing" / "source" / "adding.tempra", "+ 20", "+ basis.start()")
+    change(many / "numbers" / "summing" / "source" / "adding.tempra", "/// Adds", "import basis;\n\n/// Adds")
+    write_project(many / "basis", 'Project project = Project\n{\n    name = "basis",\n};\n', source__basis_tempra="public int32 start()\n{\n    return 30;\n}\n")
+    (many / "other").mkdir()
+    (many / "other" / "text.txt").write_text("nothing", encoding="utf-8")
+    subprocess.run([*git, "init", "--quiet", "--initial-branch=main"], cwd=many, check=True)
+    subprocess.run([*git, "config", "uploadpack.allowFilter", "true"], cwd=many, check=True)
+    commit(many, "1.0")
+    expect(app, ["vendor", many.as_uri(), "1.0", "numbers/summing"], "added 'summing' 0.1.0 to 'libraries/summing', and what it needs: 'basis' 0.1.0")
+    change(app / "source" / "main.tempra", "adding.addNumbers(2, 3)", "summing.addNumbers(2, 3)")
+    change(app / "source" / "main.tempra", "import adding;", "import summing;")
+    expect(app, ["run"], "35\n")
+    if sorted(path.name for path in (app / "libraries").iterdir()) != ["adding", "basis", "summing"]:
+        problems.append("'add' left something in 'libraries'")
+    expect(app, ["add", many.as_uri(), "numbers/nothing"], "has no folder 'numbers/nothing'; it has basis, numbers, other", 1)
+    expect(app, ["add", many.as_uri(), "../other"], "is not the name of a folder", 2)
+    expect(app, ["remove", "basis"], "'summing' needs 'basis'", 1)
+    expect(app, ["remove", "summing"], "does not use 'summing' anymore")
+    expect(app, ["remove", "basis"], "does not use 'basis' anymore")
+    expect(app, ["remove", "adding"], "does not use 'adding' anymore")
+    if (app / "libraries").exists() or "packages = []" not in (app / "project.tempra").read_text(encoding="utf-8"):
+        problems.append("'remove' left something behind")
+
+    # A list that is made by a function is not changed.
+    change(app / "project.tempra", "packages = []", "packages = more()")
+    with open(app / "project.tempra", "a", encoding="utf-8") as file:
+        file.write("\nList<Package> more()\n{\n    return [];\n}\n")
+    expect(app, ["add", adding.as_uri(), "--version", "v1.0"], "so add this to 'packages' yourself:\nPackage\n{\n    name = \"adding\"")
 
 
 if __name__ == "__main__":

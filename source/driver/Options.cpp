@@ -1,6 +1,8 @@
 #include "driver/Options.h"
 
 #include "backend/Linker.h"
+
+#include "backend/Linker.h"
 #include "c/Compile.h"
 #include "c/SystemLibrary.h"
 
@@ -18,8 +20,30 @@
 namespace tempra
 {
 
+namespace
+{
+
+thread_local KeptErrors* keptErrors = nullptr;
+
+} // namespace
+
+KeptErrors::KeptErrors() : outer(keptErrors)
+{
+    keptErrors = this;
+}
+
+KeptErrors::~KeptErrors()
+{
+    keptErrors = outer;
+}
+
 bool fail(const std::string& message)
 {
+    if (keptErrors != nullptr)
+    {
+        keptErrors->text += (keptErrors->text.empty() ? "" : "\n") + message;
+        return false;
+    }
     std::cerr << "tempra: " << message << (message.ends_with('\n') ? "" : "\n");
     return false;
 }
@@ -106,6 +130,24 @@ std::optional<Optimization> levelOf(const std::string& argument)
 }
 
 } // namespace
+
+void addSystemParts(Options& options)
+{
+    SystemParts parts;
+    for (const std::string& path : options.objects)
+    {
+        if (hasEnding(path, {".a", ".lib"}))
+        {
+            readSystemParts(path, parts);
+        }
+    }
+    const auto append = [](std::vector<std::string>& all, const std::vector<std::string>& more)
+    { std::ranges::copy_if(more, std::back_inserter(all), [&](const std::string& each) { return !std::ranges::contains(all, each); }); };
+    // Those for glibc name it.
+    options.isDynamic |= llvm::Triple(tripleOf(options)).isOSLinux() && std::ranges::contains(parts.libraries, "c");
+    append(options.libraries, parts.libraries);
+    append(options.frameworks, parts.frameworks);
+}
 
 void chooseLibrary(Options& options)
 {
@@ -296,6 +338,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     {
         return false;
     }
+    addSystemParts(options);
     chooseLibrary(options);
     return true;
 }
@@ -309,10 +352,9 @@ bool checkOptions(const Options& options)
         return fail("C files and libraries cannot be part of one object file");
     }
     if (kind == OutputKind::StaticLibrary &&
-        (!options.libraries.empty() ||
-            std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".a", ".so", ".dylib", ".lib"}); })))
+        std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".so", ".dylib"}); }))
     {
-        return fail("a static library cannot contain other libraries; name them where the program is linked");
+        return fail("a static library cannot contain a shared one; name that where the program is linked");
     }
     if (kind == OutputKind::SharedLibrary && isWeb(llvm::Triple(tripleOf(options))))
     {

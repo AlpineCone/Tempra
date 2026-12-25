@@ -121,19 +121,49 @@ std::shared_ptr<const ProjectGraph> Workspace::projectOf(const std::string& path
     {
         return nullptr;
     }
-    std::error_code failure;
-    const fs::file_time_type changed = fs::last_write_time(*folder / "project.tempra", failure);
-    const auto [known, isNew] = projects.try_emplace(folder->generic_string());
-    if (isNew || known->second.changed != changed)
+    const auto timeOf = [](const fs::path& file)
     {
-        known->second.changed = changed;
+        std::error_code failure;
+        return fs::last_write_time(file, failure);
+    };
+    KnownProject& known = projects[folder->generic_string()];
+    const bool isSame = !known.changed.empty() &&
+        std::ranges::all_of(known.changed, [&](const auto& each) { return timeOf(each.first) == each.second; });
+    if (!isSame)
+    {
         auto graph = std::make_shared<ProjectGraph>();
-        if (loadProject(*folder, TargetOptions(), *graph))
+        const KeptErrors errors;
+        const bool isGood = loadProject(*folder, TargetOptions(), *graph);
+        known.problem = errors.text;
+        known.changed = {{*folder / "project.tempra", timeOf(*folder / "project.tempra")}};
+        for (const fs::path& file : graph->files)
         {
-            known->second.graph = std::move(graph);
+            known.changed[file] = timeOf(file);
+        }
+        for (const ProjectPackage& package : graph->project.packages)
+        {
+            // One that is not there may still come.
+            known.changed[fs::path(package.path) / "project.tempra"] = timeOf(fs::path(package.path) / "project.tempra");
+        }
+        if (isGood)
+        {
+            known.graph = std::move(graph);
         }
     }
-    return known->second.graph;
+    return known.graph;
+}
+
+std::map<std::string, std::string> Workspace::projectProblems() const
+{
+    std::map<std::string, std::string> result;
+    for (const auto& [folder, project] : projects)
+    {
+        if (!project.problem.empty())
+        {
+            result[folder + "/project.tempra"] = project.problem;
+        }
+    }
+    return result;
 }
 
 std::vector<std::string> Workspace::modulesOf(const ProjectGraph& graph) const

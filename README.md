@@ -143,13 +143,15 @@ Project project = Project
 };
 ```
 
-Nothing is ever downloaded during a build. `tempra vendor <git address> <version> [folder in it]` copies a library into the project, and a library cannot bring in others silently: the project has to list each one.
-
 [TempraPackages](https://github.com/AlpineCone/TempraPackages) has libraries by others that are ready to use. SDL is there, for windows, input and drawing:
 
 ```
-tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
+tempra add sdl                                      Copy it into the project and list it
+tempra add https://github.com/somebody/lines        The same from any Git repository
+tempra update                                       Fetch newer versions
 ```
+
+A package brings along the packages that it needs, and a static library contains them. Nothing is ever downloaded during a build.
 
 `tempra debug` builds a program and runs it in GDB or LLDB, whichever the system has, and shows them how to print lists, maps, texts and enums. `tempra debug-adapter` does the same for editors that know the Debug Adapter Protocol.
 

@@ -73,10 +73,14 @@ private:
 class Keeper
 {
 public:
-    Keeper(std::string folder, const COptions& options, const TargetOptions& target)
+    /// `isFromAnywhere` means that the sources are the same ones wherever the compiler runs.
+    Keeper(std::string folder, const COptions& options, const TargetOptions& target, bool isFromAnywhere)
         : folder(std::move(folder)), options(options), target(target)
     {
-        common = Format.str() + "\n" + surroundings();
+        // Files of a package are the same for every project that uses it.
+        const auto isWhole = [](const std::string& path) { return llvm::sys::path::is_absolute(path); };
+        common = Format.str() + "\n" +
+            surroundings(isFromAnywhere && llvm::all_of(options.includePaths, isWhole) && (options.sysroot.empty() || isWhole(options.sysroot)));
         for (const std::string& argument : commandForC(options, target))
         {
             common += argument + "\n";
@@ -222,7 +226,7 @@ bool compileSources(const std::vector<std::string>& sources, const std::set<std:
         messages = "there is no folder for object files\n";
         return false;
     }
-    Keeper keeper(folder, options, target);
+    Keeper keeper(folder, options, target, llvm::all_of(sources, [](const std::string& path) { return llvm::sys::path::is_absolute(path); }));
     objects.assign(sources.size(), "");
     std::vector<std::string> said(sources.size());
     std::atomic<size_t> next = 0;

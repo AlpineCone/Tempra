@@ -783,6 +783,35 @@ def test_projects(folder):
     expect("the server ends", editor.close() == 0)
 
 
+def test_packages(folder):
+    """A library with a package that is not there yet, and then is."""
+    library, package = folder / "shapes", folder / "shapes/libraries/lines"
+    (library / "source").mkdir(parents=True)
+    own = 'Project project = Project {\n    name = "shapes",\n    outputs = [Output { name = "shapes", kind = .StaticLibrary }],\n%s};\n'
+    (library / "project.tempra").write_text(own % "", encoding="utf-8")
+    code = 'unsafe import c "lines.h" as lines;\n\npublic int32 count() { return lines.count<1>Lines(); }\n'
+    source = library / "source/shapes.tempra"
+    source.write_text(code.replace("<1>", ""), encoding="utf-8")
+    editor = Editor(folders=[library])
+    editor.settle()
+    expect("no such header", editor.diagnostics.get(address(source)), editor.diagnostics)
+    # 'tempra add' changes the project file while the editor is open.
+    (library / "project.tempra").write_text(own % '    packages = [Package { name = "lines", path = "libraries/lines" }],\n', encoding="utf-8")
+    editor.tell("workspace/didChangeWatchedFiles", {"changes": []})
+    editor.settle()
+    found = editor.diagnostics.get(address(library / "project.tempra"))
+    expect("a package that is not there", found and "has no file" in found[0]["message"] and found[0]["range"]["start"]["line"] == 3, editor.diagnostics)
+    (package / "include").mkdir(parents=True)
+    (package / "include/lines.h").write_text("/// All of them.\nint countLines(void);\n", encoding="utf-8")
+    (package / "project.tempra").write_text('Project project = Project {\n    name = "lines",\n    includeFolders = ["include"],\n};\n', encoding="utf-8")
+    editor.tell("workspace/didChangeWatchedFiles", {"changes": []})
+    editor.settle()
+    expect("nothing is wrong with the package", not any(editor.diagnostics.values()), editor.diagnostics)
+    found = editor.at("hover", source, editor.open(source, code)["1"])
+    expect("hover in a header of a package", found and "All of them" in found["contents"]["value"], found)
+    expect("the server ends", editor.close() == 0)
+
+
 def broken(text, chance):
     """The text with a small mistake, as it is while somebody writes."""
     at = chance.randrange(len(text))
@@ -838,7 +867,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(2**31)
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name).resolve()
-        for test in (test_names, test_suggestions, test_problems, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_project, test_projects, lambda each: test_broken(each, rounds, seed)):
+        for test in (test_names, test_suggestions, test_problems, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
             try:
                 test(folder)
             except (Failure, queue.Empty) as problem:

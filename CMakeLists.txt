@@ -108,6 +108,8 @@ if(LLVMClangStatic_FOUND)
     source/driver/Docs.cpp
     source/driver/Format.cpp
     source/driver/Options.cpp
+    source/driver/PackageList.cpp
+    source/driver/Packages.cpp
     source/driver/Project.cpp
     source/server/Answers.cpp
     source/server/Explanations.cpp

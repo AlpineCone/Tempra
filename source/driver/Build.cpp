@@ -266,6 +266,19 @@ bool compile(const Options& wanted, TestedModules* tested = nullptr)
     }
     optimize(*module, *target, options.target);
     const OutputKind kind = options.target.kind;
+    if (kind == OutputKind::StaticLibrary)
+    {
+        SystemParts parts{.libraries = options.libraries, .frameworks = options.frameworks};
+        if (triple.isOSLinux() && triple.isGNUEnvironment())
+        {
+            parts.libraries.emplace_back("c"); // So that a program does not use musl with it.
+        }
+        if ((options.usesCpp || std::ranges::any_of(options.cSources, isCppSource)) && !triple.isOSWindows())
+        {
+            parts.libraries.emplace_back(triple.isOSLinux() && !triple.isAndroid() ? "stdc++" : "c++");
+        }
+        nameSystemParts(parts, *module);
+    }
     if (kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate)
     {
         return writeOutput(*module, *target, kind, options.output, problem) || fail(problem);

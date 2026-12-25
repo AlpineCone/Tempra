@@ -1235,6 +1235,21 @@ std::map<std::string, json::Array> Answers::problems()
             addProblems(*view, ofOwn, result);
         }
     }
+    for (const auto& [path, problem] : workspace.projectProblems())
+    {
+        json::Array& list = result[path];
+        if (list.empty()) // Otherwise that is the reason, and it says more.
+        {
+            Module module;
+            module.file = std::make_unique<SourceFile>(path, workspace.textOf(path).value_or(""));
+            const std::string_view text = module.file->text();
+            const size_t found = text.find("packages");
+            const uint32_t begin = found == std::string_view::npos ? 0 : static_cast<uint32_t>(found);
+            const auto end = static_cast<uint32_t>(std::min(text.find_first_of(" \r\n", begin), text.size()));
+            list.push_back(json::Object{
+                {"range", rangeOf(module, {begin, end})}, {"severity", 1}, {"source", "tempra"}, {"message", json::fixUTF8(problem)}});
+        }
+    }
     return result;
 }
 

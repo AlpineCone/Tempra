@@ -2,6 +2,7 @@
 #include "driver/Debug.h"
 #include "driver/Docs.h"
 #include "driver/Format.h"
+#include "driver/Packages.h"
 #include "driver/Project.h"
 #include "server/LanguageServer.h"
 
@@ -33,7 +34,12 @@ Other commands:
   docs     Write a page about each module from its comments: tempra docs [folder] [-o <folder>].
            Without a folder, it reads 'source' and writes to 'docs'
   new      Make the folder of a new project: tempra new [--library] <folder>
-  vendor   Copy a library into the project: tempra vendor <git address> <version> [folder in it]
+  add      Add a package to the project: tempra add <name>, for those in 'tempra add --list'.
+           Or tempra add <git address> [folder in it] [--version <tag or branch>], or
+           tempra add <folder> for a project on this computer
+  update   Get newer versions of the packages, or only of one: tempra update [<name> [version]]
+  packages List what the project uses, also through other packages
+  remove   Take a package out of the project: tempra remove <name>
   language-server
            Help an editor to understand Tempra, with the Language Server Protocol
   debug-adapter
@@ -95,6 +101,22 @@ int main(int count, char** values)
     if (command == "docs")
     {
         return writeDocs(arguments);
+    }
+    if (command == "add")
+    {
+        return addPackage(arguments);
+    }
+    if (command == "update")
+    {
+        return updatePackages(arguments);
+    }
+    if (command == "packages")
+    {
+        return listPackages(arguments);
+    }
+    if (command == "remove")
+    {
+        return removePackage(arguments);
     }
     if (command == "vendor")
     {

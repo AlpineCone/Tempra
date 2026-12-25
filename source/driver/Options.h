@@ -45,6 +45,21 @@ struct Options
 /// Prints an error. Always returns false.
 bool fail(const std::string& message);
 
+/// While this lives, the errors of this thread are kept in it, and not printed.
+class KeptErrors
+{
+public:
+    KeptErrors();
+    ~KeptErrors();
+    KeptErrors(const KeptErrors&) = delete;
+    KeptErrors& operator=(const KeptErrors&) = delete;
+
+    std::string text;
+
+private:
+    KeptErrors* const outer;
+};
+
 /// Reads a whole file. Returns false if that is not possible.
 bool readFile(const std::string& path, std::string& text);
 
@@ -53,6 +68,9 @@ bool hasEnding(const std::string& path, std::initializer_list<std::string_view> 
 
 /// `x64-windows` or `windows-x64` and the like, or a triple as other compilers use it.
 std::string fullTriple(const std::string& name);
+
+/// Adds what the static libraries among the objects need from the system.
+void addSystemParts(Options& options);
 
 /// Decides where the C library comes from. Everything else has to be known before.
 void chooseLibrary(Options& options);

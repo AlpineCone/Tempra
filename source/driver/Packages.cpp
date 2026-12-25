@@ -1,0 +1,865 @@
+#include "driver/Packages.h"
+
+#include "driver/PackageList.h"
+#include "driver/Project.h"
+
+#include <llvm/ADT/ScopeExit.h>
+#include <llvm/ADT/StringExtras.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Program.h>
+#include <llvm/Support/SHA256.h>
+
+#include <algorithm>
+#include <format>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <optional>
+
+namespace tempra
+{
+
+namespace fs = std::filesystem;
+
+namespace
+{
+
+/// Where packages come from that are only named.
+constexpr const char* KnownPackages = "https://github.com/AlpineCone/TempraPackages";
+
+/// Runs Git, which shows its own errors. With `output`, that gets what it prints.
+bool runGit(const std::vector<std::string>& arguments, std::string* output = nullptr)
+{
+    const llvm::ErrorOr<std::string> git = llvm::sys::findProgramByName("git");
+    if (!git)
+    {
+        return fail("this needs the program 'git', which was not found");
+    }
+    std::vector<llvm::StringRef> command = {"git"};
+    command.insert(command.end(), arguments.begin(), arguments.end());
+    if (output == nullptr)
+    {
+        return llvm::sys::ExecuteAndWait(*git, command) == 0;
+    }
+    llvm::SmallString<128> written;
+    if (llvm::sys::fs::createTemporaryFile("tempra", "txt", written))
+    {
+        return fail("cannot make a temporary file");
+    }
+    const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(written); });
+    const std::optional<llvm::StringRef> redirects[] = {std::nullopt, written.str(), std::nullopt};
+    return llvm::sys::ExecuteAndWait(*git, command, std::nullopt, redirects) == 0 && readFile(std::string(written), *output);
+}
+
+/// Removes a folder that Git made. Git marks files as read-only, which keeps Windows from
+/// deleting them.
+void removeFolder(const fs::path& folder)
+{
+    std::error_code failure;
+    for (fs::recursive_directory_iterator at(folder, failure), end; !failure && at != end; at.increment(failure))
+    {
+        std::error_code ignored;
+        if (!at->is_symlink(ignored))
+        {
+            fs::permissions(at->path(), fs::perms::owner_write, fs::perm_options::add, ignored);
+        }
+    }
+    fs::remove_all(folder, failure);
+}
+
+/// `v1.2.3` or `json-1.2`: what stands in front, and the numbers.
+struct Version
+{
+    std::string name; ///< The whole tag.
+    std::string prefix;
+    std::vector<uint32_t> numbers{};
+};
+
+std::optional<Version> versionOf(const std::string& tag)
+{
+    Version version{.name = tag, .prefix = tag.substr(0, tag.find_last_not_of("0123456789.") + 1)};
+    llvm::StringRef rest = llvm::StringRef(tag).drop_front(version.prefix.size());
+    while (!rest.empty())
+    {
+        const auto [part, others] = rest.split('.');
+        if (part.getAsInteger(10, version.numbers.emplace_back()) || (others.empty() && rest.ends_with(".")))
+        {
+            return std::nullopt;
+        }
+        rest = others;
+    }
+    return version.numbers.empty() ? std::nullopt : std::optional(version);
+}
+
+/// The names of the versions in a repository.
+struct Versions
+{
+    std::string branch; ///< The usual one.
+    std::vector<Version> tags;
+
+    bool read(const std::string& address)
+    {
+        std::string text;
+        if (!runGit({"ls-remote", "--symref", "--", address, "HEAD", "refs/tags/*"}, &text))
+        {
+            return fail("cannot reach '" + address + "'");
+        }
+        llvm::StringRef rest = text;
+        while (!rest.empty())
+        {
+            const auto [line, others] = rest.split('\n');
+            rest = others;
+            auto [first, name] = line.trim().split('\t');
+            if (first.consume_front("ref: refs/heads/"))
+            {
+                branch = first;
+            }
+            else if (name.consume_front("refs/tags/") && !name.ends_with("^{}"))
+            {
+                if (std::optional<Version> version = versionOf(name.str()))
+                {
+                    tags.push_back(std::move(*version));
+                }
+            }
+        }
+        return true;
+    }
+
+    /// The highest of the versions that begin like this, up to those with another first number.
+    const Version* newest(const std::string& prefix, std::optional<uint32_t> first = std::nullopt) const
+    {
+        const Version* found = nullptr;
+        for (const Version& each : tags)
+        {
+            if (each.prefix == prefix && (!first || each.numbers[0] == *first) && (found == nullptr || each.numbers > found->numbers))
+            {
+                found = &each;
+            }
+        }
+        return found;
+    }
+
+    /// The version for somebody who did not say which one.
+    std::string usual(const std::string& name) const
+    {
+        for (const std::string& prefix : {name + "-", name + "-v", name + "/", name + "/v", std::string("v"), std::string()})
+        {
+            if (const Version* const found = newest(prefix))
+            {
+                return found->name;
+            }
+        }
+        return branch.empty() ? "main" : branch;
+    }
+};
+
+/// A version of a repository, in a folder that is gone again afterwards.
+class Checkout
+{
+public:
+    explicit Checkout(const fs::path& project) : place(project / "libraries" / ".unfinished") {}
+
+    ~Checkout()
+    {
+        removeFolder(place);
+        std::error_code failure;
+        fs::remove(place.parent_path(), failure); // Only if it is empty.
+    }
+
+    Checkout(const Checkout&) = delete;
+    Checkout& operator=(const Checkout&) = delete;
+
+    /// Gets one folder of a version, or everything if `folder` is empty.
+    bool get(const std::string& address, const std::string& version, const std::string& folder)
+    {
+        isPart = !folder.empty();
+        removeFolder(place);
+        std::error_code failure;
+        fs::create_directories(place.parent_path(), failure);
+        std::vector<std::string> clone = {"-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", version};
+        if (isPart)
+        {
+            // Of a repository with many packages, only some are needed.
+            clone.insert(clone.end(), {"--filter=blob:none", "--sparse"});
+        }
+        clone.insert(clone.end(), {"--", address, place.string()});
+        if (!runGit(clone))
+        {
+            return fail(std::format("cannot get version '{}' of '{}'", version, address));
+        }
+        return !isPart || addFolder(folder) || fail(std::format("version '{}' of '{}' has no folder '{}'{}", version, address, folder, others()));
+    }
+
+    /// Gets one more folder. Returns false if there is none with this name.
+    bool addFolder(const std::string& folder)
+    {
+        std::error_code failure;
+        return (!isPart || runGit({"-C", place.string(), "sparse-checkout", "add", folder})) && fs::is_directory(place / folder, failure);
+    }
+
+    const fs::path& folder() const { return place; }
+
+    /// The folders at the top.
+    std::vector<std::string> names() const
+    {
+        std::string text;
+        std::vector<std::string> result;
+        if (runGit({"-C", place.string(), "ls-tree", "-d", "--name-only", "HEAD"}, &text))
+        {
+            llvm::SmallVector<llvm::StringRef> lines;
+            llvm::StringRef(text).split(lines, '\n', -1, false);
+            for (const llvm::StringRef line : lines)
+            {
+                if (!line.starts_with("."))
+                {
+                    result.push_back(line.trim().str());
+                }
+            }
+        }
+        return result;
+    }
+
+private:
+    fs::path place;
+    bool isPart = false;
+
+    std::string others() const
+    {
+        const std::vector<std::string> all = names();
+        return all.empty() ? "" : "; it has " + llvm::join(all, ", ");
+    }
+};
+
+/// A package in a checkout.
+struct Part
+{
+    ProjectPackage listed; ///< As the project is going to list it.
+    fs::path from;
+    std::string version{}; ///< What its own project says.
+    bool isProject = true; ///< Whether it has a `project.tempra`.
+};
+
+/// Finds a package in a checkout, with those that it needs from the same repository.
+bool collect(Checkout& checkout, const ProjectPackage& wanted, std::vector<Part>& parts)
+{
+    std::vector<ProjectPackage> open = {wanted};
+    for (size_t i = 0; i < open.size(); ++i)
+    {
+        const ProjectPackage each = open[i];
+        const fs::path folder = each.folder.empty() ? checkout.folder() : checkout.folder() / each.folder;
+        Part part{.listed = each, .from = folder};
+        std::error_code failure;
+        if (fs::is_regular_file(folder / "project.tempra", failure))
+        {
+            Project project;
+            if (!readProject(folder, TargetOptions(), project))
+            {
+                return false;
+            }
+            part.version = project.version;
+            for (const ProjectPackage& needed : project.packages)
+            {
+                const std::string inside = fs::path(needed.path).lexically_relative(folder).generic_string();
+                if (!inside.starts_with(".."))
+                {
+                    continue; // It is copied with the package.
+                }
+                const std::string place = fs::path(needed.path).lexically_relative(checkout.folder()).generic_string();
+                if (std::ranges::contains(open, needed.name, &ProjectPackage::name))
+                {
+                    continue;
+                }
+                if (place.starts_with("..") || !checkout.addFolder(place))
+                {
+                    return fail(std::format("the package '{}' needs '{}' from '{}', which is not in its repository", each.name, needed.name, place));
+                }
+                open.push_back({.name = needed.name,
+                    .path = "libraries/" + needed.name,
+                    .address = each.address,
+                    .version = each.version,
+                    .folder = place});
+            }
+        }
+        else
+        {
+            part.isProject = false;
+        }
+        parts.push_back(std::move(part));
+    }
+    for (Part& part : parts)
+    {
+        if (part.listed.folder.empty())
+        {
+            removeFolder(checkout.folder() / ".git"); // It is not a part of the package.
+        }
+        part.listed.hash = hashOf(part.from);
+    }
+    return true;
+}
+
+/// Puts a package where the project keeps it, in place of an older one.
+bool place(const Part& part, const fs::path& project)
+{
+    const fs::path goal = project / part.listed.path;
+    std::error_code failure;
+    // Moving it away first keeps the old one if something goes wrong.
+    const fs::path old = goal.string() + ".old";
+    const bool isThere = fs::exists(goal, failure);
+    failure.clear();
+    if (isThere)
+    {
+        removeFolder(old);
+        fs::rename(goal, old, failure);
+    }
+    if (!failure)
+    {
+        fs::create_directories(goal.parent_path(), failure);
+        fs::rename(part.from, goal, failure);
+        if (failure && isThere)
+        {
+            std::error_code ignored;
+            fs::rename(old, goal, ignored);
+        }
+    }
+    if (failure)
+    {
+        return fail("cannot write '" + goal.generic_string() + "': " + failure.message());
+    }
+    if (isThere)
+    {
+        removeFolder(old);
+    }
+    return true;
+}
+
+/// Adds packages to the project file, or shows what to add if that is not possible.
+bool list(const fs::path& project, const std::vector<ProjectPackage>& packages)
+{
+    PackageList file(project);
+    std::string left;
+    for (const ProjectPackage& package : packages)
+    {
+        if (!file.add(package))
+        {
+            left += PackageList::textOf(package) + ",\n";
+        }
+    }
+    if (!left.empty())
+    {
+        std::cout << "'project.tempra' makes its list of packages in a way of its own, so add this to 'packages' yourself:\n" << left;
+        return true;
+    }
+    return file.save();
+}
+
+std::string nameAndVersion(const Part& part)
+{
+    return "'" + part.listed.name + "'" + (part.version.empty() ? "" : " " + part.version);
+}
+
+std::string joined(const std::vector<std::string>& names)
+{
+    return names.size() < 2 ? llvm::join(names, "")
+                            : llvm::join(names.begin(), names.end() - 1, ", ") + " and " + names.back();
+}
+
+/// The project that this folder belongs to, as it stands in its file. Null after an error.
+std::optional<Project> openOwn()
+{
+    const std::optional<fs::path> folder = findProject(".");
+    if (!folder)
+    {
+        fail("go to the folder of a project first; 'tempra new <folder>' makes one");
+        return std::nullopt;
+    }
+    Project project;
+    return readProject(*folder, TargetOptions(), project) ? std::optional(std::move(project)) : std::nullopt;
+}
+
+const ProjectPackage* packageOf(const Project& project, const std::string& name)
+{
+    const auto found = std::ranges::find(project.packages, name, &ProjectPackage::name);
+    return found == project.packages.end() ? nullptr : &*found;
+}
+
+/// The name for a package from this address, folder or path.
+std::string importNameOf(const std::string& source)
+{
+    fs::path path(source);
+    std::string name = (path.has_filename() ? path : path.parent_path()).filename().string();
+    if (name.ends_with(".git"))
+    {
+        name.resize(name.size() - 4);
+    }
+    std::ranges::replace_if(name, [](char c) { return !llvm::isAlnum(c) && c != '_'; }, '_');
+    return name;
+}
+
+/// Uses a project on this computer where it is.
+int addFolder(const Project& project, const fs::path& folder, const std::string& name)
+{
+    std::error_code failure;
+    const fs::path whole = fs::weakly_canonical(folder, failure);
+    if (whole == fs::weakly_canonical(project.folder, failure))
+    {
+        fail("a project cannot use itself");
+        return 1;
+    }
+    Project used;
+    if (!readProject(whole, TargetOptions(), used))
+    {
+        return 1;
+    }
+    const fs::path inside = whole.lexically_relative(fs::weakly_canonical(project.folder, failure));
+    if (!list(project.folder, {{.name = name, .path = (inside.empty() ? whole : inside).generic_string()}}))
+    {
+        return 1;
+    }
+    std::cout << std::format("the project '{}' uses '{}' now\n", project.name, name);
+    return 0;
+}
+
+int addCopy(const Project& project, ProjectPackage wanted)
+{
+    if (wanted.version.empty())
+    {
+        Versions versions;
+        if (!versions.read(wanted.address))
+        {
+            return 1;
+        }
+        wanted.version = versions.usual(wanted.name);
+    }
+    Checkout checkout(project.folder);
+    std::vector<Part> parts;
+    if (!checkout.get(wanted.address, wanted.version, wanted.folder) || !collect(checkout, wanted, parts))
+    {
+        return 1;
+    }
+    std::vector<ProjectPackage> listed;
+    std::vector<std::string> along;
+    for (const Part& part : parts)
+    {
+        const bool isWanted = &part == &parts.front();
+        if (!isWanted && packageOf(project, part.listed.name) != nullptr)
+        {
+            continue; // The project has decided about it.
+        }
+        const fs::path goal = project.folder / part.listed.path;
+        std::error_code failure;
+        if (fs::exists(goal, failure) && hashOf(goal) != part.listed.hash)
+        {
+            fail("'" + goal.generic_string() + "' exists already with other files; delete it first");
+            return 1;
+        }
+        if (!fs::exists(goal, failure) && !place(part, project.folder))
+        {
+            return 1;
+        }
+        if (part.isProject)
+        {
+            listed.push_back(part.listed);
+        }
+        if (!isWanted)
+        {
+            along.push_back(nameAndVersion(part));
+        }
+    }
+    if (!listed.empty() && !list(project.folder, listed))
+    {
+        return 1;
+    }
+    std::cout << std::format("added {} to '{}'", nameAndVersion(parts.front()), parts.front().listed.path);
+    std::cout << (along.empty() ? "" : ", and what it needs: " + joined(along)) << "\n";
+    if (!parts.front().isProject)
+    {
+        std::cout << "it has no 'project.tempra', so add its C files to 'files' and its headers to 'includeFolders' yourself\n";
+    }
+    return 0;
+}
+
+/// Adds what an address leads to.
+int addFrom(const std::string& address, const std::string& version, const std::string& folder)
+{
+    const std::string inside = folder.empty() ? "" : fs::path(folder).lexically_normal().generic_string();
+    if (!folder.empty() && (!fs::path(inside).is_relative() || inside.starts_with("..") || inside == "." || inside.ends_with("/")))
+    {
+        fail("'" + folder + "' is not the name of a folder in the repository");
+        return 2;
+    }
+    const std::string name = importNameOf(inside.empty() ? address : inside);
+    if (!isImportName(name))
+    {
+        fail("'" + (inside.empty() ? address : inside) + "' does not end with the name of a library");
+        return 2;
+    }
+    const std::optional<Project> project = openOwn();
+    if (!project)
+    {
+        return 1;
+    }
+    if (packageOf(*project, name) != nullptr)
+    {
+        fail(std::format("the project uses '{0}' already; 'tempra update {0}' looks for a newer version", name));
+        return 1;
+    }
+    std::error_code failure;
+    if (address.empty() || (version.empty() && inside.empty() && fs::is_regular_file(fs::path(address) / "project.tempra", failure)))
+    {
+        return addFolder(*project, address, name);
+    }
+    return addCopy(*project, {.name = name, .path = "libraries/" + name, .address = address, .version = version, .folder = inside});
+}
+
+/// Prints what can be added by its name alone.
+int listKnown()
+{
+    llvm::SmallString<128> folder;
+    if (llvm::sys::fs::createUniqueDirectory("tempra", folder))
+    {
+        fail("cannot make a temporary folder");
+        return 1;
+    }
+    const llvm::scope_exit cleanup([&] { removeFolder(std::string(folder)); });
+    Checkout checkout{std::string(folder)};
+    if (!runGit({"clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout", "--", KnownPackages, checkout.folder().string()}))
+    {
+        return 1;
+    }
+    for (const std::string& name : checkout.names())
+    {
+        std::cout << name << "\n";
+    }
+    return 0;
+}
+
+/// Takes out `name` from the arguments, and what follows it.
+bool takeOption(std::vector<std::string>& arguments, std::string_view name, std::string& value)
+{
+    const auto found = std::ranges::find(arguments, name);
+    if (found == arguments.end())
+    {
+        return true;
+    }
+    if (found + 1 == arguments.end())
+    {
+        return fail(std::string(name) + " needs a value");
+    }
+    value = found[1];
+    arguments.erase(found, found + 2);
+    return true;
+}
+
+bool hasOptions(const std::vector<std::string>& arguments)
+{
+    return std::ranges::any_of(arguments, [](const std::string& text) { return text.starts_with("-"); });
+}
+
+/// What an update found for one package.
+struct Update
+{
+    const ProjectPackage* package = nullptr;
+    std::string version;
+};
+
+/// The version that an update leads to, which is the same one for a branch. Mentions versions
+/// that may need changes in the program.
+bool chooseVersion(Update& update, std::map<std::string, Versions>& known)
+{
+    const ProjectPackage& package = *update.package;
+    const std::optional<Version> now = versionOf(package.version);
+    if (!update.version.empty())
+    {
+        return true;
+    }
+    update.version = package.version;
+    if (!now)
+    {
+        return true;
+    }
+    const auto [versions, isNew] = known.try_emplace(package.address);
+    if (isNew && !versions->second.read(package.address))
+    {
+        return false;
+    }
+    if (!std::ranges::contains(versions->second.tags, now->name, &Version::name))
+    {
+        return true; // It is a branch with such a name.
+    }
+    update.version = versions->second.newest(now->prefix, now->numbers[0])->name;
+    const Version* const highest = versions->second.newest(now->prefix);
+    if (highest->numbers[0] != now->numbers[0])
+    {
+        std::cout << std::format("there is also version {0} of '{1}', which may need changes in your code: tempra update {1} {0}\n",
+            highest->name, package.name);
+    }
+    return true;
+}
+
+/// Gets one package again. Returns false after an error.
+bool update(const Project& project, const Update& wanted, bool isForced, std::vector<std::string>& added)
+{
+    const ProjectPackage& package = *wanted.package;
+    const std::string shown = "'" + package.name + "'";
+    std::error_code failure;
+    const bool isThere = fs::exists(package.path, failure);
+    if (isThere && !isForced && hashOf(package.path) != package.hash)
+    {
+        return fail(std::format("{} stays as it is, because its files are not those that were copied, and changes would be lost; "
+                                "'tempra update {} --force' does it anyway",
+            shown, package.name));
+    }
+    std::string before;
+    if (Project old; isThere && fs::is_regular_file(fs::path(package.path) / "project.tempra", failure) && readProject(package.path, TargetOptions(), old))
+    {
+        before = old.version;
+    }
+    Checkout checkout(project.folder);
+    std::vector<Part> parts;
+    ProjectPackage goal = package;
+    goal.path = fs::path(package.path).lexically_relative(project.folder).generic_string();
+    goal.version = wanted.version;
+    if (!checkout.get(package.address, wanted.version, package.folder) || !collect(checkout, goal, parts))
+    {
+        return false;
+    }
+    const Part& made = parts.front();
+    if (isThere && made.listed.hash == hashOf(package.path) && package.hash == made.listed.hash && wanted.version == package.version)
+    {
+        std::cout << std::format("{} is up to date\n", nameAndVersion(made));
+        return true;
+    }
+    PackageList file(project.folder);
+    if (!file.set(package.name, "version", wanted.version) || !file.set(package.name, "hash", made.listed.hash))
+    {
+        return fail(std::format("'project.tempra' makes its list of packages in a way of its own, so {} stays as it is", shown));
+    }
+    if (!place(made, project.folder) || !file.save())
+    {
+        return false;
+    }
+    const bool isOther = !before.empty() && before != made.version;
+    std::cout << (isThere ? "updated " : "got ") << nameAndVersion(made) << (isOther ? ", which was " + before : "") << "\n";
+    // A newer version may need more than before.
+    for (size_t i = 1; i < parts.size(); ++i)
+    {
+        const std::string& name = parts[i].listed.name;
+        if (packageOf(project, name) != nullptr || std::ranges::contains(added, name))
+        {
+            continue;
+        }
+        const fs::path place = project.folder / parts[i].listed.path;
+        if (fs::exists(place, failure) ? hashOf(place) != parts[i].listed.hash && !fail("'" + place.generic_string() + "' exists already with other files")
+                                       : !tempra::place(parts[i], project.folder))
+        {
+            return false;
+        }
+        if (!list(project.folder, {parts[i].listed}))
+        {
+            return false;
+        }
+        added.push_back(name);
+        std::cout << std::format("added {}, which it needs now\n", nameAndVersion(parts[i]));
+    }
+    return true;
+}
+
+} // namespace
+
+std::string hashOf(const fs::path& folder)
+{
+    std::map<std::string, std::string> files;
+    std::error_code failure;
+    for (fs::recursive_directory_iterator at(folder, failure), end; !failure && at != end; at.increment(failure))
+    {
+        if (at.depth() == 0 && at->path().filename() == "build")
+        {
+            at.disable_recursion_pending(); // Somebody built the package here.
+        }
+        else if (at->is_regular_file(failure))
+        {
+            std::ifstream file(at->path(), std::ios::binary);
+            std::string text(std::istreambuf_iterator<char>(file), {});
+            // Git may write other ends of lines on Windows.
+            std::erase(text, '\r');
+            files[at->path().lexically_relative(folder).generic_string()] = std::move(text);
+        }
+    }
+    llvm::SHA256 hash;
+    for (const auto& [name, text] : files)
+    {
+        hash.update(std::format("{} {}\n", name, text.size()));
+        hash.update(text);
+    }
+    return llvm::toHex(hash.final(), true);
+}
+
+int addPackage(const std::vector<std::string>& given)
+{
+    if (given == std::vector<std::string>{"--list"})
+    {
+        return listKnown();
+    }
+    std::vector<std::string> arguments = given;
+    std::string version;
+    if (!takeOption(arguments, "--version", version))
+    {
+        return 2;
+    }
+    if (arguments.empty() || arguments.size() > 2 || hasOptions(arguments))
+    {
+        fail("write 'tempra add <name>', or 'tempra add <address of a Git repository> [folder in it]', or 'tempra add <folder on this computer>'; "
+             "'--version <tag or branch>' asks for a certain one, and 'tempra add --list' shows the names");
+        return 2;
+    }
+    std::error_code failure;
+    const bool isName = arguments.size() == 1 && isImportName(arguments[0]) && !fs::is_directory(arguments[0], failure);
+    return isName ? addFrom(KnownPackages, version, arguments[0]) : addFrom(arguments[0], version, arguments.size() == 2 ? arguments[1] : "");
+}
+
+int vendor(const std::vector<std::string>& arguments)
+{
+    if (arguments.size() < 2 || arguments.size() > 3 || hasOptions(arguments))
+    {
+        fail("write 'tempra vendor <address of a Git repository> <version> [folder in it]'; the version is a tag or a branch");
+        return 2;
+    }
+    return addFrom(arguments[0], arguments[1], arguments.size() == 3 ? arguments[2] : "");
+}
+
+int updatePackages(const std::vector<std::string>& given)
+{
+    std::vector<std::string> arguments = given;
+    const bool isForced = std::erase(arguments, "--force") != 0;
+    if (arguments.size() > 2 || hasOptions(arguments))
+    {
+        fail("write 'tempra update' for all packages, or 'tempra update <name> [version]'; the version is a tag or a branch");
+        return 2;
+    }
+    const std::optional<Project> project = openOwn();
+    if (!project)
+    {
+        return 1;
+    }
+    std::vector<Update> updates;
+    if (!arguments.empty())
+    {
+        const ProjectPackage* const package = packageOf(*project, arguments[0]);
+        if (package == nullptr || package->address.empty())
+        {
+            fail(package == nullptr ? "the project does not use '" + arguments[0] + "'"
+                                    : "'" + arguments[0] + "' has no 'address' in 'project.tempra', so nobody knows where to look for a newer version; "
+                                                           "'tempra remove' and 'tempra add' it again");
+            return 1;
+        }
+        updates.push_back({.package = package, .version = arguments.size() == 2 ? arguments[1] : ""});
+    }
+    else
+    {
+        for (const ProjectPackage& package : project->packages)
+        {
+            if (!package.address.empty())
+            {
+                updates.push_back({.package = &package, .version = {}});
+            }
+        }
+        if (updates.empty())
+        {
+            std::cout << (project->packages.empty() ? "the project uses no packages\n" : "no package has an 'address' in 'project.tempra'\n");
+            return 0;
+        }
+    }
+    bool isGood = true;
+    std::map<std::string, Versions> known;
+    std::vector<std::string> added;
+    for (Update& each : updates)
+    {
+        isGood &= chooseVersion(each, known) && update(*project, each, isForced, added);
+    }
+    return isGood ? 0 : 1;
+}
+
+int listPackages(const std::vector<std::string>& arguments)
+{
+    if (!arguments.empty())
+    {
+        fail("write only 'tempra packages'");
+        return 2;
+    }
+    ProjectGraph graph;
+    const bool isGood = openProject(".", TargetOptions(), graph);
+    for (const ProjectPackage& package : graph.project.packages)
+    {
+        // Even if something is wrong with one of them, people want to see and mend it.
+        const auto used = std::ranges::find(graph.used, package.name, &UsedPackage::name);
+        std::cout << std::format("{}\t{}\t{}\t{}\n", package.name, used == graph.used.end() ? "" : used->version, package.path, package.address);
+    }
+    for (const UsedPackage& each : graph.used)
+    {
+        if (each.name.contains('.'))
+        {
+            std::cout << std::format("{}\t{}\t{}\t\n", each.name, each.version, each.path);
+        }
+    }
+    return isGood ? 0 : 1;
+}
+
+int removePackage(const std::vector<std::string>& arguments)
+{
+    if (arguments.size() != 1 || hasOptions(arguments))
+    {
+        fail("write 'tempra remove <name>'");
+        return 2;
+    }
+    const std::optional<Project> project = openOwn();
+    if (!project)
+    {
+        return 1;
+    }
+    const std::string& name = arguments[0];
+    const ProjectPackage* const package = packageOf(*project, name);
+    if (package == nullptr)
+    {
+        fail("the project does not use '" + name + "'");
+        return 1;
+    }
+    std::error_code failure;
+    // Only what was copied goes away, and only if nobody has changed it.
+    const bool isCopy = fs::path(package->path).parent_path() == project->folder / "libraries";
+    const bool isGone = isCopy && !package->hash.empty() && hashOf(package->path) == package->hash;
+    for (const ProjectPackage& other : project->packages)
+    {
+        Project user;
+        if (&other == package || !fs::is_regular_file(fs::path(other.path) / "project.tempra", failure) || !readProject(other.path, TargetOptions(), user))
+        {
+            continue;
+        }
+        const ProjectPackage* const needed = packageOf(user, name);
+        if (needed != nullptr && (!fs::exists(needed->path, failure) || (isGone && fs::equivalent(needed->path, package->path, failure))))
+        {
+            fail(std::format("'{}' needs '{}'", other.name, name));
+            return 1;
+        }
+    }
+    PackageList file(project->folder);
+    if (!file.remove(name))
+    {
+        fail("'project.tempra' makes its list of packages in a way of its own, so take '" + name + "' out yourself");
+        return 1;
+    }
+    if (!file.save())
+    {
+        return 1;
+    }
+    if (isGone)
+    {
+        removeFolder(package->path);
+        fs::remove(project->folder / "libraries", failure); // Only if it is empty.
+    }
+    std::cout << std::format("the project '{}' does not use '{}' anymore{}\n", project->name, name,
+        isGone || !isCopy || !fs::exists(package->path, failure) ? "" : "; its folder '" + package->path + "' is still there");
+    return 0;
+}
+
+} // namespace tempra

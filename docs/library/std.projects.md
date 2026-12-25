@@ -84,7 +84,8 @@ struct Package
 ```
 
 Another project whose modules this one uses. They are imported with this name in front:
-`import json.parser;`, or `import json;` for the file `json.tempra`.
+`import json.parser;`, or `import json;` for the file `json.tempra`. `tempra add` writes
+this, and `tempra update` changes it.
 
 - `string name`
 
@@ -92,12 +93,23 @@ Another project whose modules this one uses. They are imported with this name in
 
 - `string path`
 
-  Its folder, which belongs to this project. Nothing is downloaded during a build.
+  Its folder. Nothing is downloaded during a build.
+
+- `string address = ""`
+
+  The Git repository that it was copied from.
+
+- `string version = ""`
+
+  The version there, which is a tag or a branch.
+
+- `string folder = ""`
+
+  Its folder in that repository, if that has more than the package.
 
 - `string hash = ""`
 
-  If this is given, the compiler makes sure that nobody changed the files. This is
-  what `tempra vendor` prints.
+  If this is given, the compiler makes sure that nobody changed the files.
 
 ### Project
 
@@ -126,8 +138,8 @@ the folder of that file.
 
 - `List<Package> packages = []`
 
-  Everything that this project uses, with what those packages use themselves. So nothing
-  comes in unnoticed.
+  What this project uses. What those packages need themselves comes along, unless this
+  list has another version of it.
 
 - `List<string> targets = []`
 

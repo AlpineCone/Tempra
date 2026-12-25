@@ -35,7 +35,10 @@ struct ProjectPackage
 {
     std::string name;
     std::string path;
-    std::string hash;
+    std::string address{};
+    std::string version{};
+    std::string folder{};
+    std::string hash{};
 };
 
 struct Project : ProjectParts
@@ -53,17 +56,30 @@ struct Project : ProjectParts
     std::set<std::string> packageFiles; ///< Those of `files` that belong to a package.
 };
 
+/// A package that a project uses, also through another one.
+struct UsedPackage
+{
+    std::string name; ///< With that of the package that needs it in front, as in `game.sdl`.
+    std::string version;
+    std::string path;
+};
+
 /// A project together with what its packages need.
 struct ProjectGraph
 {
     Project project;
+    std::vector<UsedPackage> used;
     std::deque<Package> packages; ///< The first one is the project.
+    std::vector<std::filesystem::path> files; ///< Each `project.tempra` that was read.
 };
 
 /// The folder with `project.tempra` that a folder belongs to, if there is one.
 std::optional<std::filesystem::path> findProject(const std::filesystem::path& start);
 
-/// Reads the project in a folder, for one target. Prints what is wrong with it.
+/// Reads only what stands in the `project.tempra` of a folder. Prints what is wrong with it.
+bool readProject(const std::filesystem::path& folder, const TargetOptions& target, Project& project);
+
+/// Reads the project in a folder and its packages, for one target. Prints what is wrong with it.
 bool loadProject(const std::filesystem::path& folder, const TargetOptions& target, ProjectGraph& graph);
 
 /// The same for the project that a folder belongs to.
@@ -75,7 +91,7 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
 /// Makes the folder of a new project.
 int createProject(const std::vector<std::string>& arguments);
 
-/// Copies a library from a Git repository into the folder `libraries` of the project.
-int vendor(const std::vector<std::string>& arguments);
+/// Whether a package can be imported with this name.
+bool isImportName(std::string_view name);
 
 } // namespace tempra

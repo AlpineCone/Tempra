@@ -1530,11 +1530,19 @@ Project project = Project
 
 [The page about projects](library/std.projects.md) lists everything that can stand there.
 
-Libraries by others become a part of your project. `tempra vendor` copies one into it, and nothing is ever downloaded while you build:
+### Packages
+
+A package is a library that your project uses. `tempra add` copies one into the folder `libraries` and lists it in `project.tempra`:
 
 ```
-tempra vendor https://github.com/AlpineCone/TempraPackages main sdl
+tempra add sdl                                      One from TempraPackages
+tempra add https://github.com/somebody/lines        A Git repository
+tempra add ../shapes                                A project on this computer
 ```
+
+That is all: your code can import it now, and so can the editor. If the package needs others, it brings them along. `tempra update` fetches newer versions, and `tempra remove sdl` takes one away. Nothing is ever downloaded while you build, so a project that built yesterday builds today.
+
+A library is made in the same way as a program. `tempra new shapes --library` begins one, and `kind = .StaticLibrary` in its `Output` makes a file that programs in C and C++ can use too. What the library needs is inside that file, so whoever uses it does not have to know about it.
 
 ### Tests
 
@@ -1555,7 +1563,7 @@ test "doubling"
 
 `tempra test` runs all of them. If a comparison is wrong, it shows both sides. Tests are not part of the finished program.
 
-> **C++:** There is no CMake and no package manager. The project file cannot start programs or reach the network, so opening somebody's project is safe.
+> **C++:** There is no CMake. The project file cannot start programs or reach the network, so opening somebody's project is safe.
 
 ## A whole program
 

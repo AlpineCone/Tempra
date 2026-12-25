@@ -14,8 +14,9 @@ std::string findCacheFolder(const std::string& kind);
 std::string hashOf(llvm::StringRef text);
 
 /// Everything around a command that decides about what Clang makes: this compiler,
-/// the variables that Clang reads, and the current folder.
-std::string surroundings();
+/// the variables that Clang reads, and the current folder. With `isAnywhere`, no path in the
+/// command begins there, so that folder only matters if one of those variables is set.
+std::string surroundings(bool isAnywhere = false);
 
 /// Keeps a file from being removed because nobody used it for a long time.
 void markAsUsed(const std::string& path);

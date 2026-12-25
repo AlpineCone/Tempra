@@ -57,7 +57,7 @@ std::string hashOf(llvm::StringRef text)
     return llvm::utohexstr(hash.high64, true, 16) + llvm::utohexstr(hash.low64, true, 16);
 }
 
-std::string surroundings()
+std::string surroundings(bool isAnywhere)
 {
     std::string result = compilerId() + "\n";
     // Clang and what it knows about Visual Studio read these.
@@ -65,6 +65,11 @@ std::string surroundings()
     {
         const char* const value = std::getenv(name);
         result += std::string(value != nullptr ? value : "") + "\n";
+        isAnywhere &= value == nullptr;
+    }
+    if (isAnywhere)
+    {
+        return result;
     }
     llvm::SmallString<128> current;
     llvm::sys::fs::current_path(current);

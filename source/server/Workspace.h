@@ -74,6 +74,9 @@ public:
 
     /// The module of a view that the editor knows by this path. Null if there is none.
     const Module* moduleAt(const View& view, const std::string& path);
+    /// What keeps projects from being used, by the path of their `project.tempra`.
+    std::map<std::string, std::string> projectProblems() const;
+
     /// Whether a module is a part of the project that a view is about.
     static bool isOwn(const View& view, const Module& module);
     /// Whether the user can change a module, which may also belong to another open project.
@@ -89,8 +92,10 @@ private:
 
     struct KnownProject
     {
-        std::filesystem::file_time_type changed;
+        /// When each `project.tempra` that it needs was changed.
+        std::map<std::filesystem::path, std::filesystem::file_time_type> changed;
         std::shared_ptr<const ProjectGraph> graph; ///< The last one that could be read. May be null.
+        std::string problem; ///< Why the current one could not be read.
     };
 
     std::map<std::string, KnownProject> projects;

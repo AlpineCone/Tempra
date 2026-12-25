@@ -199,7 +199,7 @@ namespace
 {
 
 /// The flags for Clang that depend on what is built.
-std::vector<std::string> flagsFor(const COptions& options, const TargetOptions& target)
+std::vector<std::string> flagsFor(const TargetOptions& target)
 {
     std::vector<std::string> flags;
     constexpr const char* levels[] = {"-O0", "-O1", "-O2", "-O3", "-Os", "-Oz"};
@@ -211,11 +211,6 @@ std::vector<std::string> flagsFor(const COptions& options, const TargetOptions& 
     if (target.hasDebugInfo)
     {
         flags.push_back("-g");
-    }
-    if (target.kind != OutputKind::Executable && llvm::Triple(options.triple).getOS() != llvm::Triple::UnknownOS &&
-        !llvm::StringRef(options.triple).contains("windows") && !llvm::Triple(options.triple).isWasm())
-    {
-        flags.push_back("-fPIC");
     }
     if (target.kind == OutputKind::SharedLibrary)
     {
@@ -229,7 +224,7 @@ std::vector<std::string> flagsFor(const COptions& options, const TargetOptions& 
 std::vector<std::string> commandForC(const COptions& options, const TargetOptions& target)
 {
     std::vector<std::string> command = clangCommand(options);
-    const std::vector<std::string> flags = flagsFor(options, target);
+    const std::vector<std::string> flags = flagsFor(target);
     command.insert(command.end(), flags.begin(), flags.end());
     return command;
 }
@@ -237,7 +232,7 @@ std::vector<std::string> commandForC(const COptions& options, const TargetOption
 bool compileC(const std::string& source, bool isQuiet, const COptions& options, const TargetOptions& target, const std::string& output,
     std::string& messages, std::vector<std::string>& readFiles)
 {
-    std::vector<std::string> flags = flagsFor(options, target);
+    std::vector<std::string> flags = flagsFor(target);
     if (isQuiet)
     {
         flags.push_back("-w");

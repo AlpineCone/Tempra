@@ -1,5 +1,6 @@
 #pragma once
 
+#include <llvm/IR/Module.h>
 #include <llvm/TargetParser/Triple.h>
 
 #include <string>
@@ -35,8 +36,23 @@ bool link(const LinkOptions& options, const llvm::Triple& triple, std::string& p
 bool linkNames(
     const std::string& object, const std::string& script, const std::string& name, const std::string& output, std::string& problem);
 
-/// Puts object files into a static library. `members` has the name of each one
-/// there. Returns false and sets `problem` if that fails.
+/// Libraries of the system that code needs. A static library cannot contain them, so its
+/// object files name them for the linker of the program.
+struct SystemParts
+{
+    std::vector<std::string> libraries;
+    std::vector<std::string> frameworks;
+};
+
+/// Writes the names into a module.
+void nameSystemParts(const SystemParts& parts, llvm::Module& module);
+
+/// Adds what the object files in a static library name in this way. A file that cannot be
+/// read has nothing; the linker says what is wrong with it.
+void readSystemParts(const std::string& library, SystemParts& parts);
+
+/// Puts object files into a static library, and what is in other static libraries. `members`
+/// has the name of each one there. Returns false and sets `problem` if that fails.
 bool makeArchive(const std::vector<std::pair<std::string, std::string>>& members, const std::string& output, const llvm::Triple& triple,
     std::string& problem);
 
