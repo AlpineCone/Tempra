@@ -180,16 +180,49 @@ public struct Editing
         }
     }
 
-    /// Moves carets out of what is hidden: to the header, or behind the body.
-    void leaveHidden(bool isDown) var
+    /// The place behind the closing brace of a hidden body, or null if the body is not hidden or
+    /// something follows it. A caret can be there while the body stays hidden.
+    public ?places.Place endOfHidden(usize header)
+    {
+        if (!folding.isClosed(header))
+        {
+            return null;
+        }
+        val fold = folding.foldAt(header) ?? return null;
+        val isThere = fold.hasEnd && fold.last < document.lineCount;
+        return if (isThere) places.Place { line = fold.last, column = document.lineAt(fold.last).length } else null;
+    }
+
+    /// The header of the hidden body that a place is behind, or null if it is not behind one.
+    public ?usize hiddenBefore(places.Place place)
+    {
+        if (!folding.isHidden(place.line))
+        {
+            return null;
+        }
+        val header = folding.lineAt(folding.rowOf(place.line));
+        return if (endOfHidden(header) == place) header else null;
+    }
+
+    /// Where a place is seen: behind a hidden body, that is the end of its header.
+    places.Place seenAt(places.Place place)
+    {
+        val header = hiddenBefore(place) ?? return place;
+        return places.Place { line = header, column = document.lineAt(header).length };
+    }
+
+    /// Moves carets out of what is hidden: to the header, or behind the body. Those right behind
+    /// a closing brace can stay if 'keepsEnds' is true.
+    void leaveHidden(bool isDown, bool keepsEnds = true) var
     {
         if (folding.closed.isEmpty)
         {
             return;
         }
-        for (var caret in carets)
+        for (i in 0..carets.length)
         {
-            if (folding.isHidden(caret.head.line))
+            var caret = carets[i];
+            if (folding.isHidden(caret.head.line) && !(keepsEnds && hiddenBefore(caret.head) != null))
             {
                 val row = folding.rowOf(caret.head.line);
                 val hasNext = isDown && row + 1 < folding.rowCount(document.lineCount);
@@ -197,7 +230,12 @@ public struct Editing
                 val isAnchored = caret.isEmpty;
                 caret.head = places.Place { line = line, column = min(caret.wantedColumn ?? document.lineAt(line).length, document.lineAt(line).length) };
                 caret.head = document.nearest(caret.head);
+                if (isDown && keepsEnds)
+                {
+                    caret.head = endOfHidden(folding.lineAt(row)) ?? caret.head;
+                }
                 caret.anchor = if (isAnchored) caret.head else caret.anchor;
+                carets[i] = caret;
             }
         }
         tidyCarets();
@@ -209,6 +247,12 @@ public struct Editing
         if (!folding.closed.isEmpty)
         {
             updateFolding();
+            val header = hiddenBefore(mainCaret.head);
+            val anchor = mainCaret.anchor;
+            if (header != null && (anchor == mainCaret.head || !folding.isHidden(anchor.line)))
+            {
+                return;
+            }
             folding.openAround(mainCaret.head.line, document.lineCount);
         }
     }
@@ -402,6 +446,7 @@ public struct Editing
     void applyAtCarets(own List<documents.Change> changes, LastAction action, usize back = 0) var
     {
         val joins = action != .None && action == lastAction;
+        val hidden = if (hiddenBefore(mainCaret.head) != null) mainCaret.head.line else null;
         document.beginStep(carets);
         for (i in 0..changes.length)
         {
@@ -412,6 +457,11 @@ public struct Editing
         tidyCarets();
         document.endStep(carets, joins);
         lastAction = action;
+        // What changes next to a hidden brace has to be seen. A new line below it is.
+        if (hidden != null && mainCaret.head.line <= hidden)
+        {
+            folding.openAround(mainCaret.head.line, document.lineCount);
+        }
     }
 
     public void undo() var
@@ -1174,6 +1224,7 @@ public struct Editing
 
     public void move(Movement movement, bool selects, usize pageSize = 1) var
     {
+        updateFolding();
         for (i in 0..carets.length)
         {
             var caret = carets[i];
@@ -1186,13 +1237,14 @@ public struct Editing
             }
             else if (isVertical)
             {
-                val wanted = caret.wantedColumn ?? lettersBefore(caret.head);
-                head = vertical(caret.head, movement, pageSize, wanted);
+                val isUp = movement == .Up || movement == .PageUp;
+                val wanted = caret.wantedColumn ?? lettersBefore(seenAt(caret.head));
+                head = vertical(if (isUp) seenAt(caret.head) else caret.head, movement, pageSize, wanted);
                 caret.wantedColumn = wanted;
             }
             else
             {
-                head = moved(caret.head, movement, pageSize);
+                head = moved(if (movement == .LineStart) seenAt(caret.head) else caret.head, movement, pageSize);
             }
             caret.head = head;
             if (!selects)
@@ -1207,7 +1259,8 @@ public struct Editing
         }
         lastAction = .None;
         val isDown = movement == .Down || movement == .PageDown || movement == .Right || movement == .WordRight;
-        leaveHidden(isDown);
+        val isVertical = movement == .Up || movement == .Down || movement == .PageUp || movement == .PageDown;
+        leaveHidden(isDown, !isVertical);
         tidyCarets();
     }
 
@@ -1942,6 +1995,59 @@ test "bodies that can be hidden"
     expect(file.folding.isHidden(7) && !file.folding.isHidden(9));
     file.goTo(places.Place { line = 7, column = 0 });
     expect(!file.folding.isHidden(7) && file.folding.isHidden(13));
+}
+
+test "a caret behind a hidden body"
+{
+    val text = "int32 a;\nvoid f()\n{{\n    g();\n}}\nint32 b;\n";
+    var file = editingWith(text, 0, 0);
+    file.updateFolding();
+    file.toggleFold(1);
+    val end = places.Place { line = 4, column = 1 };
+    val header = places.Place { line = 1, column = 8 };
+    expect(file.endOfHidden(1) == end && file.hiddenBefore(end) == 1 && file.hiddenBefore(header) == null);
+    file.goTo(end);
+    expect(file.folding.isHidden(4) && file.mainCaret.head == end);
+    // The keys go to it and away from it.
+    file.move(.Left, false);
+    expect(file.mainCaret.head == header);
+    file.move(.Right, false);
+    expect(file.mainCaret.head == end);
+    file.move(.Right, false);
+    expect(file.mainCaret.head == places.Place { line = 5, column = 0 });
+    file.move(.Left, false);
+    expect(file.mainCaret.head == end);
+    file.move(.Up, false);
+    expect(file.mainCaret.head == places.Place { line = 0, column = 8 });
+    file.move(.Down, false);
+    expect(file.mainCaret.head == header);
+    file.goTo(end);
+    file.move(.Down, false);
+    expect(file.mainCaret.head.line == 5);
+    file.goTo(end);
+    file.move(.LineStart, false);
+    expect(file.mainCaret.head == places.Place { line = 1, column = 0 });
+    // Enter makes a line below the body, which stays hidden.
+    file.goTo(end);
+    file.newLine();
+    file.updateFolding();
+    expect(file.document.wholeText() == "int32 a;\nvoid f()\n{{\n    g();\n}}\n\nint32 b;\n");
+    expect(file.mainCaret.head == places.Place { line = 5, column = 0 } && file.folding.isHidden(4) && !file.folding.isHidden(5));
+    file.undo();
+    expect(file.document.wholeText() == text && file.mainCaret.head == end && file.folding.isHidden(4));
+    // Other letters would not be seen, so they show the body.
+    file.typeText(";");
+    expect(!file.folding.isHidden(4));
+}
+
+test "no place behind a hidden body that goes on"
+{
+    var file = editingWith("void f()\n{{\n    if (x) {{\n        a();\n    }} else {{\n        b();\n    }}\n}}\n", 0, 0);
+    file.updateFolding();
+    file.toggleFold(2);
+    expect(file.folding.isHidden(3) && file.endOfHidden(2) == null);
+    file.toggleFold(4);
+    expect(file.endOfHidden(4) == places.Place { line = 6, column = 5 });
 }
 
 test "places to fill in"

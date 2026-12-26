@@ -1,5 +1,12 @@
 # What is new
 
+## Next
+
+**Editor**
+
+- The scroll bar for long lines has a strip of its own at the bottom, and is easier to see. It is also there when tabs or the types that the editor shows make a line too long.
+- A click to the right of a folded part puts the caret behind its closing brace. Enter starts a line below it, and the part stays folded.
+
 ## 0.1
 
 The first release: the compiler with everything inside, the standard library, the editor, the extension for Visual Studio Code, and the documentation.

@@ -9,6 +9,8 @@ public struct Fold : Copyable
     public usize last;
     /// Whether this is a function or a test, and not a part of one.
     public bool isFunction;
+    /// Whether the closing brace is hidden as well, and nothing follows it.
+    public bool hasEnd;
 }
 
 public struct Folding
@@ -233,7 +235,7 @@ public struct FoldFinder
         val last = if (isEnd) index else index - min(index, 1);
         if (index > brace.line && last > brace.header && (last > brace.line || brace.header < brace.line))
         {
-            folds.add(Fold { header = brace.header, first = brace.header + 1, last = last, isFunction = brace.isFunction });
+            folds.add(Fold { header = brace.header, first = brace.header + 1, last = last, isFunction = brace.isFunction, hasEnd = isEnd });
         }
     }
 

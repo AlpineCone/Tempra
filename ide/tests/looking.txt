@@ -72,4 +72,30 @@ press Done
 expectSeen Search
 key ctrl+alt+p
 expectGone Search
+
+# A new line behind a function that is hidden goes below it, and not into it.
+click void main
+press Menu View
+press Hide all function bodies
+behind void main
+key enter
+type // Below main.
+expect }\n// Below main.
+wait 100
+picture hidden.png
+key ctrl+z
+press Menu View
+press Show everything again
+
+# The bar at the bottom is there if a line is too long.
+expectGone Scroll sideways
+click void main
+key home
+key enter
+key up
+type // A line that is much longer than the window is wide, so that nobody can read all of it without going to the right, for which there is a bar at the bottom. Without the bar, only the keys and the wheel of the mouse would get there, and not everybody has one that goes sideways.
+expectSeen Scroll sideways
+press Scroll sideways
+wait 100
+picture sideways.png
 close

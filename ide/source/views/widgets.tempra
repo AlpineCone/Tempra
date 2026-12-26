@@ -438,7 +438,7 @@ public struct Interface
         val edge = if (isSideways) area.x else area.y;
         val size = if (isSideways) area.width else area.height;
         val mouse = if (isSideways) pointer.x else pointer.y;
-        val length = max(size * visible / whole, min(of(28), size));
+        val length = max(size * visible / whole, min(of(28), size)).round();
         val room = size - length;
         val touched = touch(number, area);
         if (touched.isHeld && room > 0)
@@ -451,11 +451,12 @@ public struct Interface
             }
             result = ((mouse - edge - heldPlace) / room * most).clamp(0, most);
         }
-        val place = edge + room * result / most;
+        // Parts of pixels would give it frayed ends.
+        val place = (edge + room * result / most).round();
         val border = of(3);
         val thumb = if (isSideways) shapes.Area { x = place, y = area.y + border, width = length, height = area.height - 2 * border }
             else shapes.Area { x = area.x + border, y = place, width = area.width - 2 * border, height = length };
-        screen.fillRound(thumb, of(3), look.theme.faint.withAlpha(if (touched.isHeld || touched.isOver) 170 else 80));
+        screen.fillRound(thumb, of(3), look.theme.faint.withAlpha(if (touched.isHeld || touched.isOver) 190 else 120));
         return result;
     }
 
