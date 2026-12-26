@@ -245,6 +245,17 @@ void main()
     shutil.rmtree(app / "build")
     expect(app, ["run"], "1 5 10 2 3\n")
 
+    # Files in C are named when they are compiled, but not those that are there already.
+    (app / "c" / "more.c").write_text("int more(void) { return 1; }\n", encoding="utf-8", newline="\n")
+    change(app / "project.tempra", '"c/part.c"', '"c/part.c", "c/more.c"')
+    time.sleep(1.1)
+    for step, text in [("c/more.c", "compiling [1/1] c/more.c\n"), ("c/value.h", "compiling [1/1] c/part.c\n"), ("", "")]:
+        if step:
+            (app / step).write_text((app / step).read_text(encoding="utf-8") + "// Changed\n", encoding="utf-8", newline="\n")
+        written = expect(app, ["build"], text)
+        if written.count("compiling [") != (1 if step else 0):
+            problems.append(f"after a change in {step!r}, the build wrote\n{written}")
+
 
 def test_packages(folder, expect, change, problems) -> None:
     """Copies packages from Git repositories, updates them and removes them."""
