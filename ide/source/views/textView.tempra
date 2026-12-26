@@ -33,6 +33,8 @@ public struct TextView
     float32 widest = 0;
     int32 widestVersion = -1;
     float32 widestCell = 0;
+    /// The strip for the scroll bar at the bottom, which has no height if all lines fit.
+    shapes.Area sideBar = shapes.Area { x = 0, y = 0, width = 0, height = 0 };
     /// Whether the caret should come into view when it is drawn the next time.
     bool followsCaret = false;
     float32 restX = 0; // What is still to be scrolled.
@@ -164,6 +166,12 @@ public struct TextView
     /// The distance from the start of the line to a column.
     float32 distanceTo(places.Place place)
     {
+        val header = file.hiddenBefore(place);
+        if (header != null)
+        {
+            // Behind the sign for the hidden lines.
+            return distanceTo(places.Place { line = header, column = file.document.lineAt(header).length }) + cellWidth * (signCells + 0.5);
+        }
         var float32 x = 0;
         visit(place.line, (cell) =>
         {
@@ -200,6 +208,10 @@ public struct TextView
     public places.Place placeAt(shapes.Point point)
     {
         val line = lineNear(point.y);
+        if (isBehindSign(line, point.x))
+        {
+            return file.endOfHidden(line) ?? places.Place { line = line, column = file.document.lineAt(line).length };
+        }
         val x = point.x - area.x + scrollX;
         var usize column = 0;
         visit(line, (cell) =>
@@ -285,13 +297,21 @@ public struct TextView
             return null;
         }
         val end = areaOf(places.Place { line = line, column = file.document.lineAt(line).length });
-        return shapes.Area { x = end.x + cellWidth, y = end.y, width = cellWidth * 3, height = lineHeight };
+        return shapes.Area { x = end.x + cellWidth, y = end.y, width = cellWidth * (signCells - 1), height = lineHeight };
+    }
+
+    /// Whether something is to the right of the sign for the hidden lines behind a line.
+    public bool isBehindSign(usize line, float32 x)
+    {
+        val sign = signOf(line) ?? return false;
+        return x >= sign.right;
     }
 
     /// How large everything is, for the scroll bars.
     public float32 wholeHeight => cast<float32>(rowCount() - 1) * lineHeight + area.height;
-    public float32 wholeWidth => widest + cellWidth * 4;
+    public float32 wholeWidth => widest + cellWidth * (signCells + 1);
     public shapes.Area shownArea => area;
+    public shapes.Area sideBarArea => sideBar;
 
     /// Hints are as wide as their words, whatever the font is.
     public void measureHints(canvas.Canvas screen, look.Look look) var
@@ -302,6 +322,7 @@ public struct TextView
             if (hint.width == 0 || hintSample != sample)
             {
                 hint.width = (screen.widthOf(hint.text, look.small) + look.of(2 * hintMargin + hintSpace)).ceil();
+                widestVersion = -1;
             }
         }
         hintSample = sample;
@@ -318,11 +339,30 @@ public struct TextView
         widest = 0;
         for (line in 0..file.document.lineCount)
         {
-            // Hints and wide letters can only make a line wider that has some letters.
-            if (cast<float32>(file.document.lineAt(line).length) * cellWidth * 1.4 > widest)
+            measureLine(line, 0);
+        }
+        // Hints make lines wider. They come in the order of the text.
+        var usize hinted = 0;
+        var float32 hints = 0;
+        for (i in 0..file.hints.length)
+        {
+            val line = file.hints[i].place.line;
+            hints = (if (line == hinted) hints else 0) + file.hints[i].width;
+            hinted = line;
+            if (hinted < file.document.lineCount)
             {
-                widest = max(widest, distanceTo(places.Place { line = line, column = file.document.lineAt(line).length }));
+                measureLine(hinted, hints);
             }
+        }
+    }
+
+    /// Only measures a line exactly if it can be the widest one. 'hints' is how wide those in it are.
+    void measureLine(usize line, float32 hints) var
+    {
+        val letters = file.document.lineAt(line);
+        if (cast<float32>(mostCells(letters)) * cellWidth + hints > widest)
+        {
+            widest = max(widest, distanceTo(places.Place { line = line, column = letters.length }));
         }
     }
 
@@ -404,11 +444,16 @@ public struct TextView
         }
         stopWidth = look.of(22);
         val numbersWidth = if (options.showsNumbers) cellWidth * cast<float32>(digits) else 0;
-        val margin = rest.takeLeft((stopWidth + numbersWidth + look.of(24)).round());
+        val marginWidth = (stopWidth + numbersWidth + look.of(24)).round();
+        measure();
+        // The bar has a place of its own, so that it never covers a line.
+        val isTooWide = wholeWidth > whole.width - marginWidth;
+        sideBar = rest.takeBottom(if (isTooWide) look.of(sideBarHeight).round() else 0);
+        val textHeight = rest.height;
+        val margin = rest.takeLeft(marginWidth);
         marginStart = margin.x;
         foldStart = margin.right - look.of(22);
         area = rest;
-        measure();
         if (followsCaret)
         {
             follow();
@@ -418,10 +463,11 @@ public struct TextView
         screen.fill(whole, colors.background);
 
         val visible = visibleLines();
-        val caretLine = file.mainCaret.head.line;
+        // Behind hidden lines, the caret is in the row of their header.
+        val caretLine = file.folding.lineAt(file.folding.rowOf(file.mainCaret.head.line));
         val firstLine = visible.start.line;
         val endLine = visible.end.line + 1;
-        screen.clip(whole);
+        screen.clip(shapes.Area { x = whole.x, y = whole.y, width = whole.width, height = textHeight });
         for (row in firstRow()..endRow())
         {
             val line = file.folding.lineAt(row);
@@ -502,7 +548,9 @@ public struct TextView
         {
             for (caret in file.carets)
             {
-                if (caret.head.line >= firstLine && caret.head.line < endLine && !file.folding.isHidden(caret.head.line))
+                val line = file.folding.lineAt(file.folding.rowOf(caret.head.line));
+                val isSeen = line == caret.head.line || file.hiddenBefore(caret.head) != null;
+                if (isSeen && line >= firstLine && line < endLine)
                 {
                     val letter = areaOf(caret.head);
                     screen.fill(shapes.Area { x = letter.x.round() - look.of(1), y = letter.y, width = look.of(2), height = lineHeight }, colors.accent);
@@ -586,8 +634,11 @@ public struct TextView
             val from = if (line == span.start.line) distanceTo(span.start) else 0;
             val to = if (line == span.end.line) distanceTo(span.end)
                 else distanceTo(places.Place { line = line, column = file.document.lineAt(line).length }) + cellWidth / 2;
+            // The sign for hidden lines is selected together with them.
+            val hiddenEnd = file.endOfHidden(line);
+            val sign = if (hiddenEnd != null && span.end >= hiddenEnd) cellWidth * signCells else 0;
             val top = topOf(line);
-            screen.fillRound(shapes.Area { x = area.x + from - scrollX, y = top, width = to - from, height = lineHeight }, radius, color);
+            screen.fillRound(shapes.Area { x = area.x + from - scrollX, y = top, width = to - from + sign, height = lineHeight }, radius, color);
         }
     }
 
@@ -690,6 +741,23 @@ float32 widthInCells(char32 character, float32 cells)
     return if (isWide) 2 else 1;
 }
 
+/// At least as many cells as a line needs: a tab takes up to 4, and letters that take 2 have at
+/// least 3 bytes.
+usize mostCells(str line)
+{
+    var cells = line.length;
+    for (letter in line)
+    {
+        cells += if (letter == '\t') 3 else 0;
+    }
+    return cells;
+}
+
+test "how many cells a line needs at most"
+{
+    expect(mostCells("ab") == 2 && mostCells("\ta") == 5 && mostCells("") == 0);
+}
+
 /// How far a place is in front of a range or behind it.
 float32 distanceOutside(float32 place, float32 start, float32 end)
 {
@@ -718,3 +786,6 @@ test "the text moves slowly near its edge"
 /// Beside the words of a hint, and between it and the next letter.
 float32 hintMargin = 5;
 float32 hintSpace = 6;
+/// How many letters fit into the space that the sign for hidden lines takes, with the gap before it.
+float32 signCells = 4;
+float32 sideBarHeight = 14;

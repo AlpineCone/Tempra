@@ -258,7 +258,7 @@ internal void showText(this var app.App editor, shapes.Area area)
         editor.showPage(rest);
         return;
     }
-    val bar = rest.takeRight(editor.ui.of(12));
+    var bar = rest.takeRight(editor.ui.of(12));
     editor.useMouse(rest);
     if (editor.current >= editor.views.length)
     {
@@ -277,12 +277,21 @@ internal void showText(this var app.App editor, shapes.Area area)
         editor.ui.typingArea = shown.areaOf(shown.file.mainCaret.head);
     }
     editor.ui.screen.fill(bar, editor.ui.look.theme.background);
+    val sideBar = shown.sideBarArea;
+    if (sideBar.height > 0)
+    {
+        // It goes on below the bar at the side.
+        var strip = shapes.Area { x = sideBar.x, y = sideBar.y, width = sideBar.width + bar.width, height = sideBar.height };
+        _ = bar.takeBottom(sideBar.height);
+        editor.ui.screen.fill(strip, editor.ui.look.theme.side);
+        editor.ui.screen.fill(strip.takeTop(1), editor.ui.look.theme.line);
+        editor.ui.name("Scroll sideways", sideBar);
+    }
     val inner = shown.shownArea;
     val y = editor.ui.scrollBar(widgets.numberOf("textScroll"), bar, shown.scrollY, inner.height, shown.wholeHeight);
     shown.drawMarks(var editor.ui.screen, editor.ui.look, bar);
-    var below = inner;
-    val sideBar = below.takeBottom(editor.ui.of(12));
-    val x = editor.ui.scrollBar(widgets.numberOf("textSideScroll"), sideBar, shown.scrollX, inner.width, shown.wholeWidth, true);
+    val track = shapes.Area { x = inner.x, y = sideBar.y + 1, width = inner.width, height = max(sideBar.height - 1, 0) };
+    val x = editor.ui.scrollBar(widgets.numberOf("textSideScroll"), track, shown.scrollX, inner.width, shown.wholeWidth, true);
     if (x != shown.scrollX || y != shown.scrollY)
     {
         shown.scrollX = x;
@@ -421,12 +430,9 @@ void useMouse(this var app.App editor, shapes.Area area)
 {
     val number = widgets.numberOf("text");
     val shown = &var editor.views[editor.current];
-    // The bar at the bottom comes first if there is one.
+    // The bar at the bottom is not a part of the text.
     var free = area;
-    if (shown.wholeWidth > shown.shownArea.width)
-    {
-        _ = free.takeBottom(editor.ui.of(12));
-    }
+    _ = free.takeBottom(shown.sideBarArea.height);
     val touch = editor.ui.touch(number, free);
     if (!editor.ui.isOver(area) && !touch.isHeld)
     {
@@ -637,13 +643,15 @@ void clickText(this var app.App editor)
 /// What one, two or three clicks select: nothing, a word, or a line.
 places.Span spanFor(editing.Editing file, places.Place place, uint32 clicks)
 {
+    val header = file.hiddenBefore(place);
     return switch (clicks)
     {
         0, 1 => places.Span { start = place, end = place },
-        2 => file.document.wordAt(place),
+        // The brace that is hidden there is not a word that somebody meant.
+        2 => if (header == null) file.document.wordAt(place) else places.Span { start = place, end = place },
         else => places.Span
         {
-            start = places.Place { line = place.line, column = 0 },
+            start = places.Place { line = header ?? place.line, column = 0 },
             end = file.document.nearest(places.Place { line = place.line + 1, column = 0 }),
         },
     };

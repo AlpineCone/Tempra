@@ -6,6 +6,7 @@
 //     follow List              a word in an explanation or a page that leads further
 //     menu main.tempra         a file or project, with the right mouse button
 //     click some text          the first letter of this text in the visible file
+//     behind some text         clicks at the right end of the line with this text
 //     menuOf some text         the same with the right mouse button
 //     rest some text           moves the mouse there
 //     line 7                   next to the number of this line, for a breakpoint
@@ -15,7 +16,7 @@
 //     grab 230 300             presses there, and holds until there is 'letGo'
 //     wait 500                 milliseconds
 //     picture /tmp/name.png
-//     expect some text         in the visible file
+//     expect some text         in the visible file, where \n is the end of a line
 //     expectOutput some text   in a line of a program or the compiler
 //     expectSuggestion name    is the chosen one
 //     expectProblems 2
@@ -114,6 +115,12 @@ public struct Player
             "follow" => click(var editor, areaOfLink(rest, editor) ?? return stop(step), .Left),
             "menu" => click(var editor, areaOf(rest, editor, true) ?? return stop(step), .Right),
             "click" => click(var editor, placeOfText(rest, var editor) ?? return stop(step), .Left),
+            "behind" =>
+            {
+                val found = placeOfText(rest, var editor) ?? return stop(step);
+                val x = editor.textArea.right - editor.ui.of(60);
+                click(var editor, shapes.Area { x = x, y = found.y, width = 1, height = found.height }, .Left);
+            }
             "menuOf" => click(var editor, placeOfText(rest, var editor) ?? return stop(step), .Right),
             "rest" => _ = editor.handle(.Move((placeOfText(rest, var editor) ?? return stop(step)).center)),
             "line" =>
@@ -251,7 +258,7 @@ bool isTrue(str what, str wanted, app.App editor)
 {
     switch (what)
     {
-        "expect" => return editor.current < editor.views.length && editor.views[editor.current].file.document.fileText().contains(wanted),
+        "expect" => return editor.current < editor.views.length && editor.views[editor.current].file.document.wholeText().contains(wanted.replace("\\n", "\n")),
         "expectOutput" =>
         {
             for (row in editor.panel.output.items)
