@@ -113,7 +113,7 @@ private:
     };
 
     std::map<std::pair<Module*, uint32_t>, NamedLocal> namedLocals; ///< By where the name begins.
-    std::map<const StructInfo*, bool> cleaningTypes; ///< Whether something happens when a value of them ends.
+    std::map<const void*, bool> cleaningTypes; ///< Whether something happens when a value of a struct or an enum ends.
     std::map<std::string_view, std::vector<Function*>> extensions; ///< The functions of all modules that can be called like methods.
     /// The modules with `unsafe import`, and the headers that they vouch for. Null stands
     /// for all modules, after a public import.

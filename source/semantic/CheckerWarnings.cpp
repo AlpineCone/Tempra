@@ -118,9 +118,16 @@ bool Checker::cleansUp(const Type* type)
             (!isOfCore && std::ranges::any_of(info.fields, [&](const Field& each) { return cleansUp(each.type); }));
     }
     case TypeKind::Enum:
-        return type->enumeration->module != &set.core &&
-            std::ranges::any_of(type->enumeration->variants,
+    {
+        const EnumInfo& info = *type->enumeration;
+        if (const auto [found, isNew] = cleaningTypes.try_emplace(&info, false); !isNew)
+        {
+            return found->second; // Also in the middle of its own values, as in a tree.
+        }
+        return cleaningTypes[&info] = info.module != &set.core &&
+            std::ranges::any_of(info.variants,
                 [&](const Variant& each) { return std::ranges::any_of(each.payload, [&](const Type* inner) { return cleansUp(inner); }); });
+    }
     case TypeKind::Parameter: return true;
     default: return false;
     }
