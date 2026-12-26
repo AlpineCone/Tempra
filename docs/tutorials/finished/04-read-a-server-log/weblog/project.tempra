@@ -1,0 +1,5 @@
+Project project = Project
+{
+    name = "weblog",
+    outputs = [Output { name = "weblog" }, Output { name = "make", source = "source/make.tempra" }],
+};

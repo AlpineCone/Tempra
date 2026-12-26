@@ -4,6 +4,7 @@
 It needs the Python package markdown-it-py. `page.html` has the look of the page, and what
 finds the words that somebody searches."""
 
+import base64
 import datetime
 import html
 import json
@@ -17,6 +18,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 DOCS = HERE.parent
 ROOT = DOCS.parent
 ON_GITHUB = "https://github.com/AlpineCone/Tempra/blob/main/"
+BOOKS_OF_FILES = ("tutorials", "library")  # Each file is one page there. In the others, each large heading is one.
 
 SAMPLE = '''import std.console;
 
@@ -147,8 +149,12 @@ links = []
 
 def address_of(path: pathlib.Path) -> str:
     """The start of all addresses in the page that lead into a file."""
-    name = path.resolve().relative_to(DOCS).as_posix()
-    return {"guide.md": "guide", "reference.md": "reference", "library/README.md": "library"}.get(name) or path.stem.replace(".", "-")
+    name = path.resolve().relative_to(DOCS)
+    if name.stem == "README":
+        return name.parent.name
+    if name.parent.name == "tutorials":
+        return "tutorial-" + name.stem.partition("-")[2]
+    return name.stem.replace(".", "-")
 
 
 def slug_of(title: str, taken: set[str]) -> str:
@@ -177,6 +183,19 @@ def new_target(path: pathlib.Path, target: str) -> str:
     return "#" + inside
 
 
+def picture(path: pathlib.Path, source: str) -> str:
+    """The picture itself, because the page is a single file."""
+    return "data:image/png;base64," + base64.b64encode((path.parent / source).read_bytes()).decode()
+
+
+def color_console(text: str) -> str:
+    """What somebody types in a terminal, and what comes back."""
+    lines = []
+    for line in text.split("\n"):
+        lines.append(f"<i class=c>$</i> <b>{escape(line[2:])}</b>" if line.startswith("$ ") else escape(line))
+    return "\n".join(lines)
+
+
 def render(tokens: list) -> str:
     parts = []
     waiting = []
@@ -202,6 +221,8 @@ def render(tokens: list) -> str:
             parts.append(f"<pre class=decl>{color_tempra(text)}</pre>")
         elif kind == "tempra":
             parts.append(f"<div class=code><button class=copy>Copy</button><pre>{color_tempra(text)}</pre></div>")
+        elif kind == "console":
+            parts.append(f'<div class="code term"><pre>{color_console(text)}</pre></div>')
         elif kind == "cpp":
             parts.append(f'<div class="code cpp"><b>C++</b><pre>{color_cpp(text)}</pre></div>')
         else:
@@ -226,19 +247,24 @@ def sections_of(path: pathlib.Path, book: str) -> list[dict]:
             id = start if level == 1 else re.sub(r"[^A-Za-z0-9-]", "-", f"{start}-{slug}")
             token.attrSet("id", id)
             known_ids.add(id)
-            if level == 1 or (level == 2 and book != "library"):
+            if level == 1 or (level == 2 and book not in BOOKS_OF_FILES):
                 sections.append({"id": id, "book": book, "title": title, "tokens": [], "headings": [], "isTop": level == 1})
             else:
                 sections[-1]["headings"].append([id, title.strip("`"), level])
         for part in token.children or []:
             if part.type == "link_open":
                 part.attrSet("href", new_target(path, part.attrGet("href")))
+            elif part.type == "image":
+                part.attrSet("src", picture(path, part.attrGet("src")))
         sections[-1]["tokens"].append(token)
     return sections
 
 
 def main() -> int:
-    sections = sections_of(DOCS / "guide.md", "guide") + sections_of(DOCS / "reference.md", "reference")
+    sections = []
+    for path in [DOCS / "tutorials" / "README.md", *sorted((DOCS / "tutorials").glob("[0-9]*.md"))]:
+        sections += sections_of(path, "tutorials")
+    sections += sections_of(DOCS / "guide.md", "guide") + sections_of(DOCS / "reference.md", "reference")
     for path in [DOCS / "library" / "README.md", *sorted((DOCS / "library").glob("[a-z]*.md"))]:
         sections += sections_of(path, "library")
     broken = [f"{file}: nothing has the address '{address}'" for file, address in links if address not in known_ids]

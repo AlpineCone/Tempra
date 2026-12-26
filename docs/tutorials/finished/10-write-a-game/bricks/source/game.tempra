@@ -1,0 +1,147 @@
+// The rules of the game. Nothing in here knows about windows or keys.
+
+/// The size of the field.
+public val width = 800.0;
+public val height = 600.0;
+
+public struct Box
+{
+    public float64 x;
+    public float64 y;
+    public float64 width;
+    public float64 height;
+
+    public bool touches(Box other)
+    {
+        return x < other.x + other.width && other.x < x + width && y < other.y + other.height && other.y < y + height;
+    }
+}
+
+public struct Brick
+{
+    public Box box;
+    public int32 row;
+}
+
+public enum Outcome
+{
+    Playing,
+    Won,
+    Lost,
+}
+
+/// Where the player wants the paddle to go.
+public enum Direction
+{
+    None,
+    Left,
+    Right,
+}
+
+public struct Game
+{
+    public Box paddle = Box { x = 340, y = 560, width = 120, height = 14 };
+    public Box ball = Box { x = 394, y = 400, width = 12, height = 12 };
+    public List<Brick> bricks = [];
+    public int32 score = 0;
+    public int32 lives = 3;
+    float64 speedX = 160;
+    float64 speedY = -280;
+
+    public this()
+    {
+        for (row in 0..5)
+        {
+            for (column in 0..10)
+            {
+                val x = 25 + cast<float64>(column) * 75;
+                val y = 60 + cast<float64>(row) * 28;
+                bricks.add(Brick { box = Box { x = x, y = y, width = 70, height = 22 }, row = row });
+            }
+        }
+    }
+
+    public Outcome outcome => if (bricks.isEmpty) .Won else if (lives == 0) .Lost else .Playing;
+
+    /// Lets some time go by.
+    public void advance(float64 seconds, Direction direction) var
+    {
+        movePaddle(seconds, direction);
+        ball.x += speedX * seconds;
+        ball.y += speedY * seconds;
+        bounceFromWalls();
+        bounceFromPaddle();
+        hitBrick();
+    }
+
+    void movePaddle(float64 seconds, Direction direction) var
+    {
+        val step = switch (direction)
+        {
+            .None => 0.0,
+            .Left => -600 * seconds,
+            .Right => 600 * seconds,
+        };
+        paddle.x = (paddle.x + step).clamp(0, width - paddle.width);
+    }
+
+    void bounceFromWalls() var
+    {
+        if (ball.x < 0)
+        {
+            speedX = speedX.abs();
+        }
+        else if (ball.x + ball.width > width)
+        {
+            speedX = -speedX.abs();
+        }
+        if (ball.y < 0)
+        {
+            speedY = speedY.abs();
+        }
+        else if (ball.y > height)
+        {
+            lives -= 1;
+            ball = Box { x = 394, y = 400, width = 12, height = 12 };
+            speedX = 160;
+            speedY = -280;
+        }
+    }
+
+    void bounceFromPaddle() var
+    {
+        if (speedY > 0 && ball.touches(paddle))
+        {
+            speedY = -speedY;
+            // The farther out it hits, the more it goes to the side.
+            val distance = (ball.x + ball.width / 2) - (paddle.x + paddle.width / 2);
+            speedX = distance * 6;
+        }
+    }
+
+    void hitBrick() var
+    {
+        val hit = bricks.findWhere((brick) => brick.box.touches(ball)) ?? return;
+        val brick = bricks.removeAt(hit);
+        score += (5 - brick.row) * 10;
+        speedY = -speedY * 1.01;
+    }
+}
+
+test "a robot can win"
+{
+    var game = Game();
+    for (i in 0..200_000)
+    {
+        // It aims at another part of the paddle all the time, so that the ball goes everywhere.
+        val aim = cast<float64>(i / 100 % 9) * 10 - 40;
+        val distance = game.ball.x - (game.paddle.x + 54 + aim);
+        game.advance(0.005, if (distance < -5) .Left else if (distance > 5) .Right else .None);
+        if (game.outcome != .Playing)
+        {
+            break;
+        }
+    }
+    expect(game.outcome == .Won);
+    expect(game.score == 1500);
+}

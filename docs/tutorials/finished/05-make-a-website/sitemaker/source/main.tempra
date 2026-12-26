@@ -1,0 +1,70 @@
+import markdown;
+import std.console;
+import std.files;
+import std.paths;
+
+/// The file is a part of the program, so nobody has to install it.
+val frame = embed("page.html");
+
+struct Page
+{
+    string name; // Of the file, such as "tea.html".
+    string title;
+    List<markdown.Block> blocks;
+}
+
+!Page readPage(str path)
+{
+    val blocks = markdown.parse(try files.readText(path));
+    val name = paths.withoutExtension(paths.fileName(path));
+    return Page { name = "{name}.html", title = string(titleOf(blocks) ?? name), blocks = blocks };
+}
+
+/// The text of the first heading.
+?str titleOf([]markdown.Block blocks)
+{
+    for (block in blocks)
+    {
+        switch (block)
+        {
+            .Heading(_, text) => return text,
+            else => {}
+        }
+    }
+    return null;
+}
+
+!void main([]string arguments)
+{
+    val source = if (arguments.length > 0) arguments[0].view() else "pages";
+    val target = if (arguments.length > 1) arguments[1].view() else "site";
+
+    var pages = List<Page>();
+    for (entry in try files.entries(source))
+    {
+        if (entry.kind == .File && paths.extension(entry.name) == "md")
+        {
+            pages.add(try readPage(paths.join(source, entry.name)));
+        }
+    }
+
+    var menu = string("");
+    for (page in pages)
+    {
+        menu.write("<a href=\"{page.name}\">{markdown.escaped(page.title)}</a>");
+    }
+
+    try files.createFolders(target);
+    for (page in pages)
+    {
+        var content = string("");
+        markdown.writeHtml(page.blocks, &var content);
+        val html = frame[..].asText()
+            .replace("@title@", markdown.escaped(page.title))
+            .replace("@menu@", menu)
+            .replace("@content@", content);
+        val path = paths.join(target, page.name);
+        try files.writeText(path, html);
+        console.printLine("{path}: {page.title}");
+    }
+}

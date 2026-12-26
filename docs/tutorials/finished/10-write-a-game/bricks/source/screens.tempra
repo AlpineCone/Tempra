@@ -1,0 +1,115 @@
+import game;
+import window;
+
+/// One thing that the window can show.
+public abstract class Screen
+{
+    float64 time = 0;
+
+    /// Lets time go by. Returns the screen that comes next, or null to stay here.
+    public abstract ?own *Screen update(float64 seconds, window.Input input) var;
+
+    public abstract void draw(var window.Window window);
+
+    protected void countTime(float64 seconds) var
+    {
+        time += seconds;
+    }
+
+    protected void drawHint(var window.Window window, str text)
+    {
+        if (time % 1 < 0.6)
+        {
+            window.write(280, 400, text);
+        }
+    }
+}
+
+public class TitleScreen : Screen
+{
+    public override ?own *Screen update(float64 seconds, window.Input input) var
+    {
+        countTime(seconds);
+        if (input.isStarting)
+        {
+            return new PlayScreen();
+        }
+        return null;
+    }
+
+    public override void draw(var window.Window window)
+    {
+        window.write(352, 240, "BRICKS");
+        drawHint(var window, "Press space");
+    }
+}
+
+class PlayScreen : Screen
+{
+    game.Game game;
+
+    public this()
+    {
+        game = game.Game();
+    }
+
+    public override ?own *Screen update(float64 seconds, window.Input input) var
+    {
+        game.advance(seconds, input.direction);
+        switch (game.outcome)
+        {
+            .Playing => return null,
+            .Won => return new EndScreen("You did it!", game.score),
+            .Lost => return new EndScreen("Game over", game.score),
+        }
+    }
+
+    public override void draw(var window.Window window)
+    {
+        for (brick in game.bricks)
+        {
+            window.fill(brick.box, rowColors[cast<usize>(brick.row)]);
+        }
+        window.fill(game.paddle, white);
+        window.fill(game.ball, white);
+        window.write(20, 16, "{game.score}");
+        window.write(660, 16, "Lives {game.lives}");
+    }
+}
+
+val white = window.Color { red = 240, green = 240, blue = 240 };
+val rowColors =
+    [
+        window.Color { red = 229, green = 80, blue = 80 }, window.Color { red = 229, green = 143, blue = 75 },
+        window.Color { red = 217, green = 192, blue = 90 }, window.Color { red = 110, green = 190, blue = 120 },
+        window.Color { red = 90, green = 150, blue = 230 },
+    ];
+
+class EndScreen : Screen
+{
+    string message;
+    int32 score;
+
+    public this(str message, int32 score)
+    {
+        this.message = string(message);
+        this.score = score;
+    }
+
+    public override ?own *Screen update(float64 seconds, window.Input input) var
+    {
+        countTime(seconds);
+        if (input.isStarting)
+        {
+            return new PlayScreen();
+        }
+        return null;
+    }
+
+    public override void draw(var window.Window window)
+    {
+        window.write(312, 220, message);
+        window.write(312, 260, "{score} points");
+        drawHint(var window, "Press space");
+    }
+}

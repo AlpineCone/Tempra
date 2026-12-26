@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tempra documentation</title>
-<meta name="claude:search" content="Documentation of the Tempra programming language: a beginner's guide with @@CHAPTERS@@ chapters and comparisons to C++, a language reference, and a page for each module of the standard library. Readers search it, jump between chapters in a sidebar and copy colored code examples. It looks like the Tempra editor, dark or light. Also a manual, handbook, tutorial or API docs.">
+<meta name="claude:search" content="Documentation of the Tempra programming language: tutorials that build real programs, a beginner's guide with @@CHAPTERS@@ chapters and comparisons to C++, a language reference, and a page for each module of the standard library. Readers search it, jump between chapters in a sidebar and copy colored code examples. It looks like the Tempra editor, dark or light. Also a manual, handbook, tutorial or API docs.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;700&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#1e2127);--side:light-dark(#f3f4f6,#181b20);--up:light-dark(#fff,#262a32);--line:light-dark(#dadde3,#2c313a);--ink:light-dark(#24292f,#d3d7de);--faint:light-dark(#646c78,#929aa9);--acc:light-dark(#b4530f,#e58f4b);--sel:light-dark(#dce3ee,#303846);
@@ -50,6 +50,8 @@ pre{margin:0;overflow-x:auto;padding:14px 18px;font-size:14.5px;line-height:1.6;
 .code pre,.decl{background:var(--side);border:1px solid var(--line);border-radius:8px}
 .decl{margin-top:10px;padding:10px 16px}
 .code>b{position:absolute;right:14px;top:10px;color:var(--faint);font-size:14px}
+.term pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--faint)}.term pre b{color:var(--ink)}
+article img{display:block;max-width:100%;height:auto;margin:18px 0;border:1px solid var(--line);border-radius:8px}
 .copy{position:absolute;right:6px;top:6px;min-height:32px;padding:4px 12px;font:600 14px Inter,system-ui,sans-serif;color:var(--faint);background:var(--side);border:1px solid var(--line);border-radius:6px;cursor:pointer}
 .copy:hover{color:var(--ink)}
 @media(pointer:coarse){.copy{min-height:44px}}
@@ -70,24 +72,27 @@ td code{overflow-wrap:normal;word-break:normal}
 .win{background:var(--side);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .win div{display:inline-block;padding:9px 18px;border-top:3px solid var(--acc);background:var(--bg);border-right:1px solid var(--line);font-size:14px}
 .win pre{background:var(--bg);font-size:14px;padding-block:16px}
-.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px;border-top:1px solid var(--line);padding-top:30px}
-.three h2{margin:0 0 4px;font-size:24px}.three p{margin:0 0 12px;color:var(--faint)}
-.three ul,.three ol{margin:0;padding:0;list-style:none}.three li{margin:0;border-top:1px solid var(--line)}.three li a{display:block;padding:7px 0;color:var(--ink);text-decoration:none}.three li a:hover{color:var(--acc)}
+.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:36px;border-top:1px solid var(--line);padding-top:30px}
+.four h2{margin:0 0 4px;font-size:24px}.four p{margin:0 0 12px;color:var(--faint)}
+.four ul,.four ol{margin:0;padding:0;list-style:none}.four li{margin:0;border-top:1px solid var(--line)}.four li a{display:block;padding:7px 0;color:var(--ink);text-decoration:none}.four li a:hover{color:var(--acc)}
+.go{margin-right:20px}.also{display:inline-block;padding:11px 0;font-weight:600}
 .note{color:var(--faint);font-size:14px;margin-top:36px}
 [hidden]{display:none!important}
-@media(max-width:960px){.top,.three{grid-template-columns:minmax(0,1fr)}.top{gap:26px}
+@media(max-width:1180px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:960px){.top{grid-template-columns:minmax(0,1fr)}.top{gap:26px}
 header{flex-wrap:wrap}#find{order:3;flex-basis:100%;max-width:none}#books{margin-left:auto}#books a{padding-inline:8px}#hits{left:0;right:0;width:auto}html{scroll-padding-top:128px}
 #all{display:block}nav{position:static;height:auto;border:0;border-bottom:1px solid var(--line);padding:8px 16px}#menu{display:block;width:100%;min-height:44px;text-align:left;font:600 16px Inter,system-ui,sans-serif;color:var(--ink);background:none;border:0;cursor:pointer}#menu::after{content:"Show";float:right;color:var(--acc)}#menu[aria-expanded=true]::after{content:"Hide"}
 #toc{display:none;padding-bottom:8px}#menu[aria-expanded=true]+#toc{display:block}nav a{padding-block:10px}}
+@media(max-width:640px){.four{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:420px){header .home span{display:none}#books a{font-size:15px}}
 </style></head><body>
 <header><a class="home" href="#start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-label="Tempra"><path d="M12 2l8.7 5v10L12 22l-8.7-5V7z"/><path d="M8 9h8M12 9v7"/></svg><span>Tempra</span></a>
-<div id="books"><a href="#guide" data-b="guide">Guide</a><a href="#reference" data-b="reference">Reference</a><a href="#library" data-b="library">Library</a></div>
+<div id="books"><a href="#tutorials" data-b="tutorials">Tutorials</a><a href="#guide" data-b="guide">Guide</a><a href="#reference" data-b="reference">Reference</a><a href="#library" data-b="library">Library</a></div>
 <div id="find"><input id="q" type="search" placeholder="Search everything" aria-label="Search everything" autocomplete="off" spellcheck="false"><div id="hits" hidden></div></div></header>
 <div id="all" class="start"><nav aria-label="Contents"><button id="menu" aria-expanded="false">Contents</button><div id="toc"></div></nav>
-<main><div id="home"><div class="top"><div><h1>Learn and look up Tempra</h1><p>A language with the syntax of C++ that finds memory mistakes before your program runs. The guide starts from zero, and tells people who know C++ what is different.</p><a class="go" href="#guide-first-steps">Start with chapter 1</a></div>
+<main><div id="home"><div class="top"><div><h1>Learn and look up Tempra</h1><p>A language with the syntax of C++ that finds memory mistakes before your program runs. The tutorials start from zero and build real programs. The guide explains the language, and tells people who know C++ what is different.</p><a class="go" href="#tutorial-split-a-bill">Build your first program</a><a class="also" href="#guide-first-steps">Read the guide</a></div>
 <div class="win"><div>main.tempra</div><pre>@@HERO@@</pre></div></div>
-<div class="three"><section><h2>Guide</h2><p>@@CHAPTERS@@ chapters, from the first program to threads and C libraries.</p><ol id="l-guide"></ol></section><section><h2>Reference</h2><p>Every rule of the language in one place.</p><ul id="l-reference"></ul></section><section><h2>Standard library</h2><p>Every type and function, by module.</p><ul id="l-library"></ul></section></div>
+<div class="four"><section><h2>Tutorials</h2><p>Learn by building programs that you can use.</p><ol id="l-tutorials"></ol></section><section><h2>Guide</h2><p>@@CHAPTERS@@ chapters, from the first program to threads and C libraries.</p><ol id="l-guide"></ol></section><section><h2>Reference</h2><p>Every rule of the language, with examples.</p><ul id="l-reference"></ul></section><section><h2>Standard library</h2><p>Every type and function, by module.</p><ul id="l-library"></ul></section></div>
 <p class="note">Made from the pages in the <a href="https://github.com/AlpineCone/Tempra/tree/main/docs">docs folder on GitHub</a> as of @@DATE@@. The newest text is always there.</p></div>
 @@BODY@@
 <div id="more"></div></main></div>
@@ -95,10 +100,11 @@ header{flex-wrap:wrap}#find{order:3;flex-basis:100%;max-width:none}#books{margin
 {
 const nav=@@NAV@@;
 const $=i=>document.getElementById(i),esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const bookNames={guide:'Guide',reference:'Reference',library:'Library'};
+const bookNames={tutorials:'Tutorials',guide:'Guide',reference:'Reference',library:'Library'};
+const ofFiles={tutorials:'All tutorials',library:'All modules'}; // Books with a page for each file.
 const owner={};
 nav.forEach((s,i)=>{owner[s.id]=i;s.h.forEach(h=>owner[h[0]]=i)});
-for(const b in bookNames)$('l-'+b).innerHTML=nav.filter(s=>s.b==b&&!s.top||s.b=='library'&&b=='library'&&s.id!='library').map(s=>`<li><a href="#${s.id}">${esc(s.t)}</a></li>`).join('');
+for(const b in bookNames)$('l-'+b).innerHTML=nav.filter(s=>s.b==b&&(b in ofFiles?s.id!=b:!s.top)).map(s=>`<li><a href="#${s.id}">${esc(s.t)}</a></li>`).join('');
 let shown=-2;
 function show(scroll){
   const id=location.hash.slice(1),i=id in owner?owner[id]:-1;
@@ -107,7 +113,7 @@ function show(scroll){
     $('home').hidden=i>=0;$('all').classList.toggle('start',i<0);
     if(i>=0){
       const s=nav[i];$('v-'+s.id).hidden=false;
-      $('toc').innerHTML=nav.filter(o=>o.b==s.b).map(o=>`<a href="#${o.id}"${o==s?' aria-current="page"':''}>${esc(o.top&&o.b!='library'?'About this '+o.b:o.id=='library'?'All modules':o.t)}</a>`+(o==s?o.h.map(h=>`<a class="${h[2]>2&&o.b=='library'?'sub3':'sub'}" href="#${h[0]}">${esc(h[1])}</a>`).join(''):'')).join('');
+      $('toc').innerHTML=nav.filter(o=>o.b==s.b).map(o=>`<a href="#${o.id}"${o==s?' aria-current="page"':''}>${esc(o.id==o.b?ofFiles[o.b]||'About this '+o.b:o.t)}</a>`+(o==s?o.h.map(h=>`<a class="${h[2]>2&&o.b=='library'?'sub3':'sub'}" href="#${h[0]}">${esc(h[1])}</a>`).join(''):'')).join('');
       const same=k=>nav[k]&&nav[k].b==s.b?nav[k]:null,p=same(i-1),n=same(i+1);
       $('more').innerHTML=(p?`<a href="#${p.id}">Back: ${esc(p.t)}</a>`:'')+(n?`<a href="#${n.id}">Next: ${esc(n.t)}</a>`:'');
       const c=$('toc').querySelector('[aria-current]'),box=c.closest('nav');if(innerWidth>960)box.scrollTop=c.offsetTop-120;

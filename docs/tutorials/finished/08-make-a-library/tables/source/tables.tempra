@@ -1,0 +1,168 @@
+// Prints lists of structs as tables with straight columns.
+//
+//     struct City
+//     {
+//         public string name;
+//         public int32 people;
+//     }
+//
+//     var text = string("");
+//     tables.write(cities, &var text);
+
+/// How one column looks.
+struct Column
+{
+    string title;
+    bool isNumber;
+    usize width;
+}
+
+/// Writes a table with a row for each item and a column for each field. The names of the fields
+/// are the titles: `firstName` becomes "First name". Everything that can stand in the braces of
+/// a text can be in a field. Without any items, there are only the titles.
+public void write<T>([]T items, *var TextWriter writer)
+{
+    var columns = columnsOf<T>();
+    var cells = List<string>(); // Of all rows, one after the other.
+    for (item in items)
+    {
+        comptime for (field in typeInfo<T>().fields)
+        {
+            cells.add("{*field.of(&item)}");
+        }
+    }
+    for (i, cell in cells)
+    {
+        val column = &var columns[i % columns.length];
+        column.width = max(column.width, widthOf(cell));
+    }
+
+    for (i, column in columns)
+    {
+        writeCell(column.title, column, i + 1 == columns.length, writer);
+    }
+    for (i, column in columns)
+    {
+        writeCell("-".repeat(column.width), column, i + 1 == columns.length, writer);
+    }
+    for (i, cell in cells)
+    {
+        val place = i % columns.length;
+        writeCell(cell, columns[place], place + 1 == columns.length, writer);
+    }
+}
+
+/// A column for each field of a type, as wide as its title.
+List<Column> columnsOf<T>()
+{
+    comptime if (typeInfo<T>().kind != .Struct)
+    {
+        compileError("a table needs a list of structs, because each field is a column");
+    }
+    var columns = List<Column>();
+    comptime for (field in typeInfo<T>().fields)
+    {
+        val kind = typeInfo<field.Type>().kind;
+        val title = titleOf(field.name);
+        val width = widthOf(title);
+        columns.add(Column { title = title, isNumber = kind == .Integer || kind == .Float, width = width });
+    }
+    return columns;
+}
+
+/// How many letters a text has. That is less than its `length` if there are letters such as "ü".
+usize widthOf(str text)
+{
+    var usize width = 0;
+    for (_ in text.characters())
+    {
+        width += 1;
+    }
+    return width;
+}
+
+void writeCell(str text, Column column, bool isLast, *var TextWriter writer)
+{
+    val space = " ".repeat(column.width - widthOf(text));
+    if (column.isNumber)
+    {
+        writer.writeText(space);
+    }
+    writer.writeText(text);
+    if (isLast)
+    {
+        writer.writeText("\n");
+        return;
+    }
+    if (!column.isNumber)
+    {
+        writer.writeText(space);
+    }
+    writer.writeText("  ");
+}
+
+/// Makes a title from the name of a field: "firstName" becomes "First name".
+string titleOf(str name)
+{
+    var title = string("");
+    for (i, letter in name)
+    {
+        if (i == 0)
+        {
+            title.write("{letter.toUpper()}");
+        }
+        else if (letter.isUpper())
+        {
+            title.write(" {letter.toLower()}");
+        }
+        else
+        {
+            title.write("{letter}");
+        }
+    }
+    return title;
+}
+
+struct City
+{
+    string name;
+    int32 people;
+    float64 area;
+}
+
+/// The table as a text, for tests.
+string tableOf<T>([]T items)
+{
+    var text = string("");
+    write(items, &var text);
+    return text;
+}
+
+test "cities"
+{
+    val cities =
+        [
+            City { name = "Ulm", people = 128_928, area = 118.7 },
+            City { name = "München", people = 1_512_491, area = 310.7 },
+        ];
+    val wanted = """
+        Name      People   Area
+        -------  -------  -----
+        Ulm       128928  118.7
+        München  1512491  310.7
+
+        """;
+    expect(tableOf(cities) == wanted);
+}
+
+test "titles"
+{
+    expect(titleOf("name") == "Name");
+    expect(titleOf("firstName") == "First name");
+}
+
+test "no items"
+{
+    val cities = List<City>();
+    expect(tableOf(cities[..]) == "Name  People  Area\n----  ------  ----\n");
+}

@@ -1,0 +1,9 @@
+import std.console;
+
+void main()
+{
+    val coffee = 1.10;
+    val cake = 2.20;
+    console.printLine("{coffee + cake}");
+    console.printLine("{coffee + cake == 3.30}");
+}

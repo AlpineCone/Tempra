@@ -1,0 +1,39 @@
+// Enums that lead to values of their own type.
+import std.console;
+
+enum Expression
+{
+    Number(int32 value),
+    Negative(own *Expression inner),
+    Sum(own *Expression left, own *Expression right),
+}
+
+int32 resultOf(Expression expression)
+{
+    return switch (expression)
+    {
+        .Number(value) => value,
+        .Negative(inner) => -resultOf(*inner),
+        .Sum(left, right) => resultOf(*left) + resultOf(*right),
+    };
+}
+
+Expression sumTo(int32 last)
+{
+    var sum = Expression.Number(0);
+    for (i in 1..=last)
+    {
+        sum = .Sum(new Expression(sum), new Expression(.Number(i)));
+    }
+    return sum;
+}
+
+void main()
+{
+    val sum = sumTo(10);
+    val negative = Expression.Negative(new Expression(sumTo(3)));
+    console.printLine("{resultOf(sum)} {resultOf(negative)}");
+}
+
+// prints:
+// 55 -6

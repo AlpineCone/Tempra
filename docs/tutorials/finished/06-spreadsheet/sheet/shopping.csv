@@ -1,0 +1,8 @@
+Item, Price, Count, Total
+Apples, 0.40, 6, =B2*C2
+Bread, 3.20, 1, =B3*C3
+Cheese, 7.90, 2, =B4*C4
+Total, , =SUM(C2:C4), =SUM(D2:D4)
+With tax, , , =D5*(1+7/100)
+Each, , , =D5/F1/0
+Oops, , , =D8

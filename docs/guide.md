@@ -4,6 +4,8 @@ This guide teaches Tempra from the start. You do not need to know another langua
 
 All examples here are real. Every one of them is compiled and run whenever Tempra changes, and the lines below an example are what it prints.
 
+If you would rather learn by building something, take the [tutorials](tutorials/README.md): ten real programs, from a calculator for a restaurant bill to a game. They start from zero as well, and lead back here where a chapter explains more.
+
 Two more pages help later. The [reference](reference.md) has every rule of the language in one place, and the [standard library](library/README.md) lists every type and function that comes with it.
 
 1. [First steps](#first-steps)
@@ -792,7 +794,7 @@ public struct Thermometer
 }
 ```
 
-> **C++:** There are no copy constructors, move constructors or assignment operators to write. A struct of plain numbers is copied, and everything else moves; `clone()` makes a copy where you want one. A destructor never runs twice for the same value. A constructor can fail, as [the chapter about errors](#when-something-goes-wrong) shows. A `struct` has no base class and no virtual functions; a [class](#classes) has.
+> **C++:** There are no copy constructors, move constructors or assignment operators to write. A struct of plain numbers is copied, and everything else moves; `clone()` copies a text and `toList()` a list where you want that, and a struct gets a method for it if it needs one. A destructor never runs twice for the same value. A constructor can fail, as [the chapter about errors](#when-something-goes-wrong) shows. A `struct` has no base class and no virtual functions; a [class](#classes) has.
 
 ## Enums
 
@@ -1151,10 +1153,10 @@ These errors are new to most people. Nearly all of them go away in one of these 
 
 | The message says | What helps |
 |---|---|
-| it was given away | Use it before that line, or give away a `clone()` |
-| it belongs to the caller and cannot be given away | Take the parameter with `own`, or `clone()` it |
+| it was given away | Use it before that line, or give away a copy: `clone()` for a text, `toList()` for a list of simple values |
+| it belongs to the caller and cannot be given away | Take the parameter with `own`, or copy it |
 | it cannot be borrowed again | Finish what you do with the first pointer, and then make the change |
-| the result would point to something that ends | Return a value of its own: `string(...)` or `clone()` |
+| the result would point to something that ends | Return a value of its own, such as `string(...)` |
 
 > **C++:** These are the rules that good C++ follows anyway: `std::unique_ptr` for owners, references for everybody else, and no reference that outlives its target. The difference is that they are checked. A move leaves nothing behind that you could use by mistake, and there is no `std::move` to write.
 
@@ -1568,7 +1570,7 @@ tempra add ../shapes                                A project on this computer
 
 That is all: your code can import it now, and so can the editor. If the package needs others, it brings them along. `tempra update` fetches newer versions, and `tempra remove sdl` takes one away. Nothing is ever downloaded while you build, so a project that built yesterday builds today.
 
-A library is made in the same way as a program. `tempra new shapes --library` begins one, and `kind = .StaticLibrary` in its `Output` makes a file that programs in C and C++ can use too. What the library needs is inside that file, so whoever uses it does not have to know about it.
+A library is made in the same way as a program. `tempra new --library shapes` begins one, and `kind = .StaticLibrary` in its `Output` makes a file that programs in C and C++ can use too. What the library needs is inside that file, so whoever uses it does not have to know about it.
 
 ### Tests
 
@@ -2064,7 +2066,7 @@ struct WordCounter
 
 ### What to watch out for
 
-- **Assigning moves.** `val b = a;` takes a list or a text away from `a`. In C++ it would copy. Write `a.clone()` for that.
+- **Assigning moves.** `val b = a;` takes a list or a text away from `a`. In C++ it would copy. Write `a.clone()` for that if it is a text, and `a.toList()` if it is a list.
 - **The order of the bit operators.** `flags & mask == 0` means `(flags & mask) == 0`, as it reads. In C++ it does not.
 - **Types read from left to right.** `?*[]int32` is an optional pointer to a slice of `int32`. The array length stands in front: `[4]int32 row`.
 - **Structs can change their layout.** The compiler sorts the fields to save space. If C has to read a struct, make it an `extern struct`.
@@ -2080,7 +2082,7 @@ struct WordCounter
 | Macros | `comptime`, and generic functions |
 | Exceptions | Errors are values that nobody can overlook |
 | `new` without an owner, `delete` | Owners free what they own |
-| Copy and move constructors, the rule of five | Moving is built in, and `clone()` copies |
+| Copy and move constructors, the rule of five | Moving is built in, and a copy is always written: `clone()` for a text, `toList()` for a list |
 | Implicit conversions | Only those that lose nothing are left |
 | Multiple inheritance | Interfaces |
 | `goto` | Loops with names, `defer` and `errdefer` |

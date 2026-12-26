@@ -1,0 +1,187 @@
+import formulas;
+
+public enum Cell
+{
+    Empty,
+    Text(string text),
+    Number(float64 value),
+    Formula(formulas.Expression expression),
+    Wrong, // A formula that nobody can read.
+}
+
+public struct Sheet
+{
+    public List<List<Cell>> rows = [];
+
+    /// Reads a sheet with a line for each row, and commas between the cells.
+    public static Sheet parse(str text)
+    {
+        var sheet = Sheet {};
+        for (line in text.lines())
+        {
+            var row = List<Cell>();
+            for (part in line.split(","))
+            {
+                row.add(parseCell(part.trim()));
+            }
+            sheet.rows.add(row);
+        }
+        return sheet;
+    }
+
+    /// The cell at a place, or null if the sheet is not that large.
+    public ?*Cell at(formulas.Place place)
+    {
+        val row = rows.at(place.row) ?? return null;
+        return row.at(place.column);
+    }
+}
+
+Cell parseCell(str text)
+{
+    if (text.length == 0)
+    {
+        return .Empty;
+    }
+    if (text[0] == '=')
+    {
+        return .Formula(formulas.parse(text[1..]) catch (_) return .Wrong);
+    }
+    return .Number(text.parse<float64>() catch (_) return .Text(string(text)));
+}
+
+/// Why a cell has no value.
+public enum Problem
+{
+    WrongFormula,
+    NoNumber,
+    NoSuchFunction,
+    DivisionByZero,
+    Circle,
+}
+
+enum State
+{
+    Working,
+    Done(float64 value),
+    Failed(Problem problem),
+}
+
+/// Works out the values of a sheet, each one only once.
+public ref struct Calculator
+{
+    *Sheet sheet;
+    Map<formulas.Place, State> states = Map<formulas.Place, State>();
+
+    public this(*Sheet sheet)
+    {
+        this.sheet = sheet;
+    }
+
+    public Problem!float64 valueAt(formulas.Place place) var
+    {
+        val state = states.get(place);
+        if (state != null)
+        {
+            switch (*state)
+            {
+                .Working => fail .Circle,
+                .Done(value) => return value,
+                .Failed(problem) => fail problem,
+            }
+        }
+        states.set(place, .Working);
+        val value = calculate(place) catch (problem)
+        {
+            states.set(place, .Failed(problem));
+            fail problem;
+        };
+        states.set(place, .Done(value));
+        return value;
+    }
+
+    Problem!float64 calculate(formulas.Place place) var
+    {
+        val cell = sheet.at(place) ?? return 0;
+        switch (*cell)
+        {
+            .Empty => return 0,
+            .Number(value) => return value,
+            .Text(_) => fail .NoNumber,
+            .Formula(expression) => return try resultOf(expression),
+            .Wrong => fail .WrongFormula,
+        }
+    }
+
+    Problem!float64 resultOf(formulas.Expression expression) var
+    {
+        switch (expression)
+        {
+            .Number(value) => return value,
+            .Cell(place) => return try valueAt(place),
+            .Calculation(calculation) =>
+            {
+                val left = try resultOf(calculation.left);
+                val right = try resultOf(calculation.right);
+                return switch (calculation.operation)
+                {
+                    .Add => left + right,
+                    .Subtract => left - right,
+                    .Multiply => left * right,
+                    .Divide => if (right == 0) fail .DivisionByZero else left / right,
+                };
+            }
+            .Call(name, first, last) =>
+            {
+                var numbers = List<float64>();
+                for (row in first.row..=last.row)
+                {
+                    for (column in first.column..=last.column)
+                    {
+                        numbers.add(try valueAt(formulas.Place { column = column, row = row }));
+                    }
+                }
+                return switch (name)
+                {
+                    "SUM" => numbers.sum(),
+                    "MIN" => numbers.smallest() ?? 0,
+                    "MAX" => numbers.largest() ?? 0,
+                    else => fail .NoSuchFunction,
+                };
+            }
+        }
+    }
+}
+
+/// Works out A1 of a sheet, for tests.
+Problem!float64 firstOf(str text)
+{
+    val sheet = Sheet.parse(text);
+    var calculator = Calculator(&sheet);
+    return try calculator.valueAt(formulas.Place { column = 0, row = 0 });
+}
+
+test "values"
+{
+    expect(try firstOf("=B1*(C1+1), 2, 3") == 8.0);
+    expect(try firstOf("=max(B1:C2)-A2, 2, 30\n5, 4, -1") == 25.0);
+    expect(try firstOf("=B1, =C1, =D1+D1, 21") == 42.0);
+}
+
+/// The problem with A1, or null if there is none.
+?Problem problemOf(str text)
+{
+    _ = firstOf(text) catch (problem) return problem;
+    return null;
+}
+
+test "problems"
+{
+    expect(problemOf("=A1") == .Circle);
+    expect(problemOf("=B1, =C1, =A1") == .Circle);
+    expect(problemOf("=1/B1") == .DivisionByZero);
+    expect(problemOf("=B1, tea") == .NoNumber);
+    expect(problemOf("=MEDIAN(B1:B2)") == .NoSuchFunction);
+    expect(problemOf("=1+") == .WrongFormula);
+    expect(problemOf("=1+1") == null);
+}

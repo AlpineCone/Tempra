@@ -1,0 +1,65 @@
+import formulas;
+import sheets;
+import std.console;
+import std.files;
+
+/// What a cell shows.
+string textOf(sheets.Cell cell, formulas.Place place, var sheets.Calculator calculator)
+{
+    switch (cell)
+    {
+        .Empty => return "",
+        .Text(text) => return text.clone(),
+        else =>
+        {
+            val value = calculator.valueAt(place) catch (problem) return "#{problem}";
+            return "{value:.2}";
+        }
+    }
+}
+
+!void main([]string arguments)
+{
+    if (arguments.length != 1)
+    {
+        console.printErrorLine("Say which sheet to show, such as: sheet shopping.csv");
+        return;
+    }
+    val sheet = sheets.Sheet.parse(try files.readText(arguments[0]));
+    var calculator = sheets.Calculator(&sheet);
+
+    var table = List<List<string>>();
+    var widths = List<usize>();
+    for (rowIndex, row in sheet.rows)
+    {
+        var texts = List<string>();
+        for (columnIndex, cell in row)
+        {
+            val text = textOf(cell, formulas.Place { column = columnIndex, row = rowIndex }, var calculator);
+            if (columnIndex == widths.length)
+            {
+                widths.add(0);
+            }
+            widths[columnIndex] = max(widths[columnIndex], text.length);
+            texts.add(text);
+        }
+        table.add(texts);
+    }
+
+    for (texts in table)
+    {
+        for (i, text in texts)
+        {
+            val space = " ".repeat(widths[i] - text.length);
+            if (i == 0)
+            {
+                console.print("{text}{space}");
+            }
+            else
+            {
+                console.print("  {space}{text}");
+            }
+        }
+        console.printLine("");
+    }
+}

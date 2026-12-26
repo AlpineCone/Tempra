@@ -214,7 +214,7 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     command.insert(command.end(), options.objects.begin(), options.objects.end());
     std::vector<std::string> libraries = options.libraries;
     std::erase_if(libraries, isPartOfGlibc); // Those are all in the one library of Windows.
-    libraries.insert(libraries.end(), {"kernel32", "user32", "advapi32", "shell32", "ntdll"});
+    libraries.insert(libraries.end(), {"kernel32", "user32", "advapi32", "shell32", "ntdll", "bcrypt"});
     for (const char* part : {"conio", "convert", "environment", "filesystem", "heap", "locale", "math", "multibyte", "private", "process",
              "runtime", "stdio", "string", "time", "utility"})
     {
@@ -491,7 +491,7 @@ bool link(const LinkOptions& options, const llvm::Triple& triple, std::string& p
     {
         arguments.push_back("-llegacy_stdio_definitions"); // See clangCommand().
         // The same parts of Windows as in linkWindows().
-        arguments.insert(arguments.end(), {"-lkernel32", "-luser32", "-ladvapi32", "-lshell32"});
+        arguments.insert(arguments.end(), {"-lkernel32", "-luser32", "-ladvapi32", "-lshell32", "-lbcrypt"});
     }
     else
     {

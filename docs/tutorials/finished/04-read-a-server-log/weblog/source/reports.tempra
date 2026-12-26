@@ -1,0 +1,104 @@
+import requests;
+import std.console;
+
+/// Counts how often each text came.
+struct Counter
+{
+    Map<string, int64> counts = Map<string, int64>();
+
+    void add(str name) var
+    {
+        val count = counts.getVar(name);
+        if (count != null)
+        {
+            *count += 1;
+        }
+        else
+        {
+            counts.set(string(name), 1);
+        }
+    }
+
+    /// Prints the names that came most often.
+    void printLargest(usize limit)
+    {
+        val names = counts.keys();
+        val numbers = counts.values();
+        var order = List<usize>();
+        for (i in 0..counts.length)
+        {
+            order.add(i);
+        }
+        order.sortBy((a, b) => numbers[a] > numbers[b] || numbers[a] == numbers[b] && names[a] < names[b]);
+        for (i in order[..min(limit, order.length)])
+        {
+            console.printLine("{numbers[i]:8}  {names[i]}");
+        }
+    }
+}
+
+/// Something that looks at all requests, and has something to say at the end.
+public interface Report
+{
+    void add(requests.Request request) var;
+
+    void print();
+}
+
+public struct PopularPages : Report
+{
+    Counter pages = Counter {};
+
+    public void add(requests.Request request) var
+    {
+        if (request.status < 400)
+        {
+            pages.add(request.path);
+        }
+    }
+
+    public void print()
+    {
+        console.printLine("Popular pages");
+        pages.printLargest(3);
+    }
+}
+
+public struct Problems : Report
+{
+    Counter problems = Counter {};
+
+    public void add(requests.Request request) var
+    {
+        if (request.status >= 400)
+        {
+            problems.add("{request.status} {request.path}");
+        }
+    }
+
+    public void print()
+    {
+        console.printLine("Problems");
+        problems.printLargest(10);
+    }
+}
+
+public struct Visitors : Report
+{
+    Set<string> addresses = Set<string>();
+    int64 size = 0;
+
+    public void add(requests.Request request) var
+    {
+        size += request.size;
+        if (!addresses.contains(request.address))
+        {
+            addresses.add(string(request.address));
+        }
+    }
+
+    public void print()
+    {
+        console.printLine("{addresses.length} visitors got {cast<float64>(size) / 1_000_000:.2} MB");
+    }
+}

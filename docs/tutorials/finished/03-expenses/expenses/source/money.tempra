@@ -1,0 +1,64 @@
+/// An amount of money.
+public struct Money : Ordered, Formattable
+{
+    public int64 cents = 0;
+
+    /// Reads an amount such as "12", "12.5" or "12.50". Null if the text is none.
+    public static ?Money parse(str text)
+    {
+        val parts = text.cut(".") ?? return Money { cents = (parseDigits(text) ?? return null) * 100 };
+        val whole = parseDigits(parts.before) ?? return null;
+        val rest = parseDigits(parts.after) ?? return null;
+        return switch (parts.after.length)
+        {
+            1 => Money { cents = whole * 100 + rest * 10 },
+            2 => Money { cents = whole * 100 + rest },
+            else => null,
+        };
+    }
+
+    public Money operator +(Money other)
+    {
+        return Money { cents = cents + other.cents };
+    }
+
+    public Order operator <=>(Money other)
+    {
+        return compare(cents, other.cents);
+    }
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        writePadded(writer, "{cents / 100}.{cents % 100:02}", options, .Right);
+    }
+}
+
+/// Reads a number that has only digits, and no sign.
+?int64 parseDigits(str text)
+{
+    if (!text.all((letter) => letter.isDigit()))
+    {
+        return null;
+    }
+    return text.parse<int64>() catch (_) null;
+}
+
+test "reading amounts"
+{
+    expect(Money.parse("12") == Money { cents = 1200 });
+    expect(Money.parse("12.5") == Money { cents = 1250 });
+    expect(Money.parse("0.05") == Money { cents = 5 });
+    expect(Money.parse("1.234") == null);
+    expect(Money.parse("-3") == null);
+    expect(Money.parse("") == null);
+}
+
+test "calculating and writing"
+{
+    val lunch = Money { cents = 1250 };
+    val coffee = Money { cents = 280 };
+    expect(lunch + coffee == Money { cents = 1530 });
+    expect(coffee < lunch);
+    expect("{coffee}" == "2.80");
+    expect("[{coffee:8}]" == "[    2.80]");
+}

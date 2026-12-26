@@ -1,0 +1,67 @@
+import search;
+import std.console;
+import std.files;
+
+!void main([]string arguments)
+{
+    var folder = ".";
+    var isCleaning = false;
+    for (argument in arguments)
+    {
+        if (argument == "--delete")
+        {
+            isCleaning = true;
+        }
+        else
+        {
+            folder = argument;
+        }
+    }
+
+    var found = List<search.FoundFile>();
+    try search.findFiles(folder, var found);
+    val count = found.length;
+
+    val groups = search.findGroups(found);
+    var uint64 waste = 0;
+    for (group in groups)
+    {
+        waste += group.waste;
+        console.printLine("{group.paths.length} times {group.size} bytes:");
+        if (isCleaning)
+        {
+            try cleanUp(group);
+            continue;
+        }
+        for (path in group.paths)
+        {
+            console.printLine("    {path}");
+        }
+    }
+    console.printLine("{count} files, and {waste} bytes for nothing.");
+}
+
+/// Asks which file of a group should stay, and deletes the others.
+!void cleanUp(search.Group group)
+{
+    for (i, path in group.paths)
+    {
+        console.printLine("  {i + 1}  {path}");
+    }
+    console.print("Which one stays? (Enter for all) ");
+    val answer = console.readLine() ?? return;
+    val number = answer.trim().parse<usize>() catch (_) 0;
+    if (number == 0 || number > group.paths.length)
+    {
+        console.printLine("All of them stay.");
+        return;
+    }
+    for (i, path in group.paths)
+    {
+        if (i + 1 != number)
+        {
+            try files.delete(path);
+            console.printLine("Deleted {path}");
+        }
+    }
+}

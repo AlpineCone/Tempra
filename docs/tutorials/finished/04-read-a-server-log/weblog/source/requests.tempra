@@ -1,0 +1,49 @@
+/// One line of the log. Its texts are parts of that line, and borrowed from it.
+public ref struct Request
+{
+    public str address;
+    public str method;
+    public str path;
+    public int32 status;
+    public int64 size;
+}
+
+/// Reads a line. Null if it does not look like one of a log.
+public ?Request parseLine(str line)
+{
+    val start = line.cut("\"") ?? return null;
+    val rest = start.after.cut("\"") ?? return null;
+    val address = start.before.cut(" ") ?? return null;
+    var asked = rest.before.words();
+    var numbers = rest.after.words();
+    val method = asked.next() ?? return null;
+    val path = asked.next() ?? return null;
+    val status = numbers.next() ?? return null;
+    val size = numbers.next() ?? return null;
+    return Request
+    {
+        address = address.before,
+        method = method,
+        path = path,
+        status = status.parse<int32>() catch (_) return null,
+        size = size.parse<int64>() catch (_) 0, // Some servers write "-" for nothing.
+    };
+}
+
+test "a good line"
+{
+    val line = "192.0.2.1 - - [24/Dec/2026:09:12:01 +0000] \"GET /a.html HTTP/1.1\" 200 5120";
+    val request = parseLine(line) ?? panic("this line is good");
+    expect(request.address == "192.0.2.1");
+    expect(request.method == "GET");
+    expect(request.path == "/a.html");
+    expect(request.status == 200);
+    expect(request.size == 5120);
+}
+
+test "bad lines"
+{
+    expect(parseLine("") == null);
+    expect(parseLine("this line is broken") == null);
+    expect(parseLine("1.2.3.4 \"GET /\" many 5") == null);
+}

@@ -1,0 +1,132 @@
+import money;
+import std.files;
+import std.json;
+
+public enum Category
+{
+    Food,
+    Home,
+    Travel,
+    Fun,
+    Other,
+}
+
+public [5]Category categories = [.Food, .Home, .Travel, .Fun, .Other];
+
+/// The category with this name, in large or small letters. Null if there is none.
+public ?Category categoryOf(str name)
+{
+    for (category in categories)
+    {
+        if ("{category}".equalsIgnoringCase(name))
+        {
+            return category;
+        }
+    }
+    return null;
+}
+
+public struct Expense
+{
+    public string day; // Such as "2026-12-24".
+    public Category category;
+    public money.Money amount;
+    public string note = "";
+}
+
+/// What all expenses of one category cost together.
+public struct Total
+{
+    public Category category;
+    public money.Money amount;
+}
+
+/// Why the book cannot be used.
+public enum BookError : Formattable
+{
+    CannotRead(files.FileError reason),
+    CannotWrite(files.FileError reason),
+    Damaged(string problem),
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        switch (this)
+        {
+            .CannotRead(reason) => writer.write("the file cannot be read: {reason}"),
+            .CannotWrite(reason) => writer.write("the file cannot be written: {reason}"),
+            .Damaged(problem) => writer.write("the file is damaged in {problem}"),
+        }
+    }
+}
+
+/// All expenses.
+public struct Book
+{
+    public List<Expense> expenses = [];
+
+    public void add(own Expense expense) var
+    {
+        expenses.add(expense);
+    }
+
+    /// The sums of all categories, the largest one first. The start of a day chooses which
+    /// expenses count: "2026-12" takes those of a month, and "" takes all.
+    public List<Total> totalsOf(str period)
+    {
+        var sums = Map<Category, money.Money>();
+        for (expense in expenses)
+        {
+            if (expense.day.startsWith(period))
+            {
+                *sums.getOrAdd(expense.category, money.Money {}) += expense.amount;
+            }
+        }
+        var totals = List<Total>();
+        for (category, amount in sums)
+        {
+            totals.add(Total { category = category, amount = amount });
+        }
+        totals.sortBy((a, b) => a.amount > b.amount);
+        return totals;
+    }
+
+    /// Reads the book in a file. It is empty if there is no file yet.
+    public static BookError!Book load(str path)
+    {
+        if (!files.exists(path))
+        {
+            return Book {};
+        }
+        val text = files.readText(path) catch (error) fail .CannotRead(error);
+        return json.read<Book>(text) catch (error) fail .Damaged(error.describe());
+    }
+
+    public BookError!void save(str path)
+    {
+        // The old file is only replaced when the new one is complete.
+        val newPath = "{path}.new";
+        files.writeText(newPath, json.write(this, 2)) catch (error) fail .CannotWrite(error);
+        files.move(newPath, path) catch (error) fail .CannotWrite(error);
+    }
+}
+
+test "categories"
+{
+    expect(categoryOf("food") == .Food);
+    expect(categoryOf("Shoes") == null);
+}
+
+test "totals"
+{
+    var book = Book {};
+    book.add(Expense { day = "2026-11-30", category = .Fun, amount = money.Money { cents = 5000 } });
+    book.add(Expense { day = "2026-12-01", category = .Food, amount = money.Money { cents = 700 } });
+    book.add(Expense { day = "2026-12-02", category = .Home, amount = money.Money { cents = 900 } });
+    book.add(Expense { day = "2026-12-03", category = .Food, amount = money.Money { cents = 300 } });
+
+    val totals = book.totalsOf("2026-12");
+    expect(totals.length == 2);
+    expect(totals[0].category == .Food);
+    expect(totals[0].amount == money.Money { cents = 1000 });
+    expect(book.totalsOf("").length == 3);
+}
