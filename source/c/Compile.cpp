@@ -75,16 +75,19 @@ public:
 
 /// Compiles `source`, which may be one of `extraFiles` in the virtual folder.
 /// `readFiles` gets the paths of all files that were read for that.
-bool compileFile(const std::string& source, const COptions& options, const std::vector<std::string>& flags, const std::string& output,
+bool compileFile(const std::string& source, const COptions& given, const std::vector<std::string>& flags, const std::string& output,
     std::string& messages, const std::vector<std::pair<std::string, std::string>>& extraFiles = {},
     std::vector<std::string>* readFiles = nullptr)
 {
+    COptions options = given;
+    options.isCpp = isCppSource(source);
     std::vector<std::string> arguments = clangCommand(options);
     arguments.insert(arguments.end(), flags.begin(), flags.end());
-    if (isCppSource(source))
+    if (options.isCpp && !options.isLibraryItself)
     {
         arguments.push_back("-std=c++23"); // The default is older for Windows.
     }
+    arguments.insert(arguments.end(), options.flags.begin(), options.flags.end());
     if (isObjectiveC(source) && llvm::Triple(options.triple).isOSDarwin())
     {
         arguments.push_back("-fobjc-arc"); // Xcode does the same for new projects.
@@ -108,7 +111,8 @@ bool compileFile(const std::string& source, const COptions& options, const std::
     clang::TextDiagnosticPrinter printer(stream, diagnosticOptions);
     const auto diagnostics = llvm::makeIntrusiveRefCnt<clang::DiagnosticsEngine>(
         llvm::makeIntrusiveRefCnt<clang::DiagnosticIDs>(), diagnosticOptions, &printer, false);
-    const auto files = createFileSystem(options, extraFiles);
+    // Some files of the library of C++ are in C.
+    const auto files = createFileSystem(given.isLibraryItself ? given : options, extraFiles);
     if (source.ends_with(".s"))
     { // Only `.S` has directives for the preprocessor.
         const auto text = files->getBufferForFile(source);
@@ -228,6 +232,7 @@ std::vector<std::string> commandForC(const COptions& options, const TargetOption
     std::vector<std::string> command = clangCommand(options);
     const std::vector<std::string> flags = flagsFor(target);
     command.insert(command.end(), flags.begin(), flags.end());
+    command.insert(command.end(), options.flags.begin(), options.flags.end());
     return command;
 }
 

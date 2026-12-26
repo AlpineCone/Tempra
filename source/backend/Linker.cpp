@@ -78,6 +78,18 @@ bool run(const std::vector<std::string>& command, llvm::ArrayRef<lld::DriverDef>
     return lld::lldMain(pointers, stream, stream, drivers).retCode == 0;
 }
 
+/// Adds the library of C++ that the compiler brings along to the command of a linker.
+bool addCpp(const llvm::Triple& triple, const std::string& folder, std::vector<std::string>& command, std::string& problem)
+{
+    std::string library;
+    if (!findCppLibrary(triple, folder, library, problem))
+    {
+        return false;
+    }
+    command.push_back(library);
+    return true;
+}
+
 /// Links a program for Linux with the C library that the compiler brings along.
 bool linkLinux(const LinkOptions& options, const llvm::Triple& triple, std::string& problem)
 {
@@ -105,6 +117,10 @@ bool linkLinux(const LinkOptions& options, const llvm::Triple& triple, std::stri
         {
             command.push_back("-l" + name);
         }
+    }
+    if (options.usesCpp && !addCpp(triple, folder, command, problem))
+    {
+        return false;
     }
     command.push_back(folder + "/libc.a");
     static constexpr lld::DriverDef drivers[] = {{lld::Gnu, &lld::elf::link}};
@@ -149,6 +165,10 @@ bool linkGlibc(const LinkOptions& options, const llvm::Triple& triple, std::stri
             command.push_back("-l" + name);
         }
     }
+    if (options.usesCpp && !addCpp(triple, folder, command, problem))
+    {
+        return false;
+    }
     command.push_back(folder + "/libc.a");
     for (const char* name : {"m", "pthread", "dl", "rt", "util", "resolv", "c", "ld"})
     {
@@ -179,6 +199,10 @@ bool linkAndroid(const LinkOptions& options, const llvm::Triple& triple, std::st
     {
         const std::string own = folder + "/lib" + name + ".so";
         command.push_back(llvm::sys::fs::exists(own) ? own : "-l" + name);
+    }
+    if (options.usesCpp && !addCpp(triple, folder, command, problem))
+    {
+        return false;
     }
     command.insert(command.end(), {folder + "/libc.a", folder + "/liblog.so", folder + "/libdl.so", folder + "/libc.so"});
     static constexpr lld::DriverDef drivers[] = {{lld::Gnu, &lld::elf::link}};
@@ -212,6 +236,10 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     }
     command.push_back(folder + (options.isShared ? "/startLibrary.o" : "/start.o"));
     command.insert(command.end(), options.objects.begin(), options.objects.end());
+    if (options.usesCpp && !addCpp(triple, folder, command, problem))
+    {
+        return false;
+    }
     std::vector<std::string> libraries = options.libraries;
     std::erase_if(libraries, isPartOfGlibc); // Those are all in the one library of Windows.
     libraries.insert(libraries.end(), {"kernel32", "user32", "advapi32", "shell32", "ntdll", "bcrypt"});
@@ -326,6 +354,10 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
         {
             command.push_back("-l" + name);
         }
+    }
+    if (options.usesCpp && !addCpp(triple, folder, command, problem))
+    {
+        return false;
     }
     command.push_back(folder + "/libc.a");
     static constexpr lld::DriverDef drivers[] = {{lld::Wasm, &lld::wasm::link}};
@@ -464,8 +496,14 @@ bool hasSystemLibrary(const llvm::Triple& triple)
     return found == 2;
 }
 
-bool link(const LinkOptions& options, const llvm::Triple& triple, std::string& problem)
+bool link(const LinkOptions& given, const llvm::Triple& triple, std::string& problem)
 {
+    LinkOptions options = given;
+    // A static library names what it needs.
+    if (options.isSelfContained && !triple.isMacOSX() && std::erase(options.libraries, "c++") != 0)
+    {
+        options.usesCpp = true;
+    }
     if (options.isSelfContained)
     {
         return triple.isWasm()   ? linkWeb(options, triple, problem)

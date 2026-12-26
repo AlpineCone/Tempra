@@ -80,11 +80,19 @@ std::string typesOfWeb(llvm::StringRef text)
     return made;
 }
 
+/// Whether the library of C++ is the one that the compiler brings along. macOS has its own.
+bool hasOwnCpp(const COptions& options)
+{
+    return options.isCpp && options.isSelfContained && !llvm::Triple(options.triple).isMacOSX();
+}
+
 /// The files that the compiler brings along, as far as these options need them.
 llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options)
 {
     const std::string folder = VirtualFolder;
     const llvm::Triple triple(options.triple);
+    // The library of C++ uses that of C like any program.
+    const bool isLibraryItself = options.isLibraryItself && !options.isCpp;
     auto memory = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>();
     const auto addAll = [&](const std::string& start, const ArchiveFiles& all, std::initializer_list<const char*> wanted)
     {
@@ -97,7 +105,7 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options
         }
     };
     addAll("/include/", clangHeaders(), {""});
-    if (options.isLibraryItself)
+    if (isLibraryItself)
     {
         addAll("/linux/", linuxFiles(), {triple.isOSLinux() || triple.isWasm() ? "" : "builtins/"});
         memory->addFile(folder + "/linux/runtime.c", 0, llvm::MemoryBuffer::getMemBuffer(LinuxRuntime));
@@ -121,10 +129,14 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options
                 memory->addFile(folder + "/web/include/bits/alltypes.h", 0, llvm::MemoryBuffer::getMemBufferCopy(typesOfWeb(text), name));
             }
         }
-        if (!options.isLibraryItself)
+        if (!isLibraryItself)
         {
             addAll("/linux/", linuxFiles(), {"musl/bits/aarch64/", "musl/include/"});
         }
+    }
+    if (hasOwnCpp(options))
+    {
+        addAll("/cpp/", cppFiles(), {options.isLibraryItself ? "" : "include/"});
     }
     if (options.isSelfContained && triple.isAndroid())
     {
@@ -138,7 +150,7 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> ownFiles(const COptions& options
     }
     if (options.isSelfContained && triple.isOSWindows())
     {
-        addAll("/windows/", windowsFiles(), {"include/", options.isLibraryItself ? "crt/" : "include/"});
+        addAll("/windows/", windowsFiles(), {"include/", isLibraryItself ? "crt/" : "include/"});
     }
     return llvm::makeIntrusiveRefCnt<SharedFiles>(std::move(memory));
 }
@@ -150,11 +162,11 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> createFileSystem(
 {
     // There are thousands of files, and many programs compile more than one.
     static std::mutex lock;
-    static std::map<std::tuple<std::string, bool, bool>, llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem>> known;
+    static std::map<std::tuple<std::string, bool, bool, bool>, llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem>> known;
     auto result = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(llvm::makeIntrusiveRefCnt<WatchedFiles>(llvm::vfs::getRealFileSystem()));
     {
         const std::scoped_lock guard(lock);
-        auto& own = known[{options.triple, options.isSelfContained, options.isLibraryItself}];
+        auto& own = known[{options.triple, options.isSelfContained, options.isLibraryItself, options.isCpp}];
         if (own == nullptr)
         {
             own = ownFiles(options);
@@ -210,6 +222,11 @@ std::vector<std::string> clangCommand(const COptions& options)
     else if (triple.isWasm())
     {
         command.push_back("-msimd128"); // See WebFeatures.
+        if (options.isCpp)
+        {
+            // Clang defines this for Linux, because the library of C++ needs it.
+            command.insert(command.end(), {"-fwasm-exceptions", "-D_GNU_SOURCE"});
+        }
     }
     else if (!triple.isOSWindows())
     {
@@ -228,6 +245,11 @@ std::vector<std::string> clangCommand(const COptions& options)
     if (options.isSelfContained && triple.isOSLinux() && triple.isAArch64())
     {
         command.push_back("-mno-outline-atomics"); // Those are functions of the library of GCC.
+    }
+    if (hasOwnCpp(options))
+    {
+        // Its headers include those of C with the same names, which come later.
+        command.insert(command.end(), {"-isystem", std::string(VirtualFolder) + "/cpp/include"});
     }
     if (options.isSelfContained && triple.isAndroid())
     {

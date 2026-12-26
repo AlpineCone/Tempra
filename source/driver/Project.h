@@ -54,6 +54,7 @@ struct Project : ProjectParts
     std::vector<std::string> targets;
     std::vector<std::string> includeFolders;
     std::vector<std::string> definitions;
+    std::vector<SourceGroup> groups; ///< Also those of the packages.
     bool loadsLibraries = false;
     WarningLevel warnings = WarningLevel::Usual;
     std::set<std::string> packageFiles; ///< Those of `files` that belong to a package.

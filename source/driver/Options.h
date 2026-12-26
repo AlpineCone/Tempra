@@ -14,6 +14,15 @@ namespace tempra
 
 struct Package;
 
+/// Files in C with settings of their own. See `Part` in `library/std/projects.tempra`.
+struct SourceGroup
+{
+    std::vector<std::string> files;
+    std::vector<std::string> includePaths;
+    std::vector<std::string> defines;
+    std::vector<std::string> flags;
+};
+
 /// What the user asks for on the command line.
 struct Options
 {
@@ -28,6 +37,7 @@ struct Options
     std::string runner; ///< An emulator that runs the program.
     std::vector<std::string> cSources;
     std::set<std::string> quietSources; ///< Those of `cSources` whose warnings nobody here can fix.
+    std::vector<SourceGroup> groups; ///< Their files stand in `cSources` too.
     std::vector<std::string> objects; ///< Also libraries that have a path.
     std::vector<std::string> libraries; ///< Names, as in `-lm`.
     std::vector<std::string> frameworks;
