@@ -65,8 +65,7 @@ type int32 half(int64 large)
 key enter
 type return large / 2;
 expectProblems 1
-key home
-key ctrl+right
+click large / 2
 type cast
 expectSuggestion cast
 picture cast.png

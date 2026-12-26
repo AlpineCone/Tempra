@@ -216,6 +216,7 @@ public struct App
     internal FindBar finder = FindBar {};
     internal suggestions.Suggestions suggestions = suggestions.Suggestions {};
     internal ?places.Place suggestionsAt = null; // Where the word starts that suggestions were asked for.
+    internal int64 suggestionsSince = 0; // The first question about that word.
     internal places.Place suggestionsFrom = places.Place { line = 0, column = 0 }; // Where the caret was when the shown ones were asked for.
     internal ?Signature signature = null;
     internal ?Hover hover = null;
@@ -1527,8 +1528,7 @@ public struct App
         val place = questionPlace() ?? return;
         if (server != null)
         {
-            suggestionsAt = views[current].file.startOfTyped();
-            remember(server.askSuggestions(place.path, place.span.end));
+            rememberSuggestions(server.askSuggestions(place.path, place.span.end));
         }
     }
 
@@ -1538,9 +1538,21 @@ public struct App
         val place = questionPlace() ?? return;
         if (server != null)
         {
-            suggestionsAt = views[current].file.startOfTyped();
-            remember(server.askSuggestionsAfter(letter, place.path, place.span.end));
+            rememberSuggestions(server.askSuggestionsAfter(letter, place.path, place.span.end));
         }
+    }
+
+    /// Remembers which answers are about the word that is being written. All of them have the same
+    /// names, so the first one with any is enough.
+    void rememberSuggestions(int64 id) var
+    {
+        val start = views[current].file.startOfTyped();
+        if (suggestionsAt == null || suggestionsAt != start)
+        {
+            suggestionsAt = start;
+            suggestionsSince = id;
+        }
+        remember(id);
     }
 
     internal void closeSuggestions() var
