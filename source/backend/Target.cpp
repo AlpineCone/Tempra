@@ -117,6 +117,15 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
         {
             static_cast<llvm::cl::opt<int>*>(threshold->second)->setValue(6);
         }
+        // Programs for the web can have exceptions of C++ in them, and 'setjmp' of C.
+        for (const char* name : {"wasm-enable-eh", "wasm-enable-sjlj"})
+        {
+            const auto exceptions = llvm::cl::getRegisteredOptions().find(name);
+            if (exceptions != llvm::cl::getRegisteredOptions().end())
+            {
+                static_cast<llvm::cl::opt<bool>*>(exceptions->second)->setValue(true);
+            }
+        }
         return true;
     }();
     static_cast<void>(isReady);

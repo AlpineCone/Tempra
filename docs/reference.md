@@ -2750,6 +2750,8 @@ Only types that C knows can be in there: numbers, raw pointers, `extern struct`,
 - A call needs `unsafe` if a raw pointer goes in, or if C++ gives back an address whose owner nobody knows.
 - An exception ends the program. After `import cpp "..." as x throws;` calls give a [`CppError`](library/core.basics.md#cpperror) instead.
 
+The compiler brings the library of C++ along for Linux, Windows, Android and the web, so nothing has to be installed. It is the one of LLVM, and is compiled the first time that a program needs it. On macOS, in a developer prompt of Visual Studio, and for static libraries, it is the one of the system.
+
 Not there yet: Tempra classes built on classes of C++, and function templates without written arguments.
 
 ### Programs for the web
@@ -2771,7 +2773,7 @@ Files of JavaScript among those of a program have the functions of its `extern "
 | `fail(problem)`, `hasEnded` | Ends the program with an error, and tells whether it has ended |
 | `isNode` | Whether there is no page |
 
-A page has no files, no other programs, and nothing that waits. In Node, there are files. Not there yet: threads, and the standard library of C++.
+A page has no files, no other programs, and nothing that waits. In Node, there are files. Not there yet: threads.
 
 ## Built-in functions
 

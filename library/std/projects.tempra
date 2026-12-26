@@ -60,6 +60,21 @@ public struct Output
     public string linkerScript = "";
 }
 
+/// C, C++ and Objective-C files that are compiled in their own way. A library whose headers have
+/// the same names as those of another one, or that needs other macros, can be a part.
+public struct Part
+{
+    /// The files, as in `Project`.
+    public List<string> files = [];
+    /// Folders with C headers that only these files see. They come before those of the project.
+    public List<string> includeFolders = [];
+    /// Macros that only these files get.
+    public List<string> definitions = [];
+    /// Options of Clang that say what the code means or which processor it is for. They begin with
+    /// `-f`, `-m` or `-std=`, such as `-fno-strict-aliasing` or `-mavx2`.
+    public List<string> options = [];
+}
+
 /// Another project whose modules this one uses. They are imported with this name in front:
 /// `import json.parser;`, or `import json;` for the file `json.tempra`. `tempra add` writes
 /// this, and `tempra update` changes it.
@@ -100,8 +115,8 @@ public struct Project
     /// compiler runs on.
     public List<string> targets = [];
     /// C, C++ and Objective-C files, object files and libraries that belong to the Tempra
-    /// code. `c/*.c` means all of these files in a folder. Projects that use this one get
-    /// them as well.
+    /// code. `c/*.c` means all of these files in a folder, and `c/*` leaves out headers.
+    /// Projects that use this one get them as well.
     public List<string> files = [];
     /// Names of libraries of the system, for this project and those that use it.
     public List<string> libraries = [];
@@ -111,6 +126,8 @@ public struct Project
     public List<string> includeFolders = [];
     /// Macros for C, such as "NDEBUG" or "LIMIT=8".
     public List<string> definitions = [];
+    /// More files in C, C++ and Objective-C, with settings of their own.
+    public List<Part> parts = [];
     /// Whether the code loads libraries of the system while it runs, as SDL does for windows
     /// and sound. Programs for Linux then use the C library of the system where they run. They
     /// can still be built on every system.
@@ -150,6 +167,14 @@ internal string describe(Project project)
         describeText(var text, "packageFolder", package.folder);
         describeText(var text, "commit", package.commit);
         describeText(var text, "hash", package.hash);
+    }
+    for (part in project.parts)
+    {
+        describeText(var text, "part", "");
+        describeTexts(var text, "partFile", part.files);
+        describeTexts(var text, "partIncludeFolder", part.includeFolders);
+        describeTexts(var text, "partDefinition", part.definitions);
+        describeTexts(var text, "partOption", part.options);
     }
     // What comes behind this belongs to the output.
     for (output in project.outputs)

@@ -25,6 +25,7 @@ extern const PackedArchive PackedWindows; ///< See tools/packWindows.
 extern const PackedArchive PackedGlibc; ///< See tools/packGlibc.
 extern const PackedArchive PackedAndroid; ///< See tools/packAndroid.
 extern const PackedArchive PackedMacos; ///< See tools/packMacos.
+extern const PackedArchive PackedCpp; ///< See tools/packCpp.py.
 
 /// The names and contents of the files in an archive.
 using ArchiveFiles = std::vector<std::pair<std::string, llvm::StringRef>>;
@@ -42,5 +43,7 @@ const ArchiveFiles& glibcFiles();
 const ArchiveFiles& androidFiles();
 /// The names in the system library of macOS.
 const ArchiveFiles& macosFiles();
+/// The headers and sources of the library of C++, which are the same for all systems.
+const ArchiveFiles& cppFiles();
 
 } // namespace tempra

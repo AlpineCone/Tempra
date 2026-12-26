@@ -68,7 +68,8 @@ if(LLVMClangStatic_FOUND)
   include(cmake/EmbedArchives.cmake)
   embed_clang_headers("${LLVMClangStatic_RESOURCE_DIR}/include" "${CMAKE_CURRENT_BINARY_DIR}/ClangHeaders.cpp")
   # The number is a little more than the size of what is in the archive.
-  foreach(archive IN ITEMS "Linux 8000000" "Windows 100000000" "Glibc 20000000" "Android 20000000" "Macos 1000000")
+  foreach(archive IN ITEMS "Linux 8000000" "Windows 100000000" "Glibc 20000000" "Android 20000000" "Macos 1000000"
+      "Cpp 14000000")
     separate_arguments(archive)
     list(GET archive 0 name)
     list(GET archive 1 size)
@@ -97,6 +98,7 @@ if(LLVMClangStatic_FOUND)
     $<TARGET_OBJECTS:tempraClang>
     "${CMAKE_CURRENT_BINARY_DIR}/Android.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/ClangHeaders.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/Cpp.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/Glibc.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/Library.cpp"
     "${CMAKE_CURRENT_BINARY_DIR}/Linux.cpp"

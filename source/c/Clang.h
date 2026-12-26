@@ -26,12 +26,14 @@ struct COptions
     std::string processor{}; ///< As in TargetOptions.
     std::vector<std::string> includePaths;
     std::vector<std::string> defines; ///< `NAME` or `NAME=value`.
+    std::vector<std::string> flags{}; ///< More options for Clang, which come last.
     /// Whether the C library is the one that the compiler brings along. For Linux, that is
     /// musl or what programs need for glibc, as `triple` says.
     bool isSelfContained = false;
     WarningLevel warnings = WarningLevel::Usual;
     bool warningsAreErrors = false;
     bool isLibraryItself = false; ///< Whether this is about files of that library.
+    bool isCpp = false; ///< Whether this is about C++, and not C.
     bool keepsComments = false; ///< Whether an editor wants to show those of the headers.
 };
 

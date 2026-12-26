@@ -90,6 +90,7 @@ def main() -> int:
         expect(folder / "adding", ["test"], "1 test, 0 failed")
         expect(folder, ["new", "app"], "made 'app'")
         expect(folder / "app", ["run"], "Hello, world\n")
+        test_parts(folder, expect, change, problems)
         test_packages(folder, expect, change, problems)
 
         # What is kept of C++ headers must follow them when they change.
@@ -171,6 +172,25 @@ def test_libraries(folder, expect, change, problems) -> None:
     windows = "left/build/windows-x64/O0/left.lib"
     expect(folder / "many", ["build", "outer.tempra", windows, "--emit", "static-library", "--target", "windows-x64", "-o", "outer.lib"], "")
     expect(folder / "many", ["build", "alone.tempra", "outer.lib", "--target", "windows-x64", "-o", "alone.exe"], "")
+
+
+def test_parts(folder, expect, change, problems) -> None:
+    """Files in C with settings of their own, in a project and in a package that it uses."""
+    part = 'Part { files = ["%s/*.*"], includeFolders = ["%s"], definitions = ["NUMBER=%d"], options = [%s] }'
+    package = write_project(folder / "parts" / "second", 'Project project = Project\n{\n    name = "second",\n    parts = ['
+        + part % ("two", "two", 2, '"-std=c++17"') + "],\n};\n", two__settings_h="#define LARGE 20\n",
+        two__second_cpp="#include <settings.h>\n#include <string>\nstatic_assert(__cplusplus == 201703L);\n"
+        'extern "C" int second(void) { return LARGE + NUMBER + (int)std::string("abc").size(); }\n')
+    app = write_project(folder / "parts" / "app", 'Project project = Project\n{\n    name = "app",\n    parts = ['
+        + part % ("one", "one", 1, "") + '],\n    packages = [Package { name = "second", path = "../second" }],\n};\n',
+        one__settings_h="#define LARGE 10\n", one__first_c="#include <settings.h>\nint first(void) { return LARGE + NUMBER; }\n",
+        source__main_tempra='import std.console;\n\nextern "C"\n{\n    int32 first();\n    int32 second();\n}\n\n'
+        'void main()\n{\n    console.print("{first()} {second()}");\n}\n')
+    expect(app, ["run"], "11 25")
+    change(package / "project.tempra", "NUMBER=2", "NUMBER=3")
+    expect(app, ["run"], "11 26")
+    change(package / "project.tempra", "-std=c++17", "-fplugin=other.so")
+    expect(app, ["run"], "a part cannot have the option '-fplugin=other.so'", 1)
 
 
 def test_changes(folder, expect, change, problems) -> None:
@@ -255,6 +275,17 @@ void main()
         written = expect(app, ["build"], text)
         if written.count("compiling [") != (1 if step else 0):
             problems.append(f"after a change in {step!r}, the build wrote\n{written}")
+
+    # The time decides about the result only where a file asks for it, and not where it only names it.
+    more = app / "c" / "more.c"
+    for content, isMadeAgain in [("// __TIME__ and __DATE__\nint more(void) { return 2; }\n", False), ("const char *more(void) { return __TIME__; }\n", True)]:
+        more.write_text(content, encoding="utf-8", newline="\n")
+        time.sleep(1.1)
+        expect(app, ["build"], "compiling [1/1] c/more.c\n")
+        with open(app / "source" / "main.tempra", "a", encoding="utf-8") as file:
+            file.write("// Changed\n")
+        if ("compiling [" in expect(app, ["build"], "")) != isMadeAgain:
+            problems.append(f"a file was {'not ' if isMadeAgain else ''}compiled again with\n{content}")
 
 
 def test_packages(folder, expect, change, problems) -> None:

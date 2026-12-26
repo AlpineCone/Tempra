@@ -90,4 +90,11 @@ const ArchiveFiles& macosFiles()
     return files;
 }
 
+const ArchiveFiles& cppFiles()
+{
+    static llvm::SmallVector<uint8_t, 0> archive;
+    static const ArchiveFiles files = unpack(PackedCpp, archive);
+    return files;
+}
+
 } // namespace tempra

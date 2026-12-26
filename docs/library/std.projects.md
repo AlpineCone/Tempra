@@ -17,6 +17,7 @@ It can ask for `target.system`, and cannot do anything outside of its own files.
 | [`OutputKind`](#outputkind) | What a build makes. |
 | [`Warnings`](#warnings) | What the compiler has to say besides errors. |
 | [`Output`](#output) | A program or library that a project builds. |
+| [`Part`](#part) | C, C++ and Objective-C files that are compiled in their own way. |
 | [`Package`](#package) | Another project whose modules this one uses. |
 | [`Project`](#project) | The file `project.tempra` has one value of this type, called `project`. |
 
@@ -104,6 +105,32 @@ A program or library that a project builds.
 
   Where everything goes in memory. Only for programs that need it.
 
+### Part
+
+```tempra declaration
+struct Part
+```
+
+C, C++ and Objective-C files that are compiled in their own way. A library whose headers have
+the same names as those of another one, or that needs other macros, can be a part.
+
+- `List<string> files = []`
+
+  The files, as in [`Project`](#project).
+
+- `List<string> includeFolders = []`
+
+  Folders with C headers that only these files see. They come before those of the project.
+
+- `List<string> definitions = []`
+
+  Macros that only these files get.
+
+- `List<string> options = []`
+
+  Options of Clang that say what the code means or which processor it is for. They begin with
+  `-f`, `-m` or `-std=`, such as `-fno-strict-aliasing` or `-mavx2`.
+
 ### Package
 
 ```tempra declaration
@@ -180,8 +207,8 @@ the folder of that file.
 - `List<string> files = []`
 
   C, C++ and Objective-C files, object files and libraries that belong to the Tempra
-  code. `c/*.c` means all of these files in a folder. Projects that use this one get
-  them as well.
+  code. `c/*.c` means all of these files in a folder, and `c/*` leaves out headers.
+  Projects that use this one get them as well.
 
 - `List<string> libraries = []`
 
@@ -198,6 +225,10 @@ the folder of that file.
 - `List<string> definitions = []`
 
   Macros for C, such as "NDEBUG" or "LIMIT=8".
+
+- `List<Part> parts = []`
+
+  More files in C, C++ and Objective-C, with settings of their own.
 
 - `bool loadsLibraries = false`
 

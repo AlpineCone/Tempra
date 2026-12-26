@@ -178,8 +178,9 @@ void chooseLibrary(Options& options)
     }
     // A program that uses libraries of the system needs its C library too.
     const bool usesGlibc = options.isDynamic || options.target.kind == OutputKind::SharedLibrary;
-    const bool needsSystem = options.usesCpp || std::ranges::any_of(options.cSources, isCppSource) ||
-        !std::ranges::all_of(options.libraries, isPartOfGlibc) ||
+    // Other linkers know only the library of C++ that belongs to their system.
+    const bool usesCpp = options.usesCpp || std::ranges::any_of(options.cSources, isCppSource);
+    const bool needsSystem = (usesCpp && options.target.kind == OutputKind::StaticLibrary) || !std::ranges::all_of(options.libraries, isPartOfGlibc) ||
         std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".so"}); });
     options.isSelfContained =
         triple.isMusl() || triple.isWindowsGNUEnvironment() || (triple.isOSLinux() && !needsSystem) || !hasSystemLibrary(triple);

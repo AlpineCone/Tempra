@@ -1,0 +1,16 @@
+// The library of C++, which the compiler brings along: exceptions, texts, threads and files.
+// with: cpp/library.cpp
+import std.console;
+
+extern "C"
+{
+    int32 useLibrary();
+}
+
+void main()
+{
+    console.printLine("{useLibrary()} of 8 parts work");
+}
+
+// prints:
+// 8 of 8 parts work

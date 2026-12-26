@@ -5,8 +5,19 @@
 namespace tempra
 {
 
+namespace
+{
+
+COptions forCpp(COptions options)
+{
+    options.isCpp = true;
+    return options;
+}
+
+} // namespace
+
 Headers::Headers(const COptions& options, Program& program)
-    : c(std::make_unique<HeaderReader>(options, program)), cpp(std::make_unique<CppReader>(options, program))
+    : c(std::make_unique<HeaderReader>(options, program)), cpp(std::make_unique<CppReader>(forCpp(options), program))
 {
 }
 

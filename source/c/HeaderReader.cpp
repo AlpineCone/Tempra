@@ -145,6 +145,9 @@ const Type* HeaderReader::map(QualType type, std::string& problem)
     {
         return known;
     }
+    // What it leads to or consists of keeps its name, because 'size_t' has a type of its own here.
+    const auto* pointer = type->getAs<clang::PointerType>();
+    const auto* array = ast().getAsConstantArrayType(type);
     type = type.getCanonicalType().getUnqualifiedType();
     const auto fail = [&](std::string_view reason)
     {
@@ -155,14 +158,14 @@ const Type* HeaderReader::map(QualType type, std::string& problem)
     {
         return mapBuiltin(*builtin, problem);
     }
-    if (type->isPointerType())
+    if (pointer != nullptr)
     {
         // Some systems mark the ones that are never null, and others do not. A
         // program has to fit them all.
-        const Type* target = mapPointee(type->getPointeeType(), problem);
+        const Type* target = mapPointee(pointer->getPointeeType(), problem);
         return target == nullptr ? target : types.optional(target);
     }
-    if (const auto* array = ast().getAsConstantArrayType(type))
+    if (array != nullptr)
     {
         const Type* element = map(array->getElementType(), problem);
         return element != nullptr ? types.array(element, array->getZExtSize()) : nullptr;

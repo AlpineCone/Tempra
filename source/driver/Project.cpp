@@ -169,6 +169,32 @@ private:
         {
             project.definitions.push_back(value);
         }
+        else if (name == "part")
+        {
+            project.groups.emplace_back();
+        }
+        else if (name == "partFile")
+        {
+            return addFiles(value, project.groups.back().files);
+        }
+        else if (name == "partIncludeFolder")
+        {
+            project.groups.back().includePaths.push_back(inFolder(value));
+        }
+        else if (name == "partDefinition")
+        {
+            project.groups.back().defines.push_back(value);
+        }
+        else if (name == "partOption")
+        {
+            // A project may not start anything, so there are no plugins.
+            if (!(value.starts_with("-f") || value.starts_with("-m") || value.starts_with("-std=")) || value.starts_with("-mllvm") ||
+                value.contains("plugin"))
+            {
+                return wrong("a part cannot have the option '" + value + "'; those with '-f', '-m' and '-std=' at the start are fine");
+            }
+            project.groups.back().flags.push_back(value);
+        }
         else if (name == "loadsLibraries")
         {
             project.loadsLibraries = value == "true";
@@ -226,7 +252,10 @@ private:
         std::error_code failure;
         for (fs::directory_iterator at(whole.parent_path(), failure), end; !failure && at != end; at.increment(failure))
         {
-            if (at->is_regular_file(failure) && glob->match(at->path().filename().string()))
+            // Headers are only read by the others, and macOS would refuse them.
+            const std::string ending = at->path().extension().string();
+            const bool isHeader = ending == ".h" || ending == ".hh" || ending == ".hpp";
+            if (!isHeader && at->is_regular_file(failure) && glob->match(at->path().filename().string()))
             {
                 found.push_back(at->path().generic_string());
             }
@@ -414,6 +443,11 @@ private:
         }
         append(project.includeFolders, package.includeFolders);
         append(project.definitions, package.definitions);
+        for (const SourceGroup& group : package.groups)
+        {
+            project.groups.push_back(group);
+            project.packageFiles.insert(group.files.begin(), group.files.end());
+        }
         project.loadsLibraries |= package.loadsLibraries;
     }
 };
@@ -511,6 +545,16 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
             }
             append(made.libraries, parts->libraries);
             append(made.frameworks, parts->frameworks);
+        }
+        for (const SourceGroup& group : project.groups)
+        {
+            SourceGroup& own = made.groups.emplace_back(group);
+            own.files.clear();
+            for (const std::string& file : group.files)
+            {
+                (isCSource(file) ? own.files : made.objects).push_back(file);
+            }
+            append(made.cSources, own.files);
         }
     }
     addSystemParts(made);

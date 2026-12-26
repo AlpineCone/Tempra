@@ -194,7 +194,7 @@ void main()
 }
 ```
 
-Objects of C++ are owned, borrowed and destroyed like all others, so a pointer into a `std::vector` that grows is an error here. Only calls where C++ could keep or give an address that nobody can check need `unsafe`, once at the call or once at the import. An exception ends the program, or becomes an error after `throws` at the end of the import. Not there yet are classes that derive from one of C++, and templates of functions without their arguments. A program that uses C++ needs the C++ library of the system it is built for.
+Objects of C++ are owned, borrowed and destroyed like all others, so a pointer into a `std::vector` that grows is an error here. Only calls where C++ could keep or give an address that nobody can check need `unsafe`, once at the call or once at the import. An exception ends the program, or becomes an error after `throws` at the end of the import. Not there yet are classes that derive from one of C++, and templates of functions without their arguments. The library of C++ comes along with the compiler.
 
 ## Editors
 

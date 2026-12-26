@@ -1,0 +1,19 @@
+// C goes back to an earlier place with 'longjmp', as libraries for pictures do after an error.
+// with: c/jumps.c
+import std.console;
+
+extern "C"
+{
+    int32 countJumps();
+    int32 jumpFromDeep(int32 value);
+}
+
+void main()
+{
+    console.printLine("{countJumps()} jumps in one function");
+    console.printLine("{jumpFromDeep(7)} from others");
+}
+
+// prints:
+// 3 jumps in one function
+// 7 from others
