@@ -129,9 +129,11 @@ if(LLVMClangStatic_FOUND)
   source/driver/Upgrade.cpp
     source/server/Answers.cpp
     source/server/Explanations.cpp
+    source/server/Fixes.cpp
     source/server/Keywords.cpp
     source/server/LanguageServer.cpp
     source/server/Messages.cpp
+    source/server/Methods.cpp
     source/server/Suggestions.cpp
     source/server/Workspace.cpp
     source/middle/Analyze.cpp

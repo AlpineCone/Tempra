@@ -68,7 +68,7 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
             // More letters can have been typed since the question.
             if (isThere && index == editor.current)
             {
-                editor.showSuggestions(items);
+                editor.showSuggestions(items, received.id, question.caret);
             }
         }
         .Explained(item) =>
@@ -292,15 +292,17 @@ void showExplanation(this var app.App editor, ?*messages.Hover found, bool isLin
 
 Map<string, int64> noLinks = Map<string, int64>();
 
-void showSuggestions(this var app.App editor, own List<messages.Suggestion> items)
+/// `caret` is where the caret was at the time of the question.
+void showSuggestions(this var app.App editor, own List<messages.Suggestion> items, int64 id, places.Place caret)
 {
     val file = &editor.views[editor.current].file;
     val head = file.mainCaret.head;
     val start = file.startOfTyped();
-    if (editor.suggestionsAt == null || editor.suggestionsAt != start)
+    if (editor.suggestionsAt == null || editor.suggestionsAt != start || id < editor.suggestionsSince || editor.suggestions.isOpen)
     {
-        return;
+        return; // It is about something else, or the list is there and gets smaller with each letter.
     }
+    editor.suggestionsFrom = caret;
     val typed = file.document.textOf(places.Span { start = start, end = head });
     editor.suggestions.show(items, start, typed);
     if (editor.suggestions.isOpen)

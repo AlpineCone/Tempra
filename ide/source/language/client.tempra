@@ -166,6 +166,19 @@ public struct Client
         return ask("textDocument/completion", aboutPlace(path, place), .Suggestions);
     }
 
+    /// The same after a letter that seldom means a question, so that often nothing comes.
+    public int64 askSuggestionsAfter(str letter, str path, places.Place place) var
+    {
+        val about = aboutPlace(path, place);
+        val question = messages.AboutSuggestions
+        {
+            textDocument = about.textDocument,
+            position = about.position,
+            context = messages.SuggestionContext { triggerKind = 2, triggerCharacter = string(letter) },
+        };
+        return ask("textDocument/completion", question, .Suggestions);
+    }
+
     /// Asks for what the documentation says about a suggestion.
     public int64 askExplanation(messages.Suggestion item) var
     {
