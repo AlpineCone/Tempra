@@ -100,6 +100,7 @@ void handle_visit(Handle *handle, void (*visit)(Handle *handle, void *data), voi
 void handle_close(Handle *handle);
 int side_sign(enum Side side);
 size_t text_length(const char *text);
+void text_size(const char *text, size_t *size);
 void event_fill(Event *event, int64_t code);
 void fill(int32_t *numbers, size_t count, int32_t value);
 

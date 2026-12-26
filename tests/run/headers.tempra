@@ -103,6 +103,8 @@ void main()
         console.printLine("{length} {strings.strlen(unsafe shapes.handle_name(handle))}");
         unsafe shapes.handle_visit(handle, measureName, &var length);
         console.printLine("{length}");
+        unsafe shapes.text_size("four", &var length); // An address of a 'size_t' is one of a 'usize'.
+        console.printLine("{length}");
         unsafe shapes.handle_close(handle);
     }
     console.printLine("{unsafe shapes.handle_open("a name that is too long") == null}");
@@ -139,6 +141,7 @@ void main()
 // true
 // 3 6
 // 6
+// 4
 // true
 // 2 77
 // 9 9
