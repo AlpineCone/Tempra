@@ -41,6 +41,7 @@ public enum RowKind
 {
     Usual,
     File, // Stands above what was found in a file.
+    Step, // A file that the compiler is working on.
     Good, // How something ended.
     Bad,
 }
@@ -109,11 +110,14 @@ public struct Panel
     public field.Field watched = field.Field {};
     /// What a program wrote after its last whole line.
     public string started = "";
+    /// How many C and C++ files the compiler has come to, such as '3/57', or empty.
+    public string progress = "";
 
     public void clearOutput() var
     {
         output = PageContent {};
         started = string("");
+        progress = string("");
     }
 
     /// Adds what a program wrote. 'folder' is where it runs.
@@ -135,6 +139,7 @@ public struct Panel
         {
             addLine(exchange(var started, string("")), folder);
         }
+        progress = string("");
     }
 
     /// Says how a program ended.
@@ -146,11 +151,32 @@ public struct Panel
 
     void addLine(own string line, str folder) var
     {
+        val step = progressIn(line);
+        if (step != null)
+        {
+            progress = string(step);
+            output.longest = max(output.longest, line.length);
+            output.items.add(Row { content = line, kind = .Step });
+            return;
+        }
         val severity = if (line.contains(": error: ")) 1 else if (line.contains(": warning: ")) 2 else null;
         val goal = goalIn(line, folder);
         output.longest = max(output.longest, line.length);
         output.items.add(Row { content = line, severity = severity, goal = goal });
     }
+}
+
+/// Finds '3/57' in 'compiling [3/57] source/shapes.c', which the compiler writes for each C and C++ file.
+public ?str progressIn(str line)
+{
+    val start = "compiling [";
+    if (!line.startsWith(start))
+    {
+        return null;
+    }
+    val rest = line[start.length..];
+    val end = rest.find("] ") ?? return null;
+    return rest[..end];
 }
 
 /// Finds the place in a message such as 'main.tempra:3:5: error: ...'.
@@ -176,6 +202,17 @@ test "places in messages"
     val goal = goalIn("source/main.tempra:3:5: error: no", "/a") ?? return expect(false);
     expect(goal.path == "/a/source/main.tempra" && goal.span.start.line == 2 && goal.span.start.column == 4);
     expect(goalIn("note: nothing", "/a") == null);
+}
+
+test "files that are compiled"
+{
+    expect((progressIn("compiling [3/57] source/shapes.c") ?? "") == "3/57");
+    expect(progressIn("compiling the system library") == null && progressIn("built build/O0/shapes") == null);
+    var shown = Panel {};
+    shown.addOutput("compiling [1/2] a.c\ncompiling [2/2] b.c\n", "/a");
+    expect(shown.progress == "2/2" && shown.output.items.length == 2 && shown.output.items[0].kind == .Step);
+    shown.finishOutput("/a");
+    expect(shown.progress.isEmpty);
 }
 
 test "what was found, by file"

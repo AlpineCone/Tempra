@@ -10,10 +10,12 @@
 **Compiler**
 
 - An enum that leads to values of its own type, such as a tree with `own *Expression`, no longer crashes the compiler.
+- Every C and C++ file is named when it is compiled, with how many there are, such as `compiling [3/57] source/shapes.c`. Files that have not changed since the last time are not compiled again, and not named.
 - Programs that use `random.Random()` can be built for Windows.
 
 **Editor**
 
+- During a build, *Output* lists the C and C++ files as they are compiled, and the line at the bottom counts them.
 - The scroll bar for long lines has a strip of its own at the bottom, and is easier to see. It is also there when tabs or the types that the editor shows make a line too long.
 - A click to the right of a folded part puts the caret behind its closing brace. Enter starts a line below it, and the part stays folded.
 

@@ -19,17 +19,34 @@ function compiler()
 /// Runs the compiler, and returns what it prints. Throws an error with its messages.
 function ask(folder, ...given)
 {
+    return askAndWatch(folder, () => {}, ...given);
+}
+
+/// The lines that name the C and C++ files while they are compiled.
+const compiled = /^compiling (\[\d+\/\d+\] .*)\r?\n/gm;
+
+/// The same, and `show` gets the name of each C and C++ file when it is compiled.
+function askAndWatch(folder, show, ...given)
+{
     return new Promise((resolve, reject) =>
     {
-        childProcess.execFile(compiler(), given, { cwd: folder, maxBuffer: 1 << 26 }, (error, output, problems) =>
+        const child = childProcess.execFile(compiler(), given, { cwd: folder, maxBuffer: 1 << 26 }, (error, output, problems) =>
         {
             if (error)
             {
-                reject(new Error(problems.trim() || error.message, { cause: error }));
+                reject(new Error(problems.replace(compiled, "").trim() || error.message, { cause: error }));
             }
             else
             {
                 resolve(output);
+            }
+        });
+        child.stderr?.on("data", (text) =>
+        {
+            const last = [...text.matchAll(compiled)].at(-1);
+            if (last)
+            {
+                show(last[1]);
             }
         });
     });
@@ -171,7 +188,8 @@ async function buildForDebugger(wanted)
     }
     await vscode.workspace.saveAll(false);
     const show = { location: vscode.ProgressLocation.Notification, title: "Building" };
-    const written = await vscode.window.withProgress(show, () => ask(what.folder, "build", "-O0", ...given));
+    const written = await vscode.window.withProgress(show, (progress) =>
+        askAndWatch(what.folder, (message) => progress.report({ message }), "build", "-O0", ...given));
     const built = [...written.matchAll(/^built (.*)$/gm)].map((line) => line[1].trim());
     if (what.files.length > 0)
     {

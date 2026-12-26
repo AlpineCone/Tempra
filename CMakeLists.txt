@@ -90,6 +90,7 @@ if(LLVMClangStatic_FOUND)
     source/c/HeaderReader.cpp
     source/c/Headers.cpp
     source/c/ObjectFiles.cpp
+    source/c/Progress.cpp
     source/c/SystemLibrary.cpp)
   set_target_properties(tempraClang PROPERTIES CXX_STANDARD 20)
   add_library(tempraCompiler STATIC

@@ -4,6 +4,7 @@
 #include "backend/Linker.h"
 #include "c/Archives.h"
 #include "c/Compile.h"
+#include "c/Progress.h"
 
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/StringExtras.h>
@@ -255,12 +256,14 @@ bool compileAll(const std::vector<Source>& sources, const llvm::Triple& triple, 
     options.isLibraryItself = true;
     std::atomic<size_t> next = 0;
     std::mutex lock;
+    Progress progress(sources.size());
     const auto work = [&]
     {
         for (size_t i = next++; i < sources.size(); i = next++)
         {
             std::string messages;
             const Source& source = sources[i];
+            progress.start(source.path);
             if (!compileInternal(source.path, options, source.flags, folder + "/" + source.object, messages))
             {
                 const std::scoped_lock guard(lock);

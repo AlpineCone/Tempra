@@ -2,6 +2,7 @@
 
 #include "c/Cache.h"
 #include "c/Compile.h"
+#include "c/Progress.h"
 
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/SmallVector.h>
@@ -17,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <format>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -29,9 +31,6 @@ namespace
 
 /// Changes whenever the files in the folder mean something else.
 constexpr llvm::StringRef Format = "1";
-
-/// From how many files on the user should know why this takes a while.
-constexpr size_t ManyFiles = 20;
 
 /// Works out the hashes of files, each of them only once.
 class Hashes
@@ -88,20 +87,15 @@ public:
         }
     }
 
+    /// Whether the result of an earlier time still is the right one.
+    bool find(const std::string& source, bool isQuiet, std::string& object, std::string& messages)
+    {
+        return read(recordOf(source, isQuiet), object, messages);
+    }
+
     bool compile(const std::string& source, bool isQuiet, std::string& object, std::string& messages)
     {
-        const std::string warnings =
-            isQuiet ? "quiet\n" : std::format("{} {}\n", static_cast<int>(options.warnings), options.warningsAreErrors);
-        const std::string record = folder + "/" + hashOf(common + warnings + source) + ".txt";
-        if (find(record, object, messages))
-        {
-            return true;
-        }
-        messages.clear();
-        if (++compiled == ManyFiles)
-        { // Counted by all threads together.
-            llvm::errs() << "compiling C files, which are kept for the next time\n";
-        }
+        const std::string record = recordOf(source, isQuiet);
         llvm::SmallString<128> unfinished;
         if (const std::error_code failure = llvm::sys::fs::createUniqueFile(folder + "/unfinished-%%%%%%%%", unfinished))
         {
@@ -136,25 +130,22 @@ public:
         return true;
     }
 
-    /// Removes what nobody used for a long time.
-    void cleanUp() const
-    {
-        if (compiled != 0)
-        {
-            removeUnused(folder);
-        }
-    }
-
 private:
     std::string folder;
     const COptions& options;
     const TargetOptions& target;
     std::string common; ///< What decides about the results of all files.
     Hashes hashes;
-    std::atomic<size_t> compiled = 0;
 
-    /// Whether the result of an earlier time still is the right one.
-    bool find(const std::string& record, std::string& object, std::string& messages)
+    /// The file that says how the object file of this source was made.
+    std::string recordOf(const std::string& source, bool isQuiet) const
+    {
+        const std::string warnings =
+            isQuiet ? "quiet\n" : std::format("{} {}\n", static_cast<int>(options.warnings), options.warningsAreErrors);
+        return folder + "/" + hashOf(common + warnings + source) + ".txt";
+    }
+
+    bool read(const std::string& record, std::string& object, std::string& messages)
     {
         const auto file = llvm::MemoryBuffer::getFile(record, false, false);
         if (!file)
@@ -215,6 +206,31 @@ private:
     }
 };
 
+/// Calls `work` with every number below `count`, on all processors.
+void onAllProcessors(size_t count, const std::function<void(size_t)>& work)
+{
+    std::atomic<size_t> next = 0;
+    const auto workAll = [&]
+    {
+        for (size_t i = next++; i < count; i = next++)
+        {
+            work(i);
+        }
+    };
+    std::vector<llvm::thread> threads;
+    const size_t wanted = std::min<size_t>(llvm::hardware_concurrency().compute_thread_count(), count);
+    for (size_t i = 1; i < wanted; ++i)
+    {
+        // The default is too small for Clang on some systems.
+        threads.emplace_back(std::optional<unsigned>(8u << 20), workAll);
+    }
+    workAll();
+    for (llvm::thread& thread : threads)
+    {
+        thread.join();
+    }
+}
+
 } // namespace
 
 bool compileSources(const std::vector<std::string>& sources, const std::set<std::string>& quiet, const COptions& options,
@@ -233,36 +249,42 @@ bool compileSources(const std::vector<std::string>& sources, const std::set<std:
     Keeper keeper(folder, options, target, llvm::all_of(sources, [](const std::string& path) { return llvm::sys::path::is_absolute(path); }));
     objects.assign(sources.size(), "");
     std::vector<std::string> said(sources.size());
-    std::atomic<size_t> next = 0;
-    std::atomic<bool> isGood = true;
-    const auto work = [&]
+    // Those that are there already come first, so that the others can be counted.
+    std::vector<char> isThere(sources.size());
+    onAllProcessors(sources.size(), [&](size_t i) { isThere[i] = keeper.find(sources[i], quiet.contains(sources[i]), objects[i], said[i]); });
+    std::vector<size_t> missing;
+    for (size_t i = 0; i < sources.size(); ++i)
     {
-        for (size_t i = next++; i < sources.size() && isGood; i = next++)
+        if (!isThere[i])
         {
+            missing.push_back(i);
+        }
+    }
+    Progress progress(missing.size());
+    std::atomic<bool> isGood = true;
+    onAllProcessors(missing.size(),
+        [&](size_t index)
+        {
+            if (!isGood)
+            {
+                return;
+            }
+            const size_t i = missing[index];
+            progress.start(sources[i]);
             if (!keeper.compile(sources[i], quiet.contains(sources[i]), objects[i], said[i]))
             {
                 said[i] += "tempra: '" + sources[i] + "' could not be compiled\n";
                 isGood = false;
             }
-        }
-    };
-    std::vector<llvm::thread> threads;
-    const size_t count = std::min<size_t>(llvm::hardware_concurrency().compute_thread_count(), sources.size());
-    for (size_t i = 1; i < count; ++i)
-    {
-        // The default is too small for Clang on some systems.
-        threads.emplace_back(std::optional<unsigned>(8u << 20), work);
-    }
-    work();
-    for (llvm::thread& thread : threads)
-    {
-        thread.join();
-    }
+        });
     for (const std::string& text : said)
     {
         messages += text;
     }
-    keeper.cleanUp();
+    if (!missing.empty())
+    {
+        removeUnused(folder); // What nobody used for a long time.
+    }
     return isGood;
 }
 
