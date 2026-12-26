@@ -127,16 +127,25 @@ void showTitles(this var app.App editor, shapes.Area area)
     }
     val isProblems = editor.panel.page == .Problems;
     var ?usize clicked = null;
+    var ?usize fixed = null;
     val list = editor.ui.startList(widgets.numberOf("findingsScroll"), var content.rows, area, editor.ui.look.rowHeight, content.items.length);
     for (index in content.rows.first..content.rows.end)
     {
         val item = &content.items[index];
         val goal = content.goalAt(index) ?? continue;
         val place = content.rows.areaOf(index);
-        val touch = editor.ui.row(widgets.numberOf("finding", index), widgets.withMargin(place, editor.ui.of(6)), list, false);
+        var free = widgets.withMargin(place, editor.ui.of(6));
+        if (isProblems && item.kind != .File && goal.path.endsWith(".tempra"))
+        {
+            // Before the row, so that a click on the button is not one on the row.
+            val size = editor.ui.of(24);
+            val button = widgets.inMiddle(free.takeRight(size + editor.ui.of(4)), size);
+            fixed = if (editor.ui.iconButton(widgets.numberOf("fixFinding", index), button, .Bulb, "Fix this", 14)) index else fixed;
+        }
+        val touch = editor.ui.row(widgets.numberOf("finding", index), free, list, false);
         editor.ui.name(item.content, place.common(list));
         clicked = if (touch.isClicked) index else clicked;
-        var row = widgets.withMargin(place, editor.ui.of(14));
+        var row = widgets.withMargin(free, editor.ui.of(8));
         val folder = string(paths.folder(editor.shownPath(goal.path)));
         if (item.kind == .File)
         {
@@ -184,6 +193,13 @@ void showTitles(this var app.App editor, shapes.Area area)
         }
     }
     editor.ui.endList();
+    if (fixed != null)
+    {
+        val goal = content.goalAt(fixed) ?? return null;
+        editor.goTo(goal.path, goal.span);
+        editor.run(.Fix);
+        return null;
+    }
     return if (clicked != null) (content.goalAt(clicked) ?? return null).clone() else null;
 }
 

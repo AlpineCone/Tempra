@@ -19,6 +19,14 @@
 - During a build, *Output* lists the C and C++ files as they are compiled, and the line at the bottom counts them.
 - The scroll bar for long lines has a strip of its own at the bottom, and is easier to see. It is also there when tabs or the types that the editor shows make a line too long.
 - A click to the right of a folded part puts the caret behind its closing brace. Enter starts a line below it, and the part stays folded.
+- `override`, taken with Enter or followed by a space, lists the methods of the base classes that can still be overridden, those that have to be first. The chosen one is written whole, with the caret in its body, and what its types need is imported.
+- `cast`, `truncate` and `bitCast` written next to a value take it into their parentheses, together with the type that is wanted there: `int32 a = cast count;` becomes `int32 a = cast<int32>(count);`.
+- Many more problems have a button that fixes them, about 50 kinds: names with a mistake in them, `val` that has to be `var`, values that need a cast or can be null, missing methods of a base class or an interface, functions that do not exist yet, and signs from other languages such as `++` and `? :`. The compiler checks each fix before it is shown, so that only those that work are there.
+- Each problem in *Problems* has a button that goes there and shows its fixes.
+
+**Extension for Visual Studio Code**
+
+- It has the same methods to override, casts and fixes.
 
 ## 0.1
 

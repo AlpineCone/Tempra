@@ -382,7 +382,7 @@ std::shared_ptr<const View> Workspace::viewOf(const Entry& entry, const std::str
     return view;
 }
 
-std::shared_ptr<const View> Workspace::tryText(const std::string& path, const std::string& text, std::optional<uint32_t> offset)
+Workspace::Entry Workspace::entryAlone(const std::string& path)
 {
     Entry entry = entryOf(path, true);
     if (entry.project == nullptr && entry.text.empty())
@@ -397,7 +397,17 @@ std::shared_ptr<const View> Workspace::tryText(const std::string& path, const st
             }
         }
     }
-    return check(entry, {{path, text}}, path, offset);
+    return entry;
+}
+
+std::shared_ptr<const View> Workspace::tryText(const std::string& path, const std::string& text, std::optional<uint32_t> offset)
+{
+    return check(entryAlone(path), {{path, text}}, path, offset);
+}
+
+std::shared_ptr<const View> Workspace::tryFiles(const std::string& path, const std::map<std::string, std::string>& texts)
+{
+    return check(entryAlone(path), texts, path, std::nullopt);
 }
 
 std::shared_ptr<const View> Workspace::tryTexts(const View& view, const std::map<std::string, std::string>& texts)

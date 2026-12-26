@@ -488,6 +488,247 @@ def test_problems(folder):
     expect("the server ends", editor.close() == 0)
 
 
+def test_fixes(folder):
+    """Changes that help against a problem. Each is a part of the code, the name of the change, and what comes out."""
+    editor = Editor()
+    path = folder / "fixes.tempra"
+    head = """import std.console;
+enum Color { Red, Green, Blue }
+enum E { Bad }
+struct P { int32 x = 1; int32 y; int32 total() { return this.x; } static P make() { return P { y = 2 }; } }
+open class Animal { public virtual str name(int32 a) { return ""; } public void walk(int32 steps) { } }
+abstract class Shape { public abstract int32 size(int64 a); public abstract void draw() var; }
+interface Named { str label(); }
+class Closed { }
+void change(var int32 a) { a += 1; }
+!int32 fails(int32 a) { if (a > 1) { fail E.Bad; } return a; }
+"""
+    inside = lambda code: "void f(int32 a, int64 big, ?int32 maybe, P p)\n{\n    " + code + "\n}\n"
+    cases = [
+        (inside("val b = 1; b = 2;"), "Declare 'b' with 'var'", inside("var b = 1; b = 2;")),
+        (inside("int32 b = 1; b = 2;"), "Declare 'b' with 'var'", inside("var int32 b = 1; b = 2;")),
+        (inside("int32 b = 1; change(b);"), "Write 'var' here and where it is declared", inside("var int32 b = 1; change(var b);")),
+        (inside("var int32 b = 1; change(b);"), "Write 'var'", inside("var int32 b = 1; change(var b);")),
+        ("struct Q { int32 x; void m() { this.x = 3; } }\n", "Let 'm' change its object", "struct Q { int32 x; void m() var { this.x = 3; } }\n"),
+        ("void g(int32 k) { k = 1; }\nvoid h() { var b = 2; g(b); }\n", "Write 'var' before the parameter 'k', also in the call",
+         "void g(var int32 k) { k = 1; }\nvoid h() { var b = 2; g(var b); }\n"),
+        ("void g(int32 k) { k = 1; }\nvoid h() { g(2); }\n", None, "Write 'var' before the parameter 'k', also in the call"),
+        ("void g() { int32 x = fails(1); _ = x; }\n", "Write 'try', and let 'g' fail", "!void g() { int32 x = try fails(1); _ = x; }\n"),
+        ("void g() { int32 x = fails(1); _ = x; }\n", None, "Write 'try'"),
+        ("int32 g(int32 a) { fail E.Bad; }\n", "Let 'g' fail", "!int32 g(int32 a) { fail E.Bad; }\n"),
+        (inside("int32 b = big; _ = b;"), "Convert it with 'cast<int32>'", inside("int32 b = cast<int32>(big); _ = b;")),
+        (inside("str s = a; _ = s;"), "Put it into a text", inside('str s = "{a}"; _ = s;')),
+        (inside("str s = 'c'; _ = s;"), "Write it as a text", inside('str s = "c"; _ = s;')),
+        (inside("if (a) { }"), "Write '!= 0'", inside("if (a != 0) { }")),
+        (inside("if (maybe) { }"), "Write '!= null'", inside("if (maybe != null) { }")),
+        (inside("int32 b = maybe; _ = b;"), "Return if it is null", inside("int32 b = maybe ?? return; _ = b;")),
+        (inside("int32 b = maybe; _ = b;"), "Use 0 if it is null", inside("int32 b = maybe ?? 0; _ = b;")),
+        (inside("*int32 b = a; _ = b;"), "Write '&'", inside("*int32 b = &a; _ = b;")),
+        (inside("*int32 b = &a; int32 c = b; _ = c;"), "Write '*'", inside("*int32 b = &a; int32 c = *b; _ = c;")),
+        (inside("int32 b = p.total; _ = b;"), "Call it with '()'", inside("int32 b = p.total(); _ = b;")),
+        (inside("_ = p.make();"), "Call it on 'P'", inside("_ = P.make();")),
+        (inside("p.total();"), "Ignore the result with '_ ='", inside("_ = p.total();")),
+        (inside("val b = Closed(); _ = b;"), "Write 'new'", inside("val b = new Closed(); _ = b;")),
+        (inside("a == 3;"), "Ignore the result with '_ ='", inside("_ = a == 3;")),
+        (inside("var b = 1; b == 3;"), "Write '='", inside("var b = 1; b = 3;")),
+        (inside("var b = 1; b++;"), "Write '+= 1'", inside("var b = 1; b += 1;")),
+        (inside("var b = 1; b--;"), "Write '-= 1'", inside("var b = 1; b -= 1;")),
+        (inside("if (a = 3) { }"), "Write '=='", inside("if (a == 3) { }")),
+        (inside("if (1 < a < 5) { }"), "Compare both with '&&'", inside("if (1 < a && a < 5) { }")),
+        (inside("val b = a > 1 ? 2 : 3; _ = b;"), "Write it with 'if' and 'else'", inside("val b = if (a > 1) 2 else 3; _ = b;")),
+        (inside("for (int i = 0; i < 5; i++) { }"), "Loop over a range", inside("for (i in 0..5) { }")),
+        (inside("for (int i = a - 1; i >= 0; i--) { }"), "Loop over a range", inside("for (i in 0..a reversed) { }")),
+        (inside("for (i = 0; i <= a; i += 2) { }"), "Loop over a range", inside("for (i in 0..=a by 2) { }")),
+        (inside("int32 * b = &a; _ = b;"), "Write '*int32'", inside("*int32 b = &a; _ = b;")),
+        (inside("val b = 1\n    _ = b;"), "Write ';'", inside("val b = 1;\n    _ = b;")),
+        (inside("var b = 1; change(var b;"), "Write ')'", inside("var b = 1; change(var b);")),
+        (inside("if (a == 1) return;"), "Write braces around it", inside("if (a == 1) { return; }")),
+        (inside("console.printline(\"\");"), "Change to 'printLine'", inside("console.printLine(\"\");")),
+        (inside("console.printLine(\"{p.totl()}\");"), "Change to 'total'", inside("console.printLine(\"{p.total()}\");")),
+        (inside("Color b = .Gren; _ = b;"), "Change to 'Green'", inside("Color b = .Green; _ = b;")),
+        (inside("var List<int32> l = [1]; l.push(2);"), "Change to 'add'", inside("var List<int32> l = [1]; l.add(2);")),
+        (inside("xyz = 3;"), "Declare 'xyz' as a variable", inside("var xyz = 3;")),
+        (inside("show(a, big, \"b\");"), "Write the function 'show'", inside("show(a, big, \"b\");") + "\nvoid show(int32 a, int64 big, str b)\n{\n}\n"),
+        (inside("int32 b = scale(a); _ = b;"), "Write the function 'scale'",
+         inside("int32 b = scale(a); _ = b;") + "\nint32 scale(int32 a)\n{\n    panic(\"'scale' is not written yet\");\n}\n"),
+        (inside("show(a + 1);"), None, "Write the function 'show'"),
+        (inside("int b = 1; _ = b;"), "Write 'int32'", inside("int32 b = 1; _ = b;")),
+        (inside("switch (Color.Red) { .Red => { }, }"), "Add 'else' for all others", inside("switch (Color.Red) { .Red => { }, else => {} }")),
+        ("class Dog : Animal { public override str name(int64 b) { return \"\"; } }\n", "Change it to 'str name(int32 b)'",
+         "class Dog : Animal { public override str name(int32 b) { return \"\"; } }\n"),
+        ("class Dog : Animal { public str name(int32 b) { return \"\"; } }\n", "Write 'override'", "class Dog : Animal { public override str name(int32 b) { return \"\"; } }\n"),
+        ("class Dog : Closed { }\n", "Make 'Closed' an 'open class'", None),
+        ("class Dog : Animal { public override void walk(int32 steps) { } }\n", "Make 'walk' of 'Animal' 'virtual'", None),
+        ("class Box : Shape\n{\n    int32 a; // One.\n}\n", "Write the 2 missing methods",
+         "class Box : Shape\n{\n    int32 a; // One.\n\n    public override int32 size(int64 a)\n    {\n        panic(\"'size' is not written yet\");\n    }\n\n"
+         "    public override void draw() var\n    {\n    }\n}\n"),
+        ("struct Tag : Named { }\n", "Write the method 'label'", "struct Tag : Named\n{\n    public str label()\n    {\n        panic(\"'label' is not written yet\");\n    }\n}\n"),
+        ("struct Kept { str s; }\n", "Own the text with 'string'", "struct Kept { string s; }\n"),
+        ("struct Kept { *int32 s; }\n", "Own it with 'own'", "struct Kept { own *int32 s; }\n"),
+        ("struct Kept { private int32 s; }\n", "Remove 'private'", "struct Kept { int32 s; }\n"),
+        ("*int32 pick(*int32 a, *int32 b) { return a; }\n", "It points into 'a'", "*int32 pick(*int32 a, *int32 b) from a { return a; }\n"),
+        ("void main()\n{\n    val b = 1;\n}\n", "Remove 'b'", "void main()\n{\n}\n"),
+        ("void main()\n{\n    val b = P.make();\n}\n", "Keep only the call", "void main()\n{\n    _ = P.make();\n}\n"),
+    ]
+
+    def errors(text):
+        path.write_text(text, encoding="utf-8")
+        done = subprocess.run([compiler, "check", str(path)], capture_output=True, encoding="utf-8")
+        return set(re.findall(r": error: (.*)", done.stderr))
+
+    for code, title, wanted in cases:
+        editor.open(path, head + code)
+        everything = {"start": {"line": 0, "character": 0}, "end": {"line": 999, "character": 0}}
+        actions = editor.ask("textDocument/codeAction", {"textDocument": {"uri": address(path)}, "range": everything, "context": {"diagnostics": []}})
+        titles = [each["title"] for each in actions]
+        if title is None:
+            expect(f"no {wanted!r} in {code!r}", wanted not in titles, titles)
+            continue
+        found = next((each for each in actions if each["title"] == title), None)
+        changed = found and applied(head + code, found["edit"]["changes"][address(path)], editor)
+        expect(f"{title!r} in {code!r}", found and (wanted is None or changed == head + wanted), changed or titles)
+        after = errors(changed or "")
+        expect(f"nothing new is wrong after {title!r} in {code!r}", after <= errors(head + code), sorted(after))
+
+    # What is declared in another file changes there.
+    project = folder / "zoo"
+    (project / "source").mkdir(parents=True)
+    (project / "project.tempra").write_text('Project project = Project { name = "zoo" };\n', encoding="utf-8")
+    other = project / "source/cages.tempra"
+    other.write_text("/// Counts.\nint32 count() { return 1; }\npublic class Cage { }\n", encoding="utf-8")
+    path = project / "source/main.tempra"
+    for code, title, wanted in (
+        ("import cages;\n\nvoid main() { _ = cages.count(); }\n", "Make 'count' 'internal'", "/// Counts.\ninternal int32 count() { return 1; }\npublic class Cage { }\n"),
+        ("import cages;\n\nclass Big : cages.Cage { }\nvoid main() { }\n", "Make 'Cage' an 'open class'", "/// Counts.\nint32 count() { return 1; }\npublic open class Cage { }\n"),
+    ):
+        path.write_text(code, encoding="utf-8")
+        editor.open(path, code)
+        actions = editor.ask("textDocument/codeAction", {"textDocument": {"uri": address(path)}, "range": everything, "context": {"diagnostics": []}})
+        found = next((each["edit"]["changes"] for each in actions if each["title"] == title), None)
+        changed = found and applied(other.read_text(encoding="utf-8"), found.get(address(other), []), editor)
+        expect(f"{title!r} in another file", changed == wanted, changed or [each["title"] for each in actions])
+    expect("the server ends", editor.close() == 0)
+
+
+def taken(text, item, position, editor):
+    """The text after somebody chooses a suggestion for the word that ends at a place, and where the cursor is then."""
+    line = text.split("\n")[position["line"]]
+    start = position["character"] - len(re.search(r"\w*$", line[: position["character"]])[0])
+    indentation = line[: len(line) - len(line.lstrip(" "))]
+    code = item.get("insertText", item["label"]).replace("\n", "\n" + indentation)
+    code = re.sub(r"\$\{\d+:([^}]*)\}", r"\1", code).replace("$0", "\0")
+    code = re.sub(r"\\([$}\\])", r"\1", code)
+    edit = {"range": {"start": {"line": position["line"], "character": start}, "end": position}, "newText": code}
+    return applied(text, item.get("additionalTextEdits", []) + [edit], editor).replace("\0", "|")
+
+
+def test_overrides(folder):
+    """The methods that a class can override."""
+    project = folder / "gallery"
+    (project / "source/models").mkdir(parents=True)
+    (project / "project.tempra").write_text('Project project = Project { name = "gallery" };\n', encoding="utf-8")
+    (project / "source/models/size.tempra").write_text("public struct Size { public int32 width; }\npublic enum Kind { Big, Small }\n", encoding="utf-8")
+    (project / "source/kind.tempra").write_text("public enum Bad { Full }\n", encoding="utf-8")
+    (project / "source/shapes.tempra").write_text("""import models.size;
+import std.files as disk;
+import kind;
+
+public abstract class Shape<T>
+{
+    /// Tells how big it is.
+    public abstract size.Size measure(size.Kind kind, *T item, ?size.Size other = null, []size.Size all, disk.File file);
+    protected virtual void draw(var int32 count, own *Shape<T> next) var { }
+    public virtual kind.Bad!void save(str path) { }
+    internal virtual unsafe *int32 pick(*int32 a, *int32 b) from a { return a; }
+    public virtual int32 width => 3;
+    virtual void hidden() { }
+    public void fixed() { }
+    public virtual int32 done() { return 1; }
+}
+""", encoding="utf-8")
+    path = project / "source/main.tempra"
+    rest = 'struct Item { int32 a; }\nclass Box : shapes.Shape<Item>\n{\n    public override int32 done() { return 2; }\n    '
+    head = "import shapes;\n\n" + rest
+    path.write_text("void main() { }\n", encoding="utf-8")
+    editor = Editor(folders=[project])
+
+    def suggested(code, **more):
+        places = editor.open(path, code)
+        found = editor.at("completion", path, places["1"], **more)
+        return places["1"], {each["label"]: each for each in (found or {"items": []})["items"]}
+
+    after_space = {"context": {"triggerKind": 2, "triggerCharacter": " "}}
+    place, found = suggested(head + "override <1>\n}\n", **after_space)
+    expect("methods to override", list(found) == ["measure", "draw", "save", "pick", "width"], list(found))
+    methods = {
+        "measure": "public override size.Size measure(size.Kind kind, *Item item, ?size.Size other, []size.Size all, files.File file)\n    {\n        |\n    }\n",
+        "draw": "protected override void draw(var int32 count, own *shapes.Shape<Item> next) var\n    {\n        |\n    }\n",
+        "pick": "internal override unsafe *int32 pick(*int32 a, *int32 b) from a\n    {\n        |\n    }\n",
+        "save": "public override kind.Bad!void save(str path)\n    {\n        |\n    }\n",
+        "width": "public override int32 width => |;\n",
+    }
+    text = editor.texts[path]
+    for name, code in methods.items():
+        changed = taken(text, found[name], place, editor)
+        expect(f"override {name}", changed.endswith("return 2; }\n    " + code + "}\n"), changed)
+        expect(f"imports for {name}", changed.startswith("import shapes;\nimport models.size;\nimport std.files;\n\nstruct") == (name == "measure"), changed)
+        expect(f"one import for {name}", ("import kind;\n" in changed) == (name == "save"), changed)
+        # What was put in has to be right, apart from what is in it.
+        editor.change(path, changed.replace("|", "3" if name == "width" else "" if "void" in code else 'panic("later");') + "void main() { }\n")
+        editor.settle()
+        problems_now = [each["message"] for each in editor.diagnostics[address(path)] if "lacks the abstract method" not in each["message"] and each["severity"] == 1]
+        expect(f"override {name} without a problem", not problems_now, problems_now)
+    details = editor.ask("completionItem/resolve", found["measure"])
+    expect("details of a method to override", "Tells how big it is." in details["documentation"]["value"], details)
+    place, found = suggested(head + "public override dr<1>\n}\n")
+    changed = taken(editor.texts[path], found["draw"], place, editor)
+    expect("override with the access written", "    public override void draw(var" in changed, changed)
+    expect("types behind override", "int32" in found and "shapes" in found, sorted(found))
+    place, found = suggested("import models.size as sizes;\nimport std.files as f;\nimport shapes;\n\n" + rest + "override <1>\n}\n")
+    changed = taken(editor.texts[path], found["measure"], place, editor)
+    expect("override with other names of modules", "sizes.Size measure(sizes.Kind kind," in changed and "f.File file)" in changed and changed.count("import") == 3, changed)
+    place, found = suggested(head + "override <1>\n    {\n    }\n}\n")
+    expect("override in front of a body", found["save"]["insertText"] == "kind.Bad!void save(str path)$0", found["save"])
+    place, found = suggested(head + "overr<1>\n}\n")
+    expect("override asks for the methods", found["override"]["insertText"] == "override $0" and found["override"]["command"]["command"] == "editor.action.triggerSuggest", found["override"])
+    place, found = suggested("open class A { public virtual void f() { } }\nclass B : A { override <1> }\n", **after_space)
+    expect("override in one line", list(found) == ["f"], list(found))
+    place, found = suggested("enum E { Bad }\nopen class A { public virtual !void f() { fail E.Bad; } }\nclass B : A { override <1> }\n", **after_space)
+    expect("override with errors that are not named", found["f"]["insertText"].startswith("E!void f()"), found["f"])
+    for code in ("struct A {\n    override <1>\n}\n", "class A {\n    override <1>\n}\n", "void f() {\n    int32 a = <1>\n}\n", "// override <1>\n"):
+        expect(f"nothing after a space in {code!r}", not suggested(code, **after_space)[1], code)
+    expect("the server ends", editor.close() == 0)
+
+
+def test_casts(folder):
+    """A cast takes the value next to it, and the type that is wanted there."""
+    editor = Editor()
+    path = folder / "casts.tempra"
+    head = "struct P { int64 x; int64 get(int32 a) { return this.x; } }\nvoid take(int32 a, int32 b) { }\nvoid f(P p, int64 c, int64 big)\n{\n    "
+    for code, wanted in (
+        ("int32 a = cast<1> c;", "int32 a = cast<int32>(c)|;"),
+        ("int32 a = cast<1>c;", "int32 a = cast<int32>(c)|;"),
+        ("int32 a = ca<1>big + c;", "int32 a = cast<int32>(big + c)|;"),
+        ("int32 a = c<1> c + 1;", "int32 a = cast<int32>(c)| + 1;"),
+        ("int32 a = cast<1> p.x + c;", "int32 a = cast<int32>(p.x + c)|;"),
+        ("take(1, ca<1> p.get(1));", "take(1, cast<int32>(p.get(1))|);"),
+        ("int32 a = c cast<1>;", "int32 a = cast<int32>(c)|;"),
+        ("take(p.get(2) ca<1>, 1);", "take(cast<int32>(p.get(2))|, 1);"),
+        ("int32 a = cast<1> (c + 1);", "int32 a = cast<int32>(c + 1)|;"),
+        ("int32 a = cast<1> -c;", "int32 a = cast<int32>(-c)|;"),
+        ("val a = cast<1> c;", "val a = cast<Type>(c)|;"),
+        ("int32 a = 2 * cast<1> c;", "int32 a = 2 * cast<int32>(c)|;"),
+    ):
+        text = head + code + "\n}\n"
+        found = suggestions(editor, path, text).get("cast", {"label": "nothing"})
+        changed = taken(editor.texts[path], found, editor.position(text, text.index("<1>")), editor)
+        expect(f"cast in {code!r}", changed == head + wanted + "\n}\n", changed)
+    for code in ("int32 a = c<1> - 1;", "int32 a = ca<1>;", "val a = c<1>(1);", "take(c<1>, 1);", "int32 c<1>;"):
+        found = suggestions(editor, path, head + code + "\n}\n").get("cast")
+        expect(f"no value for a cast in {code!r}", found is None or "additionalTextEdits" not in found, found)
+    expect("the server ends", editor.close() == 0)
+
+
 def test_c(folder):
     editor = Editor()
     (folder / "table.h").write_text("/// How big it is.\nint tableSize(const char* name, double factor);\n#define TABLE_LIMIT 12\ntypedef struct Table { int rows; } Table;\n"
@@ -881,7 +1122,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(2**31)
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name).resolve()
-        for test in (test_names, test_suggestions, test_problems, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
+        for test in (test_names, test_suggestions, test_problems, test_fixes, test_overrides, test_casts, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
             try:
                 test(folder)
             except (Failure, queue.Empty) as problem:

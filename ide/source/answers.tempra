@@ -68,6 +68,7 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
             // More letters can have been typed since the question.
             if (isThere && index == editor.current)
             {
+                editor.suggestionsFrom = question.caret;
                 editor.showSuggestions(items);
             }
         }

@@ -3,7 +3,7 @@
 This extension connects the compiler of [Tempra](https://github.com/AlpineCone/Tempra) with Visual Studio Code. The compiler contains the language server, so both always agree.
 
 - Completion with documentation, also for headers of C and C++
-- Errors and warnings while you type, with fixes
+- Errors and warnings while you type, with fixes that the compiler has tried
 - Renaming, references, callers, definitions, outlines and hints about types
 - Formatting
 - Buttons to run and to debug a file or a project, and tasks for `build`, `run` and `test`
