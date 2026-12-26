@@ -175,6 +175,8 @@ std::vector<Source> webSources(const std::vector<std::string>& common)
     std::erase_if(sources, [](const Source& source) { return llvm::StringRef(source.path).contains("/musl/src/ldso/"); });
     flags.insert(flags.end(), {"-std=gnu11", "-D_GNU_SOURCE"});
     sources.push_back({"web/runtime.c", "start.o", flags});
+    flags.push_back("-mexception-handling");
+    sources.push_back({"web/setjmp.c", "setjmp.o", flags});
     return sources;
 }
 

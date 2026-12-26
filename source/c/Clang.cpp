@@ -222,6 +222,8 @@ std::vector<std::string> clangCommand(const COptions& options)
     else if (triple.isWasm())
     {
         command.push_back("-msimd128"); // See WebFeatures.
+        // Clang then prepares files for 'setjmp', which becomes an exception. See 'web/setjmp.c'.
+        command.insert(command.end(), {"-mllvm", "-wasm-enable-sjlj"});
         if (options.isCpp)
         {
             // Clang defines this for Linux, because the library of C++ needs it.
