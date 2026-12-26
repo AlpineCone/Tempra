@@ -276,6 +276,17 @@ void main()
         if written.count("compiling [") != (1 if step else 0):
             problems.append(f"after a change in {step!r}, the build wrote\n{written}")
 
+    # The time decides about the result only where a file asks for it, and not where it only names it.
+    more = app / "c" / "more.c"
+    for content, isMadeAgain in [("// __TIME__ and __DATE__\nint more(void) { return 2; }\n", False), ("const char *more(void) { return __TIME__; }\n", True)]:
+        more.write_text(content, encoding="utf-8", newline="\n")
+        time.sleep(1.1)
+        expect(app, ["build"], "compiling [1/1] c/more.c\n")
+        with open(app / "source" / "main.tempra", "a", encoding="utf-8") as file:
+            file.write("// Changed\n")
+        if ("compiling [" in expect(app, ["build"], "")) != isMadeAgain:
+            problems.append(f"a file was {'not ' if isMadeAgain else ''}compiled again with\n{content}")
+
 
 def test_packages(folder, expect, change, problems) -> None:
     """Copies packages from Git repositories, updates them and removes them."""

@@ -37,7 +37,7 @@ constexpr llvm::StringRef Format = "1";
 class Hashes
 {
 public:
-    /// Gives nothing if the file cannot be read, or if its result depends on the time.
+    /// Gives nothing if the file cannot be read.
     std::optional<std::string> of(const std::string& path)
     {
         {
@@ -50,11 +50,7 @@ public:
         std::optional<std::string> hash;
         if (const auto file = llvm::MemoryBuffer::getFile(path, false, false))
         {
-            const llvm::StringRef text = (*file)->getBuffer();
-            if (!text.contains("__DATE__") && !text.contains("__TIME__"))
-            {
-                hash = hashOf(text);
-            }
+            hash = hashOf((*file)->getBuffer());
         }
         const std::scoped_lock guard(lock);
         return known.emplace(path, hash).first->second;
@@ -106,7 +102,8 @@ public:
         const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(unfinished); });
         const llvm::sys::TimePoint<> start = std::chrono::system_clock::now();
         std::vector<std::string> readFiles;
-        if (!compileC(source, isQuiet, options, target, std::string(unfinished), messages, readFiles))
+        bool usesTime = false;
+        if (!compileC(source, isQuiet, options, target, std::string(unfinished), messages, readFiles, usesTime))
         {
             return false;
         }
@@ -127,7 +124,10 @@ public:
                 return false;
             }
         }
-        write(record, name, readFiles, start, messages);
+        if (!usesTime) // Otherwise the next result is another one.
+        {
+            write(record, name, readFiles, start, messages);
+        }
         return true;
     }
 
