@@ -1,0 +1,5 @@
+{
+  "expenses": [
+    { "day": "2026-12-01", "category": "Home", "amount": { "cents": 65000 } }
+  ]
+}

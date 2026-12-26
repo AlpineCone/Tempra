@@ -1,0 +1,5 @@
+Project project = Project
+{
+    name = "tables",
+    outputs = [Output { name = "tables", kind = .StaticLibrary }],
+};

@@ -1,0 +1,5 @@
+Hund = dog
+Katze = cat
+Vogel = bird
+
+Schildkröte = turtle

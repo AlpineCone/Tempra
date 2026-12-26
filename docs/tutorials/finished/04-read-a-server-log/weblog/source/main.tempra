@@ -1,0 +1,36 @@
+import reports;
+import requests;
+import std.console;
+import std.files;
+import std.time;
+
+!void main([]string arguments)
+{
+    if (arguments.length != 1)
+    {
+        console.printErrorLine("Say which log to read, such as: weblog small.log");
+        return;
+    }
+    val watch = time.Stopwatch();
+    val text = try files.readText(arguments[0]);
+    var List<own *reports.Report> all = [new reports.Visitors {}, new reports.PopularPages {}, new reports.Problems {}];
+    var broken = 0;
+    for (line in text.lines())
+    {
+        val request = requests.parseLine(line);
+        if (request == null)
+        {
+            broken += 1;
+            continue;
+        }
+        for (var report in all)
+        {
+            report.add(request);
+        }
+    }
+    for (report in all)
+    {
+        report.print();
+    }
+    console.printErrorLine("({broken} broken lines, {watch.elapsed():.1})");
+}

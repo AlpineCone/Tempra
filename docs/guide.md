@@ -1568,7 +1568,7 @@ tempra add ../shapes                                A project on this computer
 
 That is all: your code can import it now, and so can the editor. If the package needs others, it brings them along. `tempra update` fetches newer versions, and `tempra remove sdl` takes one away. Nothing is ever downloaded while you build, so a project that built yesterday builds today.
 
-A library is made in the same way as a program. `tempra new shapes --library` begins one, and `kind = .StaticLibrary` in its `Output` makes a file that programs in C and C++ can use too. What the library needs is inside that file, so whoever uses it does not have to know about it.
+A library is made in the same way as a program. `tempra new --library shapes` begins one, and `kind = .StaticLibrary` in its `Output` makes a file that programs in C and C++ can use too. What the library needs is inside that file, so whoever uses it does not have to know about it.
 
 ### Tests
 

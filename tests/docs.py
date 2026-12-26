@@ -101,10 +101,13 @@ def main() -> int:
     problems = []
     samples = []
     for page in sorted((ROOT / "docs").rglob("*.md")) + [ROOT / "README.md"]:
+        if "finished" in page.parts:
+            continue  # Files of the programs in the tutorials.
         text = page.read_text(encoding="utf-8")
-        samples += [Sample(page, text, found) for found in BLOCK.finditer(text) if not found["skip"]]
+        if page.parent.name != "tutorials":  # `tutorials.py` does what those say.
+            samples += [Sample(page, text, found) for found in BLOCK.finditer(text) if not found["skip"]]
         # Links to headings
-        for target in re.findall(r"\]\(([^)\s]+)\)", re.sub(r"```.*?```", "", text, flags=re.DOTALL)):
+        for target in re.findall(r"\]\(([^)\s]+)\)", re.sub(r"```.*?```|`[^`\n]*`", "", text, flags=re.DOTALL)):
             path, _, place = target.partition("#")
             if ":" in path:
                 continue

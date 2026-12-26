@@ -1,0 +1,6 @@
+Project project = Project
+{
+    name = "preview",
+    targets = ["web"],
+    files = ["page.js"],
+};

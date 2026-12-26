@@ -1,0 +1,55 @@
+import std.console;
+import std.math;
+
+void main()
+{
+    val meal = centsOf(askNumber("How much was the meal?", 0));
+    val percent = askNumber("How many percent is the tip?", 0);
+    val people = cast<int64>(askNumber("How many people pay?", 1));
+
+    val total = meal + cast<int64>(math.round(cast<float64>(meal) * percent / 100));
+    val share = total / people;
+    val left = total % people;
+
+    console.printLine("The total is {amountOf(total)}.");
+    if (left == 0)
+    {
+        console.printLine("Each one pays {amountOf(share)}.");
+    }
+    else
+    {
+        console.printLine("{left} of you pay {amountOf(share + 1)}, and {people - left} pay {amountOf(share)}.");
+    }
+}
+
+/// Asks until the answer is a number that is not below the smallest one.
+float64 askNumber(str question, float64 smallest)
+{
+    while (true)
+    {
+        console.print("{question} ");
+        val answer = console.readLine() ?? panic("there is no more input");
+        val number = answer.trim().parse<float64>() catch (_)
+        {
+            console.printLine("'{answer}' is not a number.");
+            continue;
+        };
+        if (number >= smallest)
+        {
+            return number;
+        }
+        console.printLine("It has to be at least {smallest}.");
+    }
+}
+
+/// Turns an amount such as 84.5 into cents.
+int64 centsOf(float64 amount)
+{
+    return cast<int64>(math.round(amount * 100));
+}
+
+/// Writes cents as an amount, such as 84.50.
+string amountOf(int64 cents)
+{
+    return "{cents / 100}.{cents % 100:02}";
+}

@@ -1,0 +1,224 @@
+/// Where a cell is. The first one, A1, has the column 0 and the row 0.
+public struct Place : Formattable
+{
+    public usize column;
+    public usize row;
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        writer.write("{cast<char8>(cast<usize>('A') + column)}{row + 1}");
+    }
+}
+
+public enum Operator
+{
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+/// A formula, taken apart. As a text, it has parentheses around each calculation.
+public enum Expression : Formattable
+{
+    Number(float64 value),
+    Cell(Place place),
+    Calculation(own *Calculation calculation),
+    Call(string name, Place first, Place last), // Such as SUM(D2:D3).
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        switch (this)
+        {
+            .Number(value) => writer.write("{value}"),
+            .Cell(place) => writer.write("{place}"),
+            .Calculation(calculation) =>
+            {
+                val sign = switch (calculation.operation)
+                {
+                    .Add => "+",
+                    .Subtract => "-",
+                    .Multiply => "*",
+                    .Divide => "/",
+                };
+                writer.write("({calculation.left} {sign} {calculation.right})");
+            }
+            .Call(name, first, last) => writer.write("{name}({first}:{last})"),
+        }
+    }
+}
+
+/// Two parts, and what to do with them. Each part can be a calculation again.
+public struct Calculation
+{
+    public Operator operation;
+    public Expression left;
+    public Expression right;
+}
+
+public enum FormulaError
+{
+    Unexpected(usize position),
+}
+
+/// Reads a formula such as "B2 * (1 + 0.19)".
+public FormulaError!Expression parse(str text)
+{
+    var reader = Reader { text = text };
+    val result = try reader.sum();
+    if (reader.next() != null)
+    {
+        fail .Unexpected(reader.position);
+    }
+    return result;
+}
+
+ref struct Reader
+{
+    str text;
+    usize position = 0;
+
+    /// The next letter that is no space, or null at the end. It is not taken.
+    ?char8 next() var
+    {
+        while (position < text.length && text[position].isSpace())
+        {
+            position += 1;
+        }
+        return if (position < text.length) text[position] else null;
+    }
+
+    /// Takes the next letter, if it is this one.
+    bool take(char8 letter) var
+    {
+        if (next() != letter)
+        {
+            return false;
+        }
+        position += 1;
+        return true;
+    }
+
+    /// Takes this letter, or fails.
+    FormulaError!void need(char8 letter) var
+    {
+        if (!take(letter))
+        {
+            fail .Unexpected(position);
+        }
+    }
+
+    /// Takes all letters for which the function gives true.
+    str takeWhile(bool(char8) test) var
+    {
+        val start = position;
+        while (position < text.length && test(text[position]))
+        {
+            position += 1;
+        }
+        return text[start..position];
+    }
+
+    /// Products with + and - between them.
+    FormulaError!Expression sum() var
+    {
+        var left = try product();
+        while (true)
+        {
+            val operation = if (take('+')) Operator.Add else if (take('-')) Operator.Subtract else return left;
+            left = .Calculation(new Calculation { operation = operation, left = left, right = try product() });
+        }
+    }
+
+    /// Values with * and / between them.
+    FormulaError!Expression product() var
+    {
+        var left = try value();
+        while (true)
+        {
+            val operation = if (take('*')) Operator.Multiply else if (take('/')) Operator.Divide else return left;
+            left = .Calculation(new Calculation { operation = operation, left = left, right = try value() });
+        }
+    }
+
+    /// A number, a cell, a function, or anything in parentheses.
+    FormulaError!Expression value() var
+    {
+        val first = next() ?? fail .Unexpected(position);
+        val start = position;
+        if (take('('))
+        {
+            val inside = try sum();
+            try need(')');
+            return inside;
+        }
+        if (take('-'))
+        {
+            return .Calculation(new Calculation { operation = .Subtract, left = .Number(0), right = try value() });
+        }
+        if (first.isDigit())
+        {
+            val digits = takeWhile((letter) => letter.isDigit() || letter == '.');
+            return .Number(digits.parse<float64>() catch (_) fail .Unexpected(start));
+        }
+        val name = takeWhile((letter) => letter.isLetter());
+        if (!take('('))
+        {
+            position = start; // It is no function, so read it again as a cell.
+            return .Cell(try place());
+        }
+        val from = try place();
+        try need(':');
+        val to = try place();
+        try need(')');
+        return .Call(name.toUpper(), from, to);
+    }
+
+    /// A place such as "B2".
+    FormulaError!Place place() var
+    {
+        val letter = (next() ?? fail .Unexpected(position)).toUpper();
+        if (!letter.isUpper())
+        {
+            fail .Unexpected(position);
+        }
+        position += 1;
+        val start = position;
+        val row = takeWhile((digit) => digit.isDigit()).parse<usize>() catch (_) fail .Unexpected(start);
+        if (row == 0)
+        {
+            fail .Unexpected(start);
+        }
+        return Place { column = cast<usize>(letter) - cast<usize>('A'), row = row - 1 };
+    }
+}
+
+/// The formula with all parentheses, for tests.
+string shown(str text)
+{
+    val expression = parse(text) catch (error)
+    {
+        switch (error)
+        {
+            .Unexpected(position) => return "wrong at {position}",
+        }
+    };
+    return "{expression}";
+}
+
+test "formulas"
+{
+    expect(shown("1 + B2 * 3") == "(1.0 + (B2 * 3.0))");
+    expect(shown("(1 + b2) * 3") == "((1.0 + B2) * 3.0)");
+    expect(shown("10 - 3 - 2") == "((10.0 - 3.0) - 2.0)");
+    expect(shown("sum(D2:D13)/2") == "(SUM(D2:D13) / 2.0)");
+}
+
+test "wrong formulas"
+{
+    expect(shown("") == "wrong at 0");
+    expect(shown("1 +") == "wrong at 3");
+    expect(shown("(1 + 2") == "wrong at 6");
+    expect(shown("1 2") == "wrong at 2");
+    expect(shown("B") == "wrong at 1");
+}

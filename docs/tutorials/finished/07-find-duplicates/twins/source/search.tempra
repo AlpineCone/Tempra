@@ -1,0 +1,113 @@
+import std.atomics;
+import std.checksums;
+import std.console;
+import std.files;
+import std.paths;
+import std.threads;
+
+public struct FoundFile
+{
+    public string path;
+    public uint64 size;
+    public ?[32]uint8 checksum = null; // Until somebody has read the file.
+}
+
+/// Adds all files in a folder, and in the folders in it.
+public files.FileError!void findFiles(str folder, var List<FoundFile> found)
+{
+    for (entry in try files.entries(folder))
+    {
+        val path = paths.join(folder, entry.name);
+        switch (entry.kind)
+        {
+            .Folder => try findFiles(path, var found),
+            .File =>
+            {
+                val size = (try files.information(path)).size;
+                found.add(FoundFile { path = path, size = size });
+            }
+            .Other => {} // Links, devices and the like.
+        }
+    }
+}
+
+/// The checksum of what is in a file.
+files.FileError![32]uint8 checksumOf(str path)
+{
+    var file = try files.open(path);
+    var checksum = checksums.Sha256();
+    var own []uint8 buffer = new [0; 1 << 16];
+    while (true)
+    {
+        val length = try file.read(&var buffer[..]);
+        if (length == 0)
+        {
+            return checksum.result();
+        }
+        checksum.add(buffer[..length]);
+    }
+}
+
+/// Files with the same content.
+public struct Group
+{
+    public uint64 size; // Of one of them.
+    public List<string> paths = [];
+
+    /// How much space there would be if only one of them was left.
+    public uint64 waste => size * (paths.length - 1);
+}
+
+/// Finds the files that are there more than once. Those that waste the most come first.
+public List<Group> findGroups(own List<FoundFile> found)
+{
+    var files = found;
+    removeSingles(var files);
+    readChecksums(var files);
+
+    var groups = List<Group>();
+    var places = Map<[32]uint8, usize>(); // Where the group with a checksum is in the list.
+    for (file in files)
+    {
+        val checksum = file.checksum ?? continue;
+        val place = *places.getOrAdd(checksum, groups.length);
+        if (place == groups.length)
+        {
+            groups.add(Group { size = file.size });
+        }
+        groups[place].paths.add(file.path.clone());
+    }
+    groups.removeWhere((group) => group.paths.length == 1);
+    groups.sortBy((a, b) => a.waste > b.waste);
+    return groups;
+}
+
+/// Removes the files that are the only ones of their size, and those with nothing in them.
+void removeSingles(var List<FoundFile> files)
+{
+    var counts = Map<uint64, int32>();
+    for (file in files)
+    {
+        *counts.getOrAdd(file.size, 0) += 1;
+    }
+    files.removeWhere((file) => file.size == 0 || *(counts.get(file.size) ?? return true) == 1);
+}
+
+void readChecksums(var List<FoundFile> files)
+{
+    val done = atomics.Atomic<usize>(0);
+    val count = files.length;
+    threads.changeEach(var files, (file) =>
+    {
+        file.checksum = checksumOf(file.path) catch (_) null;
+        val number = done.add(1) + 1;
+        if (console.isShown() && number % 100 == 0)
+        {
+            console.print("\r{number} of {count} files");
+        }
+    });
+    if (console.isShown())
+    {
+        console.clearLine();
+    }
+}

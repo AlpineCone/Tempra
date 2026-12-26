@@ -1,0 +1,20 @@
+import std.files;
+import std.random;
+
+/// Writes a log with a million lines.
+!void main()
+{
+    val paths = ["/index.html", "/style.css", "/shoes.html", "/hats.html", "/order"];
+    val statuses = [200, 200, 200, 200, 304, 404, 500];
+    var random = random.Random(1);
+    var log = files.FileWriter(try files.open("large.log", .Write));
+    for (i in 0..1_000_000)
+    {
+        val path = *(random.pick(paths) ?? return);
+        val status = *(random.pick(statuses) ?? return);
+        log.write("10.0.{random.between(0, 9)}.{random.between(1, 254)} - - ");
+        log.write("[24/Dec/2026:{i / 41_667:02}:{i / 695 % 60:02}:00 +0000] ");
+        log.write("\"GET {path} HTTP/1.1\" {status} {random.between(100, 9999)}\n");
+    }
+    try log.finish();
+}

@@ -1,0 +1,97 @@
+import expenses;
+import money;
+import std.console;
+import std.time;
+
+val path = "expenses.json";
+
+int32 main([]string arguments)
+{
+    run(arguments) catch (error)
+    {
+        console.printErrorLine("Something is wrong with {path}: {error}.");
+        return 1;
+    }
+    return 0;
+}
+
+expenses.BookError!void run([]string arguments)
+{
+    var book = try expenses.Book.load(path);
+    val command = if (arguments.length > 0) arguments[0].view() else "list";
+    switch (command)
+    {
+        "add" =>
+        {
+            val expense = readExpense(arguments[1..]) ?? return;
+            console.printLine("Noted: {expense.amount} for {expense.category}");
+            book.add(expense);
+            try book.save(path);
+        }
+        "list" =>
+        {
+            for (expense in book.expenses)
+            {
+                console.printLine("{expense.day}  {expense.category:<8}{expense.amount:8}  {expense.note}");
+            }
+        }
+        "report" => printReport(book.totalsOf(if (arguments.length > 1) arguments[1] else "")),
+        else => console.printErrorLine("Use add, list or report."),
+    }
+}
+
+/// Reads "[2026-12-24] 12.50 food Lunch with Ada". Null if something is wrong, after saying what.
+?expenses.Expense readExpense([]string arguments)
+{
+    var words = arguments;
+    var today = time.now().toLocal();
+    if (words.length > 0)
+    {
+        // The day is only there if the first word looks like one.
+        val day = time.DateTime.parse(words[0]) catch (_) null;
+        if (day != null)
+        {
+            today = day;
+            words = words[1..];
+        }
+    }
+    if (words.length < 2)
+    {
+        console.printErrorLine("Write the amount and the category, such as: add 12.50 food Lunch with Ada");
+        return null;
+    }
+    val amount = money.Money.parse(words[0]);
+    if (amount == null)
+    {
+        console.printErrorLine("'{words[0]}' is no amount of money.");
+        return null;
+    }
+    val category = expenses.categoryOf(words[1]);
+    if (category == null)
+    {
+        console.printErrorLine("There is no category '{words[1]}'.");
+        return null;
+    }
+    return expenses.Expense
+    {
+        day = today.toText("yyyy-MM-dd"),
+        category = category,
+        amount = amount,
+        note = words[2..].join(" "),
+    };
+}
+
+void printReport([]expenses.Total totals)
+{
+    if (totals.length == 0)
+    {
+        console.printLine("There is nothing in this time.");
+        return;
+    }
+    val largest = max(totals[0].amount.cents, 1);
+    for (total in totals)
+    {
+        val length = cast<usize>(total.amount.cents * 30 / largest);
+        console.printLine("{total.category:<8}{total.amount:8}  {"#".repeat(length)}");
+    }
+}

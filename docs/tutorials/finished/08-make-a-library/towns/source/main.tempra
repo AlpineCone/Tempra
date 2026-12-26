@@ -1,0 +1,28 @@
+import std.console;
+import tables;
+
+enum Size
+{
+    Town,
+    City,
+}
+
+struct Place
+{
+    string name;
+    Size size;
+    int32 peopleThere;
+    ?int32 trams = null;
+}
+
+void main()
+{
+    val places =
+        [
+            Place { name = "Ulm", size = .City, peopleThere = 128_928, trams = 2 },
+            Place { name = "Lauf", size = .Town, peopleThere = 26_515 },
+        ];
+    var text = string("");
+    tables.write(places, &var text);
+    console.print(text);
+}

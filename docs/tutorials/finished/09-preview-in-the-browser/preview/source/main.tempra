@@ -1,0 +1,32 @@
+import markdown;
+
+extern "C"
+{
+    /// How many bytes the input has.
+    usize inputSize();
+    /// Copies the input into memory that belongs to the program.
+    void readInput(raw *var char8 place, usize size);
+    void showHtml(raw *char8 text, usize length);
+    void whenTyped(raw void() callback);
+}
+
+/// What is in the input of the page.
+own []char8 input()
+{
+    val size = unsafe inputSize();
+    var own []char8 text = new ['\0'; size];
+    unsafe readInput((&var text[..]).pointer, size);
+    return text;
+}
+
+void update()
+{
+    val html = markdown.toHtml(input());
+    unsafe showHtml(html[..].pointer, html.length);
+}
+
+void main()
+{
+    unsafe whenTyped(update);
+    update();
+}

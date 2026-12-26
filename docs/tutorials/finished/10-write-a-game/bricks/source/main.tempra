@@ -1,0 +1,36 @@
+import screens;
+import std.console;
+import std.time;
+import window;
+
+/// The game goes on in steps of this length, no matter how fast the computer is.
+val step = 1.0 / 240;
+
+int32 main()
+{
+    var window = window.Window("Bricks", 800, 600) catch (error)
+    {
+        console.printErrorLine("There is no window: {error}.");
+        return 1;
+    };
+    var own *screens.Screen screen = new screens.TitleScreen();
+    var watch = time.Stopwatch();
+    var waiting = 0.0; // The time that has gone by, and is not in the game yet.
+    while (true)
+    {
+        val input = window.readInput() ?? return 0;
+        waiting += min(watch.restart().inSeconds(), 0.1);
+        while (waiting >= step)
+        {
+            waiting -= step;
+            val next = screen.update(step, input);
+            if (next != null)
+            {
+                screen = next;
+            }
+        }
+        window.clear();
+        screen.draw(var window);
+        window.show();
+    }
+}
