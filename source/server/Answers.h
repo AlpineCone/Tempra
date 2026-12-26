@@ -43,8 +43,9 @@ public:
     llvm::json::Value signature(const std::string& path, EditorPosition position);
     llvm::json::Value fixes(const std::string& path, EditorPosition from, EditorPosition to);
 
-    /// What may be written at a place. Keeps the answer for `details`.
-    llvm::json::Value suggestions(const std::string& path, EditorPosition position);
+    /// What may be written at a place. Keeps the answer for `details`. Most spaces that somebody
+    /// types are no question, so nothing is there after them, except for the methods to override.
+    llvm::json::Value suggestions(const std::string& path, EditorPosition position, bool isAfterSpace = false);
     /// Adds the documentation to one of the last suggestions.
     llvm::json::Value details(llvm::json::Object item);
 
@@ -90,6 +91,7 @@ private:
 
     Workspace& workspace;
     SuggestedView suggested;
+    SuggestedView suggestedMethods; ///< To override. Counted down from -1.
     /// The last ones, because an editor can still show them after a question about something else.
     std::deque<Explained> explained;
     int64_t nextLink = 1;
@@ -121,6 +123,15 @@ private:
     std::vector<Use> usesEverywhere(const Place& place);
     void addProblems(const View& view, bool ofOwn, std::map<std::string, llvm::json::Array>& result);
 
+    /// The methods that the class around a place can override there, whole and ready to fill in.
+    /// `begin` and `end` are around the letters that are there of a name.
+    llvm::json::Array methodsToOverride(const std::string& path, const SourceFile& file, const TokenList& tokens, uint32_t begin, uint32_t end);
+
+    /// `cast` and the like for the value next to what somebody writes from `begin` to `end`, which
+    /// goes between the parentheses.
+    /// Empty if there is none.
+    llvm::json::Array castsOf(const std::string& path, uint32_t begin, uint32_t end);
+
     static std::string codeOf(const View& view, const Definition& definition, Explanation& explanation);
     static std::string documentationOf(const View& view, const Definition& definition, Explanation& explanation);
     static Explanation describe(const View& view, const Definition& definition);
@@ -148,6 +159,8 @@ inline bool isCallable(const Type* type)
 /// Where another import goes, and what to write there.
 uint32_t placeForImport(const Module& module);
 std::string textForImport(const Module& module, const std::string& name);
+/// The same for any number of them, in one text. Empty without any.
+std::string textForImports(const Module& module, const std::vector<std::string>& names);
 
 llvm::json::Object positionToJson(EditorPosition position);
 

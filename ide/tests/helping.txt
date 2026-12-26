@@ -1,0 +1,105 @@
+# What the editor writes by itself: methods to override, casts and fixes. Run it with tests/editor.sh.
+expect void main()
+wait 1000
+
+# The methods of a base class, after the word and enter.
+press main.tempra
+key ctrl+a
+type open class Animal
+key enter
+type public virtual str name() { return "animal"; }
+key end
+key enter
+type public virtual void feed(int32 grams, str food) var { }
+key ctrl+end
+key enter
+type class Dog : Animal
+key enter
+type overri
+expectSuggestion override
+key enter
+expectSuggestion name
+picture override.png
+key down
+expectSuggestion feed
+expectAbout public virtual void feed(int32 grams, str food) var
+key enter
+expect     public override void feed(int32 grams, str food) var\n    {\n        \n    }
+type _ = grams;
+expect     public override void feed(int32 grams, str food) var\n    {\n        _ = grams;\n    }
+
+# The same after a space, and with fewer methods, because one is there already.
+key down
+key end
+key enter
+type override 
+expectSuggestion name
+type na
+expectSuggestion name
+key enter
+type return "dog";
+expect     public override str name()\n    {\n        return "dog";\n    }
+expectProblems 0
+
+# A type of another module brings its import along.
+key ctrl+a
+type import shapes;
+key enter
+key enter
+type open class Artist
+key enter
+type public virtual void draw(shapes.Shape shape, int32 times) { }
+key ctrl+end
+key enter
+type class Painter : Artist
+key enter
+type override 
+expectSuggestion draw
+key enter
+expect     public override void draw(shapes.Shape shape, int32 times)
+expectProblems 0
+
+# A value that needs a cast goes into it.
+key ctrl+a
+type int32 half(int64 large)
+key enter
+type return large / 2;
+expectProblems 1
+click large / 2
+type cast
+expectSuggestion cast
+picture cast.png
+key enter
+expect     return cast<int32>(large) / 2;
+expectProblems 0
+key ctrl+z
+expectGone cast<int32>
+
+# A click next to a problem fixes it, where that is declared.
+key ctrl+a
+type int32 count()
+key enter
+type val number = 1;
+key enter
+type number += 1;
+key enter
+type return number;
+expectProblems 1
+rest number +=
+expectSeen Declare 'number' with 'var'
+picture fix.png
+press Declare 'number' with 'var'
+expect     var number = 1;
+expectProblems 0
+key ctrl+z
+expectProblems 1
+key ctrl+j
+press Problems
+expectSeen Fix this
+picture problems.png
+press Fix this
+expectSeen Declare 'number' with 'var'
+key enter
+expect     var number = 1;
+expectProblems 0
+close

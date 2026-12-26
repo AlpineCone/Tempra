@@ -98,7 +98,7 @@ public struct Suggestions
         rows.scroll = 0;
         forgetAbout();
         // It is of no use to suggest what is there already.
-        if (visible.length == 1 && items[visible[0]].label == typed)
+        if (visible.length == 1 && items[visible[0]].label == typed && !items[visible[0]].doesMore)
         {
             visible.clear();
         }
@@ -185,9 +185,9 @@ public struct Suggestions
         for (i in 0..min(visible.length, 200))
         {
             val item = &items[visible[i]];
-            widest = max(widest, screen.widthOf(item.label, look.code) + min(screen.widthOf(item.detail, look.small), look.of(200)) + look.of(20));
+            widest = max(widest, screen.widthOf(item.label, look.code) + min(screen.widthOf(item.detail, look.small), look.of(400)) + look.of(20));
         }
-        val width = min(widest + look.of(44), look.of(520));
+        val width = min(widest + look.of(44), look.of(640));
         val height = cast<float32>(count) * rowHeight + look.of(8);
         val fitsBelow = caret.bottom + height + look.of(4) <= window.bottom;
         val area = shapes.Area

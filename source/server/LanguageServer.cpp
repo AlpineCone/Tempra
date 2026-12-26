@@ -388,7 +388,13 @@ private:
             {"formatting", [&] { return answers.formatting(path); }},
             {"signatureHelp", [&] { return answers.signature(path, position); }},
             {"codeAction", [&] { return answers.fixes(path, start, end); }},
-            {"completion", [&] { return answers.suggestions(path, position); }},
+            {"completion",
+                [&]
+                {
+                    const json::Object* context = parameters.getObject("context");
+                    const bool isAfterSpace = context != nullptr && context->getString("triggerCharacter") == llvm::StringRef(" ");
+                    return answers.suggestions(path, position, isAfterSpace);
+                }},
         };
         for (const auto& [name, make] : known)
         {
@@ -433,7 +439,7 @@ private:
             {"renameProvider", json::Object{{"prepareProvider", true}}},
             {"codeActionProvider", json::Object{{"codeActionKinds", json::Array{"quickfix"}}}},
             {"signatureHelpProvider", json::Object{{"triggerCharacters", json::Array{"(", ","}}}},
-            {"completionProvider", json::Object{{"triggerCharacters", json::Array{".", "@"}}, {"resolveProvider", true}}},
+            {"completionProvider", json::Object{{"triggerCharacters", json::Array{".", "@", " "}}, {"resolveProvider", true}}},
             {"semanticTokensProvider",
                 json::Object{{"legend", json::Object{{"tokenTypes", Answers::colorNames()}, {"tokenModifiers", json::Array{"readonly"}}}},
                     {"full", true}}},

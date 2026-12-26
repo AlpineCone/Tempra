@@ -41,7 +41,7 @@ constexpr Keyword EveryKeyword[] = {
     {"operator", "${1:Self} operator ${2:+}(${3:Self} other)\n{\n    $0\n}", "what '+' and others mean for this type"},
     {"static", {}, "belongs to the type, not to a value"},
     {"virtual", {}, "other classes can replace it"},
-    {"override", {}, "replaces a method of the base class"},
+    {"override", "override $0", "replaces a method of the base class"},
     {"abstract", {}, "every class made from this one must have it"},
     // Statements.
     {"if", "if (${1:condition})\n{\n    $0\n}", {}},

@@ -45,6 +45,7 @@ internal struct Question
 {
     internal string path;
     internal int32 version;
+    internal places.Place caret = places.Place { line = 0, column = 0 }; // Where it was.
 }
 
 /// An explanation next to something in the text.
@@ -215,6 +216,8 @@ public struct App
     internal FindBar finder = FindBar {};
     internal suggestions.Suggestions suggestions = suggestions.Suggestions {};
     internal ?places.Place suggestionsAt = null; // Where the word starts that suggestions were asked for.
+    internal int64 suggestionsSince = 0; // The first question about that word.
+    internal places.Place suggestionsFrom = places.Place { line = 0, column = 0 }; // Where the caret was when the shown ones were asked for.
     internal ?Signature signature = null;
     internal ?Hover hover = null;
     internal List<Hover> earlierHovers = []; // Where a way back from a link leads.
@@ -1467,18 +1470,43 @@ public struct App
     /// Replaces a part of the visible file by a suggestion, and adds an import if it needs one.
     internal void putIn(places.Span span, messages.Suggestion chosen) var
     {
+        val from = suggestionsFrom;
         val shown = view() ?? return;
         val text = if (chosen.insertText != null) chosen.insertText.view() else chosen.label.view();
         val snippet = if (chosen.insertTextFormat == 2) snippets.read(text) else snippets.Snippet { text = string(text), stops = [] };
-        shown.file.fillIn(span, snippet);
-        val opened = snippet.text.contains("(");
-        if (!chosen.additionalTextEdits.isEmpty)
+        // What it takes away right next to it, such as the value that goes into a cast, is one change with it.
+        var whole = span;
+        var others = List<messages.TextEdit>();
+        for (edit in chosen.additionalTextEdits)
         {
-            shown.file.addBefore(changesOf(chosen.additionalTextEdits));
+            val place = places.Span { start = sinceAsked(edit.range.span.start, span.end, from), end = sinceAsked(edit.range.span.end, span.end, from) };
+            if (edit.newText == "" && place.start == whole.end)
+            {
+                whole.end = place.end;
+            }
+            else if (edit.newText == "" && place.end == whole.start)
+            {
+                whole.start = place.start;
+            }
+            else
+            {
+                others.add(messages.TextEdit { range = edit.range, newText = edit.newText.clone() });
+            }
+        }
+        shown.file.fillIn(whole, snippet);
+        val opened = snippet.text.contains("(");
+        if (!others.isEmpty)
+        {
+            shown.file.addBefore(changesOf(others));
         }
         shown.showCaret();
         closeSuggestions();
         textChanged();
+        if (chosen.command != null && chosen.command.command == "editor.action.triggerSuggest")
+        {
+            askSuggestions();
+            return;
+        }
         if (opened)
         {
             askSignature();
@@ -1491,7 +1519,7 @@ public struct App
     internal void remember(int64 id) var
     {
         val shown = view() ?? return;
-        val question = Question { path = shown.path.clone(), version = shown.file.document.version };
+        val question = Question { path = shown.path.clone(), version = shown.file.document.version, caret = shown.file.mainCaret.head };
         questions.set(id, question);
     }
 
@@ -1500,9 +1528,31 @@ public struct App
         val place = questionPlace() ?? return;
         if (server != null)
         {
-            suggestionsAt = views[current].file.startOfTyped();
-            remember(server.askSuggestions(place.path, place.span.end));
+            rememberSuggestions(server.askSuggestions(place.path, place.span.end));
         }
+    }
+
+    /// The same after a letter that seldom needs an answer.
+    internal void askSuggestionsAfter(str letter) var
+    {
+        val place = questionPlace() ?? return;
+        if (server != null)
+        {
+            rememberSuggestions(server.askSuggestionsAfter(letter, place.path, place.span.end));
+        }
+    }
+
+    /// Remembers which answers are about the word that is being written. All of them have the same
+    /// names, so the first one with any is enough.
+    void rememberSuggestions(int64 id) var
+    {
+        val start = views[current].file.startOfTyped();
+        if (suggestionsAt == null || suggestionsAt != start)
+        {
+            suggestionsAt = start;
+            suggestionsSince = id;
+        }
+        remember(id);
     }
 
     internal void closeSuggestions() var
@@ -1749,6 +1799,14 @@ public enum Error
 {
     Window(window.WindowError error),
     Font,
+}
+
+/// Where a place is now that the server gave for a suggestion. Letters that were typed since it was
+/// asked have moved what is behind them.
+places.Place sinceAsked(places.Place place, places.Place head, places.Place asked)
+{
+    val isBehind = place.line == head.line && place >= asked && head > asked;
+    return if (isBehind) places.Place { line = place.line, column = place.column + head.column - asked.column } else place;
 }
 
 internal List<documents.Change> changesOf([]messages.TextEdit edits)

@@ -84,6 +84,11 @@ public struct ProblemList
     public List<Problem> diagnostics = [];
 }
 
+public struct Command
+{
+    public string command;
+}
+
 public struct Suggestion
 {
     public string label;
@@ -93,9 +98,13 @@ public struct Suggestion
     public ?string insertText = null;
     public int32 insertTextFormat = 1; // 2 if the text has places to fill in.
     public List<TextEdit> additionalTextEdits = [];
+    public ?Command command = null; // What follows when it was put in.
     public int32 data = 0;
     public ?Markup documentation = null;
     public Map<string, int64> links = Map<string, int64>(); // The same as in 'Hover'.
+
+    /// Whether it does more than to write its name.
+    public bool doesMore => command != null || !additionalTextEdits.isEmpty;
 
     public Suggestion clone()
     {
@@ -111,6 +120,7 @@ public struct Suggestion
             insertText = if (insertText != null) insertText.clone() else null,
             insertTextFormat = insertTextFormat,
             additionalTextEdits = edits,
+            command = if (command != null) Command { command = command.command.clone() } else null,
             data = data,
         };
     }
@@ -252,6 +262,19 @@ public struct AboutPlace
 {
     public DocumentName textDocument;
     public Position position;
+}
+
+public struct SuggestionContext
+{
+    public int32 triggerKind; // 1 for a question of its own, and 2 after a letter.
+    public string triggerCharacter;
+}
+
+public struct AboutSuggestions
+{
+    public DocumentName textDocument;
+    public Position position;
+    public SuggestionContext context;
 }
 
 public struct ReferenceContext

@@ -1,11 +1,14 @@
 #include "server/Answers.h"
 #include "server/Keywords.h"
+#include "server/Methods.h"
 #include "syntax/Declarations.h"
 
 #include <llvm/ADT/StringExtras.h>
 
 #include <algorithm>
+#include <array>
 #include <format>
+#include <limits>
 #include <set>
 
 namespace tempra
@@ -281,6 +284,16 @@ std::string textForImport(const Module& module, const std::string& name)
     return (place > 0 ? before + "\n" : "") + "import " + name + ";\n" + (text.substr(place).starts_with("\n") ? "" : "\n");
 }
 
+std::string textForImports(const Module& module, const std::vector<std::string>& names)
+{
+    std::string all;
+    for (const std::string& name : names)
+    {
+        all += (all.empty() ? "" : ";\nimport ") + name;
+    }
+    return all.empty() ? all : textForImport(module, all);
+}
+
 /// What is behind the cursor, which decides how much of a keyword's code is still wanted.
 struct Ahead
 {
@@ -345,7 +358,363 @@ std::optional<std::string> codeBefore(const Keyword& keyword, const Ahead& ahead
     return code;
 }
 
-json::Value Answers::suggestions(const std::string& path, EditorPosition position)
+/// The value that somebody writes a cast next to, such as `count` in `cast count + 1`.
+struct ValueNextTo
+{
+    uint32_t begin = 0;
+    uint32_t end = 0; ///< Of the first value, with its fields and calls.
+    uint32_t endOfAll = 0; ///< Of everything that is computed with it.
+    bool isBefore = false; ///< Whether the value comes first.
+};
+
+constexpr std::array<std::string_view, 3> CastNames{"cast", "truncate", "bitCast"};
+
+static bool isCastName(std::string_view name)
+{
+    return std::ranges::contains(CastNames, name);
+}
+
+static bool isOpeningBracket(TokenKind kind)
+{
+    return kind == TokenKind::LeftParen || kind == TokenKind::LeftBracket || kind == TokenKind::LeftBrace;
+}
+
+static bool isClosingBracket(TokenKind kind)
+{
+    return kind == TokenKind::RightParen || kind == TokenKind::RightBracket || kind == TokenKind::RightBrace;
+}
+
+/// Behind the bracket that closes the one at `from`, or 0.
+static size_t behindBrackets(const std::vector<Token>& all, size_t from)
+{
+    int depth = 0;
+    for (; from < all.size() && all[from].kind != TokenKind::EndOfFile; ++from)
+    {
+        depth += isOpeningBracket(all[from].kind) ? 1 : isClosingBracket(all[from].kind) ? -1 : 0;
+        if (depth == 0)
+        {
+            return from + 1;
+        }
+    }
+    return 0;
+}
+
+/// Whether a value can stand behind this.
+static bool mayPrecedeValue(TokenKind kind)
+{
+    constexpr TokenKind Kinds[] = {TokenKind::Assign, TokenKind::PlusAssign, TokenKind::MinusAssign, TokenKind::StarAssign,
+        TokenKind::SlashAssign, TokenKind::PercentAssign, TokenKind::Return, TokenKind::LeftParen, TokenKind::LeftBracket,
+        TokenKind::Comma, TokenKind::Arrow, TokenKind::Plus, TokenKind::Minus, TokenKind::Star, TokenKind::Slash, TokenKind::Percent,
+        TokenKind::EqualEqual, TokenKind::NotEqual, TokenKind::Less, TokenKind::LessEqual, TokenKind::Greater, TokenKind::GreaterEqual,
+        TokenKind::QuestionQuestion, TokenKind::AndAnd, TokenKind::OrOr, TokenKind::Amp, TokenKind::Pipe, TokenKind::Caret,
+        TokenKind::Range, TokenKind::RangeInclusive, TokenKind::Else};
+    return std::ranges::contains(Kinds, kind);
+}
+
+/// The value right behind a word such as `cast`, or right in front of it.
+static std::optional<ValueNextTo> valueNextTo(std::string_view text, const std::vector<Token>& all, uint32_t begin, uint32_t end)
+{
+    size_t next = 0;
+    while (all[next].kind != TokenKind::EndOfFile && all[next].range.begin < end)
+    {
+        ++next;
+    }
+    size_t word = next;
+    while (word > 0 && all[word - 1].range.end > begin)
+    {
+        --word;
+    }
+    if (word == 0)
+    {
+        return std::nullopt;
+    }
+    const bool isWhole = isCastName(text.substr(begin, end - begin));
+    const auto isApart = [&](uint32_t from, uint32_t to)
+    { return text.substr(from, to - from).find_first_not_of(" \t") != std::string_view::npos; };
+    if (!mayPrecedeValue(all[word - 1].kind))
+    {
+        // Such as in `count cast`.
+        size_t first = word;
+        while (true)
+        {
+            const TokenKind kind = first > 0 ? all[first - 1].kind : TokenKind::EndOfFile;
+            if (kind == TokenKind::RightParen || kind == TokenKind::RightBracket)
+            {
+                size_t open = first - 1;
+                while (open > 0 && behindBrackets(all, open) != first)
+                {
+                    --open;
+                }
+                first = open;
+                const TokenKind before = first > 0 ? all[first - 1].kind : TokenKind::EndOfFile;
+                if (before == TokenKind::Name || before == TokenKind::RightParen || before == TokenKind::RightBracket)
+                {
+                    continue; // The arguments of a call.
+                }
+            }
+            else if (kind == TokenKind::Name || kind == TokenKind::Integer || kind == TokenKind::Float ||
+                kind == TokenKind::Character || kind == TokenKind::This)
+            {
+                --first;
+            }
+            else
+            {
+                return std::nullopt;
+            }
+            if (first == 0 || all[first - 1].kind != TokenKind::Dot)
+            {
+                break;
+            }
+            --first;
+        }
+        if (first == 0 || !mayPrecedeValue(all[first - 1].kind) || isApart(all[word - 1].range.end, begin))
+        {
+            return std::nullopt;
+        }
+        return ValueNextTo{all[first].range.begin, all[word - 1].range.end, all[word - 1].range.end, true};
+    }
+    size_t i = next;
+    // While somebody still writes a name, these are a part of `count - 1` or `count(1)`.
+    const bool isUnclear = all[i].kind == TokenKind::Minus || all[i].kind == TokenKind::Star || all[i].kind == TokenKind::Amp ||
+        all[i].kind == TokenKind::LeftParen;
+    if ((isUnclear && !isWhole) || isApart(end, all[i].range.begin))
+    {
+        return std::nullopt;
+    }
+    ValueNextTo result{.begin = all[i].range.begin};
+    while (all[i].kind == TokenKind::Minus || all[i].kind == TokenKind::Star || all[i].kind == TokenKind::Amp)
+    {
+        ++i;
+    }
+    switch (all[i].kind)
+    {
+    case TokenKind::Name:
+    case TokenKind::Integer:
+    case TokenKind::Float:
+    case TokenKind::Character:
+    case TokenKind::This: ++i; break;
+    case TokenKind::LeftParen: i = behindBrackets(all, i); break;
+    default: return std::nullopt;
+    }
+    while (i > 0)
+    {
+        if (all[i].kind == TokenKind::Dot && all[i + 1].kind == TokenKind::Name)
+        {
+            i += 2;
+        }
+        else if (all[i].kind == TokenKind::LeftParen || all[i].kind == TokenKind::LeftBracket)
+        {
+            i = behindBrackets(all, i);
+        }
+        else
+        {
+            break;
+        }
+    }
+    if (i == 0)
+    {
+        return std::nullopt; // A bracket is never closed.
+    }
+    result.end = result.endOfAll = all[i - 1].range.end;
+    while (all[i].kind != TokenKind::EndOfFile && all[i].kind != TokenKind::Semicolon && all[i].kind != TokenKind::Comma &&
+        all[i].kind != TokenKind::LeftBrace && !isClosingBracket(all[i].kind))
+    {
+        i = isOpeningBracket(all[i].kind) ? behindBrackets(all, i) : i + 1;
+        if (i == 0)
+        {
+            break;
+        }
+        result.endOfAll = all[i - 1].range.end;
+    }
+    return result;
+}
+
+/// Text for a snippet, in which some characters would mean something else.
+static std::string escaped(std::string code)
+{
+    for (size_t i = code.find_first_of("$\\}"); i != std::string::npos; i = code.find_first_of("$\\}", i + 2))
+    {
+        code.insert(i, "\\");
+    }
+    return code;
+}
+
+json::Array Answers::castsOf(const std::string& path, uint32_t begin, uint32_t end)
+{
+    json::Array items;
+    const SourceFile file(path, workspace.textOf(path).value_or(""));
+    std::string text(file.text());
+    // Somebody can write the word right in front of a name, as in 'castcount'.
+    const bool isJoined = end < text.size() && isPartOfName(text[end]);
+    if (isJoined)
+    {
+        text.insert(end, " ");
+    }
+    Diagnostics ignored;
+    const SourceFile parted(path, text);
+    const TokenList tokens = lex(parted, ignored);
+    const std::optional<ValueNextTo> value = valueNextTo(text, tokens.tokens, begin, end);
+    if (!value)
+    {
+        return items;
+    }
+    // Both the word and the value are replaced.
+    const uint32_t start = std::min(begin, value->begin);
+    const auto tried = [&](const std::string& written, uint32_t endOfValue, bool withSuggestions)
+    {
+        return workspace.tryText(path, text.substr(0, start) + written + text.substr(std::max(end, endOfValue)),
+            withSuggestions ? std::optional(start) : std::nullopt);
+    };
+    const auto errorsOf = [&](const std::string& written, uint32_t endOfValue)
+    {
+        const std::shared_ptr<const View> view = tried(written, endOfValue, false);
+        const Module* const module = view != nullptr ? workspace.moduleAt(*view, path) : nullptr;
+        return module != nullptr ? std::ranges::count(module->diagnostics.all(), Severity::Error, &Diagnostic::severity) : INT64_MAX;
+    };
+    const auto valueUntil = [&](uint32_t endOfValue)
+    {
+        const std::string written = text.substr(value->begin, endOfValue - value->begin);
+        // The cast has parentheses of its own.
+        const bool isWrapped = written.starts_with('(') && written.find(')') == written.size() - 1;
+        return isWrapped ? written.substr(1, written.size() - 2) : written;
+    };
+    // What is wanted in the place of the value, or of all that is computed with it.
+    std::string type;
+    uint32_t chosen = value->end;
+    std::vector<uint32_t> ends{value->end};
+    if (value->endOfAll != value->end)
+    {
+        ends.push_back(value->endOfAll);
+    }
+    const int64_t errorsBefore = errorsOf(valueUntil(value->end), value->end);
+    int64_t fewest = INT64_MAX;
+    for (const uint32_t each : ends)
+    {
+        const std::shared_ptr<const View> view = tried("tempraName", each, true);
+        const Module* const module = view != nullptr ? workspace.moduleAt(*view, path) : nullptr;
+        const Type* wanted = view != nullptr ? view->index.suggestions.wanted : nullptr;
+        if (wanted != nullptr && wanted->is(TypeKind::Optional))
+        {
+            wanted = wanted->element;
+        }
+        if (module == nullptr || wanted == nullptr ||
+            !(wanted->isNumber() || wanted->is(TypeKind::Character) || wanted->is(TypeKind::Enum)))
+        {
+            continue;
+        }
+        const std::string name = SignatureWriter(*module).typeOf(wanted);
+        const int64_t errors = errorsOf("cast<" + name + ">(" + valueUntil(each) + ")", each);
+        if (errors < fewest)
+        {
+            fewest = errors;
+            type = name;
+            chosen = each;
+        }
+        if (errors < errorsBefore)
+        {
+            break; // This part was wrong.
+        }
+    }
+    if (value->isBefore && type.empty())
+    {
+        return items; // This may be a type, and the word a name.
+    }
+    const auto at = [&](uint32_t offset)
+    { return positionToJson(workspace.positionOf(file, offset - (isJoined && offset > end ? 1 : 0))); };
+    const uint32_t from = value->isBefore ? value->begin : end;
+    const uint32_t to = value->isBefore ? begin : chosen;
+    for (const std::string_view name : CastNames)
+    {
+        const std::string written = valueUntil(chosen);
+        json::Array edits{json::Object{{"range", json::Object{{"start", at(from)}, {"end", at(to)}}}, {"newText", ""}}};
+        items.push_back(json::Object{{"label", std::string(name)}, {"kind", 3}, {"sortText", std::format("0{}", items.size())},
+            {"detail", json::fixUTF8(written)}, {"insertTextFormat", 2},
+            {"insertText",
+                json::fixUTF8(std::format("{}<{}>({})$0", name, type.empty() ? "${1:Type}" : escaped(type), escaped(written)))},
+            {"additionalTextEdits", std::move(edits)}});
+    }
+    return items;
+}
+
+json::Array Answers::methodsToOverride(
+    const std::string& path, const SourceFile& file, const TokenList& tokens, uint32_t begin, uint32_t end)
+{
+    json::Array items;
+    const std::string_view text = file.text();
+    const auto& all = tokens.tokens;
+    size_t word = 0; // The one behind 'override'.
+    while (word < all.size() && all[word].range.end <= begin && all[word].kind != TokenKind::EndOfFile)
+    {
+        ++word;
+    }
+    const Ahead ahead = aheadOf(text, end);
+    if (word == 0 || all[word - 1].kind != TokenKind::Override || !(ahead.line.empty() || ahead.line.starts_with('}')))
+    {
+        return items;
+    }
+    const uint32_t place = all[word - 1].range.begin;
+    size_t first = word - 1;
+    bool hasAccess = false;
+    while (first > 0 && (all[first - 1].kind == TokenKind::Public || all[first - 1].kind == TokenKind::Protected ||
+                            all[first - 1].kind == TokenKind::Internal))
+    {
+        hasAccess = true;
+        --first;
+    }
+    // Without the words that are there, the class can be read.
+    const uint32_t start = all[first].range.begin;
+    const std::string changed = std::string(text.substr(0, start)) + std::string(text.substr(end));
+    const std::shared_ptr<const View> view = workspace.tryText(path, changed, std::nullopt);
+    const Module* const module = view != nullptr ? workspace.moduleAt(*view, path) : nullptr;
+    const Node* const around = module != nullptr ? typeAround(module->tree, start) : nullptr;
+    const TypeInfo* const info = around != nullptr ? findType(view->analysis.program, *module, around) : nullptr;
+    if (info == nullptr || info->type == nullptr || !info->type->is(TypeKind::Struct))
+    {
+        return items;
+    }
+    suggestedMethods = {view, {}};
+    const auto editAt = [&](uint32_t where, const std::string& written)
+    {
+        const json::Object there = positionToJson(workspace.positionOf(file, where));
+        return json::Object{{"range", json::Object{{"start", json::Object(there)}, {"end", json::Object(there)}}}, {"newText", written}};
+    };
+    for (const Function* const method : overridableMethods(*info->type->structure))
+    {
+        SignatureWriter writer(*module);
+        const std::string signature = writer.signatureOf(*method);
+        const bool isComputed = method->kind == FunctionKind::Computed;
+        const bool hasBlock = ahead.next.starts_with('{');
+        const char* const body = isComputed ? " => $0;" : hasBlock ? "$0" : "\n{\n    $0\n}";
+        const SourceRange name = method->module->tree.source.tokens[method->declaration->name.token].range;
+        suggestedMethods.items.push_back({.kind = NameKind::Method,
+            .name = std::string(method->name),
+            .module = method->module,
+            .range = name,
+            .type = method->type,
+            .function = method});
+        json::Object made{{"label", std::string(method->name)}, {"kind", isComputed ? 10 : 2},
+            {"detail", json::fixUTF8((method->isPure ? "abstract " : "") + signature)}, {"sortText", std::format("0{:04}", items.size())},
+            {"insertTextFormat", 2}, {"insertText", json::fixUTF8(escaped(signature) + body)},
+            {"data", -static_cast<int64_t>(suggestedMethods.items.size())}};
+        json::Array edits;
+        if (const std::string imports = textForImports(*module, writer.imports()); !imports.empty())
+        {
+            edits.push_back(editAt(placeForImport(*module), imports));
+        }
+        if (const std::string access = accessBefore(method->access); !hasAccess && !access.empty())
+        {
+            edits.push_back(editAt(place, access));
+        }
+        if (!edits.empty())
+        {
+            made["additionalTextEdits"] = std::move(edits);
+        }
+        items.push_back(std::move(made));
+    }
+    return items;
+}
+
+json::Value Answers::suggestions(const std::string& path, EditorPosition position, bool isAfterSpace)
 {
     const std::optional<std::string> text = workspace.textOf(path);
     if (!text)
@@ -375,6 +744,10 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     const std::string_view before = std::string_view(*text).substr(0, begin);
     const std::string_view line = before.substr(before.rfind('\n') + 1);
     const std::string_view start = line.substr(std::min(line.find_first_not_of(' '), line.size()));
+    if (isAfterSpace && !start.ends_with("override "))
+    {
+        return answer();
+    }
     if (start.ends_with('@'))
     {
         for (const auto& [name, about] : Attributes)
@@ -421,6 +794,25 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     // Values can stand inside of a text, such as "{name}".
     const bool isInText =
         std::ranges::any_of(tokens.tokens, [&](const Token& token) { return token.range.begin < begin && begin < token.range.end; });
+    if (!isInText)
+    {
+        items = methodsToOverride(path, now, tokens, begin, end);
+        // Somebody who types letters may also mean the type of the result.
+        if (isAfterSpace || (!items.empty() && begin == cursor))
+        {
+            return answer();
+        }
+    }
+    bool hasCasts = false;
+    if (!isInText && begin < cursor && items.empty())
+    {
+        const std::string_view typed = std::string_view(*text).substr(begin, cursor - begin);
+        if (std::ranges::any_of(CastNames, [&](std::string_view name) { return name.starts_with(typed); }))
+        {
+            items = castsOf(path, begin, cursor);
+            hasCasts = !items.empty();
+        }
+    }
     KeywordsHere here = isInText ? KeywordsHere{} : keywordsAt(*text, tokens, begin);
     const OpenArguments around = isInText ? OpenArguments{} : argumentsAround(*text, tokens, begin);
     if (around.isAfterNew || (around.depth > 0 && !here.wantsTypes))
@@ -449,6 +841,10 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
             {
                 made["detail"] = std::string(keyword.about);
             }
+            if (keyword.name == "override" && !code->empty() && *code != keyword.name)
+            {
+                made["command"] = json::Object{{"title", "Methods"}, {"command", "editor.action.triggerSuggest"}};
+            }
             if (!code->empty())
             {
                 made["insertTextFormat"] = 2;
@@ -472,25 +868,37 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     struct Ending
     {
         std::string text;
-        bool endsLine = false; ///< With another ';'.
+        std::string later = {}; ///< Stands at `place`.
+        size_t place = 0;
     };
     std::vector<Ending> endings;
     if (around.depth > 0)
     {
         // What is behind the cursor may close them already.
         size_t closed = 0;
-        for (size_t i = end; i < lineEnd && ((*text)[i] == '>' || (*text)[i] == ' '); ++i)
+        size_t behind = end;
+        for (; behind < lineEnd && ((*text)[behind] == '>' || (*text)[behind] == ' '); ++behind)
         {
-            closed += (*text)[i] == '>' ? 1 : 0;
+            closed += (*text)[behind] == '>' ? 1 : 0;
         }
+        const bool isRestMissing =
+            closed > 0 && std::string_view(*text).substr(behind, lineEnd - behind).find_first_not_of(" \r") == std::string_view::npos;
         const std::string closing =
             (around.isAfterOwn ? "()" : "") + std::string(around.depth > closed ? around.depth - closed : 0, '>');
         for (const std::string_view rest : {" tempraOther;", "();", "(0);", ""})
         {
-            if (isLast || (closed == 0 && rest.ends_with(';')) || rest.empty())
+            if (isRestMissing)
+            {
+                endings.push_back({closing, std::string(rest), behind});
+            }
+            else if (isLast || (closed == 0 && rest.ends_with(';')) || rest.empty())
             {
                 endings.push_back({closing + std::string(rest)});
             }
+        }
+        if (closed > 0 && behind < lineEnd && std::string_view(";,)").contains((*text)[behind]))
+        {
+            endings.push_back({closing, "()", behind});
         }
     }
     const size_t certain = endings.size();
@@ -508,9 +916,9 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     }
     const bool isAmbiguous = around.isAmbiguous && around.depth == 0;
     const size_t usual = endings.size();
-    endings.push_back({"", true});
-    endings.push_back({" + 0", true});
-    endings.push_back({" = 0", true});
+    endings.push_back({"", ";", lineEnd});
+    endings.push_back({" + 0", ";", lineEnd});
+    endings.push_back({" = 0", ";", lineEnd});
     bool wasType = false;
     for (size_t i = 0; i < endings.size(); ++i)
     {
@@ -519,8 +927,9 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
             continue; // Those that make a value are what is left to try.
         }
         const Ending& ending = endings[i];
-        const std::string changed = text->substr(0, begin) + std::string(placeholder) + ending.text + text->substr(end, lineEnd - end) +
-            (ending.endsLine ? ";" : "") + text->substr(lineEnd);
+        const size_t laterPlace = std::max<size_t>(ending.place, end);
+        const std::string changed = text->substr(0, begin) + std::string(placeholder) + ending.text + text->substr(end, laterPlace - end) +
+            ending.later + text->substr(laterPlace);
         const std::shared_ptr<const View> tried = workspace.tryText(path, changed, begin);
         const Suggestions::Place place = tried != nullptr ? tried->index.suggestions.place : Suggestions::Place::Nowhere;
         const bool isFound = place != Suggestions::Place::Nowhere;
@@ -695,6 +1104,10 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     {
         for (const auto& [name, code] : Builtins)
         {
+            if (hasCasts && isCastName(name))
+            {
+                continue;
+            }
             suggested.items.push_back({.kind = NameKind::Builtin, .name = std::string(name)});
             json::Object made{{"label", std::string(name)}, {"kind", 3}, {"sortText", std::format("6{}", name)},
                 {"data", static_cast<int64_t>(suggested.items.size() - 1)}};
@@ -751,15 +1164,17 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
 
 json::Value Answers::details(json::Object item)
 {
-    const std::optional<int64_t> index = item.getInteger("data");
-    if (suggested.view != nullptr && index && *index >= 0 && static_cast<size_t>(*index) < suggested.items.size())
+    int64_t index = item.getInteger("data").value_or(INT64_MAX);
+    const SuggestedView& from = index < 0 ? suggestedMethods : suggested;
+    index = index < 0 ? -(index + 1) : index;
+    if (from.view != nullptr && index < static_cast<int64_t>(from.items.size()))
     {
-        const Definition& definition = suggested.items[static_cast<size_t>(*index)];
+        const Definition& definition = from.items[static_cast<size_t>(index)];
         if (item.getString("label") == llvm::StringRef(definition.name))
         {
-            const Explanation made = describe(*suggested.view, definition);
+            const Explanation made = describe(*from.view, definition);
             item["documentation"] = markdown(made.text);
-            item["links"] = rememberLinks(suggested.view, made);
+            item["links"] = rememberLinks(from.view, made);
         }
     }
     return item;

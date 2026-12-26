@@ -66,6 +66,8 @@ public:
     /// The same for one file with another text, which is not kept. With
     /// `offset`, collects suggestions for the name that begins there.
     std::shared_ptr<const View> tryText(const std::string& path, const std::string& text, std::optional<uint32_t> offset);
+    /// The same for a file and others that it needs, without suggestions.
+    std::shared_ptr<const View> tryFiles(const std::string& path, const std::map<std::string, std::string>& texts);
     /// Looks at everything in a view again, with other texts for any number of files.
     std::shared_ptr<const View> tryTexts(const View& view, const std::map<std::string, std::string>& texts);
 
@@ -110,6 +112,8 @@ private:
     };
 
     Entry entryOf(const std::string& path, bool isAlone);
+    /// For a file that is looked at without the rest of its project.
+    Entry entryAlone(const std::string& path);
     Entry entryOfProject(std::shared_ptr<const ProjectGraph> graph) const;
     std::shared_ptr<const View> viewOf(const Entry& entry, const std::string& path);
     std::vector<std::shared_ptr<const ProjectGraph>> openProjects();

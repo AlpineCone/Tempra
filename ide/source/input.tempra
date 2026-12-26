@@ -302,6 +302,7 @@ void typeText(this var app.App editor, own string typed)
     val isNumber = shown.file.isInNumber();
     val head = shown.file.mainCaret.head;
     val opensTypes = typed == "<" && shown.file.language == .Tempra && editing.hasTypeArguments(shown.file.document.lineAt(head.line)[..max(head.column, 1) - 1]);
+    val isOverride = shown.file.language == .Tempra && shown.file.document.lineAt(head.line)[..head.column].endsWith("override ");
     editor.closeHover();
     editor.textChanged();
     editor.followCaret();
@@ -330,6 +331,11 @@ void typeText(this var app.App editor, own string typed)
     else
     {
         editor.closeSuggestions();
+        // The methods that can be overridden follow this word.
+        if (last == ' ' && suggests && isOverride)
+        {
+            editor.askSuggestionsAfter(" ");
+        }
     }
 }
 
@@ -370,7 +376,7 @@ bool isSuggestionWritten(this app.App editor)
     val file = &editor.views[editor.current].file;
     val written = if (chosen.insertText != null) chosen.insertText.view() else chosen.label.view();
     val typed = file.document.textOf(places.Span { start = editor.suggestions.start, end = file.mainCaret.head });
-    return written == typed && chosen.additionalTextEdits.isEmpty;
+    return written == typed && !chosen.doesMore;
 }
 
 /// Puts the chosen suggestion in.
