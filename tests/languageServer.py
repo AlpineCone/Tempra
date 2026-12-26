@@ -371,6 +371,9 @@ void paint(Kind kind, int32 times) {}
     inside("val y = pl<1>", "plant")
     inside("for (each in pl<1>) {}", "plant")
     inside("List<<1>> list;", "Plant", "int32")
+    # An editor writes the '>' by itself. Values are no types.
+    for code_ in ("var a = List<<1>>", "var a = List<<1>>;", "var a = Map<string, <1>>", "f(List<<1>>)"):
+        inside(code_, "Plant", "int32", without=("plant", "global"))
     for code_ in ("List<own i<1>", "var a = List<own i<1>>();", "f(own () => {List<i<1>});", "Map<string, i<1>", "var a = Map<string, List<i<1>", "List<[]i<1>",
         "[]i<1>", "val a = new i<1>", "val a = new? i<1>", "val a = new List<i<1>", "List<?i<1>"):
         inside(code_, "int32", "string", "List", "Plant", without=("if", "global"))

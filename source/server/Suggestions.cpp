@@ -868,25 +868,37 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     struct Ending
     {
         std::string text;
-        bool endsLine = false; ///< With another ';'.
+        std::string later = {}; ///< Stands at `place`.
+        size_t place = 0;
     };
     std::vector<Ending> endings;
     if (around.depth > 0)
     {
         // What is behind the cursor may close them already.
         size_t closed = 0;
-        for (size_t i = end; i < lineEnd && ((*text)[i] == '>' || (*text)[i] == ' '); ++i)
+        size_t behind = end;
+        for (; behind < lineEnd && ((*text)[behind] == '>' || (*text)[behind] == ' '); ++behind)
         {
-            closed += (*text)[i] == '>' ? 1 : 0;
+            closed += (*text)[behind] == '>' ? 1 : 0;
         }
+        const bool isRestMissing =
+            closed > 0 && std::string_view(*text).substr(behind, lineEnd - behind).find_first_not_of(" \r") == std::string_view::npos;
         const std::string closing =
             (around.isAfterOwn ? "()" : "") + std::string(around.depth > closed ? around.depth - closed : 0, '>');
         for (const std::string_view rest : {" tempraOther;", "();", "(0);", ""})
         {
-            if (isLast || (closed == 0 && rest.ends_with(';')) || rest.empty())
+            if (isRestMissing)
+            {
+                endings.push_back({closing, std::string(rest), behind});
+            }
+            else if (isLast || (closed == 0 && rest.ends_with(';')) || rest.empty())
             {
                 endings.push_back({closing + std::string(rest)});
             }
+        }
+        if (closed > 0 && behind < lineEnd && std::string_view(";,)").contains((*text)[behind]))
+        {
+            endings.push_back({closing, "()", behind});
         }
     }
     const size_t certain = endings.size();
@@ -904,9 +916,9 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     }
     const bool isAmbiguous = around.isAmbiguous && around.depth == 0;
     const size_t usual = endings.size();
-    endings.push_back({"", true});
-    endings.push_back({" + 0", true});
-    endings.push_back({" = 0", true});
+    endings.push_back({"", ";", lineEnd});
+    endings.push_back({" + 0", ";", lineEnd});
+    endings.push_back({" = 0", ";", lineEnd});
     bool wasType = false;
     for (size_t i = 0; i < endings.size(); ++i)
     {
@@ -915,8 +927,9 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
             continue; // Those that make a value are what is left to try.
         }
         const Ending& ending = endings[i];
-        const std::string changed = text->substr(0, begin) + std::string(placeholder) + ending.text + text->substr(end, lineEnd - end) +
-            (ending.endsLine ? ";" : "") + text->substr(lineEnd);
+        const size_t laterPlace = std::max<size_t>(ending.place, end);
+        const std::string changed = text->substr(0, begin) + std::string(placeholder) + ending.text + text->substr(end, laterPlace - end) +
+            ending.later + text->substr(laterPlace);
         const std::shared_ptr<const View> tried = workspace.tryText(path, changed, begin);
         const Suggestions::Place place = tried != nullptr ? tried->index.suggestions.place : Suggestions::Place::Nowhere;
         const bool isFound = place != Suggestions::Place::Nowhere;
