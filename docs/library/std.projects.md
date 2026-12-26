@@ -207,8 +207,8 @@ the folder of that file.
 - `List<string> files = []`
 
   C, C++ and Objective-C files, object files and libraries that belong to the Tempra
-  code. `c/*.c` means all of these files in a folder. Projects that use this one get
-  them as well.
+  code. `c/*.c` means all of these files in a folder, and `c/*` leaves out headers.
+  Projects that use this one get them as well.
 
 - `List<string> libraries = []`
 

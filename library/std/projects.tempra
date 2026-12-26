@@ -115,8 +115,8 @@ public struct Project
     /// compiler runs on.
     public List<string> targets = [];
     /// C, C++ and Objective-C files, object files and libraries that belong to the Tempra
-    /// code. `c/*.c` means all of these files in a folder. Projects that use this one get
-    /// them as well.
+    /// code. `c/*.c` means all of these files in a folder, and `c/*` leaves out headers.
+    /// Projects that use this one get them as well.
     public List<string> files = [];
     /// Names of libraries of the system, for this project and those that use it.
     public List<string> libraries = [];

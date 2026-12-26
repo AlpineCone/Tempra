@@ -252,7 +252,10 @@ private:
         std::error_code failure;
         for (fs::directory_iterator at(whole.parent_path(), failure), end; !failure && at != end; at.increment(failure))
         {
-            if (at->is_regular_file(failure) && glob->match(at->path().filename().string()))
+            // Headers are only read by the others, and macOS would refuse them.
+            const std::string ending = at->path().extension().string();
+            const bool isHeader = ending == ".h" || ending == ".hh" || ending == ".hpp";
+            if (!isHeader && at->is_regular_file(failure) && glob->match(at->path().filename().string()))
             {
                 found.push_back(at->path().generic_string());
             }
