@@ -39,6 +39,9 @@ std::string glibcName(llvm::StringRef library, const llvm::Triple& triple);
 /// Whether the compiler knows what is in this library for programs that use glibc.
 bool isPartOfGlibc(llvm::StringRef library);
 
+/// Finds the static library of C++ in this folder, or makes it. macOS has its own.
+bool findCppLibrary(const llvm::Triple& triple, const std::string& folder, std::string& path, std::string& problem);
+
 /// Finds what belongs to a library of Windows in this folder, or makes it: an
 /// import library for a DLL, a static library, or both. Adds nothing to `paths` if
 /// the compiler does not know the name.

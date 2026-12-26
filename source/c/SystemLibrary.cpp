@@ -34,7 +34,7 @@ namespace
 
 /// Changes whenever the same sources are compiled in another way, so that old
 /// results are not used again.
-constexpr llvm::StringRef Recipe = "7 " LLVM_VERSION_STRING;
+constexpr llvm::StringRef Recipe = "8 " LLVM_VERSION_STRING;
 
 /// A file to compile, and its name in the end.
 struct Source
@@ -175,6 +175,8 @@ std::vector<Source> webSources(const std::vector<std::string>& common)
     std::erase_if(sources, [](const Source& source) { return llvm::StringRef(source.path).contains("/musl/src/ldso/"); });
     flags.insert(flags.end(), {"-std=gnu11", "-D_GNU_SOURCE"});
     sources.push_back({"web/runtime.c", "start.o", flags});
+    flags.push_back("-mexception-handling");
+    sources.push_back({"web/setjmp.c", "setjmp.o", flags});
     return sources;
 }
 
@@ -249,11 +251,69 @@ std::vector<Source> windowsSources(const std::string& processor, const std::vect
     return sources;
 }
 
+/// The library of C++ from LLVM, with what exceptions need.
+std::vector<Source> cppSources(const llvm::Triple& triple)
+{
+    const std::string folder = std::string(VirtualFolder) + "/cpp/";
+    std::vector<std::string> common = {"-w", "-O2", "-fvisibility=hidden", "-fvisibility-inlines-hidden"};
+    if (triple.isAArch64() && !triple.isOSWindows())
+    {
+        common.emplace_back("-mno-outline-atomics");
+    }
+    std::vector<std::string> standard = common;
+    standard.insert(standard.end(), {"-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI", "-DLIBC_NAMESPACE=__llvm_libc_common_utils",
+        "-I" + folder + "libcxx/src", "-I" + folder + "libc"});
+    if (triple.isMusl() || triple.isWasm())
+    {
+        standard.push_back("-I" + folder + "musl");
+    }
+    std::vector<std::string> language = common;
+    language.insert(language.end(), {"-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS",
+        "-I" + folder + "libcxxabi/src", "-I" + folder + "libcxx/src"});
+    if (triple.isAndroid() || usesGlibc(triple))
+    {
+        language.emplace_back("-DHAVE___CXA_THREAD_ATEXIT_IMPL");
+    }
+    std::vector<std::string> unwinding = common;
+    unwinding.insert(unwinding.end(), {"-D_LIBUNWIND_IS_NATIVE_ONLY", "-D_LIBUNWIND_HIDE_SYMBOLS", "-funwind-tables", "-I" + folder + "libunwind/include"});
+
+    std::vector<Source> sources;
+    for (const auto& [path, text] : cppFiles())
+    {
+        const llvm::StringRef name(path);
+        const llvm::StringRef ending = llvm::sys::path::extension(name);
+        const std::vector<std::string>* flags = name.starts_with("libcxx/") ? &standard : name.starts_with("libcxxabi/") ? &language : &unwinding;
+        const llvm::StringRef file = llvm::sys::path::filename(name);
+        // The other part has these functions, too.
+        const bool isTwice = name == "libcxx/src/new.cpp" || file == "cxa_noexception.cpp" || file == "int128_builtins.cpp";
+        const bool isElsewhere = (name.contains("/win32/") && !triple.isOSWindows()) || (file == "cxa_thread_atexit.cpp" && triple.isOSWindows());
+        if ((ending != ".cpp" && ending != ".c" && ending != ".S") || isTwice || isElsewhere)
+        {
+            continue;
+        }
+        Source& made = sources.emplace_back("cpp/" + path, objectName(name), *flags);
+        if (flags != &unwinding)
+        {
+            made.flags.emplace_back(flags == &standard ? "-std=c++26" : "-std=c++23"); // As LLVM compiles them.
+        }
+        else if (ending == ".cpp")
+        {
+            made.flags.insert(made.flags.end(), {"-fno-rtti", "-fno-exceptions"});
+        }
+        else if (ending == ".c")
+        {
+            made.flags.insert(made.flags.end(), {"-std=c99", triple.isWasm() ? "-fwasm-exceptions" : "-fexceptions"});
+        }
+    }
+    return sources;
+}
+
 /// Compiles all files at once on all processors.
-bool compileAll(const std::vector<Source>& sources, const llvm::Triple& triple, const std::string& folder, std::string& problem)
+bool compileAll(const std::vector<Source>& sources, const llvm::Triple& triple, const std::string& folder, bool isCpp, std::string& problem)
 {
     COptions options{.triple = triple.str(), .sysroot = {}, .includePaths = {}, .defines = {}, .isSelfContained = true};
     options.isLibraryItself = true;
+    options.isCpp = isCpp;
     std::atomic<size_t> next = 0;
     std::mutex lock;
     Progress progress(sources.size());
@@ -315,9 +375,9 @@ std::vector<Source> sourcesOf(const llvm::Triple& triple, llvm::StringRef librar
 
 /// Compiles these files into a static library in this folder. Those whose names
 /// begin with `start` become files next to it.
-bool makeLibrary(const std::vector<Source>& sources, const std::string& folder, const llvm::Triple& triple, std::string& problem)
+bool makeLibrary(const std::vector<Source>& sources, const std::string& folder, const llvm::Triple& triple, std::string& problem, bool isCpp = false)
 {
-    if (!compileAll(sources, triple, folder, problem))
+    if (!compileAll(sources, triple, folder, isCpp, problem))
     {
         return false;
     }
@@ -558,6 +618,23 @@ bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::str
             return makeLibrary(sourcesOf(triple, "c"), unfinished, triple, problem) &&
                 (!(isGlibc || triple.isAndroid()) || makeNames(unfinished, triple, problem));
         });
+}
+
+bool findCppLibrary(const llvm::Triple& triple, const std::string& folder, std::string& path, std::string& problem)
+{
+    static const std::string id = []
+    {
+        const llvm::ArrayRef bytes(reinterpret_cast<const uint8_t*>(PackedCpp.bytes), PackedCpp.packedSize);
+        return llvm::utohexstr(llvm::xxh3_64bits(bytes), true, 16);
+    }();
+    const std::string own = folder + "/cpp-" + id;
+    path = own + "/libc.a";
+    if (llvm::sys::fs::exists(own))
+    {
+        return true;
+    }
+    std::cerr << "compiling the library of C++, which happens only once\n";
+    return makeFolder(own, problem, [&](const std::string& unfinished) { return makeLibrary(cppSources(triple), unfinished, triple, problem, true); });
 }
 
 bool findWindowsLibrary(

@@ -23,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <ranges>
 #include <set>
 
 namespace tempra
@@ -111,12 +112,38 @@ void showThisCompiler()
 #endif
 }
 
+/// Compiles the C files, each with the settings of its group.
+bool compileFiles(const Options& options, std::vector<std::string>& objects, std::string& messages)
+{
+    std::vector<COptions> all = {cOptions(options)};
+    std::vector<CSource> sources;
+    for (const std::string& path : options.cSources)
+    {
+        sources.push_back({path});
+    }
+    // The files of the groups are the last ones, in the same order.
+    size_t at = sources.size();
+    for (const SourceGroup& group : std::views::reverse(options.groups))
+    {
+        COptions own = all[0];
+        own.includePaths.insert(own.includePaths.begin(), group.includePaths.begin(), group.includePaths.end());
+        own.defines.insert(own.defines.end(), group.defines.begin(), group.defines.end());
+        own.flags = group.flags;
+        for (size_t i = 0; i < group.files.size(); ++i)
+        {
+            sources[--at].options = all.size();
+        }
+        all.push_back(std::move(own));
+    }
+    return compileSources(sources, options.quietSources, all, options.target, objects, messages);
+}
+
 /// Compiles the C files and puts everything together.
 bool finish(const Options& options, const std::vector<std::string>& pieces, const llvm::Triple& triple)
 {
     std::vector<std::string> fromC;
     std::string messages;
-    const bool isGood = compileSources(options.cSources, options.quietSources, cOptions(options), options.target, fromC, messages);
+    const bool isGood = compileFiles(options, fromC, messages);
     say(messages);
     if (!isGood)
     {
@@ -279,7 +306,7 @@ bool compileOnlyC(const Options& wanted)
     {
         std::vector<std::string> objects;
         std::string messages;
-        const bool isGood = compileSources(options.cSources, options.quietSources, cOptions(options), options.target, objects, messages);
+        const bool isGood = compileFiles(options, objects, messages);
         say(messages);
         const std::error_code failure = isGood ? llvm::sys::fs::copy_file(objects[0], options.output) : std::error_code();
         return isGood && (!failure || fail("cannot write '" + options.output + "': " + failure.message()));
@@ -612,7 +639,7 @@ bool checkSource(const Options& options)
     }
     std::vector<std::string> objects;
     std::string messages;
-    const bool isGood = compileSources(options.cSources, options.quietSources, cOptions(options), options.target, objects, messages);
+    const bool isGood = compileFiles(options, objects, messages);
     std::cerr << messages;
     return isGood;
 }

@@ -150,6 +150,11 @@ size_t text_length(const char *text)
     return strlen(text);
 }
 
+void text_size(const char *text, size_t *size)
+{
+    *size = strlen(text);
+}
+
 void event_fill(Event *event, int64_t code)
 {
     event->kind = 2;

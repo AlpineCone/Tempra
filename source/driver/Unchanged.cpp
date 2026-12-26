@@ -46,6 +46,14 @@ std::string describe(const Options& options)
     }
     addAll(options.cSources);
     addAll(options.quietSources);
+    add(std::to_string(options.groups.size()));
+    for (const SourceGroup& group : options.groups)
+    {
+        addAll(group.files);
+        addAll(group.includePaths);
+        addAll(group.defines);
+        addAll(group.flags);
+    }
     addAll(options.objects);
     addAll(options.libraries);
     addAll(options.frameworks);

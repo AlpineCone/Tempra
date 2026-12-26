@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <format>
 #include <functional>
 #include <map>
@@ -36,7 +37,7 @@ constexpr llvm::StringRef Format = "1";
 class Hashes
 {
 public:
-    /// Gives nothing if the file cannot be read, or if its result depends on the time.
+    /// Gives nothing if the file cannot be read.
     std::optional<std::string> of(const std::string& path)
     {
         {
@@ -49,11 +50,7 @@ public:
         std::optional<std::string> hash;
         if (const auto file = llvm::MemoryBuffer::getFile(path, false, false))
         {
-            const llvm::StringRef text = (*file)->getBuffer();
-            if (!text.contains("__DATE__") && !text.contains("__TIME__"))
-            {
-                hash = hashOf(text);
-            }
+            hash = hashOf((*file)->getBuffer());
         }
         const std::scoped_lock guard(lock);
         return known.emplace(path, hash).first->second;
@@ -74,8 +71,8 @@ class Keeper
 {
 public:
     /// `isFromAnywhere` means that the sources are the same ones wherever the compiler runs.
-    Keeper(std::string folder, const COptions& options, const TargetOptions& target, bool isFromAnywhere)
-        : folder(std::move(folder)), options(options), target(target)
+    Keeper(std::string folder, const COptions& options, const TargetOptions& target, bool isFromAnywhere, Hashes& hashes)
+        : folder(std::move(folder)), options(options), target(target), hashes(hashes)
     {
         // Files of a package are the same for every project that uses it.
         const auto isWhole = [](const std::string& path) { return llvm::sys::path::is_absolute(path); };
@@ -105,7 +102,8 @@ public:
         const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(unfinished); });
         const llvm::sys::TimePoint<> start = std::chrono::system_clock::now();
         std::vector<std::string> readFiles;
-        if (!compileC(source, isQuiet, options, target, std::string(unfinished), messages, readFiles))
+        bool usesTime = false;
+        if (!compileC(source, isQuiet, options, target, std::string(unfinished), messages, readFiles, usesTime))
         {
             return false;
         }
@@ -126,7 +124,10 @@ public:
                 return false;
             }
         }
-        write(record, name, readFiles, start, messages);
+        if (!usesTime) // Otherwise the next result is another one.
+        {
+            write(record, name, readFiles, start, messages);
+        }
         return true;
     }
 
@@ -135,7 +136,7 @@ private:
     const COptions& options;
     const TargetOptions& target;
     std::string common; ///< What decides about the results of all files.
-    Hashes hashes;
+    Hashes& hashes;
 
     /// The file that says how the object file of this source was made.
     std::string recordOf(const std::string& source, bool isQuiet) const
@@ -233,7 +234,7 @@ void onAllProcessors(size_t count, const std::function<void(size_t)>& work)
 
 } // namespace
 
-bool compileSources(const std::vector<std::string>& sources, const std::set<std::string>& quiet, const COptions& options,
+bool compileSources(const std::vector<CSource>& sources, const std::set<std::string>& quiet, const std::vector<COptions>& options,
     const TargetOptions& target, std::vector<std::string>& objects, std::string& messages)
 {
     if (sources.empty())
@@ -246,12 +247,18 @@ bool compileSources(const std::vector<std::string>& sources, const std::set<std:
         messages = "there is no folder for object files\n";
         return false;
     }
-    Keeper keeper(folder, options, target, llvm::all_of(sources, [](const std::string& path) { return llvm::sys::path::is_absolute(path); }));
+    Hashes hashes;
+    const bool isFromAnywhere = llvm::all_of(sources, [](const CSource& source) { return llvm::sys::path::is_absolute(source.path); });
+    std::deque<Keeper> keepers;
+    for (const COptions& each : options)
+    {
+        keepers.emplace_back(folder, each, target, isFromAnywhere, hashes);
+    }
     objects.assign(sources.size(), "");
     std::vector<std::string> said(sources.size());
     // Those that are there already come first, so that the others can be counted.
     std::vector<char> isThere(sources.size());
-    onAllProcessors(sources.size(), [&](size_t i) { isThere[i] = keeper.find(sources[i], quiet.contains(sources[i]), objects[i], said[i]); });
+    onAllProcessors(sources.size(), [&](size_t i) { isThere[i] = keepers[sources[i].options].find(sources[i].path, quiet.contains(sources[i].path), objects[i], said[i]); });
     std::vector<size_t> missing;
     for (size_t i = 0; i < sources.size(); ++i)
     {
@@ -270,10 +277,10 @@ bool compileSources(const std::vector<std::string>& sources, const std::set<std:
                 return;
             }
             const size_t i = missing[index];
-            progress.start(sources[i]);
-            if (!keeper.compile(sources[i], quiet.contains(sources[i]), objects[i], said[i]))
+            progress.start(sources[i].path);
+            if (!keepers[sources[i].options].compile(sources[i].path, quiet.contains(sources[i].path), objects[i], said[i]))
             {
-                said[i] += "tempra: '" + sources[i] + "' could not be compiled\n";
+                said[i] += "tempra: '" + sources[i].path + "' could not be compiled\n";
                 isGood = false;
             }
         });

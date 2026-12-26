@@ -17,10 +17,10 @@ bool isAssembly(const std::string& path);
 
 /// Compiles a C, C++ or Objective-C file to an object file inside this process.
 /// Returns false if that fails. `messages` gets errors, and warnings unless `isQuiet`.
-/// `readFiles` gets the paths of the file and all headers. A shared library shows only the names that
-/// the file itself marks for that.
+/// `readFiles` gets the paths of the file and all headers, and `usesTime` whether the result depends on
+/// the time. A shared library shows only the names that the file itself marks for that.
 bool compileC(const std::string& source, bool isQuiet, const COptions& options, const TargetOptions& target, const std::string& output,
-    std::string& messages, std::vector<std::string>& readFiles);
+    std::string& messages, std::vector<std::string>& readFiles, bool& usesTime);
 
 /// What `compileC` tells Clang about every file. The same command and the same files
 /// give the same result.

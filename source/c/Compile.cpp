@@ -11,6 +11,8 @@
 #include <clang/Frontend/FrontendActions.h>
 #include <clang/Frontend/TextDiagnosticPrinter.h>
 #include <clang/Frontend/Utils.h>
+#include <clang/Lex/PPCallbacks.h>
+#include <clang/Lex/Preprocessor.h>
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
@@ -66,25 +68,48 @@ bool assemble(const std::string& text, const std::string& name, const std::strin
 namespace
 {
 
-/// Finds out which files Clang reads, those of the system included.
+/// Finds out which files Clang reads, those of the system included, and whether they ask for the time.
 class ReadFiles : public clang::DependencyCollector
 {
 public:
+    bool usesTime = false;
+
     bool needSystemDependencies() override { return true; }
+
+    void attachToPreprocessor(clang::Preprocessor& preprocessor) override
+    {
+        struct Macros : clang::PPCallbacks
+        {
+            bool& usesTime;
+
+            explicit Macros(bool& usesTime) : usesTime(usesTime) {}
+
+            void MacroExpands(const clang::Token& name, const clang::MacroDefinition&, clang::SourceRange, const clang::MacroArgs*) override
+            {
+                const llvm::StringRef text = name.getIdentifierInfo()->getName();
+                usesTime |= text == "__DATE__" || text == "__TIME__" || text == "__TIMESTAMP__";
+            }
+        };
+        DependencyCollector::attachToPreprocessor(preprocessor);
+        preprocessor.addPPCallbacks(std::make_unique<Macros>(usesTime));
+    }
 };
 
 /// Compiles `source`, which may be one of `extraFiles` in the virtual folder.
-/// `readFiles` gets the paths of all files that were read for that.
-bool compileFile(const std::string& source, const COptions& options, const std::vector<std::string>& flags, const std::string& output,
+/// `readFiles` gets the paths of all files that were read for that, and `usesTime` whether the result depends on the time.
+bool compileFile(const std::string& source, const COptions& given, const std::vector<std::string>& flags, const std::string& output,
     std::string& messages, const std::vector<std::pair<std::string, std::string>>& extraFiles = {},
-    std::vector<std::string>* readFiles = nullptr)
+    std::vector<std::string>* readFiles = nullptr, bool* usesTime = nullptr)
 {
+    COptions options = given;
+    options.isCpp = isCppSource(source);
     std::vector<std::string> arguments = clangCommand(options);
     arguments.insert(arguments.end(), flags.begin(), flags.end());
-    if (isCppSource(source))
+    if (options.isCpp && !options.isLibraryItself)
     {
         arguments.push_back("-std=c++23"); // The default is older for Windows.
     }
+    arguments.insert(arguments.end(), options.flags.begin(), options.flags.end());
     if (isObjectiveC(source) && llvm::Triple(options.triple).isOSDarwin())
     {
         arguments.push_back("-fobjc-arc"); // Xcode does the same for new projects.
@@ -108,7 +133,8 @@ bool compileFile(const std::string& source, const COptions& options, const std::
     clang::TextDiagnosticPrinter printer(stream, diagnosticOptions);
     const auto diagnostics = llvm::makeIntrusiveRefCnt<clang::DiagnosticsEngine>(
         llvm::makeIntrusiveRefCnt<clang::DiagnosticIDs>(), diagnosticOptions, &printer, false);
-    const auto files = createFileSystem(options, extraFiles);
+    // Some files of the library of C++ are in C.
+    const auto files = createFileSystem(given.isLibraryItself ? given : options, extraFiles);
     if (source.ends_with(".s"))
     { // Only `.S` has directives for the preprocessor.
         const auto text = files->getBufferForFile(source);
@@ -157,6 +183,10 @@ bool compileFile(const std::string& source, const COptions& options, const std::
                 if (readFiles != nullptr)
                 {
                     readFiles->insert(readFiles->end(), seen->getDependencies().begin(), seen->getDependencies().end());
+                }
+                if (usesTime != nullptr)
+                {
+                    *usesTime |= seen->usesTime;
                 }
             });
         if (isAssembly(source))
@@ -228,11 +258,12 @@ std::vector<std::string> commandForC(const COptions& options, const TargetOption
     std::vector<std::string> command = clangCommand(options);
     const std::vector<std::string> flags = flagsFor(target);
     command.insert(command.end(), flags.begin(), flags.end());
+    command.insert(command.end(), options.flags.begin(), options.flags.end());
     return command;
 }
 
 bool compileC(const std::string& source, bool isQuiet, const COptions& options, const TargetOptions& target, const std::string& output,
-    std::string& messages, std::vector<std::string>& readFiles)
+    std::string& messages, std::vector<std::string>& readFiles, bool& usesTime)
 {
     std::vector<std::string> flags = flagsFor(target);
     if (isQuiet || options.warnings == WarningLevel::None)
@@ -250,7 +281,7 @@ bool compileC(const std::string& source, bool isQuiet, const COptions& options, 
             flags.push_back("-Werror");
         }
     }
-    return compileFile(source, options, flags, output, messages, {}, &readFiles);
+    return compileFile(source, options, flags, output, messages, {}, &readFiles, &usesTime);
 }
 
 bool compileRuntime(const COptions& options, const TargetOptions& target, bool hasTempra, bool hasC, std::vector<std::string>& objects,
