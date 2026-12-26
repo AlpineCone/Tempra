@@ -96,6 +96,7 @@ Change point_mover(void);
 int64_t sum_all(int count, ...);
 Handle *handle_open(const char *name);
 const char *handle_name(const Handle *handle);
+void handle_visit(Handle *handle, void (*visit)(Handle *handle, void *data), void *data);
 void handle_close(Handle *handle);
 int side_sign(enum Side side);
 size_t text_length(const char *text);

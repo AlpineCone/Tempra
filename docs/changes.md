@@ -10,6 +10,7 @@
 **Compiler**
 
 - An enum that leads to values of its own type, such as a tree with `own *Expression`, no longer crashes the compiler.
+- Functions for C can take pointers to types whose fields C hides, such as `SDL_AudioStream` in the callback that fills a sound.
 - Every C and C++ file is named when it is compiled, with how many there are, such as `compiling [3/57] source/shapes.c`. Files that have not changed since the last time are not compiled again, and not named.
 - Programs that use `random.Random()` can be built for Windows.
 

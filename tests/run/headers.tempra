@@ -15,6 +15,15 @@ extern "C" shapes.Point pushed(shapes.Point point, ?raw *var void data)
     return point;
 }
 
+/// C hides what is in a Handle, but can still give its address.
+extern "C" void measureName(?raw *var shapes.Handle handle, ?raw *var void data)
+{
+    unsafe
+    {
+        *bitCast<raw *var usize>(data ?? return) = strings.strlen(shapes.handle_name(handle));
+    }
+}
+
 extern struct Pair
 {
     int32 first;
@@ -90,8 +99,10 @@ void main()
     val handle = unsafe shapes.handle_open("handle");
     if (handle != null)
     {
-        usize length = strings.strlen("abc"); // Clang knows this function, and has a type of its own for it.
+        var usize length = strings.strlen("abc"); // Clang knows this function, and has a type of its own for it.
         console.printLine("{length} {strings.strlen(unsafe shapes.handle_name(handle))}");
+        unsafe shapes.handle_visit(handle, measureName, &var length);
+        console.printLine("{length}");
         unsafe shapes.handle_close(handle);
     }
     console.printLine("{unsafe shapes.handle_open("a name that is too long") == null}");
@@ -127,6 +138,7 @@ void main()
 // -1 1 5
 // true
 // 3 6
+// 6
 // true
 // 2 77
 // 9 9
