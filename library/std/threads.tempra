@@ -563,7 +563,7 @@ public struct Locked<T : Sendable> : unsafe ThreadSafe
 
     /// The same as `useWhen`, and returns what the function gives back.
     ///
-    ///     val next = waiting.getWhen((list) => list.length > 0, (list) => list.takeAt(0));
+    ///     val next = waiting.getWhen((list) => list.length > 0, (list) => list.removeAt(0));
     public R getWhen<R : Owned>(bool(T) condition, R(var T) work)
     {
         lock.take();

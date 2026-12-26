@@ -2,6 +2,15 @@
 
 ## Next
 
+**Documentation**
+
+- Ten [tutorials](tutorials/README.md) for beginners, each of which builds a real program: from splitting a bill to a website, a spreadsheet, a library and a game. Their steps are run whenever Tempra changes.
+- The [reference](reference.md) explains much more, with almost twice as many examples, and has a list of what the compiler says and what helps.
+
+**Compiler**
+
+- An enum that leads to values of its own type, such as a tree with `own *Expression`, no longer crashes the compiler.
+
 **Editor**
 
 - The scroll bar for long lines has a strip of its own at the bottom, and is easier to see. It is also there when tabs or the types that the editor shows make a line too long.
