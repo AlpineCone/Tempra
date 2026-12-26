@@ -425,6 +425,6 @@ internal void showStatus(this var app.App editor, shapes.Area area)
             }
         }
     }
-    val message = if (editor.job != null) "{editor.jobTitle}…" else editor.message.clone();
+    val message = if (editor.job != null) "{editor.jobTitle}… {editor.panel.progress}" else editor.message.clone();
     editor.ui.writeSmall(rest, message, colors.text);
 }

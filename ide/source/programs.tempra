@@ -228,7 +228,7 @@ internal void startBuilt(this var app.App editor, str program)
         return;
     }
     // What the compiler had to say about the program stays.
-    if (editor.panel.output.items.all((row) => row.content.startsWith("built ")))
+    if (editor.panel.output.items.all((row) => row.content.startsWith("compiling ") || row.content.startsWith("built ")))
     {
         editor.panel.clearOutput();
     }

@@ -242,6 +242,7 @@ void showOutput(this var app.App editor, shapes.Area area)
         }
         val color = switch (item.kind)
         {
+            .Step => look.theme.faint,
             .Good => look.theme.good,
             .Bad => look.theme.error,
             else => if (item.severity == null) look.theme.text else textView.colorOf(item.severity, look),
