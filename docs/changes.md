@@ -10,6 +10,7 @@
 **Compiler**
 
 - An enum that leads to values of its own type, such as a tree with `own *Expression`, no longer crashes the compiler.
+- Functions for C can take pointers to types whose fields C hides, such as `SDL_AudioStream` in the callback that fills a sound.
 - Programs that use `random.Random()` can be built for Windows.
 
 **Editor**

@@ -1176,7 +1176,8 @@ void Checker::checkExternSignature(Function& function)
         if (target != nullptr && target->is(TypeKind::Struct) && !target->structure->isClass)
         {
             resolveStruct(*target->structure);
-            if (!existsInC(target))
+            // C itself has declared a struct whose fields it hides.
+            if (!isOpaque(target) && !existsInC(target))
             {
                 errorWithHint(rangeOf(node), std::format("the fields of {} may be in another order than C expects", quoted(target)),
                     "write 'extern' before its 'struct', or pass a '*void' if C does not look into it");

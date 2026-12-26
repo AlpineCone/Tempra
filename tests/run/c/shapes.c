@@ -130,6 +130,11 @@ const char *handle_name(const Handle *handle)
     return handle->name;
 }
 
+void handle_visit(Handle *handle, void (*visit)(Handle *handle, void *data), void *data)
+{
+    visit(handle, data);
+}
+
 void handle_close(Handle *handle)
 {
     free(handle);

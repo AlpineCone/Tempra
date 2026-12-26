@@ -3,6 +3,10 @@ import c "../run/c/shapes.h" as shapes;
 import c "stdio.h" as stdio;
 unsafe import c "string.h" as strings;
 
+extern "C" void takeHandle(shapes.Handle handle) //! C hides what is in 'Handle'
+{
+}
+
 void main()
 {
     shapes.handle_close(null); //! calling 'handle_close' is unsafe
