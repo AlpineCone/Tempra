@@ -1,0 +1,18 @@
+// A random generator without a number of its own asks the system, which is a library of its own on Windows.
+import std.console;
+import std.random;
+
+void main()
+{
+    var first = random.Random();
+    var second = random.Random();
+    var differ = false;
+    for (_ in 0..8)
+    {
+        differ = differ || first.between(1, 1_000_000) != second.between(1, 1_000_000);
+    }
+    console.printLine("{differ}");
+}
+
+// prints:
+// true
