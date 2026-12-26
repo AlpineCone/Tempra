@@ -14,6 +14,7 @@
 - `setjmp` and `longjmp` of C work on the web.
 - A `size_t *` in a header of C is a `?raw *var usize`. Before, it was one of `uint64`, so that the address of a `usize` did not fit.
 - Files in C and C++ that only name `__DATE__` or `__TIME__`, such as a comment does, are no longer compiled again each time.
+- Large projects in C and C++ take much less memory to compile. With 1,000 files of C++, it was 14 GB, and is 1.4 GB now.
 - `parts` in a project file are C and C++ files with include folders, macros and options of their own, so that libraries whose headers have the same names can be in one program.
 - Functions for C can take pointers to types whose fields C hides, such as `SDL_AudioStream` in the callback that fills a sound.
 - Every C and C++ file is named when it is compiled, with how many there are, such as `compiling [3/57] source/shapes.c`. Files that have not changed since the last time are not compiled again, and not named.

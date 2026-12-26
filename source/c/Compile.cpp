@@ -169,6 +169,9 @@ bool compileFile(const std::string& source, const COptions& given, const std::ve
         {
             return false;
         }
+        // Clang leaves its memory to the end of its process. This one goes on, maybe with a thousand more files.
+        invocation->getFrontendOpts().DisableFree = false;
+        invocation->getCodeGenOpts().DisableFree = false;
         clang::CompilerInstance compiler(std::move(invocation));
         compiler.setVirtualFileSystem(files);
         compiler.createDiagnostics(&printer, false);
