@@ -47,14 +47,51 @@ public ?usize find(this str text, str wanted)
     {
         return 0;
     }
-    var usize position = 0;
-    while (text.length - position >= wanted.length)
+    if (text.length < wanted.length)
+    {
+        return null;
+    }
+    val placeCount = text.length - wanted.length + 1;
+    val distance = wanted.length - 1;
+    // It is often near, and then looking at many places at once does not pay off.
+    var usize position = min(placeCount, 16);
+    val near = findBetween(text, wanted, 0, position);
+    if (near != null)
+    {
+        return near;
+    }
+    while (placeCount - position >= 32)
+    {
+        // Compares the first and the last letter in 32 places, which becomes a few instructions.
+        val starts = text[position..position + 32];
+        val ends = text[position + distance..position + distance + 32];
+        var uint8 isPossible = 0;
+        for (i in 0..32)
+        {
+            isPossible |= if ((starts[i] == wanted[0]) & (ends[i] == wanted[distance])) 1 else 0;
+        }
+        if (isPossible != 0)
+        {
+            val found = findBetween(text, wanted, position, position + 32);
+            if (found != null)
+            {
+                return found;
+            }
+        }
+        position += 32;
+    }
+    return findBetween(text, wanted, position, placeCount);
+}
+
+/// The first place from `start` to `end` where the wanted text begins. It is not empty.
+?usize findBetween(str text, str wanted, usize start, usize end)
+{
+    for (position in start..end)
     {
         if (text[position] == wanted[0] && text[position..position + wanted.length] == wanted)
         {
             return position;
         }
-        position += 1;
     }
     return null;
 }
@@ -432,15 +469,35 @@ public ref struct TextCharacters : Iterable<char32>
 /// Whether all of the text is UTF-8.
 public bool isUtf8(this str text)
 {
-    var rest = text;
-    while (rest.length > 0)
+    val bytes = text.bytes();
+    var usize position = 0;
+    while (position < text.length)
     {
-        val length = lengthOfFirstCharacter(rest);
-        if (length == 0)
+        if (text.length - position >= 32)
         {
-            return false;
+            // Most texts are only ASCII for long parts.
+            var uint8 together = 0;
+            for (each in bytes[position..position + 32])
+            {
+                together |= each;
+            }
+            if (together < 0x80)
+            {
+                position += 32;
+                continue;
+            }
         }
-        rest = rest[length..];
+        // Where one letter is not, the next ones are often not either.
+        val end = min(position + 128, text.length);
+        while (position < end)
+        {
+            val length = lengthOfFirstCharacter(text[position..]);
+            if (length == 0)
+            {
+                return false;
+            }
+            position += length;
+        }
     }
     return true;
 }

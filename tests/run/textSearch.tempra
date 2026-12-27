@@ -1,0 +1,66 @@
+// Searching looks at many letters at once. It has to find the same as when it goes one by one.
+import std.console;
+
+?usize findSlowly(str text, str wanted)
+{
+    for (i in 0..text.length + 1)
+    {
+        if (text[i..].startsWith(wanted))
+        {
+            return i;
+        }
+    }
+    return null;
+}
+
+bool isSame(?usize one, ?usize other)
+{
+    return (one ?? 999_999) == (other ?? 999_999);
+}
+
+void main()
+{
+    // What is wanted stands at each place of texts of each length, also right at the end.
+    var wrong = 0;
+    for (length in cast<usize>(0)..150)
+    {
+        val plain = "ab".repeat(75)[..length];
+        for (wanted in ["x", "xy", "xaby", "bx", "xa", "abababababababababababababababababababx"])
+        {
+            for (place in 0..length + 1)
+            {
+                var text = string(plain[..place]);
+                text.append(wanted);
+                text.append(plain[place..]);
+                wrong += if (isSame(text.find(wanted), findSlowly(text, wanted))) 0 else 1;
+                // Without its last letter, it is not there, or somewhere else.
+                val cut = text[..text.length - 1];
+                wrong += if (isSame(cut.find(wanted), findSlowly(cut, wanted))) 0 else 1;
+            }
+            wrong += if (plain.find(wanted) == null) 0 else 1;
+        }
+        for (place in 0..length)
+        {
+            var numbers = new [cast<int32>(7); length];
+            numbers[place] = -1;
+            wrong += if ((numbers.find(-1) ?? length) == place) 0 else 1;
+            var letters = new [cast<uint8>(65); length];
+            wrong += if (letters.asText().isUtf8()) 0 else 1;
+            letters[place] = 0xC3;
+            wrong += if (letters.asText().isUtf8()) 1 else 0;
+            if (place + 1 < length)
+            {
+                letters[place + 1] = 0xA4;
+                wrong += if (letters.asText().isUtf8()) 0 else 1;
+            }
+            wrong += if ((letters.find(0xC3) ?? length) == place) 0 else 1;
+        }
+    }
+    console.printLine("{wrong} wrong {"a".find("") ?? 9} {"".find("a") == null}");
+    comptime val known = "a long text that is searched while compiling, up to its end".find("end") ?? 0;
+    console.printLine("{known}");
+}
+
+// prints:
+// 0 wrong 0 true
+// 56

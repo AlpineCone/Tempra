@@ -71,6 +71,39 @@ public bool contains<T : Equatable>(this []T items, T wanted)
 /// Where the item is for the first time, or null.
 public ?usize find<T : Equatable>(this []T items, T wanted)
 {
+    comptime val info = typeInfo<T>();
+    comptime if ((info.kind == .Integer || info.kind == .Character) && info.size <= 4)
+    {
+        // It is often near, and then looking at many items at once does not pay off.
+        var usize position = 0;
+        while (position < items.length)
+        {
+            if (position >= 16 && items.length - position >= 32)
+            {
+                var uint8 isThere = 0;
+                for (item in items[position..position + 32])
+                {
+                    isThere |= if (item == wanted) 1 else 0;
+                }
+                if (isThere == 0)
+                {
+                    position += 32;
+                    continue;
+                }
+            }
+            usize count = if (position == 0) 16 else 32;
+            val end = min(position + count, items.length);
+            for (i in position..end)
+            {
+                if (items[i] == wanted)
+                {
+                    return i;
+                }
+            }
+            position = end;
+        }
+        return null;
+    }
     for (i, item in items)
     {
         if (item == wanted)
