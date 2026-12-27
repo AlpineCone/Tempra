@@ -34,6 +34,8 @@
 
 **Editor**
 
+- On Linux, the editor runs directly on Wayland if the desktop has it, so letters are sharp when the screen is scaled. X11 still works, and `SDL_VIDEO_DRIVER=x11` chooses it.
+- A window that was larger than the screen the last time is made to fit.
 - During a build, *Output* lists the files as they are compiled, and the line at the bottom counts them.
 - The scroll bar for long lines has a strip of its own at the bottom, and is easier to see. It is also there when tabs or the types that the editor shows make a line too long.
 - A click to the right of a folded part puts the caret behind its closing brace. Enter starts a line below it, and the part stays folded.
