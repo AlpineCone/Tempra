@@ -88,6 +88,18 @@ public struct Player
                 {
                     console.printErrorLine("suggested: '{chosen.label}'");
                 }
+                console.printErrorLine("message: '{editor.message}'");
+                if (editor.hover != null)
+                {
+                    console.printErrorLine("another explanation is shown");
+                }
+                for (path, found in editor.problems)
+                {
+                    for (problem in found)
+                    {
+                        console.printErrorLine("problem: {path}:{problem.range.start.line + 1}: {problem.message}");
+                    }
+                }
                 if (editor.current < editor.views.length)
                 {
                     console.printErrorLine(editor.views[editor.current].file.document.fileText());
