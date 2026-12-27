@@ -224,7 +224,7 @@ int32[3] numbers = [1, 2, 3]; // Error: the brackets of an array type come befor
 
 ### cannot-infer
 
-`val` takes the type from the value, but some values fit many types, such as `null`, `[]` or a short function whose parameters have no types.
+`val` takes the type from the value, but some values fit many types, such as `null`, `[]`, `.{ x = 1 }` or a short function whose parameters have no types.
 
 ```tempra
 val nothing = null; // Error: the type of 'null' cannot be inferred here

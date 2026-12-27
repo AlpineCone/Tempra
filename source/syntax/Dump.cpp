@@ -326,6 +326,8 @@ private:
 
     void visit(const BaseExpr&) { word("base"); }
 
+    void visit(const ImpliedType&) { word("."); }
+
     void visit(const VarArgument& n) { wrap("var", n.value); }
 
     void visit(const NamedArgument& n) 

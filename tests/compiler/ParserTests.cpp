@@ -118,6 +118,8 @@ void testTrees()
         {"val x = a is .B && c || d + e is .F(g, var h, *_);", "(local x (|| (&& (is a .B) c) (is (+ d e) (.F g var h *_))))"},
         {"val x = own a.b is .C(_);", "(local x (is own (member a b) (.C _)))"},
         {"val x = A { b, c = d, };", "(local x (literal A b (c d)))"},
+        {"A a = .{ b = .(1), c };", "(local A a (literal . (b (call . 1)) c))"},
+        {"val a = new .(1) ?? new .{};", "(local a (?? (new . 1) (new (literal .))))"},
         {"val (a, _) = b;", "(apart a _ b)"},
         {"var (a, b) = c() catch (d) { return; }", "(apart var a b (catch (call c) d (block (return))))"},
         {"a(b, c = d, e = var f);", "(call a b (named c d) (named e (var f)))"},

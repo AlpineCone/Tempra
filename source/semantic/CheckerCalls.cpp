@@ -49,6 +49,11 @@ Expr* Checker::checkCall(const CallExpr& node, const Type* wanted)
     {
         return checkVariant(variant->name, wanted, &node, range);
     }
+    if (const auto* dot = as<ImpliedType>(node.callee))
+    {
+        const Type* type = impliedType(*dot, wanted);
+        return checkConstruction(node, type, rangeOf(dot));
+    }
     if (as<ThisExpr>(node.callee) != nullptr || as<BaseExpr>(node.callee) != nullptr)
     {
         errorWithHint(rangeOf(node.callee), "another constructor must be called before the body",
@@ -592,6 +597,10 @@ int Checker::distanceTo(const Node* node, const Expr* value, const Local& parame
         {
             return inner->is(TypeKind::Array) || (inner->is(TypeKind::Slice) && !inner->isMutable) ? 1 : never;
         }
+        if (dotOf(node) != nullptr)
+        {
+            return mayImply(node, inner) ? 1 : never;
+        }
         const auto* call = as<CallExpr>(node);
         const auto* variant = as<VariantExpr>(call != nullptr ? call->callee : node);
         if (!inner->is(TypeKind::Enum))
@@ -881,7 +890,9 @@ std::pair<Function*, const CallExpr*> Checker::pickOverload(
     {
         std::ranges::for_each(fits, [&](const Fit& fit) { show(*fit.function); });
         errorWithHint(range, std::format("this call of '{}' is ambiguous", candidates.name),
-            "convert an argument, as in 'cast<int32>(x)', so that only one of them fits")
+            std::ranges::any_of(node.arguments, [](const Node* each) { return dotOf(each) != nullptr; })
+                ? "write the name of the type instead of the '.', so that only one of them fits"
+                : "convert an argument, as in 'cast<int32>(x)', so that only one of them fits")
             .note("these functions fit equally well: {}", list)
             .explain("ambiguous-call");
     }
@@ -1155,6 +1166,32 @@ Expr* Checker::construct(TypeInfo& info, const CallExpr& node, SourceRange name)
     return made;
 }
 
+const Type* Checker::newType(const NewExpr& node, const Type* wanted)
+{
+    if (wanted == nullptr || wanted->isError())
+    {
+        return wanted;
+    }
+    if (wanted->is(TypeKind::Pointer) && wanted->isOwned())
+    {
+        return wanted->element;
+    }
+    const SourceRange range = rangeOf(dotOf(&node));
+    if (wanted->is(TypeKind::InterfacePointer))
+    {
+        errorWithHint(range, std::format("{} can point to more than one type, so this '.' could be any of them", quoted(wanted)),
+            "write the name of a type that has this interface behind 'new'")
+            .explain("cannot-infer");
+    }
+    else
+    {
+        errorWithHint(range, std::format("expected {}, and 'new' gives an owned pointer", quoted(wanted)),
+            wanted->is(TypeKind::Struct) && !wanted->structure->isClass ? "remove 'new'" : "")
+            .explain("type-mismatch");
+    }
+    return types.error;
+}
+
 Expr* Checker::checkNew(const NewExpr& node, const Type* wanted)
 {
     const SourceRange range = rangeOf(&node);
@@ -1185,7 +1222,7 @@ Expr* Checker::checkNew(const NewExpr& node, const Type* wanted)
     }
     if (as<StructLiteral>(node.literal) != nullptr)
     {
-        value = checkValue(node.literal, nullptr);
+        value = checkValue(node.literal, dotOf(&node) != nullptr ? newType(node, wanted) : nullptr);
         type = types.pointer(value->type, true, Ownership::Owned);
     }
     else if (node.literal != nullptr)
@@ -1196,9 +1233,17 @@ Expr* Checker::checkNew(const NewExpr& node, const Type* wanted)
     }
     else
     {
-        const Type* made = resolveType(node.type);
+        const auto* dot = as<ImpliedType>(node.type);
+        const Type* made = dot != nullptr ? impliedType(*dot, newType(node, wanted)) : resolveType(node.type);
         if (made->isError())
         {
+            for (const Node* argument : dot != nullptr ? node.arguments : List<Node*>())
+            {
+                if (!needsType(argument))
+                {
+                    checkValue(argument, nullptr);
+                }
+            }
             return errorExpr(range);
         }
         CallExpr& call = *program.arena.create<CallExpr>();

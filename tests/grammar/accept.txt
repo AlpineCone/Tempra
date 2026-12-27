@@ -223,3 +223,9 @@ val a = b.c(d = var e, f = (x) => x) + new Node(value = 1).value;
 === body maps
 Map<string, int32> a = ["b": 1, c: d(e),];
 f([1: [2: 3]], [], [[4], [5]]);
+=== body values whose type is known from around them
+Point a = .{ x = 1, y };
+own *Node b = new .(5, new? .(6)) ?? new(c) .{};
+draw(.{}, [.{ x = 1 }, .(2)], d = .(1).size);
+if (a == .{ x = 1 } && .(3) != b) { return .{ from = .{}, to = .(1) }; }
+val e = switch (f) { .A => .(1), else => .{} };

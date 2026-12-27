@@ -223,7 +223,80 @@ Expr* Checker::checkAddress(const UnaryExpr& node, bool isMutable)
 bool Checker::needsType(const Node* node)
 {
     const auto* call = as<CallExpr>(node);
-    return as<VariantExpr>(call != nullptr ? call->callee : node) != nullptr;
+    return as<VariantExpr>(call != nullptr ? call->callee : node) != nullptr || dotOf(node) != nullptr;
+}
+
+const ImpliedType* Checker::dotOf(const Node* node)
+{
+    if (const auto* made = as<NewExpr>(node))
+    {
+        return made->literal != nullptr ? dotOf(made->literal) : as<ImpliedType>(made->type);
+    }
+    const auto* literal = as<StructLiteral>(node);
+    const auto* call = as<CallExpr>(node);
+    return as<ImpliedType>(literal != nullptr ? literal->type : call != nullptr ? call->callee : nullptr);
+}
+
+const Type* Checker::impliedType(const ImpliedType& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    if (wanted == nullptr)
+    {
+        errorWithHint(range, "the type that this '.' stands for is not known here", "write its name, as in 'Point { x = 1 }' or 'Point(1)'")
+            .note("a '.' takes the type from a declaration, a parameter, a result or a field")
+            .explain("cannot-infer");
+        return types.error;
+    }
+    if (wanted->isError())
+    {
+        return wanted;
+    }
+    if (wanted->is(TypeKind::Pointer) || wanted->is(TypeKind::InterfacePointer))
+    {
+        const bool isMade = wanted->isOwned() && wanted->is(TypeKind::Pointer);
+        errorWithHint(range, std::format("expected {}, and this makes a value and no pointer", quoted(wanted)),
+            isMade ? "write 'new' in front of the '.'"
+                : wanted->isOwned() ? "write 'new' and the name of a type that has this interface"
+                                    : "store the value in a variable first, and pass '&' and its name")
+            .explain("type-mismatch");
+        return types.error;
+    }
+    if (const TypeInfo* info = infoOf(wanted); noted != nullptr && info != nullptr && info->module != nullptr)
+    {
+        const SourceRange place = placeOfType(*info);
+        const std::string_view name = info->module->file != nullptr && place.end != 0 ? info->module->file->text(place) : info->name;
+        noteUse(range, {.kind = NameKind::Type, .name = std::string(name), .module = info->module, .range = place, .type = wanted});
+    }
+    return wanted;
+}
+
+bool Checker::mayImply(const Node* node, const Type* type)
+{
+    if (const auto* made = as<NewExpr>(node))
+    {
+        if (!type->is(TypeKind::Pointer) || !type->isOwned())
+        {
+            return false;
+        }
+        type = type->element;
+        node = made->literal;
+        if (node == nullptr)
+        {
+            return type->is(TypeKind::Struct) && !type->structure->isUnfinished;
+        }
+    }
+    if (!type->is(TypeKind::Struct) || type->structure->isClass)
+    {
+        return false;
+    }
+    resolveStruct(*type->structure);
+    if (const auto* literal = as<StructLiteral>(node))
+    {
+        return std::ranges::all_of(literal->fields,
+            [&](const FieldValue& each) { return std::ranges::contains(type->structure->fields, each.name.text, &Field::name); });
+    }
+    infoOf(type);
+    return !type->structure->constructors.empty() || type->structure->isCpp || as<CallExpr>(node)->arguments.empty();
 }
 
 Expr* Checker::checkBinary(const BinaryExpr& node, const Type* wanted)

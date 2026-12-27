@@ -66,3 +66,11 @@ f(["a", "b": 1]);
 val a = Point { b.c };
 === body an argument that is not the name of a parameter
 f(a.b = 1);
+=== body a dot without anything behind it
+Point a = .;
+=== body new with a dot and brackets
+val a = new .[1];
+=== body a value without a name behind is
+val a = b is .(c);
+=== body fields behind the dot of a member
+val a = b.{ x = 1 };

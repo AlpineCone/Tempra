@@ -1,5 +1,11 @@
 # What is new
 
+## Next
+
+**Language**
+
+- `.{ x = 1 }` and `.(1)` make a value of the type that is wanted, without its name: `List<Point> path = [.{ x = 1 }, .{ x = 5 }];`. `new .(1)` does the same for a pointer. The name can still be written.
+
 ## 0.1.1
 
 Clearer error messages, shorter syntax, ten tutorials, and faster threads, texts and builds. `tempra upgrade` gets this version.

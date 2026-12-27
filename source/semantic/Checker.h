@@ -967,6 +967,8 @@ private:
     bool declareLambda(Function& function, const LambdaExpr& node, const std::vector<const Type*>& parameters, List<PassMode> modes);
     /// `new T(...)`, `new [...]` and the same with `new?`.
     Expr* checkNew(const NewExpr& node, const Type* wanted);
+    /// What `new .(1)` makes where a type is wanted. Null if nothing is wanted, and an error if that is no pointer to it.
+    const Type* newType(const NewExpr& node, const Type* wanted);
     /// Whether a name without anything before it is a field or method of the
     /// type around the code.
     bool isMember(std::string_view name);
@@ -1347,6 +1349,12 @@ private:
     Expr* checkAddress(const UnaryExpr& node, bool isMutable);
     /// Whether an expression is `.Name` or `.Name(...)`.
     static bool needsType(const Node* node);
+    /// The dot of `.{ x = 1 }`, `.(1)` or `new .(1)`. Null for everything else.
+    static const ImpliedType* dotOf(const Node* node);
+    /// The type that the dot in `.{ x = 1 }` or `.(1)` stands for, or an error.
+    const Type* impliedType(const ImpliedType& node, const Type* wanted);
+    /// Whether `.{ x = 1 }`, `.(1)` or `new .(1)` could make a value of a type.
+    bool mayImply(const Node* node, const Type* type);
     Expr* checkBinary(const BinaryExpr& node, const Type* wanted);
     Expr* binaryOperation(BinaryOperator op, Expr* left, Expr* right, SourceRange range);
     /// The call of an operator that the program declares, or null.
@@ -1413,7 +1421,7 @@ private:
     Expr* checkFill(const ArrayFill& node, const Type* wanted);
     /// Whether zero bytes are a value of a type from C.
     static bool allowsZero(const Type* type);
-    Expr* checkStruct(const StructLiteral& node);
+    Expr* checkStruct(const StructLiteral& node, const Type* wanted);
 };
 
 } // namespace tempra

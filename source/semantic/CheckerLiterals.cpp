@@ -379,16 +379,17 @@ bool Checker::allowsZero(const Type* type)
     return !type->isReference();
 }
 
-Expr* Checker::checkStruct(const StructLiteral& node)
+Expr* Checker::checkStruct(const StructLiteral& node, const Type* wanted)
 {
     const SourceRange range = rangeOf(&node);
-    const Type* type = resolveType(node.type);
+    const auto* dot = as<ImpliedType>(node.type);
+    const Type* type = dot != nullptr ? impliedType(*dot, wanted) : resolveType(node.type);
     if (!type->is(TypeKind::Struct) || type->structure->isClass)
     {
         if (type->is(TypeKind::Struct))
         {
             errorWithHint(range, std::format("'{}' is a class, and only its constructors create objects", type->name),
-                std::format("write 'new {}(...)'", type->name))
+                std::format("write 'new {}(...)'", dot != nullptr ? "." : type->name))
                 .explain("class-objects");
         }
         else if (!type->isError())
