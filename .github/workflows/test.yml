@@ -92,9 +92,11 @@ jobs:
           ls llvm/*
       - name: Developer environment
         if: matrix.package == 'windows-arm64'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: arm64
+        shell: cmd
+        run: |
+          set "PATH=%PATH%;%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
+          for /f "delims=" %%i in ('vswhere -latest -products * -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvarsall.bat" arm64 || exit /b 1
+          set | findstr /v /b "GITHUB_ RUNNER_ ACTIONS_" >> "%GITHUB_ENV%"
       - name: Clang
         if: matrix.package == 'windows-arm64'
         run: |
@@ -107,7 +109,7 @@ jobs:
       - run: |
           mkdir compiler
           cp $(find build -maxdepth 2 \( -name tempra -o -name tempra.exe \) -type f) compiler/
-      - uses: actions/upload-artifact@v4 # TempraPackages tests its packages with it.
+      - uses: actions/upload-artifact@v7 # TempraPackages tests its packages with it.
         with:
           name: tempra-${{ matrix.package }}
           path: compiler
@@ -146,7 +148,7 @@ jobs:
           sudo apt-get install -y gdb
           cd files
           bash ../ide/tests/editor.sh "$PWD/../compiler/tempra" ../ide/build/O2/tempraEditor debugging
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: editor-${{ matrix.package }}
