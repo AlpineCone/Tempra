@@ -345,7 +345,9 @@ void startAfterBuild(this var app.App editor, app.AfterBuild next)
     for (program in programs)
     {
         val about = if (builder == .Tempra) string("") else string(projectFiles.innerPath(paths.folder(program), editor.runsIn));
-        items.add(picker.Item { name = string(paths.fileName(program)), about = about, icon = if (next == .Debug) .Bug else .Play, choice = .Program(program.clone()) });
+        val file = paths.fileName(program);
+        val name = if (file.endsWith(".exe")) file[..file.length - 4] else file;
+        items.add(picker.Item { name = string(name), about = about, icon = if (next == .Debug) .Bug else .Play, choice = .Program(program.clone()) });
     }
     editor.picker = picker.Picker(.Programs, items);
 }

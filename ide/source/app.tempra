@@ -395,7 +395,7 @@ public struct App
     {
         val news = clangd.prepared.tryTake() ?? return;
         isPreparing = false;
-        val hasChanged = news.hasChanged;
+        val hasChanged = news.hasChanged || prepared != null && prepared.compilers != news.compilers;
         prepared = news;
         if (exchange(var mustPrepareAgain, false))
         {
@@ -414,7 +414,7 @@ public struct App
         {
             return;
         }
-        val command = clangd.commandToStart(compiler);
+        val command = clangd.commandToStart(compiler, if (prepared != null) prepared.compilers[..] else []);
         if (command.isEmpty)
         {
             return; // The editor has said already that there is no compiler.

@@ -297,7 +297,7 @@ void pull(var app.App editor, shapes.Point start, shapes.Point end)
 }
 
 /// How many milliseconds something may take that is expected.
-uint64 patience = 30000;
+uint64 patience = 90000; // Building a small program in C++ can take half a minute on GitHub.
 
 /// Whether what a step expects is there.
 bool isTrue(str what, str wanted, app.App editor)

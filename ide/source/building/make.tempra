@@ -222,7 +222,7 @@ bool isSource(str word)
 }
 
 /// Whether a word is a compiler, such as 'cc', '/usr/bin/x86_64-linux-gnu-g++-13' or 'clang.exe'.
-bool isCompiler(str word)
+public bool isCompiler(str word)
 {
     var name = paths.fileName(word);
     name = if (name.endsWith(".exe")) name[..name.length - 4] else name;
