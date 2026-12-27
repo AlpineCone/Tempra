@@ -8,6 +8,15 @@
 
 - `.{ x = 1 }` and `.(1)` make a value of the type that is wanted, without its name: `List<Point> path = [.{ x = 1 }, .{ x = 5 }];`. `new .(1)` does the same for a pointer. The name can still be written.
 
+**Compiler**
+
+- clangd is a part of the compiler. `tempra clangd` runs it, for every editor that wants to help with C and C++.
+- `tempra compile-commands` writes `build/compile_commands.json`, which tells clangd and other tools how the C and C++ files of a project are compiled.
+
+**Editor**
+
+- C and C++ get the same help as Tempra: suggestions, explanations, parameters, problems and what mends them, colors by meaning, hints, going to declarations, all uses, callers, and renaming. Projects of Tempra need no settings for that. Files without a project get it too, with the headers that the compiler brings along.
+
 ## 0.1.1
 
 Clearer error messages, shorter syntax, ten tutorials, and faster threads, texts and builds. `tempra upgrade` gets this version.

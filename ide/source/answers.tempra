@@ -16,13 +16,35 @@ import window;
 /// Takes over everything that has come.
 internal void takeAnswers(this var app.App editor)
 {
-    while (editor.server != null)
+    for (language in [coloring.Language.Tempra, .C])
     {
-        val received = editor.server.next() ?? break;
-        val question = editor.questions.remove(received.id) ?? app.Question { path = string(""), version = 0 };
-        editor.needsPicture = true;
-        editor.takeAnswer(received, question);
+        while (true)
+        {
+            val server = editor.serverFor(language) ?? break;
+            val received = server.next() ?? break;
+            val question = editor.questions.remove(received.id) ?? app.Question { path = string(""), version = 0 };
+            editor.needsPicture = true;
+            if (language == .C && received.reply is .Ended)
+            {
+                editor.endClangd();
+                break;
+            }
+            editor.takeAnswer(received, question);
+        }
     }
+    editor.takePrepared();
+}
+
+/// clangd is gone. It gets another chance, but not if it stops again and again.
+void endClangd(this var app.App editor)
+{
+    if (window.now() > editor.cServerStartedAt + 10000)
+    {
+        editor.startClangd();
+        return;
+    }
+    editor.cServer = null;
+    editor.say("There is no help with C and C++, because clangd has stopped");
 }
 
 /// An answer about a file. What is about an older state of it does not matter anymore.
@@ -63,12 +85,12 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
             editor.server = null;
             editor.say("There is no help with the code, because the compiler has stopped");
         }
-        .Suggestions(items) =>
+        .Suggestions(list) =>
         {
             // More letters can have been typed since the question.
             if (isThere && index == editor.current)
             {
-                editor.showSuggestions(items, received.id, question.caret);
+                editor.showSuggestions(list, received.id, question.caret);
             }
         }
         .Explained(item) =>
@@ -119,16 +141,21 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
         }
         .FoundSymbols(symbols) =>
         {
+            // Each server comes with its own, and an answer about earlier letters makes no difference.
+            editor.foundSymbols.set(string(if (question.isFromClangd) "C" else "Tempra"), symbols);
             var items = List<picker.Item>();
-            for (symbol in symbols)
+            for (_, found in editor.foundSymbols)
             {
-                items.add(picker.Item
+                for (symbol in found)
                 {
-                    name = symbol.name.clone(),
-                    about = symbol.containerName.clone(),
-                    icon = .Hint,
-                    choice = .Place(addresses.pathOf(symbol.location.uri), symbol.location.range.span),
-                });
+                    items.add(picker.Item
+                    {
+                        name = symbol.name.clone(),
+                        about = symbol.containerName.clone(),
+                        icon = .Hint,
+                        choice = .Place(addresses.pathOf(symbol.location.uri), symbol.location.range.span),
+                    });
+                }
             }
             if (editor.picker != null && editor.picker.purpose == .Names)
             {
@@ -198,7 +225,10 @@ void takeAnswer(this var app.App editor, own client.Received received, app.Quest
             {
                 if (isShown && editor.hover != null)
                 {
-                    editor.hover.fixes = actions;
+                    // Only what mends the problem. clangd knows other changes too, and does those itself.
+                    var fixes = actions;
+                    _ = fixes.removeWhere((fix) => fix.edit == null);
+                    editor.hover.fixes = fixes;
                 }
                 return;
             }
@@ -279,11 +309,14 @@ void showExplanation(this var app.App editor, ?*messages.Hover found, bool isLin
     {
         editor.earlierHovers.clear();
         editor.hoverFixQuestion = 0;
-        if (hasProblem && editor.server != null)
+        val path = editor.views[editor.current].path.clone();
+        val problems = editor.problemsOf(path);
+        val server = if (hasProblem) editor.serverHere() else null;
+        if (server != null)
         {
-            val path = editor.views[editor.current].path.clone();
-            editor.hoverFixQuestion = editor.server.askActions(path, places.Span { start = place, end = place });
-            editor.remember(editor.hoverFixQuestion);
+            val question = server.askActions(path, places.Span { start = place, end = place }, problems.view());
+            editor.hoverFixQuestion = question;
+            editor.remember(question);
         }
     }
     editor.hover = next;
@@ -293,18 +326,19 @@ void showExplanation(this var app.App editor, ?*messages.Hover found, bool isLin
 Map<string, int64> noLinks = Map<string, int64>();
 
 /// `caret` is where the caret was at the time of the question.
-void showSuggestions(this var app.App editor, own List<messages.Suggestion> items, int64 id, places.Place caret)
+void showSuggestions(this var app.App editor, own messages.SuggestionList list, int64 id, places.Place caret)
 {
     val file = &editor.views[editor.current].file;
     val head = file.mainCaret.head;
     val start = file.startOfTyped();
-    if (editor.suggestionsAt == null || editor.suggestionsAt != start || id < editor.suggestionsSince || editor.suggestions.isOpen)
+    if (editor.suggestionsAt == null || editor.suggestionsAt != start || id < editor.suggestionsSince || editor.suggestions.isOpen && !editor.suggestions.isIncomplete)
     {
         return; // It is about something else, or the list is there and gets smaller with each letter.
     }
     editor.suggestionsFrom = caret;
     val typed = file.document.textOf(places.Span { start = start, end = head });
-    editor.suggestions.show(items, start, typed);
+    editor.suggestions.show(list.items, start, typed);
+    editor.suggestions.isIncomplete = list.isIncomplete;
     if (editor.suggestions.isOpen)
     {
         // Only one thing at a time explains something here.

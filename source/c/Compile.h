@@ -26,6 +26,10 @@ bool compileC(const std::string& source, bool isQuiet, const COptions& options, 
 /// give the same result.
 std::vector<std::string> commandForC(const COptions& options, const TargetOptions& target);
 
+/// A command that does nearly the same as `compileC`, for a program outside of this one that works
+/// like Clang. The headers of this compiler are real files for it. Empty if they cannot be written.
+std::vector<std::string> commandForOthers(const std::string& source, const COptions& options, const TargetOptions& target);
+
 /// Makes an object file out of assembly that has gone through the preprocessor.
 bool assemble(
     const std::string& text, const std::string& name, const std::string& triple, const std::string& output, std::string& messages);

@@ -11,6 +11,7 @@ import remembered.unsaved;
 import std.files;
 import std.paths;
 import std.processes;
+import text.coloring;
 import text.editing;
 import text.places;
 import trash;
@@ -81,6 +82,7 @@ void addProject(this var app.App editor, str folder)
     {
         editor.variables.watch(each);
     }
+    editor.prepareC();
     editor.starts.set(string(folder), memory.start.clone());
     if (editor.folders.length == 1)
     {
@@ -517,15 +519,15 @@ internal void renameFile(this var app.App editor, str path, str name)
             continue;
         }
         val moved = "{newPath}{old[path.length..]}";
-        if (editor.server != null)
+        val language = editor.views[index].file.language;
+        val known = editor.serverFor(language);
+        if (known != null)
         {
-            editor.server.close(old);
+            known.close(old);
         }
         editor.views[index].path = moved.clone();
-        if (editor.server != null && moved.endsWith(".tempra"))
-        {
-            editor.server.open(moved, editor.views[index].file.document);
-        }
+        editor.views[index].file.language = coloring.languageOf(moved);
+        editor.tellOpened(index);
     }
     val stops = editor.breakpointsWithout(path, false);
     val all = exchange(var editor.closedBreakpoints, stops);

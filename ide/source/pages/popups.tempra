@@ -146,10 +146,12 @@ void showRenaming(this var app.App editor, shapes.Area whole)
     }
     editor.ui.focused = 0;
     val input = exchange(var editor.renaming, null) ?? return;
-    if (!isCanceled && editor.server != null)
+    if (!isCanceled)
     {
         val path = editor.views[editor.current].path.clone();
-        editor.remember(editor.server.askRename(path, input.place, input.input.content));
+        val known = editor.serverHere() ?? return;
+        val question = known.askRename(path, input.place, input.input.content);
+        editor.remember(question);
     }
 }
 
@@ -281,10 +283,7 @@ void showHover(this var app.App editor, shapes.Area whole)
         {
             val fix = editor.hover.fixes.removeAt(index);
             editor.closeHover();
-            if (fix.edit != null)
-            {
-                editor.applyEverywhere(fix.edit);
-            }
+            editor.applyFix(fix);
         }
         .Link(number) =>
         {

@@ -120,6 +120,8 @@ if(LLVMClangStatic_FOUND)
     source/comptime/MachineSteps.cpp
     source/comptime/Memory.cpp
     source/driver/Build.cpp
+    source/driver/Clangd.cpp
+    source/driver/CompileCommands.cpp
     source/driver/Debug.cpp
     source/driver/Docs.cpp
     source/driver/Explain.cpp
@@ -191,8 +193,11 @@ if(LLVMClangStatic_FOUND)
       target_compile_options(${library} PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-free-nonheap-object>)
     endif()
   endforeach()
+  if(NOT TARGET LLVMClangStatic::clangd)
+    message(FATAL_ERROR "This package of LLVM has no clangd. Get the newest one from github.com/AlpineCone/LlvmClangLldPackage")
+  endif()
   add_executable(tempra source/driver/Main.cpp)
-  target_link_libraries(tempra PRIVATE tempraCompiler)
+  target_link_libraries(tempra PRIVATE tempraCompiler LLVMClangStatic::clangd)
   # Its memory comes from the allocator of Tempra, which MSVC cannot compile. Clang does it there.
   # The sanitizers need their own.
   if(NOT TEMPRA_SANITIZE)

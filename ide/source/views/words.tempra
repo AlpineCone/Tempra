@@ -141,6 +141,7 @@ public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32
     var table = List<str>();
     var bool isCode = false;
     var state = coloring.State.Code;
+    var language = coloring.Language.Tempra;
     for (line in joined.lines())
     {
         if (isPage && !isCode && line.trimStart().startsWith("|"))
@@ -156,11 +157,12 @@ public Words arrange(canvas.Canvas screen, look.Look look, str markdown, float32
         {
             isCode = !isCode;
             state = .Code;
+            language = if (line.startsWith("```c")) coloring.Language.C else .Tempra;
         }
         else if (isCode)
         {
             var pieces = List<coloring.Piece>();
-            state = coloring.color(line, state, .Tempra, var pieces);
+            state = coloring.color(line, state, language, var pieces);
             var usize done = 0;
             for (piece in pieces)
             {

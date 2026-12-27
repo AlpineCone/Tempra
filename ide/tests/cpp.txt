@@ -1,0 +1,97 @@
+# Help with C and C++, which comes from the clangd in the compiler.
+expect int main()
+expectProblems 0
+
+# The project says where the headers are, and the compiler brings those of the library of C++.
+wait 2500
+rest area()
+expectHover How large it is
+picture cppHover.png
+hold 5 5
+key escape
+
+# Members after a dot, with their parameters and documentation.
+behind numbers.size()
+key enter
+type circle.ar
+expectSuggestion area
+expectAbout How large it is
+picture cppSuggestions.png
+key enter
+expect     circle.area()
+type ;
+key enter
+type numbers.push_b
+expectSuggestion push_back
+key enter
+expect numbers.push_back(
+key escape
+
+# There are too many names for one list, so more letters bring others.
+key ctrl+a
+type #include <vect
+expectSuggestion vector>
+key enter
+expect #include <vector>
+key end
+key enter
+type int main() { std::vec
+expectSuggestion vector
+key escape
+key ctrl+a
+type #include "shapes.h"
+key enter
+type int main()
+key enter
+type Shape *shape = new Circle(3);
+wait 1500
+expectProblems 0
+key enter
+
+# A dot after a pointer becomes an arrow.
+type shape.are
+expectSuggestion area
+key enter
+expect     shape->area()
+type ;
+key enter
+
+# A problem, and what mends it.
+type return shape.area() > 1;
+expectProblems 1
+rest .area() > 1
+expectSeen Change '.' to '->'
+picture cppFix.png
+press Change '.' to '->'
+expect     return shape->area() > 1;
+expectProblems 0
+
+# The header has the class, and from there it goes to where the function is written.
+click Circle(3)
+key f12
+expectFile include/shapes.h
+click area() const override
+key f12
+expectFile source/shapes.cpp
+expect Circle::area() const
+key alt+left
+key alt+left
+expectFile source/main.cpp
+
+# Other names, in all files.
+click Circle(3)
+key f2
+expectSeen New name
+key ctrl+a
+type Ring
+key enter
+expect new Ring(3)
+expectProblems 0
+
+# Where a function is called.
+press shapes.cpp
+expect Ring::area() const
+click area() const
+key shift+f12
+expectSeen Uses
+close

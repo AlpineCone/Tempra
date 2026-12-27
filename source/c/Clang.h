@@ -45,6 +45,10 @@ extern const char* const VirtualFolder;
 llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> createFileSystem(
     const COptions& options, const std::vector<std::pair<std::string, std::string>>& files = {});
 
+/// Writes what the virtual folder has for these options into a real one, for programs outside of this
+/// one. That happens only the first time. Returns its path, or an empty text if that is not possible.
+std::string writeOwnFiles(const COptions& options);
+
 /// The start of a command for the Clang driver.
 std::vector<std::string> clangCommand(const COptions& options);
 

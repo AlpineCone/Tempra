@@ -4,7 +4,9 @@
 set -e
 folder=$(cd "$(dirname "$0")" && pwd)
 script=${3:-editor}
-rm -rf sample settings && cp -r "$folder/sample" sample
+sample=sample
+if [ "$script" = cpp ]; then sample=sampleCpp; fi
+rm -rf sample settings && cp -r "$folder/$sample" sample
 if [ "$(uname)" = Linux ] && [ -z "$DISPLAY$WAYLAND_DISPLAY" ]; then run="xvfb-run -a"; fi
 play() { TEMPRA=$1 $run "$2" --play "$folder/$3.txt" "${@:4}"; }
 if [ "$script" = saving ]
@@ -13,5 +15,5 @@ then
     play "$1" "$2" saving --settings settings sample/source/main.tempra
     play "$1" "$2" savingAgain --settings settings
 else
-    play "$1" "$2" "$script" sample/source/main.tempra
+    play "$1" "$2" "$script" "$(ls sample/source/main.*)"
 fi

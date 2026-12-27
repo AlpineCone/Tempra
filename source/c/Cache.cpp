@@ -133,7 +133,7 @@ void removeUnused(const std::string& folder)
         std::error_code ignored;
         if (const auto time = at->last_write_time(ignored); !ignored && time < oldest)
         {
-            std::filesystem::remove(at->path(), ignored);
+            std::filesystem::remove_all(at->path(), ignored);
         }
     }
 }

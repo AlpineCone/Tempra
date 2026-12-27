@@ -49,14 +49,28 @@ public Language languageOf(str path)
     {
         return .Tempra;
     }
-    for (ending in [".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hxx", ".m", ".mm"])
+    for (ending in [".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".hxx", ".inl", ".ipp", ".tpp", ".m", ".mm"])
     {
         if (path.endsWith(ending))
         {
             return .C;
         }
     }
-    return .None;
+    // The headers of the library of C++ have no ending.
+    val name = path[(path.findLast("/") ?? 0)..];
+    val isInHeaders = path.contains("/include/") || path.contains("/c++/");
+    return if (isInHeaders && !name.contains(".")) .C else .None;
+}
+
+/// Whether the end of this piece of a line in C or C++ asks for a name: a member, or a header.
+public bool startsNameInC(str line)
+{
+    if (line.endsWith("->") || line.endsWith("::"))
+    {
+        return true;
+    }
+    val rest = line.trimStart();
+    return rest.startsWith("#") && rest[1..].trimStart().startsWith("include") && (rest.endsWith("<") || rest.endsWith("\"") || rest.endsWith("/"));
 }
 
 /// Adds the pieces of a line, and returns what the next line begins with.
@@ -337,4 +351,11 @@ test "colors"
     pieces.clear();
     expect(color("a is .B; is = 1;", .Code, .Tempra, var pieces) == .Code);
     expect(pieces[1].kind == .Keyword && pieces[2].kind == .EnumValue && pieces[3].kind == .Plain);
+}
+
+test "names in C++"
+{
+    expect(startsNameInC("a->") && startsNameInC("std::") && startsNameInC("#include <") && startsNameInC("  # include \"parts/"));
+    expect(!startsNameInC("a > ") && !startsNameInC("a / ") && !startsNameInC("x = a <") && !startsNameInC("#include <vector>"));
+    expect(languageOf("/usr/include/c++/14/vector") == .C && languageOf("/a/notes") == .None && languageOf("/a/b.hpp") == .C);
 }

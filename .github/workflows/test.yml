@@ -70,6 +70,7 @@ jobs:
         shell: bash
     env:
       LLVM_VERSION: 23.1.8
+      LLVM_RELEASE: 23.1.8-2 # Of the package. The first one has no clangd.
     steps:
       - uses: actions/checkout@v7
       - name: Get LLVM, Clang and LLD
@@ -77,7 +78,7 @@ jobs:
           name=llvm-clang-static-$LLVM_VERSION-${{ matrix.package }}
           mkdir llvm
           for ending in tar.xz zip; do
-            address="https://github.com/AlpineCone/LlvmClangLldPackage/releases/download/$LLVM_VERSION/$name.$ending"
+            address="https://github.com/AlpineCone/LlvmClangLldPackage/releases/download/$LLVM_RELEASE/$name.$ending"
             if curl -fsSL --retry 5 -o "llvm/$name.$ending" "$address"; then break; fi
             rm -f "llvm/$name.$ending"
           done
@@ -130,6 +131,7 @@ jobs:
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor saving
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor looking
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor helping
+          bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor cpp
       - name: Use the editor on Wayland
         if: runner.os == 'Linux'
         run: |

@@ -10,6 +10,7 @@
 #include <clang/Basic/DiagnosticOptions.h>
 #include <clang/Driver/CreateInvocationFromArgs.h>
 #include <clang/Frontend/CompilerInvocation.h>
+#include <llvm/ADT/ScopeExit.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Program.h>
@@ -18,6 +19,8 @@
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -25,6 +28,8 @@
 
 namespace tempra
 {
+
+namespace fs = std::filesystem;
 
 #ifdef _WIN32
 const char* const VirtualFolder = "C:/__tempra__";
@@ -183,6 +188,66 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> createFileSystem(
         result->pushOverlay(std::move(memory));
     }
     return result;
+}
+
+std::string writeOwnFiles(const COptions& options)
+{
+    static std::map<std::tuple<std::string, bool, bool>, std::string> known;
+    std::string& made = known[{options.triple, options.isSelfContained, options.isCpp}];
+    if (!made.empty())
+    {
+        return made;
+    }
+    const std::string all = findCacheFolder("headers");
+    if (all.empty())
+    {
+        return {};
+    }
+    const fs::path folder = fs::path(all) /
+        hashOf(compilerId() + "\n" + options.triple + (options.isSelfContained ? " self-contained" : "") + (options.isCpp ? " c++" : ""));
+    std::error_code failure;
+    if (fs::exists(folder, failure))
+    {
+        markAsUsed(folder.string());
+        return made = folder.generic_string();
+    }
+    // Another compiler may do the same at this time.
+    llvm::SmallString<128> unfinished;
+    if (llvm::sys::fs::createUniqueDirectory(all + "/unfinished", unfinished))
+    {
+        return {};
+    }
+    const fs::path start(std::string(unfinished.str()));
+    const llvm::scope_exit cleanup([&] { fs::remove_all(start, failure); });
+    const auto files = ownFiles(options);
+    std::error_code problem;
+    for (llvm::vfs::recursive_directory_iterator at(*files, VirtualFolder, problem), end; at != end && !problem; at.increment(problem))
+    {
+        if (at->type() == llvm::sys::fs::file_type::directory_file)
+        {
+            continue;
+        }
+        const auto text = files->getBufferForFile(at->path());
+        const fs::path path = start / at->path().substr(std::strlen(VirtualFolder) + 1).str();
+        fs::create_directories(path.parent_path(), failure);
+        std::ofstream file(path, std::ios::binary);
+        if (text)
+        {
+            file.write((*text)->getBufferStart(), static_cast<std::streamsize>((*text)->getBufferSize()));
+        }
+        file.close();
+        if (!text || !file)
+        {
+            return {};
+        }
+    }
+    fs::rename(start, folder, failure);
+    if (problem || !fs::exists(folder, failure))
+    {
+        return {};
+    }
+    removeUnused(all);
+    return made = folder.generic_string();
 }
 
 std::vector<std::string> clangCommand(const COptions& options)

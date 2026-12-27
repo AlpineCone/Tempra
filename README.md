@@ -203,6 +203,8 @@ Objects of C++ are owned, borrowed and destroyed like all others, so a pointer i
 
 `tempra language-server` speaks the Language Server Protocol, so every editor that knows it can complete code, explain names and keywords, find and rename everything in all files of a project, fix common mistakes, and show errors while you write. Names from C and C++ headers work like all others, with the comments of the header. What the compiler learned about C++ headers is kept for the next time, so they cost time only once, or again after they change.
 
+`tempra clangd` does the same for C and C++. It is clangd, linked into the compiler, so an editor needs nothing else for them. `tempra compile-commands` tells it, and every other tool that reads `compile_commands.json`, how the files of a project are compiled.
+
 ## Getting it
 
 The [newest release](https://github.com/AlpineCone/Tempra/releases/latest) has the compiler and the editor for Linux, Windows and macOS, on x64 and ARM64. Unpack the file for your system, and put its folder into `PATH`. Nothing else has to be installed. `tempra upgrade` gets later versions.
