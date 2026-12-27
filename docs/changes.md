@@ -1,6 +1,12 @@
 # What is new
 
-## Next
+## 0.1.1
+
+Clearer error messages, shorter syntax, ten tutorials, and faster threads, texts and builds. `tempra upgrade` gets this version.
+
+**Packages**
+
+- [TempraPackages](https://github.com/AlpineCone/TempraPackages) has five more libraries around SDL, for pictures, sound, fonts, networks and shaders: `sdlImage`, `sdlMixer`, `sdlTtf`, `sdlNet` and `sdlShadercross`. They need this version of the compiler.
 
 **Documentation**
 
