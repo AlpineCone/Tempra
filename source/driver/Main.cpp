@@ -42,7 +42,8 @@ Other commands:
            name them. With -, read one and print the result
   docs     Write a page about each module from its comments: tempra docs [folder] [-o <folder>].
            Without a folder, it reads 'source' and writes to 'docs'
-  new      Make the folder of a new project: tempra new [--library] <folder>
+  new      Make the folder of a new project: tempra new [--library] [--c | --cpp] <folder>.
+           With --c or --cpp, it is written in C or C++
   add      Add a package to the project: tempra add <name>, for those in 'tempra add --list'.
            Or tempra add <git address> [folder in it] [--version <tag, branch or
            commit>], or
@@ -87,7 +88,7 @@ Options:
   --strip                     Leave out debug information and names
   --dynamic                   Use the C library of the system where the program runs (Linux)
   --no-console                Open no console for the program (Windows)
-  -l<library> -I<folder> -D<name>
+  -l<library> -I<folder> -D<name> -std=<version of C or C++, such as c++20>
   --framework <name>  --sysroot <folder>  --linker-script <file>  --runner <emulator>
 )";
 
@@ -106,7 +107,8 @@ int showGraph(const Options& options, std::string_view name)
 }
 
 constexpr std::string_view Commands[] = {"build", "run", "debug", "test", "check", "format", "docs", "new", "add", "update", "packages",
-    "outputs", "compile-commands", "remove", "pack", "vendor", "explain", "language-server", "clangd", "debug-adapter", "version", "upgrade", "graph", "help"};
+    "outputs", "compile-commands", "remove", "pack", "vendor", "explain", "language-server", "clangd", "debug-adapter", "version",
+    "upgrade", "graph", "help"};
 
 /// A short answer to a command that does not exist, because the whole help would hide the mistake.
 int explainUnknown(const std::string& command)
@@ -212,7 +214,8 @@ int main(int count, char** values)
     {
         return vendor(arguments);
     }
-    const bool isKnown = command == "build" || command == "run" || command == "debug" || command == "test" || command == "check" || command == "graph";
+    const bool isKnown =
+        command == "build" || command == "run" || command == "debug" || command == "test" || command == "check" || command == "graph";
     if (command == "help" || command == "--help" || command == "-h" || command.empty())
     {
         std::fputs(Usage.data(), command.empty() ? stderr : stdout);

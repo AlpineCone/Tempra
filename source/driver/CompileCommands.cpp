@@ -40,9 +40,7 @@ bool addCommands(const Options& options, const fs::path& folder, std::set<std::s
         {
             if (std::ranges::contains(group.files, path))
             {
-                own.includePaths.insert(own.includePaths.begin(), group.includePaths.begin(), group.includePaths.end());
-                own.defines.insert(own.defines.end(), group.defines.begin(), group.defines.end());
-                own.flags = group.flags;
+                own = cOptions(options, group);
                 break;
             }
         }

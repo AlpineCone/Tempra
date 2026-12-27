@@ -3110,6 +3110,26 @@ Project project = Project
 
 [`std.projects`](library/std.projects.md) describes all fields. The file runs while compiling and has no access to anything, so opening a project is harmless.
 
+### Projects in C and C++
+
+`tempra new --cpp <folder>` makes a project in C++, and `--c` one in C. Its `project.tempra` describes it as for any other project, and nothing else is needed: no other compiler, no Make and no CMake.
+
+<!-- not checked -->
+```tempra
+Project project = Project
+{
+    name = "stock",
+    cppStandard = "c++20",
+    files = ["source/**/*.cpp"],
+    includeFolders = ["source"],
+};
+```
+
+- **`files`** lists what is compiled. `source/*.cpp` means all of these files in a folder, and `source/**/*.cpp` those in the folders in it as well, so a new file belongs to the project by itself.
+- **The program** starts in `main.cpp` or `main.c` in the folder `source` if there is no `main.tempra`. `source` in an `Output` names another file.
+- **`cppStandard`** and **`cStandard`** choose the version, such as `c++20`, `gnu++23` or `c11`. Without them, C++ is `c++23`. Packages keep their own. For files without a project, there is `-std=c++20`.
+- **Packages** work as in Tempra: the C and C++ files of a package are compiled along with the project, and its `includeFolders` have the headers.
+
 ### Packages
 
 A package is another project that this one uses. Its modules are imported with its name in front, `import shapes.circles;`, and the headers of its `includeFolders` with `import c`.
@@ -3195,7 +3215,7 @@ Good things to test are the ends: nothing, one, exactly full, one too many. And 
 | `tempra check` | Only looks for errors |
 | `tempra format` | Puts files into the usual style, but no packages in `libraries`. `--check` only names them |
 | `tempra docs` | Writes a page in Markdown about each module, from its comments. It reads `source` and writes to `docs`, unless you name others: `tempra docs library -o pages`. If the folder has a `README.md`, the list of modules begins with it |
-| `tempra new` | Makes the folder of a new project. `--library` makes one for others to use |
+| `tempra new` | Makes the folder of a new project. `--library` makes one for others to use, and `--cpp` or `--c` one in C++ or C |
 | `tempra add`, `tempra update`, `tempra remove`, `tempra packages`, `tempra pack` | See [packages](#packages) |
 | `tempra outputs` | Lists the programs and libraries that the project builds, with the file where each one begins |
 | `tempra explain` | Explains a kind of error, with an example and how to do it right: `tempra explain moved-value`. Without a name, it lists all of them. See [errors explained](errors.md) |
@@ -3220,7 +3240,7 @@ Good things to test are the ends: nothing, one, exactly full, one too many. And 
 | `--warnings-as-errors` | Fails if there is a warning, for tests on a server |
 | `--dynamic` | Uses the C library of the system where the program runs, on Linux |
 | `--no-console` | No console window, on Windows |
-| `-l<library>` `-I<folder>` `-D<name>` `--framework <name>` `--sysroot <folder>` | For C and the linker |
+| `-l<library>` `-I<folder>` `-D<name>` `-std=<version>` `--framework <name>` `--sysroot <folder>` | For C and the linker |
 
 The commands also take files in C and C++ alone, so `tempra build -O2 main.c shapes.cpp -o shapes` is a complete C and C++ compiler. In a project, `source = "c/main.c"` says the same about an output.
 

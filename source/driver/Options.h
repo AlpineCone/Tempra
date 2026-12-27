@@ -22,6 +22,7 @@ struct SourceGroup
     std::vector<std::string> includePaths;
     std::vector<std::string> defines;
     std::vector<std::string> flags;
+    CStandards standards;
 };
 
 /// The files in C of a package, compiled by somebody else. `prebuilt.txt` in its folder describes them.
@@ -61,6 +62,7 @@ struct Options
     std::vector<std::string> frameworks;
     std::vector<std::string> includePaths;
     std::vector<std::string> defines;
+    CStandards standards;
     std::vector<std::string> programArguments;
     bool isStripped = false;
     /// Whether the program for Linux uses the C library of the system where it runs.
@@ -123,5 +125,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
 
 std::string tripleOf(const Options& options);
 COptions cOptions(const Options& options);
+
+/// The same for the files of a group.
+COptions cOptions(const Options& options, const SourceGroup& group);
 
 } // namespace tempra

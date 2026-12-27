@@ -73,8 +73,8 @@ A program or library that a project builds.
 - `string source = ""`
 
   The file that the program starts with. Without it, that is `main.tempra` for a
-  program and a file with the name of the output for everything else. This can also be a
-  file in C or C++, for an output without any Tempra.
+  program and a file with the name of the output for everything else. An output without any
+  Tempra begins with a file in C or C++, such as `main.cpp`.
 
 - `List<string> files = []`
 
@@ -213,7 +213,8 @@ the folder of that file.
 - `List<string> files = []`
 
   C, C++ and Objective-C files, object files and libraries that belong to the Tempra
-  code. `c/*.c` means all of these files in a folder, and `c/*` leaves out headers.
+  code. `c/*.c` means all of these files in a folder, `c/**/*.c` those in the folders in it
+  as well, and `c/*` leaves out headers.
   Projects that use this one get them as well.
 
 - `List<string> libraries = []`
@@ -231,6 +232,16 @@ the folder of that file.
 - `List<string> definitions = []`
 
   Macros for C, such as "NDEBUG" or "LIMIT=8".
+
+- `string cppStandard = "c++23"`
+
+  The version of C++ in which the files of the project are written, such as `c++20`. Packages
+  have their own.
+
+- `string cStandard = ""`
+
+  The version of C, such as `c11`. Without it, that is the newest one that has everything of `c17`
+  and what GCC and Clang add to it.
 
 - `List<Part> parts = []`
 

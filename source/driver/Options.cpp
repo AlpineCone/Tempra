@@ -98,10 +98,21 @@ COptions cOptions(const Options& options)
         .processor = options.target.processor,
         .includePaths = options.includePaths,
         .defines = options.defines,
+        .standards = options.standards,
         .isSelfContained = options.isSelfContained,
         .warnings = options.warnings.value_or(WarningLevel::Usual),
         .warningsAreErrors = options.warningsAreErrors,
         .keepsComments = options.isForEditor};
+}
+
+COptions cOptions(const Options& options, const SourceGroup& group)
+{
+    COptions own = cOptions(options);
+    own.includePaths.insert(own.includePaths.begin(), group.includePaths.begin(), group.includePaths.end());
+    own.defines.insert(own.defines.end(), group.defines.begin(), group.defines.end());
+    own.flags = group.flags;
+    own.standards = group.standards;
+    return own;
 }
 
 std::string fullTriple(const std::string& name)
@@ -237,7 +248,8 @@ void chooseLibrary(Options& options)
     const bool usesGlibc = options.isDynamic || options.target.kind == OutputKind::SharedLibrary;
     // Other linkers know only the library of C++ that belongs to their system.
     const bool usesCpp = options.usesCpp || std::ranges::any_of(options.cSources, isCppSource);
-    const bool needsSystem = (usesCpp && options.target.kind == OutputKind::StaticLibrary) || !std::ranges::all_of(options.libraries, isPartOfGlibc) ||
+    const bool needsSystem = (usesCpp && options.target.kind == OutputKind::StaticLibrary) ||
+        !std::ranges::all_of(options.libraries, isPartOfGlibc) ||
         std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".so"}); });
     options.isSelfContained =
         triple.isMusl() || triple.isWindowsGNUEnvironment() || (triple.isOSLinux() && !needsSystem) || !hasSystemLibrary(triple);
@@ -340,6 +352,17 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         if ((argument.starts_with("-I") || argument.starts_with("-D")) && argument.size() > 2)
         {
             (argument[1] == 'I' ? options.includePaths : options.defines).push_back(argument.substr(2));
+            continue;
+        }
+        if (argument.starts_with("-std="))
+        {
+            const std::string name = argument.substr(5);
+            const bool isCpp = isStandard(name, true);
+            if (!isCpp && !isStandard(name, false))
+            {
+                return fail("there is no version '" + name + "' of C or C++", "write it as in '-std=c++20' or '-std=c17'");
+            }
+            (isCpp ? options.standards.cpp : options.standards.c) = name;
             continue;
         }
         // The other options have a value, as `--name value` or `--name=value`.
@@ -453,7 +476,8 @@ bool checkOptions(const Options& options)
     const bool isObject = kind == OutputKind::Object || kind == OutputKind::Assembly || kind == OutputKind::Intermediate;
     if (isCSource(options.source))
     {
-        if (isObject && (kind != OutputKind::Object || options.cSources.size() != 1 || !options.objects.empty() || !options.libraries.empty()))
+        if (isObject &&
+            (kind != OutputKind::Object || options.cSources.size() != 1 || !options.objects.empty() || !options.libraries.empty()))
         {
             return fail(kind == OutputKind::Object ? "an object file is made from exactly one C file, without libraries"
                                                    : "C files cannot become assembly or LLVM code",

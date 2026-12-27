@@ -1638,7 +1638,11 @@ std::vector<std::string> HeaderReader::commandFor(const std::string& name) const
     if (isCpp())
     {
         // Some types that a public function uses have a name that is private.
-        command.insert(command.end(), {"-std=c++23", "-fno-access-control"});
+        command.insert(command.end(), {"-std=" + (options.standards.cpp.empty() ? "c++23" : options.standards.cpp), "-fno-access-control"});
+    }
+    else if (!options.standards.c.empty())
+    {
+        command.push_back("-std=" + options.standards.c);
     }
     command.push_back(std::string(VirtualFolder) + "/" + name);
     return command;

@@ -76,11 +76,14 @@ public:
         // Files of a package are the same for every project that uses it.
         const auto isWhole = [](const std::string& path) { return llvm::sys::path::is_absolute(path); };
         common = Format.str() + "\n" +
-            surroundings(isFromAnywhere && llvm::all_of(options.includePaths, isWhole) && (options.sysroot.empty() || isWhole(options.sysroot)));
+            surroundings(
+                isFromAnywhere && llvm::all_of(options.includePaths, isWhole) && (options.sysroot.empty() || isWhole(options.sysroot)));
         for (const std::string& argument : commandForC(options, target))
         {
             common += argument + "\n";
         }
+        common += options.standards.c + "\n" + options.standards.cpp +
+            "\n"; // Only one of them is in the command, and which one depends on the file.
     }
 
     /// Whether the result of an earlier time still is the right one.

@@ -355,6 +355,10 @@ int packPackage(const std::vector<std::string>& given)
     if (const ProjectOutput* const library = libraryOf(own))
     {
         own.files.insert(own.files.end(), library->files.begin(), library->files.end());
+        if (isCSource(library->source) && !std::ranges::contains(own.files, library->source))
+        {
+            own.files.push_back(library->source);
+        }
     }
     graph.project.files = own.files;
     graph.project.groups = own.groups;

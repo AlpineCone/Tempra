@@ -21,7 +21,7 @@ namespace
 {
 
 /// Changes whenever the files in the folder mean something else.
-constexpr const char* Format = "1";
+constexpr const char* Format = "2";
 
 std::string hashOfFile(const std::string& path)
 {
@@ -53,6 +53,8 @@ std::string describe(const Options& options)
         addAll(group.includePaths);
         addAll(group.defines);
         addAll(group.flags);
+        add(group.standards.c);
+        add(group.standards.cpp);
     }
     addAll(options.objects);
     addAll(options.wholeLibraries);
@@ -60,6 +62,8 @@ std::string describe(const Options& options)
     addAll(options.frameworks);
     addAll(options.includePaths);
     addAll(options.defines);
+    add(options.standards.c);
+    add(options.standards.cpp);
     const TargetOptions& target = options.target;
     text += std::format("{} {} {} {} {}\n", static_cast<int>(target.optimization), static_cast<int>(target.kind), target.checksOverflow,
         target.hasDebugInfo, target.runsTests);

@@ -109,7 +109,8 @@ void addProject(this var app.App editor, str folder)
         }
     }
     // Without a memory, it starts with the program itself, or with the library.
-    for (name in ["source/main.tempra", "source/{paths.fileName(folder)}.tempra", "main.tempra"])
+    val title = paths.fileName(folder);
+    for (name in ["source/main.tempra", "source/{title}.tempra", "main.tempra", "source/main.cpp", "source/main.c", "source/{title}.cpp", "source/{title}.c"])
     {
         val path = paths.join(folder, name);
         if (shown == null && files.isFile(path) && editor.open(path))
@@ -382,8 +383,26 @@ internal string shownPath(this app.App editor, str path)
     return if (editor.folders.length == 1) string(inner) else paths.join(paths.fileName(folder), inner);
 }
 
+/// What a new project is written in.
+internal enum CodeKind
+{
+    Tempra,
+    Cpp,
+    C,
+
+    internal str title()
+    {
+        return switch (this)
+        {
+            .Tempra => "Tempra",
+            .Cpp => "C++",
+            .C => "C",
+        };
+    }
+}
+
 /// Makes a project in a folder. Returns its folder, or null if that did not work.
-internal ?string makeProject(this var app.App editor, str folder, str name, bool isLibrary)
+internal ?string makeProject(this var app.App editor, str folder, str name, bool isLibrary, CodeKind kind)
 {
     if (!isGoodName(name))
     {
@@ -401,6 +420,10 @@ internal ?string makeProject(this var app.App editor, str folder, str name, bool
     if (isLibrary)
     {
         command.add("--library");
+    }
+    if (kind != .Tempra)
+    {
+        command.add(if (kind == .Cpp) "--cpp" else "--c");
     }
     command.add(path);
     val outcome = processes.runForOutput(command) catch (error)
@@ -470,7 +493,7 @@ internal bool createPath(this var app.App editor, str path, bool isFolder)
 internal void makeFile(this var app.App editor, str folder, str name, bool isFolder)
 {
     val hasEnding = isFolder || paths.fileName(name).contains(".");
-    val path = paths.join(folder, if (hasEnding) string(name) else "{name}.tempra");
+    val path = paths.join(folder, if (hasEnding) string(name) else "{name}{projectFiles.usualEnding(folder)}");
     if (editor.createPath(path, isFolder))
     {
         _ = editor.tree.reveal(path);

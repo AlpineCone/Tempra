@@ -1984,6 +1984,8 @@ void main()
 }
 ```
 
+A project does not need any Tempra at all. `tempra new --cpp stock` makes one in C++, and `--c` one in C, which `tempra build`, `tempra run` and `tempra debug` treat like all others. [The reference](reference.md#projects-in-c-and-c) says more about them.
+
 Keep `unsafe` in a few small functions, with a safe one around them. The rest of the program then never needs the word. The [reference](reference.md#unsafe-code) says exactly what it allows.
 
 ## Programs for the web

@@ -127,8 +127,8 @@ std::shared_ptr<const ProjectGraph> Workspace::projectOf(const std::string& path
         return fs::last_write_time(file, failure);
     };
     KnownProject& known = projects[folder->generic_string()];
-    const bool isSame = !known.changed.empty() &&
-        std::ranges::all_of(known.changed, [&](const auto& each) { return timeOf(each.first) == each.second; });
+    const bool isSame =
+        !known.changed.empty() && std::ranges::all_of(known.changed, [&](const auto& each) { return timeOf(each.first) == each.second; });
     if (!isSame)
     {
         auto graph = std::make_shared<ProjectGraph>();
@@ -288,6 +288,7 @@ std::shared_ptr<View> Workspace::check(
         options.package = &entry.project->packages.front();
         options.includePaths = entry.project->project.includeFolders;
         options.defines = entry.project->project.definitions;
+        options.standards = entry.project->project.standards;
         options.warnings = entry.project->project.warnings;
         if (entry.project->project.loadsLibraries)
         {

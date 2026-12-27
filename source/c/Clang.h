@@ -18,6 +18,18 @@ class DiagnosticConsumer;
 namespace tempra
 {
 
+/// The versions of C and C++, such as `c17` and `c++20`. Empty for the usual ones.
+struct CStandards
+{
+    std::string c;
+    std::string cpp;
+
+    bool operator==(const CStandards&) const = default;
+};
+
+/// Whether Clang knows this version of C, or of C++.
+bool isStandard(const std::string& name, bool isCpp);
+
 /// What C code is compiled for, and where its headers are.
 struct COptions
 {
@@ -26,6 +38,7 @@ struct COptions
     std::string processor{}; ///< As in TargetOptions.
     std::vector<std::string> includePaths;
     std::vector<std::string> defines; ///< `NAME` or `NAME=value`.
+    CStandards standards{};
     std::vector<std::string> flags{}; ///< More options for Clang, which come last.
     /// Whether the C library is the one that the compiler brings along. For Linux, that is
     /// musl or what programs need for glibc, as `triple` says.

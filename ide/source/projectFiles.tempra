@@ -29,7 +29,21 @@ public str innerPath(str path, str folder) from path
 public bool isLibrary(str folder)
 {
     val text = files.readText(paths.join(folder, "project.tempra")) catch (_) return false;
-    return text.contains("Library") && !files.isFile(paths.join(folder, "source/main.tempra"));
+    return text.contains("Library") && !["tempra", "cpp", "c"].any((ending) => files.isFile(paths.join(folder, "source/main.{ending}")));
+}
+
+/// The ending for a new file in a folder that has got a name without one: that of the others there.
+public str usualEnding(str folder)
+{
+    val entries = sortedEntries(folder);
+    for (ending in [".tempra", ".cpp", ".cc", ".c"])
+    {
+        if (entries.any((entry) => entry.name.endsWith(ending)))
+        {
+            return ending;
+        }
+    }
+    return ".tempra";
 }
 
 /// Which of the folders a path belongs to. If one is inside of another, the inner one has it.
