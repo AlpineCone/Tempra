@@ -94,6 +94,18 @@ void main()
     console.printLine("two {line + 1}");
     val text = "1".parse<int32>() catch (error) 0; //! 'error' is not used
     console.printLine("{generic(first(1, 2))} {text} {"2".parse<int32>() catch (problem) 0}");
+    val read = "3".parse<int32>() catch (_)
+    {
+        return;
+    }
+    console.printLine("{read}");
+    val lost = "4".parse<int32>() catch (problem) //! 'lost' is not used
+    {
+        val lost = "{problem}";
+        console.printLine(lost);
+        return;
+    }
+    console.printLine("the end");
 }
 
 // options: --warnings all

@@ -12,6 +12,7 @@
 
 - Numbers of unusual sizes, such as `float33`, can be written as text and turn into wider types. The compiler stopped with a message about invalid code before.
 - `bfloat16` works in programs for every system, where calculating with it did not link before. The same goes for a `cast` from `int128` to `float16`.
+- A variable with a value like `call() catch (error) { ... }` is no longer called unused when the statement right after it is the only one with it.
 
 **Library**
 
