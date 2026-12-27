@@ -403,6 +403,11 @@ public struct App
             }
         }
         refreshAt = window.now();
+        // Nobody could answer what the pointer rests on until now.
+        if (askedAt != null && current < views.length && views[current].file.language == .C)
+        {
+            askHover(askedAt);
+        }
     }
 
     /// The server that knows a language, if there is one.
