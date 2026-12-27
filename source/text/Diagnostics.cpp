@@ -6,18 +6,19 @@
 namespace tempra
 {
 
-void Diagnostics::error(SourceRange range, std::string message, std::string hint)
+Report Diagnostics::error(SourceRange range, std::string message, std::string hint)
 {
     // Code may be looked at more than once.
     if (std::ranges::any_of(items, [&](const Diagnostic& item) { return item.range.begin == range.begin && item.message == message; }))
     {
-        return;
+        return Report();
     }
     if (++errorCount > maxErrors)
     {
-        return;
+        return Report();
     }
-    items.push_back({Severity::Error, range, std::move(message), std::move(hint)});
+    items.push_back({Severity::Error, range, std::move(message), std::move(hint), {}, {}, {}});
+    return Report(&items.back());
 }
 
 bool Diagnostics::hasErrorAt(SourceRange range) const
@@ -26,15 +27,177 @@ bool Diagnostics::hasErrorAt(SourceRange range) const
         items, [&](const Diagnostic& item) { return item.severity == Severity::Error && item.range.begin == range.begin; });
 }
 
-void Diagnostics::warning(SourceRange range, std::string message, std::string hint)
+Report Diagnostics::warning(SourceRange range, std::string message, std::string hint)
 {
-    if (items.size() < maxErrors)
+    if (items.size() >= maxErrors)
     {
-        items.push_back({Severity::Warning, range, std::move(message), std::move(hint)});
+        return Report();
     }
+    items.push_back({Severity::Warning, range, std::move(message), std::move(hint), {}, {}, {}});
+    return Report(&items.back());
 }
 
-std::string Diagnostics::render(const SourceFile& file) const
+namespace
+{
+
+/// Writes a problem with the code around it.
+class Renderer
+{
+public:
+    Renderer(std::string& out, bool hasColors) : out(out), hasColors(hasColors) {}
+
+    void write(const Diagnostic& item, const SourceFile& file)
+    {
+        const bool isError = item.severity == Severity::Error;
+        const char* const color = isError ? Red : Yellow;
+        writePlace(file, item.range);
+        paint(color, isError ? "error: " : "warning: ");
+        paint(Bold, item.message);
+        if (!item.topic.empty())
+        {
+            paint(Gray, std::format(" [{}]", item.topic));
+        }
+        out += '\n';
+
+        // Everything in this file is one excerpt, and each other file has its own.
+        std::vector<Mark> marks{{item.range, "", color, '^'}};
+        for (const DiagnosticLabel& label : item.labels)
+        {
+            if (label.file == nullptr || label.file == &file)
+            {
+                marks.push_back({label.range, label.text, Blue, '-'});
+            }
+        }
+        const int width = writeExcerpt(file, std::move(marks));
+        writeAdvice(width, "note", item.note);
+        writeAdvice(width, "help", item.hint);
+        for (const DiagnosticLabel& label : item.labels)
+        {
+            if (label.file != nullptr && label.file != &file)
+            {
+                writePlace(*label.file, label.range);
+                paint(Blue, "note: ");
+                out += label.text + '\n';
+                writeExcerpt(*label.file, {{label.range, "", Blue, '-'}});
+            }
+        }
+    }
+
+private:
+    static constexpr const char* Bold = "\x1b[1m";
+    static constexpr const char* Red = "\x1b[1;31m";
+    static constexpr const char* Yellow = "\x1b[1;33m";
+    static constexpr const char* Blue = "\x1b[1;34m";
+    static constexpr const char* Green = "\x1b[1;32m";
+    static constexpr const char* Gray = "\x1b[90m";
+
+    struct Mark
+    {
+        SourceRange range;
+        std::string text;
+        const char* color;
+        char sign;
+        LineColumn place{};
+    };
+
+    std::string& out;
+    bool hasColors;
+
+    void paint(const char* color, std::string_view text)
+    {
+        if (hasColors)
+        {
+            out += std::format("{}{}\x1b[0m", color, text);
+        }
+        else
+        {
+            out += text;
+        }
+    }
+
+    void writePlace(const SourceFile& file, SourceRange range)
+    {
+        const LineColumn place = file.lineColumn(range.begin);
+        paint(Bold, std::format("{}:{}:{}:", file.path(), place.line, place.column));
+        out += ' ';
+    }
+
+    /// Lines with marks below them. Returns how wide their numbers are.
+    int writeExcerpt(const SourceFile& file, std::vector<Mark> marks)
+    {
+        uint32_t last = 0;
+        for (Mark& mark : marks)
+        {
+            mark.place = file.lineColumn(mark.range.begin);
+            last = std::max(last, mark.place.line);
+        }
+        // The first one is what it is about, and stays in front of others in its line.
+        std::ranges::stable_sort(marks, {}, [](const Mark& mark) { return mark.place.line; });
+        const int width = static_cast<int>(std::to_string(last).size());
+        uint32_t shown = 0;
+        for (const Mark& mark : marks)
+        {
+            const std::string_view line = file.lineText(mark.place.line);
+            if (mark.place.line != shown)
+            {
+                if (shown != 0 && mark.place.line > shown + 2)
+                {
+                    paint(Gray, std::format("  {:>{}}", "...", width));
+                    out += '\n';
+                }
+                else if (shown != 0 && mark.place.line == shown + 2)
+                {
+                    writeLine(width, shown + 1, file.lineText(shown + 1));
+                }
+                writeLine(width, mark.place.line, line);
+                shown = mark.place.line;
+            }
+            paint(Gray, std::format("  {:{}} |", "", width));
+            out += ' ';
+            // Repeat tabs so that the marker lines up whatever the tab width is.
+            const size_t indent = std::min<size_t>(mark.place.column - 1, line.size());
+            for (size_t i = 0; i < indent; ++i)
+            {
+                if (line[i] == '\t')
+                {
+                    out += '\t';
+                }
+                else if (isStart(line[i]))
+                {
+                    out += ' ';
+                }
+            }
+            const std::string_view marked = line.substr(indent, mark.range.end - mark.range.begin);
+            const auto length = static_cast<size_t>(std::ranges::count_if(marked, isStart));
+            paint(mark.color, std::string(std::max<size_t>(length, 1), mark.sign) + (mark.text.empty() ? "" : " " + mark.text));
+            out += '\n';
+        }
+        return width;
+    }
+
+    void writeLine(int width, uint32_t number, std::string_view line)
+    {
+        paint(Gray, std::format("  {:>{}} |", number, width));
+        out += std::format(" {}\n", line);
+    }
+
+    void writeAdvice(int width, std::string_view kind, std::string_view text)
+    {
+        if (!text.empty())
+        {
+            out += std::format("  {:{}} = ", "", width);
+            paint(kind == "help" ? Green : Blue, std::format("{}:", kind));
+            out += std::format(" {}\n", text);
+        }
+    }
+
+    /// Whether a character begins with this byte of UTF-8.
+    static bool isStart(char byte) { return (static_cast<unsigned char>(byte) & 0xC0) != 0x80; }
+};
+
+} // namespace
+
+std::string Diagnostics::render(const SourceFile& file, bool hasColors) const
 {
     std::vector<const Diagnostic*> sorted;
     for (const Diagnostic& item : items)
@@ -44,40 +207,14 @@ std::string Diagnostics::render(const SourceFile& file) const
     std::ranges::stable_sort(sorted, {}, [](const Diagnostic* item) { return item->range.begin; });
 
     std::string out;
+    Renderer renderer(out, hasColors);
     for (const Diagnostic* item : sorted)
     {
-        const LineColumn place = file.lineColumn(item->range.begin);
-        const std::string_view line = file.lineText(place.line);
-        const char* label = item->severity == Severity::Error ? "error" : "warning";
-        out += std::format("{}:{}:{}: {}: {}\n", file.path(), place.line, place.column, label, item->message);
-
-        const std::string number = std::to_string(place.line);
-        out += std::format("  {} | {}\n  {} | ", number, line, std::string(number.size(), ' '));
-        // Repeat tabs so that the marker lines up whatever the tab width is.
-        const size_t indent = std::min<size_t>(place.column - 1, line.size());
-        for (size_t i = 0; i < indent; ++i)
-        {
-            const auto byte = static_cast<unsigned char>(line[i]);
-            if (byte == '\t')
-            {
-                out += '\t';
-            }
-            else if ((byte & 0xC0) != 0x80)
-            {
-                out += ' ';
-            }
-        }
-        const size_t width = std::min<size_t>(item->range.end - item->range.begin, line.size() - indent);
-        out.append(std::max<size_t>(width, 1), '^');
-        out += '\n';
-        if (!item->hint.empty())
-        {
-            out += std::format("  {} = help: {}\n", std::string(number.size(), ' '), item->hint);
-        }
+        renderer.write(*item, file);
     }
     if (errorCount > maxErrors)
     {
-        out += std::format("{}: {} more errors not shown\n", file.path(), errorCount - maxErrors);
+        out += std::format("{}: there are {} more errors, which are not shown\n", file.path(), errorCount - maxErrors);
     }
     return out;
 }

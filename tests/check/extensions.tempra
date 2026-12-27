@@ -35,8 +35,8 @@ void grow(this var Few<int32> few)
 void main()
 {
     val few = Few<int32> { items = [0; 8], count = 3 };
-    few[0] = 5; //! cannot assign to this: 'few' is immutable
-    for (var item in few) //! cannot change this: 'few' is immutable
+    few[0] = 5; //! cannot assign to 'few[0]': 'few' is immutable
+    for (var item in few) //! cannot change 'few': 'few' is immutable
     {
         item += 1;
     }
@@ -45,7 +45,7 @@ void main()
     val x = 3;
     x.twice(); //! 'x' is immutable
     str text = "a";
-    text[0] = 'c'; //! this slice is read-only
+    text[0] = 'c'; //! cannot assign to 'text[0]': this slice can only be read
     var more = Few<int32> { items = [0; 8], count = 3 };
     grow(var more);
     grow(more); //! this call can change the argument
@@ -77,18 +77,18 @@ uint64 number<K : Hashable>(K key)
 
 uint64 generic<K : Equatable>(K key)
 {
-    return hashOf(key); //! there is no 'hashOf' for 'K'
+    return hashOf(key); //! 'K' cannot be hashed
 }
 
 void hashes()
 {
-    _ = hashOf(1.5); //! there is no 'hashOf' for 'float64'
-    _ = hashOf(Odd { x = 1 }); //! there is no 'hashOf' for 'Odd'
-    _ = number(Odd { x = 1 }); //! 'K' must be a type with 'Hashable'
+    _ = hashOf(1.5); //! 'float64' cannot be hashed
+    _ = hashOf(Odd { x = 1 }); //! 'Odd' cannot be hashed
+    _ = number(Odd { x = 1 }); //! 'Odd' does not implement 'Hashable'
     _ = Owner { x = 1 } == Owner { x = 2 }; //! '==' does not work on 'Owner'
 }
 
-void misplaced(int32 a, this int32 b) //! is only for the first parameter of a function
+void misplaced(int32 a, this int32 b) //! 'this' is allowed only on the first parameter of a function outside of types
 {
 }
 

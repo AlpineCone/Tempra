@@ -41,7 +41,7 @@ std::optional<std::string> formatText(const std::string& path, const std::string
     parse(file, diagnostics, tree, ParseMode::File);
     if (diagnostics.hasErrors())
     {
-        std::cerr << diagnostics.render(file);
+        std::cerr << diagnostics.render(file, showsColors());
         return std::nullopt;
     }
     std::string made = format(tree);
@@ -50,7 +50,8 @@ std::optional<std::string> formatText(const std::string& path, const std::string
     Diagnostics others;
     if (!isSame(tree.source, file, lex(result, others), result) || others.hasErrors())
     {
-        fail("'" + path + "' stays as it is, because formatting it would change it. This is a mistake in the compiler");
+        fail("'" + path + "' was not formatted, because the result would mean something else",
+            "this is a mistake in the compiler; please report it with the file");
         return std::nullopt;
     }
     return made;
@@ -103,7 +104,7 @@ int formatFiles(const std::vector<std::string>& arguments)
         }
         else if (argument.starts_with("-"))
         {
-            fail("unknown option '" + argument + "'");
+            fail("unknown option '" + argument + "'", "write 'tempra format [--check] [files]'");
             return 2;
         }
         else if (std::error_code ignored; fs::is_directory(argument, ignored))
@@ -121,7 +122,7 @@ int formatFiles(const std::vector<std::string>& arguments)
     }
     if (paths.empty())
     {
-        fail("there are no Tempra files here");
+        fail("there are no Tempra files here", "go to the folder of a project, or name the files");
         return 2;
     }
     bool isGood = true;
@@ -130,7 +131,7 @@ int formatFiles(const std::vector<std::string>& arguments)
         std::string text;
         if (!readFile(path, text))
         {
-            fail("cannot read '" + path + "'");
+            fail("cannot read '" + path + "'", "check the name of the file");
             isGood = false;
             continue;
         }

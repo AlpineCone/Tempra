@@ -74,6 +74,16 @@ private:
 
     std::deque<Template> templates;
     std::map<const Function*, std::map<std::string, Function*>> functionInstances;
+
+    /// Where the program uses generic code for the first time with some arguments.
+    struct FirstUse
+    {
+        Module* module = nullptr;
+        SourceRange range;
+    };
+
+    /// By the type or function that was made for it.
+    std::unordered_map<const void*, FirstUse> firstUses;
     std::set<const Function*> withIdentity;
     std::vector<std::pair<Module*, const Block*>> blocks; ///< Those outside of functions.
     std::deque<Function> comptimeBlocks;
@@ -290,12 +300,12 @@ private:
     SourceRange rangeOf(const Name& name) const { return module->tree.source.tokens[name.token].range; }
 
     template <typename... Parts>
-    void error(SourceRange range, std::format_string<Parts...> message, Parts&&... parts)
+    Report error(SourceRange range, std::format_string<Parts...> message, Parts&&... parts)
     {
-        errorWithHint(range, std::format(message, std::forward<Parts>(parts)...), {});
+        return errorWithHint(range, std::format(message, std::forward<Parts>(parts)...), {});
     }
 
-    void errorWithHint(SourceRange range, std::string message, std::string hint);
+    Report errorWithHint(SourceRange range, std::string message, std::string hint);
     /// The generic code being checked with real arguments, or an empty text.
     std::string instanceName() const;
     void unsupported(const Node* node, std::string_view what);
@@ -591,7 +601,27 @@ private:
     const Type* resolveVector(const NamedType& named);
     const Type* resolveNamed(const NamedType& named);
     /// Helps people who come from C and similar languages.
-    static std::string suggestType(std::string_view name);
+    /// What helps if a type, a value or a member does not exist: a similar name, or what
+    /// stands here for the name in another language.
+    std::string suggestType(std::string_view name);
+    std::string meantName(std::string_view name);
+    std::string meantMember(const Type* type, std::string_view name);
+    static std::string meantField(const Type* type, std::string_view name);
+    static std::string meantVariant(const EnumInfo& info, std::string_view name);
+    static std::string meantOf(std::string_view name, const std::set<std::string_view>& names);
+    static std::string nearestOf(std::string_view name, const std::set<std::string_view>& names);
+    /// The names behind a '.' after a value of a type.
+    void addMembers(const Type* type, std::set<std::string_view>& names);
+    /// Code as it can stand in a message, or "..." if it is long.
+    std::string shown(SourceRange range) const;
+    /// Remembers who asks for generic code with arguments. `made` is what stands for it then.
+    void noteUse(const void* made, SourceRange range);
+    /// Who asked for the generic code that is checked now. Null if there is none.
+    const FirstUse* currentUse() const;
+    static bool isOfLibrary(const Module& where) { return where.isLibrary || where.name == "core"; }
+    /// Adds a place in the program to an error, unless it is in the library or in a header.
+    Report pointTo(Report report, const Module* where, SourceRange range, std::string text);
+    Report pointTo(Report report, const Function& function, std::string text);
     /// Keeps every size and offset inside what LLVM and the target can count.
     bool checkArraySize(const Type* type, SourceRange range);
     Expr* lengthOf(const Type* array, SourceRange range);
@@ -642,7 +672,7 @@ private:
             const Expr* value = attribute.arguments.size() == 1 ? checkConstant(attribute.arguments[0], types.text, "this name") : nullptr;
             if (value == nullptr || (value->kind == ExprKind::String && value->text.empty()))
             {
-                error(rangeOf(attribute.name), "write a name, as in '{}(\"{}\")'", name, name == "@name" ? "_start" : ".text.boot");
+                error(rangeOf(attribute.name), "'{}' needs a name, as in '{}(\"{}\")'", name, name, name == "@name" ? "_start" : ".text.boot");
             }
             else if (value->kind != ExprKind::String)
             {
@@ -650,7 +680,7 @@ private:
             }
             else if (name == "@section" && program.target.operatingSystem == "MacOs" && !value->text.contains(','))
             {
-                error(rangeOf(attribute.name), "a section of macOS has two names, as in '@section(\"__TEXT,__fast\")'");
+                error(rangeOf(attribute.name), "a section of macOS needs two names, separated by a comma, as in '@section(\"__TEXT,__fast\")'");
             }
             else if (name == "@section")
             {
@@ -658,7 +688,7 @@ private:
             }
             else if (!item.isExtern && !item.isExported)
             {
-                errorWithHint(rangeOf(attribute.name), "only what C can see has a name for the linker", "write it with 'extern \"C\"'");
+                errorWithHint(rangeOf(attribute.name), "'@name' is only for functions and variables that C can see", "write 'extern \"C\"' in front of the declaration");
             }
             else
             {
@@ -865,6 +895,12 @@ private:
     Expr* coerceText(Expr* value, const Type* type);
     Expr* coerce(Expr* value, const Type* type);
     static std::string describeLiteral(const Expr* value);
+    /// What a message calls a value: its type, or the kind of its literal.
+    static std::string describe(const Expr* value);
+    bool isText(const Type* type);
+    /// What to write instead of an operator that a type does not have. `right` is null if the
+    /// operator has only one side.
+    void explainOperator(Report report, std::string_view sign, const Expr* left, const Expr* right);
     bool castable(const Type* from, const Type* to);
     /// Brings two operands to one type, or reports that this is impossible.
     bool unify(Expr*& left, Expr*& right);
@@ -1053,12 +1089,12 @@ private:
         }
         if (at == end)
         {
-            fail({begin, begin + 1}, "this '{' has no '}' after it", "write '{{' for a brace in the text");
+            fail({begin, begin + 1}, "this '{' has no matching '}'", "add a '}' behind the value, or write '{{' for a brace in the text");
             return end;
         }
         if (tokens[first].range.begin == at)
         {
-            fail({begin, at + 1}, "there is no value in these braces", "write '{{' for a brace in the text");
+            fail({begin, at + 1}, "there is no value in these braces", "write the value between them, as in \"{count}\", or '{{' for a brace in the text");
             return end;
         }
         TextPiece piece{.value = parseInText(*module->file, diagnostics, module->tree, first)};
@@ -1089,8 +1125,8 @@ private:
                 ++at;
                 if (piece.alignment != 0 || !isAt("123456789"))
                 {
-                    fail({options, at}, piece.alignment != 0 ? "zeros can only be in front of a number" : "a width must follow this '0'",
-                        "write '{value:04}' to fill up with zeros");
+                    fail({options, at}, piece.alignment != 0 ? "zeros cannot be combined with '<', '^' or '>'" : "a width must follow this '0'",
+                        "write it as in '{value:04}', which fills up with zeros to a width of 4");
                     return end;
                 }
                 piece.alignment = 4;
@@ -1099,7 +1135,7 @@ private:
             piece.width = number();
             if (piece.width > maxTextWidth)
             {
-                fail({widthStart, at}, std::format("this width is more than {}", maxTextWidth), "");
+                fail({widthStart, at}, std::format("a width can be at most {}", maxTextWidth), "use a smaller width");
                 return end;
             }
             if (isAt("."))
@@ -1108,12 +1144,12 @@ private:
                 piece.precision = static_cast<int32_t>(number());
                 if (at == start)
                 {
-                    fail({start - 1, at}, "a number must follow this '.'", "it says how many digits come after the point");
+                    fail({start - 1, at}, "a number must follow this '.'", "write how many digits come after the point, as in '{value:.2}'");
                     return end;
                 }
                 if (piece.precision > maxPrecision)
                 {
-                    fail({start, at}, std::format("this precision is more than {}", maxPrecision), "");
+                    fail({start, at}, std::format("a precision can be at most {}", maxPrecision), "use fewer digits");
                     return end;
                 }
             }
@@ -1124,13 +1160,13 @@ private:
             if (!isAt("}"))
             {
                 const size_t close = source.find('}', at);
-                fail({options, close < end ? static_cast<uint32_t>(close) : end}, "these are no options for a value in a text",
-                    "they are '<', '^', '>' or '0', then a width, then '.' and a precision, then 'x', 'b' or 'e'");
+                fail({options, close < end ? static_cast<uint32_t>(close) : end}, "these are not valid options for a value in a text",
+                    "write them as in '{name:<10}', '{price:.2}', '{number:04}' or '{number:x}'");
                 return end;
             }
             if (at == options)
             {
-                fail({options - 1, at}, "there are no options after this ':'", "remove it");
+                fail({options - 1, at}, "options must follow this ':'", "remove the ':', or write options as in '{price:.2}'");
                 return end;
             }
         }

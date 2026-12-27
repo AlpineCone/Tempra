@@ -6,6 +6,7 @@
 #include "c/Cache.h"
 #include "c/Compile.h"
 #include "c/ObjectFiles.h"
+#include "c/Progress.h"
 #include "driver/Debug.h"
 #include "driver/Project.h"
 #include "driver/Unchanged.h"
@@ -23,6 +24,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <mutex>
 #include <ranges>
 #include <set>
 
@@ -67,7 +69,7 @@ bool makeTemporaryFile(const char* ending, std::string& path)
     llvm::SmallString<128> made;
     if (const std::error_code failure = llvm::sys::fs::createTemporaryFile("tempra", ending, made))
     {
-        return fail("cannot make a temporary file: " + failure.message());
+        return fail("cannot create a temporary file: " + failure.message(), "check that the folder for temporary files exists and has space left");
     }
     path = std::string(made);
     return true;
@@ -112,8 +114,8 @@ void showThisCompiler()
 #endif
 }
 
-/// Compiles the C files, each with the settings of its group.
-bool compileFiles(const Options& options, std::vector<std::string>& objects, std::string& messages)
+/// The files in C, each with the settings of its group.
+SourceCompiler sourcesOf(const Options& options)
 {
     std::vector<COptions> all = {cOptions(options)};
     std::vector<CSource> sources;
@@ -135,15 +137,15 @@ bool compileFiles(const Options& options, std::vector<std::string>& objects, std
         }
         all.push_back(std::move(own));
     }
-    return compileSources(sources, options.quietSources, all, options.target, objects, messages);
+    return SourceCompiler(std::move(sources), options.quietSources, std::move(all), options.target);
 }
 
 /// Compiles the C files and puts everything together.
-bool finish(const Options& options, const std::vector<std::string>& pieces, const llvm::Triple& triple)
+bool finish(const Options& options, const std::vector<std::string>& pieces, SourceCompiler& sources, Progress& progress, const llvm::Triple& triple)
 {
     std::vector<std::string> fromC;
     std::string messages;
-    const bool isGood = compileFiles(options, fromC, messages);
+    const bool isGood = sources.compile(progress, fromC, messages);
     say(messages);
     if (!isGood)
     {
@@ -228,22 +230,61 @@ void checkProgram(Analysis& analysis, Index* index)
     }
 }
 
+namespace
+{
+
+/// The last line after errors, such as "2 errors and 1 warning; 'tempra explain immutable' says more".
+std::string summaryOf(const ModuleSet& set, size_t errors)
+{
+    const size_t warnings = set.countWarnings();
+    std::string text = std::format("{} error{}", errors, errors == 1 ? "" : "s");
+    if (warnings != 0)
+    {
+        text += std::format(" and {} warning{}", warnings, warnings == 1 ? "" : "s");
+    }
+    // The first error is the one to look at.
+    std::string_view topic;
+    const auto look = [&](const Diagnostics& diagnostics)
+    {
+        uint32_t begin = UINT32_MAX;
+        for (const Diagnostic& each : diagnostics.all())
+        {
+            if (each.severity == Severity::Error && !each.topic.empty() && each.range.begin < begin && (topic.empty() || begin != UINT32_MAX))
+            {
+                topic = each.topic;
+                begin = each.range.begin;
+            }
+        }
+    };
+    look(set.core.diagnostics);
+    std::ranges::for_each(set.modules, look, &Module::diagnostics);
+    return text + (topic.empty() ? "\n" : std::format("; 'tempra explain {}' says more\n", topic));
+}
+
+} // namespace
+
 bool analyze(const Options& options, Analysis& analysis)
 {
     if (!readProgram(options, readFile, analysis))
     {
-        return fail("cannot read '" + options.source + "'");
+        return fail("cannot read '" + options.source + "'", "check the name of the file, and whether you are in the right folder");
     }
     // Broken syntax would only lead to more errors about the same places.
     if (!analysis.set.hasSyntaxErrors())
     {
         checkProgram(analysis);
     }
-    say(analysis.set.render());
+    // What is said again later may go somewhere else, so it has no colors.
+    Said += analysis.set.render();
+    std::cerr << analysis.set.render(showsColors());
+    if (const size_t errors = analysis.set.countErrors(); errors != 0)
+    {
+        std::cerr << summaryOf(analysis.set, errors);
+    }
     if (const size_t count = analysis.set.countWarnings(); count != 0 && options.warningsAreErrors && !analysis.set.hasErrors())
     {
-        return fail(count == 1 ? "there is a warning, and '--warnings-as-errors' was given"
-                               : std::format("there are {} warnings, and '--warnings-as-errors' was given", count));
+        return fail(count == 1 ? "stopped because of a warning" : std::format("stopped because of {} warnings", count),
+            "fix them, or leave out '--warnings-as-errors'");
     }
     return !analysis.set.hasErrors();
 }
@@ -254,14 +295,37 @@ namespace
 /// The modules whose tests are done already, in a project with several outputs.
 using TestedModules = std::set<std::string>;
 
+/// The files of the program and its packages, by the names of their modules. Nobody waits for
+/// those of the library, and nobody can change them.
+using TempraFiles = std::vector<std::pair<std::string, std::string>>;
+
+TempraFiles filesOf(const ModuleSet& set)
+{
+    TempraFiles files;
+    for (const Module& module : set.modules)
+    {
+        if (!module.isLibrary && !module.isSample && module.file != nullptr)
+        {
+            files.emplace_back(module.name, module.file->path());
+        }
+    }
+    return files;
+}
+
 /// Makes the output from the code of the Tempra files and all others.
-bool writeOutputs(const Options& options, llvm::Module& module, const Homes& homes, llvm::TargetMachine& target)
+bool writeOutputs(
+    const Options& options, llvm::Module& module, const Homes& homes, const TempraFiles& files, llvm::TargetMachine& target)
 {
     std::string problem;
     const llvm::Triple& triple = target.getTargetTriple();
     const OutputKind kind = options.target.kind;
     if (kind == OutputKind::Assembly || kind == OutputKind::Intermediate)
     {
+        Progress progress(files.size());
+        for (const auto& [name, path] : files)
+        {
+            progress.start(path);
+        }
         optimize(module, target, options.target);
         return writeOutput(module, target, kind, options.output, problem) || fail(problem);
     }
@@ -278,8 +342,36 @@ bool writeOutputs(const Options& options, llvm::Module& module, const Homes& hom
         }
         nameSystemParts(parts, module);
     }
+    const std::vector<Piece> pieces = divide(module, homes, options.target);
     std::vector<std::string> objects;
-    if (!compilePieces(divide(module, homes, options.target), options.target, objects, problem))
+    std::vector<size_t> missing;
+    if (!findPieces(pieces, options.target, objects, missing, problem))
+    {
+        return fail(problem);
+    }
+    // A file can have several pieces, and is named with the first of them.
+    const bool isWhole = !missing.empty() && pieces[missing[0]].isWhole;
+    TempraFiles changed;
+    std::ranges::copy_if(files, std::back_inserter(changed),
+        [&](const auto& file) { return isWhole || std::ranges::contains(missing, file.first, [&](size_t i) { return pieces[i].module; }); });
+    SourceCompiler sources = sourcesOf(options);
+    Progress progress(changed.size() + sources.missingCount());
+    std::mutex lock;
+    const auto start = [&](const Piece& piece)
+    {
+        const std::scoped_lock guard(lock);
+        std::erase_if(changed,
+            [&](const auto& file)
+            {
+                const bool isStarted = piece.isWhole || piece.module == file.first;
+                if (isStarted)
+                {
+                    progress.start(file.second);
+                }
+                return isStarted;
+            });
+    };
+    if (!compilePieces(pieces, options.target, objects, missing, start, problem))
     {
         return fail(problem);
     }
@@ -288,7 +380,7 @@ bool writeOutputs(const Options& options, llvm::Module& module, const Homes& hom
         const std::error_code failure = llvm::sys::fs::copy_file(objects[0], options.output);
         return !failure || fail("cannot write '" + options.output + "': " + failure.message());
     }
-    return finish(options, objects, triple);
+    return finish(options, objects, sources, progress, triple);
 }
 
 /// Builds an output that has no Tempra files.
@@ -306,7 +398,9 @@ bool compileOnlyC(const Options& wanted)
     {
         std::vector<std::string> objects;
         std::string messages;
-        const bool isGood = compileFiles(options, objects, messages);
+        SourceCompiler sources = sourcesOf(options);
+        Progress progress(sources.missingCount());
+        const bool isGood = sources.compile(progress, objects, messages);
         say(messages);
         const std::error_code failure = isGood ? llvm::sys::fs::copy_file(objects[0], options.output) : std::error_code();
         return isGood && (!failure || fail("cannot write '" + options.output + "': " + failure.message()));
@@ -315,7 +409,7 @@ bool compileOnlyC(const Options& wanted)
     llvm::Module module(options.source, context);
     module.setTargetTriple(target->getTargetTriple());
     module.setDataLayout(target->createDataLayout());
-    return writeOutputs(options, module, {}, *target);
+    return writeOutputs(options, module, {}, {}, *target);
 }
 
 /// Builds one output.
@@ -347,7 +441,8 @@ bool compile(const Options& wanted, TestedModules* tested = nullptr)
     }
     else if (options.target.kind == OutputKind::Executable && analysis.program.main == nullptr && !hasNoSystem(triple))
     {
-        return fail("'" + options.source + "' has no function 'main'");
+        return fail("'" + options.source + "' has no function 'main', where a program starts",
+            "add 'void main() { ... }', or build a library with '--emit static-library'");
     }
     std::string problem;
     const std::unique_ptr<llvm::TargetMachine> target = createTarget(options.target, problem);
@@ -370,7 +465,7 @@ bool compile(const Options& wanted, TestedModules* tested = nullptr)
     {
         return fail(problem);
     }
-    return writeOutputs(options, *module, homes, *target);
+    return writeOutputs(options, *module, homes, filesOf(analysis.set), *target);
 }
 
 /// The same, but only if something has changed since the last time.
@@ -409,7 +504,7 @@ bool findRunner(const Options& options, std::string& program, std::vector<llvm::
         const llvm::ErrorOr<std::string> found = llvm::sys::findProgramByName(options.runner);
         if (!found)
         {
-            return fail("'" + options.runner + "' was not found");
+            return fail("the emulator '" + options.runner + "' was not found", "install it, or give its whole path to '--runner'");
         }
         program = *found;
         command.push_back(options.runner);
@@ -424,7 +519,8 @@ bool canRun(const Options& options)
     const llvm::Triple own(llvm::sys::getDefaultTargetTriple());
     return !options.runner.empty() ||
         (triple.getArch() == own.getArch() && triple.getOS() == own.getOS() && triple.isAndroid() == own.isAndroid()) ||
-        fail("the program is for another system, so name an emulator with '--runner'");
+        fail("a program for '" + options.targetName + "' cannot run on this computer",
+            "name an emulator with '--runner', or use 'tempra build' and start it on such a system");
 }
 
 struct TestCount
@@ -532,7 +628,7 @@ bool buildOutput(Options& made, const ProjectGraph& graph, const ProjectOutput& 
     std::filesystem::create_directories(folder, failure);
     if (failure)
     {
-        return fail("cannot make the folder '" + folder.generic_string() + "': " + failure.message());
+        return fail("cannot create the folder '" + folder.generic_string() + "': " + failure.message());
     }
     made.output = (folder / fileName(made, output.name, llvm::Triple(tripleOf(made)))).generic_string();
     return checkOptions(made) && compileChanges(made);
@@ -587,7 +683,7 @@ bool buildProject(const Options& options)
     {
         if (!found.contains(name))
         {
-            isGood = fail("the project has no output '" + name + "'");
+            isGood = fail("the project has no output '" + name + "'", "'tempra outputs' lists them");
         }
     }
     return isGood;
@@ -624,7 +720,8 @@ bool buildProgram(Options& options)
         {
             names += (names.empty() ? "" : ", ") + each->name;
         }
-        return fail(programs.empty() ? "the project builds no program" : "the project builds several programs, so give the name of one: " + names);
+        return programs.empty() ? fail("the project builds only libraries, so there is no program to run", "add an 'Output' with 'source' to 'project.tempra', or use 'tempra test'")
+                         : fail("the project builds several programs", "write the name of one behind the command: " + names);
     }
     options = optionsFor(options, graph, *programs[0]);
     return buildOutput(options, graph, *programs[0]);
@@ -639,7 +736,9 @@ bool checkSource(const Options& options)
     }
     std::vector<std::string> objects;
     std::string messages;
-    const bool isGood = compileFiles(options, objects, messages);
+    SourceCompiler sources = sourcesOf(options);
+    Progress progress(sources.missingCount());
+    const bool isGood = sources.compile(progress, objects, messages);
     std::cerr << messages;
     return isGood;
 }
@@ -697,7 +796,7 @@ int test(Options& options)
 {
     if (options.programArguments.size() > 1)
     {
-        fail("give only one part of the names of the tests to run");
+        fail("only one text can choose the tests to run", "put it in quotes if it has spaces, as in 'tempra test \"adds numbers\"'");
         return 2;
     }
     ProjectGraph graph;
@@ -732,13 +831,14 @@ int test(Options& options)
     }
     if (tested.empty())
     {
-        fail(options.source.empty() ? "the project has no tests" : "'" + options.source + "' and the files that it imports have no tests");
+        fail(options.source.empty() ? "the project has no tests" : "'" + options.source + "' and the files that it imports have no tests",
+            "write one in any file, as in 'test \"adds numbers\" { expect(add(1, 2) == 3); }'");
         return 1;
     }
     const size_t sum = all.good + all.bad;
     if (sum == 0)
     {
-        fail("no test has '" + options.programArguments[0] + "' in its name");
+        fail("no test has '" + options.programArguments[0] + "' in its name", "check the word, or leave it out to run all tests");
         return 1;
     }
     std::cout << sum << (sum == 1 ? " test, " : " tests, ") << all.bad << " failed\n";

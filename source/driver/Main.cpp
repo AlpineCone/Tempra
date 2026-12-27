@@ -1,6 +1,8 @@
+#include "c/Progress.h"
 #include "driver/Build.h"
 #include "driver/Debug.h"
 #include "driver/Docs.h"
+#include "driver/Explain.h"
 #include "driver/Format.h"
 #include "driver/Packages.h"
 #include "driver/Project.h"
@@ -47,6 +49,8 @@ Other commands:
   packages List what the project uses, also through other packages
   outputs  List the programs and libraries that the project builds
   remove   Take a package out of the project: tempra remove <name>
+  explain  Explain an error with an example, by the name behind it: tempra explain immutable.
+           Without a name, it lists all of them
   language-server
            Help an editor to understand Tempra, with the Language Server Protocol
   debug-adapter
@@ -67,6 +71,7 @@ Options:
   -g                          Add debug information (always with -O0)
   --warnings <level>          none, usual or all, which adds what nothing in a file uses (default: usual)
   --warnings-as-errors        Fail if there is a warning
+  --progress, --no-progress   Name each file when it is compiled, or not (default: --progress)
   --strip                     Leave out debug information and names
   --dynamic                   Use the C library of the system where the program runs (Linux)
   --no-console                Open no console for the program (Windows)
@@ -89,14 +94,14 @@ int showGraph(const Options& options, std::string_view name)
 }
 
 constexpr std::string_view Commands[] = {"build", "run", "debug", "test", "check", "format", "docs", "new", "add", "update", "packages",
-    "outputs", "remove", "vendor", "language-server", "debug-adapter", "version", "upgrade", "graph", "help"};
+    "outputs", "remove", "vendor", "explain", "language-server", "debug-adapter", "version", "upgrade", "graph", "help"};
 
 /// A short answer to a command that does not exist, because the whole help would hide the mistake.
 int explainUnknown(const std::string& command)
 {
     if (command.ends_with(".tempra"))
     {
-        fail(std::format("write what should happen with the file, as in 'tempra run {}'", command));
+        fail(std::format("'{}' is a file, but a command must come first", command), std::format("write 'tempra run {0}' to start it, or 'tempra build {0}' to make a program", command));
         return 2;
     }
     const llvm::StringRef typed = llvm::StringRef(command).ltrim('-');
@@ -113,8 +118,8 @@ int explainUnknown(const std::string& command)
         }
     }
     const std::string kind = command.starts_with("-") ? "an option in front of the command" : "a command";
-    fail(std::format("'{}' is not {}{}", command, kind, nearest.empty() ? "" : std::format("; did you mean 'tempra {}'?", nearest)));
-    std::fputs("'tempra help' lists what there is\n", stderr);
+    fail(std::format("'{}' is not {}", command, kind),
+        nearest.empty() ? "'tempra help' lists all commands and options" : std::format("did you mean 'tempra {}'? 'tempra help' lists all commands", nearest));
     return 2;
 }
 
@@ -173,6 +178,10 @@ int main(int count, char** values)
     {
         return removePackage(arguments);
     }
+    if (command == "explain")
+    {
+        return explainError(arguments);
+    }
     if (command == "vendor")
     {
         return vendor(arguments);
@@ -189,7 +198,7 @@ int main(int count, char** values)
     }
     if (command == "graph" && arguments.size() < 2)
     {
-        fail("write 'tempra graph <file> <function>'");
+        fail("'tempra graph' needs a file and the name of a function", "write 'tempra graph <file> <function>'");
         return 2;
     }
     std::string shown;
@@ -203,6 +212,7 @@ int main(int count, char** values)
     {
         return 2;
     }
+    Progress::isShown = options.showsProgress;
     if (command == "graph")
     {
         return showGraph(options, shown);

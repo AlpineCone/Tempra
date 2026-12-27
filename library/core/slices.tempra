@@ -324,7 +324,7 @@ unsafe void merge<T>(raw *T items, raw *var T target, usize half, usize count, b
         if (left != leftEnd || right != rightEnd)
         {
             // Otherwise an item would be there twice.
-            panic("the function says that a comes before b, and also b before a");
+            panic("the function for the order says that a comes before b, and also that b comes before a");
         }
     }
 }

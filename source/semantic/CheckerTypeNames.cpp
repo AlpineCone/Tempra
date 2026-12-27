@@ -1,4 +1,5 @@
 #include "semantic/Checker.h"
+#include "semantic/LibraryFiles.h"
 
 #include <algorithm>
 #include <format>
@@ -18,8 +19,7 @@ const Type* Checker::resolveType(const Node* node)
         const Type* target = resolveType(pointer.target);
         if (target->is(TypeKind::Never) || (target->is(TypeKind::Void) && pointer.ownership != Ownership::Raw))
         {
-            errorWithHint(rangeOf(node), std::format("there is no value of {} to point to", quoted(target)),
-                target->is(TypeKind::Void) ? "C has such pointers; here they are written 'raw *void'" : "");
+            errorWithHint(rangeOf(node), std::format("a pointer cannot point to {}, which has no values", quoted(target)), target->is(TypeKind::Void) ? "write 'raw *void' for a pointer of C whose type is not known" : "use another type");
             return types.error;
         }
         return target->is(TypeKind::Interface) ? types.interfacePointer(target, pointer.isMutable, pointer.ownership)
@@ -67,14 +67,14 @@ const Type* Checker::resolveType(const Node* node)
         const Type* value = resolveType(result.value);
         if (result.error == nullptr)
         {
-            errorWithHint(rangeOf(node), "the error type must be named here", "only a function with a body can leave it out");
+            errorWithHint(rangeOf(node), "the error type must be named here", "write it before '!', as in 'SystemError!int32'").note("only a function with a body can leave it out");
             return types.error;
         }
         const Type* failure = resolveErrorType(result.error);
         return types.result(value, failure);
     }
     case NodeKind::ErrorNode: ++errorsFound; return types.error;
-    default: error(rangeOf(node), "expected a type"); return types.error;
+    default: error(rangeOf(node), "expected a type").help("write the name of a type, such as 'int32' or 'string'"); return types.error;
     }
 }
 
@@ -97,7 +97,7 @@ const Type* Checker::resolveErrorType(const Node* node)
     const Type* type = resolveType(node);
     if (!type->isError() && !type->is(TypeKind::Enum))
     {
-        error(rangeOf(node), "an error is an enum, not {}", quoted(type));
+        error(rangeOf(node), "an error must be an enum, found {}", quoted(type)).help("declare one, as in 'enum LoadError {{ NotFound }}'").explain("unhandled-error");
         return types.error;
     }
     return type;
@@ -108,7 +108,7 @@ const Type* Checker::resolveValueType(const Node* node, std::string_view use)
     const Type* type = resolveType(node);
     if (type->is(TypeKind::Void) || type->is(TypeKind::Never))
     {
-        error(rangeOf(node), "{} a value, and {} has none", use, quoted(type));
+        error(rangeOf(node), "{} a value, but {} has none", use, quoted(type));
         return types.error;
     }
     if (type->is(TypeKind::Interface))
@@ -117,21 +117,17 @@ const Type* Checker::resolveValueType(const Node* node, std::string_view use)
         {
             return type; // Stands for the type that has the interface.
         }
-        errorWithHint(rangeOf(node), std::format("{} a value, and {} is an interface", use, quoted(type)),
-            std::format("use a pointer, as in '*{}'", type->name));
+        errorWithHint(rangeOf(node), std::format("{} a value, but {} is an interface", use, quoted(type)), std::format("use a pointer, as in '*{}', or a generic parameter", type->name)).explain("interface-value");
         return types.error;
     }
     if (type->is(TypeKind::Struct) && type->structure->isClass)
     {
-        errorWithHint(rangeOf(node),
-            std::format("{} a value, and objects of the class {} are only used through a pointer", use, quoted(type)),
-            std::format("write 'own *{}' to own one, or '*{}' to borrow it", type->name, type->name));
+        errorWithHint(rangeOf(node), std::format("{} a value, but objects of the class {} are used only through a pointer", use, quoted(type)), std::format("write 'own *{}' to own one, or '*{}' to borrow it", type->name, type->name)).explain("class-objects");
         return types.error;
     }
     if (isOpaque(type))
     {
-        errorWithHint(rangeOf(node), std::format("{} a value, but C hides what is in {}", use, quoted(type)),
-            std::format("use a pointer, as in '?raw *{}'", type->name));
+        errorWithHint(rangeOf(node), std::format("{} a value, but C hides what is in {}", use, quoted(type)), std::format("use a pointer, as in '?raw *{}'", type->name));
         return types.error;
     }
     return type;
@@ -153,8 +149,7 @@ const Type* Checker::targetOf(const AliasDecl& alias)
     }
     if (!value->type->is(TypeKind::Type))
     {
-        errorWithHint(rangeOf(alias.target), std::format("this gives {}, and not a type", withArticle(value->type)),
-            "call a function that returns 'Type'");
+        errorWithHint(rangeOf(alias.target), std::format("expected a type, found {}", quoted(value->type)), "call a function that returns 'Type'").explain("compile-time");
         return types.error;
     }
     value = computeConstant(value, alias.target, "this type");
@@ -175,7 +170,7 @@ Expr* Checker::typeExpr(const Type* type, SourceRange range)
     }
     if (type->is(TypeKind::Void) || type->is(TypeKind::Never) || type->is(TypeKind::Interface) || isOpaque(type))
     {
-        error(range, "{} has no values, so a function cannot give it as a type", quoted(type));
+        error(range, "{} has no values, so a function cannot return it as a type", quoted(type));
         return errorExpr(range);
     }
     Expr* expr = make(ExprKind::Type, types.typeType, range);
@@ -188,8 +183,7 @@ Expr* Checker::checkStructType(const StructExpr& node)
     const SourceRange range = rangeOf(&node);
     if (!body.buildsType || body.function == nullptr)
     {
-        errorWithHint(range, "a struct without a name can only be the result of a function that returns 'Type'",
-            "declare it outside of the function, with a name");
+        errorWithHint(range, "a struct without a name is allowed only as the result of a function that returns 'Type'", "declare it outside of the function, with a name").explain("compile-time");
         return errorExpr(range);
     }
     // It can name what the function around it was made for.
@@ -214,7 +208,7 @@ void Checker::resolveAlias(std::string_view name, Symbol& symbol)
     }
     if (symbol.isBusy)
     {
-        error(symbol.range, "the alias '{}' refers to itself", name);
+        error(symbol.range, "the alias '{}' refers to itself", name).help("name another type behind '='");
         symbol.type = types.error;
         return;
     }
@@ -243,11 +237,24 @@ Checker::Symbol* Checker::findIn(Module& other, const Name& name)
     Symbol* const found = lookIn(other, name.text);
     if (found == nullptr)
     {
-        error(rangeOf(name), "{}'{}' has no '{}'",
+        Report report = error(rangeOf(name), "{}'{}' has no '{}'",
             other.isCpp          ? ""
                 : other.isHeader ? "the C header "
                                  : "the module ",
             other.name, name.text);
+        if (!other.isHeader)
+        {
+            std::set<std::string_view> names;
+            for (const auto& [each, symbol] : symbolsOf[&other])
+            {
+                if (symbol.access != Access::File)
+                {
+                    names.insert(each);
+                }
+            }
+            report.helpText(meantOf(name.text, names));
+        }
+        report.explain("unknown-member");
         return nullptr;
     }
     if (found->functions.size() < 2)
@@ -294,8 +301,7 @@ Checker::Symbol* Checker::instantiateCpp(Symbol& generic, const Name& name, Modu
 {
     if (nodes.empty())
     {
-        errorWithHint(rangeOf(name), std::format("'{}' is a template and needs arguments", name.text),
-            std::format("write them, as in '{}<int32>'", name.text));
+        errorWithHint(rangeOf(name), std::format("'{}' is a template and needs type arguments", name.text), std::format("write them, as in '{}<int32>'", name.text)).explain("generic-arguments");
         return nullptr;
     }
     GenericArguments arguments;
@@ -386,7 +392,8 @@ void Checker::reportHidden(Access access, const Name& name, const std::string& w
         : access == Access::Protected                       ? "its class and those that derive from it"
                                                             : "its file";
     errorWithHint(rangeOf(name), std::format("'{}' of {} can be used only in {}", name.text, where, who),
-        "write 'public' or 'internal' before its declaration");
+        "write 'public' or 'internal' before its declaration, or use something that is public")
+        .explain("private-name");
 }
 
 bool Checker::meansModule(std::string_view name, std::string_view member)
@@ -506,7 +513,7 @@ const Type* Checker::typeOf(Symbol& symbol, const Name& name, Module* where, Lis
         const Symbol* made = instantiateCpp(symbol, name, where, arguments);
         if (made != nullptr && made->type == nullptr)
         {
-            error(rangeOf(name), "'{}' is not a type", name.text);
+            error(rangeOf(name), "'{}' is not a type", name.text).help("write the name of a type here, such as 'int32' or 'string'");
         }
         return made != nullptr && made->type != nullptr ? made->type : types.error;
     }
@@ -516,12 +523,12 @@ const Type* Checker::typeOf(Symbol& symbol, const Name& name, Module* where, Lis
     }
     if (!arguments.empty())
     {
-        error(rangeOf(name), "'{}' takes no type arguments", name.text);
+        error(rangeOf(name), "'{}' is not generic, so it takes no type arguments", name.text).help("remove '<...>'").explain("generic-arguments");
         return types.error;
     }
     if (symbol.type == nullptr)
     {
-        error(rangeOf(name), "'{}' is not a type", name.text);
+        error(rangeOf(name), "'{}' is not a type", name.text).help("write the name of a type here, such as 'int32' or 'string'");
         return types.error;
     }
     return symbol.type;
@@ -550,7 +557,8 @@ const Type* Checker::resolvePath(const NamedType& named)
         }
         else
         {
-            error(rangeOf(name), "there is no module '{}' here", name.text);
+            error(rangeOf(name), "there is no module named '{}' here", name.text)
+                .help("write 'import {};' at the start of the file", libraryModuleNamed(name.text).empty() ? name.text : libraryModuleNamed(name.text)).explain("unknown-module");
         }
         if (symbol == nullptr)
         {
@@ -560,7 +568,7 @@ const Type* Checker::resolvePath(const NamedType& named)
         {
             if (symbol->type == nullptr || !symbol->type->isError())
             {
-                error(rangeOf(name), "'{}' is not a module", name.text);
+                error(rangeOf(name), "'{}' is not a module", name.text).help("only a module can be followed by '.' and a type").explain("unknown-module");
             }
             return types.error;
         }
@@ -658,7 +666,7 @@ const Type* Checker::resolveVector(const NamedType& named)
 {
     if (named.arguments.size() != 2)
     {
-        errorWithHint(rangeOf(&named), "a vector needs a type and a length", "write them, as in 'vector<float32, 4>'");
+        errorWithHint(rangeOf(&named), "a vector needs a type and a length", "write both, as in 'vector<float32, 4>'");
         return types.error;
     }
     const Type* element = resolveValueType(named.arguments[0], "an element is");
@@ -670,13 +678,12 @@ const Type* Checker::resolveVector(const NamedType& named)
     }
     if (!isNumeric(element) && !element->is(TypeKind::Bool))
     {
-        errorWithHint(rangeOf(named.arguments[0]), std::format("a vector holds numbers or bools, not {}", quoted(element)),
-            element->is(TypeKind::Parameter) ? "ask for ': Number'" : "use an array");
+        errorWithHint(rangeOf(named.arguments[0]), std::format("a vector holds numbers or bools, found {}", quoted(element)), element->is(TypeKind::Parameter) ? std::format("write '{} : Number' where the parameter is declared", element->name) : std::string("use an array"));
         return types.error;
     }
     if (*length == 0 || (*length > 256 && *length < UnknownLength))
     {
-        error(rangeOf(named.arguments[1]), "a vector has 1 to 256 elements");
+        error(rangeOf(named.arguments[1]), "a vector can have 1 to 256 elements").help("use an array or a list for more");
         return types.error;
     }
     return types.vector(element, *length);
@@ -697,7 +704,7 @@ const Type* Checker::resolveNamed(const NamedType& named)
     {
         if (named.path[1].text != "Type")
         {
-            error(rangeOf(named.path[1]), "a field has no type '{}', only 'Type'", named.path[1].text);
+            error(rangeOf(named.path[1]), "a field has no type named '{}'", named.path[1].text).help("write 'Type', which is the type of the field");
             return types.error;
         }
         const auto [type, index] = describedField(field, rangeOf(&named));
@@ -713,21 +720,20 @@ const Type* Checker::resolveNamed(const NamedType& named)
     }
     if (name.text == "Type")
     {
-        errorWithHint(rangeOf(&named), "'Type' can only be the result of a function that builds a type",
-            "a type becomes known with 'type Name = comptime function();'");
+        errorWithHint(rangeOf(&named), "'Type' can only be the result of a function that builds a type", "a type becomes known with 'type Name = comptime function();'").explain("compile-time");
         return types.error;
     }
     const bool hasArguments = !named.arguments.empty();
     const auto takesNone = [&]
     {
-        error(rangeOf(&named), "'{}' takes no type arguments", name.text);
+        error(rangeOf(&named), "'{}' is not generic, so it takes no type arguments", name.text).help("remove '<...>'").explain("generic-arguments");
         return types.error;
     };
     if (name.text == "Self")
     {
         if (currentType == nullptr)
         {
-            error(rangeOf(&named), "'Self' has a meaning only inside a type");
+            error(rangeOf(&named), "'Self' has a meaning only inside a type").help("write the name of the type");
             return types.error;
         }
         noteBuiltin(name, NameKind::Type, currentType->type);
@@ -738,7 +744,7 @@ const Type* Checker::resolveNamed(const NamedType& named)
         noteArgument(name, *argument);
         if (argument->type == nullptr)
         {
-            error(rangeOf(&named), "'{}' is a value, and a type is needed here", name.text);
+            error(rangeOf(&named), "expected a type, found the value '{}'", name.text);
             return types.error;
         }
         return hasArguments ? takesNone() : argument->type;
@@ -751,7 +757,7 @@ const Type* Checker::resolveNamed(const NamedType& named)
         }
         if (builtin->is(TypeKind::Float) && builtin->bits == 128 && !program.hasFloat128)
         {
-            error(rangeOf(&named), "'float128' is not supported on this system yet");
+            error(rangeOf(&named), "'float128' is not supported on this system yet").help("use 'float64'");
             return types.error;
         }
         noteBuiltin(name, NameKind::Type, builtin);
@@ -766,7 +772,7 @@ const Type* Checker::resolveNamed(const NamedType& named)
             return typeOf(*common, name, &set.core, named.arguments);
         }
         std::string hint = suggestType(name.text);
-        errorWithHint(rangeOf(&named), std::format("there is no type '{}'", name.text), hint);
+        errorWithHint(rangeOf(&named), std::format("there is no type named '{}'", name.text), hint).explain("unknown-name");
         return types.error;
     }
     Symbol& symbol = found->second;
@@ -778,7 +784,7 @@ const Type* Checker::resolveNamed(const NamedType& named)
     }
     if (symbol.type == nullptr)
     {
-        error(rangeOf(&named), "'{}' is not a type", name.text);
+        error(rangeOf(&named), "'{}' is not a type", name.text).help("write the name of a type here, such as 'int32' or 'string'");
         return types.error;
     }
     if (hasArguments)
@@ -788,43 +794,13 @@ const Type* Checker::resolveNamed(const NamedType& named)
     return symbol.type;
 }
 
-std::string Checker::suggestType(std::string_view name)
-{
-    constexpr std::pair<std::string_view, std::string_view> known[] = {
-        {"int", "int32"},
-        {"long", "int64"},
-        {"short", "int16"},
-        {"char", "char8"},
-        {"float", "float32"},
-        {"double", "float64"},
-        {"size_t", "usize"},
-        {"byte", "uint8"},
-        {"unsigned", "uint32"},
-        {"boolean", "bool"},
-        {"let", "val"},
-        {"const", "val"},
-        {"auto", "val"},
-        {"String", "string"},
-        {"u8", "uint8"},
-        {"i32", "int32"},
-    };
-    for (const auto& [theirs, ours] : known)
-    {
-        if (name == theirs)
-        {
-            return std::format("use '{}'", ours);
-        }
-    }
-    return {};
-}
-
 bool Checker::checkArraySize(const Type* type, SourceRange range)
 {
     if (type->isError() || isAbstract(type) || layoutOf(type).size < LargestArray)
     {
         return true;
     }
-    error(range, "this array is too large");
+    error(range, "this array is too large").help("use a 'List', whose elements are on the heap");
     return false;
 }
 
@@ -845,7 +821,7 @@ std::optional<uint64_t> Checker::arrayLength(const Node* node)
     Expr* value = checkConstant(node, nullptr, "the length of an array");
     if (!value->type->isError() && !isIntegral(value->type))
     {
-        error(value->range, "the length of an array is a whole number, not {}", quoted(value->type));
+        error(value->range, "the length of an array must be a whole number, found {}", quoted(value->type));
         return std::nullopt;
     }
     if (value->kind == ExprKind::Unknown)
@@ -863,7 +839,7 @@ std::optional<uint64_t> Checker::arrayLength(const Node* node)
     }
     if (value->integer->getActiveBits() > 47)
     {
-        error(value->range, "this array is too large");
+        error(value->range, "this array is too large").help("use a 'List', whose elements are on the heap");
         return std::nullopt;
     }
     return value->integer->getZExtValue();

@@ -69,7 +69,10 @@ private:
         return found;
     }
 
-    bool wrong(const std::string& message) const { return fail((folder / "project.tempra").generic_string() + ": " + message); }
+    bool wrong(const std::string& message, const std::string& help = {}) const
+    {
+        return fail((folder / "project.tempra").generic_string() + ": " + message, help);
+    }
 
     std::string inFolder(const std::string& path) const
     {
@@ -86,8 +89,8 @@ private:
         {
             if (!isPlainName(value))
             {
-                return wrong(std::format(
-                    "the name of {} has letters, digits, '-' and '_', and not '{}'", name == "name" ? "a project" : "an output", value));
+                return wrong(std::format("'{}' cannot be the name of {}", value, name == "name" ? "a project" : "an output"),
+                    "use only letters, digits, '-' and '_'");
             }
             if (name == "name")
             {
@@ -96,7 +99,7 @@ private:
             }
             if (std::ranges::contains(project.outputs, value, &ProjectOutput::name))
             {
-                return wrong("two outputs have the name '" + value + "'");
+                return wrong("two outputs have the name '" + value + "'", "give one of them another name");
             }
             project.outputs.emplace_back().name = value;
             return true;
@@ -109,11 +112,12 @@ private:
         {
             if (!isImportName(value))
             {
-                return wrong("a package cannot be imported with the name '" + value + "'");
+                return wrong("a package cannot have the name '" + value + "', because no import could use it",
+                    "use letters, digits and '_', and no word of the language");
             }
             if (std::ranges::contains(project.packages, value, &ProjectPackage::name))
             {
-                return wrong("two packages have the name '" + value + "'");
+                return wrong("two packages have the name '" + value + "'", "remove one of them");
             }
             project.packages.push_back({.name = value, .path = {}});
         }
@@ -191,7 +195,7 @@ private:
             if (!(value.starts_with("-f") || value.starts_with("-m") || value.starts_with("-std=")) || value.starts_with("-mllvm") ||
                 value.contains("plugin"))
             {
-                return wrong("a part cannot have the option '" + value + "'; those with '-f', '-m' and '-std=' at the start are fine");
+                return wrong("a part cannot have the option '" + value + "'", "only options that start with '-f', '-m' or '-std=' are allowed");
             }
             project.groups.back().flags.push_back(value);
         }
@@ -236,7 +240,7 @@ private:
         const std::string pattern = whole.filename().string();
         if (whole.parent_path().generic_string().contains('*'))
         {
-            return wrong("only the last part of '" + path + "' can have a '*'");
+            return wrong("only the last part of '" + path + "' can have a '*'", "write one pattern for each folder, as in 'source/*.c'");
         }
         if (!pattern.contains('*'))
         {
@@ -262,7 +266,7 @@ private:
         }
         if (found.empty())
         {
-            return wrong("there are no files '" + path + "'");
+            return wrong("there are no files '" + path + "'", "check the path, which starts at the folder of 'project.tempra'");
         }
         std::ranges::sort(found); // Each system has another order.
         files.insert(files.end(), found.begin(), found.end());
@@ -340,11 +344,11 @@ private:
             {
                 return chosen->package;
             }
-            const std::string help = isOfProject && !listed.address.empty() ? "; 'tempra update --missing' gets it"
-                : isOfProject                                             ? ""
-                                                                          : "; add '" + listed.name + "' to this project, or tell the authors of '" +
+            const std::string help = isOfProject && !listed.address.empty() ? "'tempra update --missing' gets it"
+                : isOfProject                                             ? "check its 'path' in 'project.tempra'"
+                                                                          : "add '" + listed.name + "' to this project, or tell the authors of '" +
                     user.name + "'";
-            fail(std::format("the package '{}' has no file '{}/project.tempra'{}", listed.name, listed.path, help));
+            fail(std::format("the package '{}' has no file '{}/project.tempra'", listed.name, listed.path), help);
             return nullptr;
         }
         fs::path folder = fs::weakly_canonical(listed.path, failure);
@@ -364,8 +368,8 @@ private:
         }
         if (!listed.hash.empty() && contentHash(listed.path) != listed.hash)
         {
-            fail(std::format("the files in '{}' are not those that 'project.tempra' names with the hash of the package '{}'", listed.path,
-                listed.name));
+            fail(std::format("the files in '{}' were changed, and no longer fit the 'hash' of the package '{}' in 'project.tempra'", listed.path, listed.name),
+                std::format("'tempra update {} --force' brings back the original files; to keep the changes, remove the 'hash'", listed.name));
             return nullptr;
         }
         for (const Known& other : all)
@@ -385,8 +389,8 @@ private:
                 const std::string versions = other.project.version == made.project.version
                     ? "different files"
                     : std::format("versions {} and {}", other.project.version, made.project.version);
-                fail(std::format("{} and {} use {} of the package '{}'{}", nameOf(other.user), nameOf(made.user), versions, made.project.name,
-                    isOfProject ? "" : "; add it to this project, and both use what stands there"));
+                fail(std::format("{} and {} use {} of the package '{}'", nameOf(other.user), nameOf(made.user), versions, made.project.name),
+                    isOfProject ? "use the same version for both" : "add it to this project, and then both use the one that stands there");
                 return nullptr;
             }
         }
@@ -506,7 +510,8 @@ bool openProject(const fs::path& start, const TargetOptions& target, ProjectGrap
     const std::optional<fs::path> folder = findProject(start);
     if (!folder)
     {
-        return fail("give a Tempra file, or go to a folder with a 'project.tempra'; 'tempra new <folder>' makes one");
+        return fail("this folder is not part of a project, and no file was given",
+            "name a file, as in 'tempra run main.tempra', go to a folder with a 'project.tempra', or create a project with 'tempra new <folder>'");
     }
     return loadProject(*folder, target, graph);
 }
@@ -567,21 +572,21 @@ int createProject(const std::vector<std::string>& arguments)
     const bool isLibrary = arguments.size() == 2 && arguments[0] == "--library";
     if (arguments.size() != (isLibrary ? 2u : 1u) || arguments.back().starts_with("-"))
     {
-        fail("write 'tempra new <folder>', or 'tempra new --library <folder>'");
+        fail("'tempra new' needs the name of a new folder", "write 'tempra new <folder>', or 'tempra new --library <folder>'");
         return 2;
     }
     const fs::path folder(arguments.back());
     const std::string name = folder.filename().string();
     if (isLibrary ? !isImportName(name) : !isPlainName(name))
     {
-        fail(isLibrary ? "other projects import a library by its name, so it needs one like a variable, and not '" + name + "'"
-                       : "the name of a project has letters, digits, '-' and '_', and not '" + name + "'");
+        fail(std::format("'{}' cannot be the name of a {}", name, isLibrary ? "library" : "project"),
+            isLibrary ? "other projects import it by its name, so use letters, digits and '_', and no word of the language" : "use only letters, digits, '-' and '_'");
         return 2;
     }
     std::error_code failure;
     if (fs::exists(folder, failure))
     {
-        fail("'" + folder.generic_string() + "' exists already");
+        fail("'" + folder.generic_string() + "' already exists", "choose another name, or go there and write a 'project.tempra'");
         return 1;
     }
     fs::create_directories(folder / "source", failure);

@@ -52,7 +52,7 @@ void Checker::resolveBases(TypeInfo& info)
             }
             else if (as<EnumDecl>(info.origin) == nullptr) // resolveEnum() reports those.
             {
-                error(rangeOf(node), "{} is not an interface", quoted(type));
+                error(rangeOf(node), "{} is not an interface", quoted(type)).help("remove it, or write 'interface' where it is declared").explain("missing-interface");
             }
             continue;
         }
@@ -60,7 +60,7 @@ void Checker::resolveBases(TypeInfo& info)
         noteVouched(info, *type->info, *as<NamedType>(node));
         if (type->info->bases == State::Busy)
         {
-            error(rangeOf(node), "the interface '{}' includes itself", type->name);
+            error(rangeOf(node), "the interface '{}' includes itself", type->name).help("remove one of the interfaces behind ':'");
             continue;
         }
         for (TypeInfo* inherited : type->info->interfaces)
@@ -88,15 +88,13 @@ void Checker::noteVouched(TypeInfo& info, TypeInfo& interface, const NamedType& 
     const bool isSafe = isCore(interface, "ThreadSafe") || hasInterface(interface, "ThreadSafe");
     if (node.isVouched && (!isForType || (!isSafe && !isCore(interface, "Sendable") && !hasInterface(interface, "Sendable"))))
     {
-        errorWithHint(rangeOf(&node), "'unsafe' has no meaning here", "it is for a type that says it is 'Sendable' or 'ThreadSafe'");
+        errorWithHint(rangeOf(&node), "'unsafe' has no meaning here", "remove it").note("it belongs only to 'Sendable' and 'ThreadSafe', which the compiler cannot check").explain("thread-safety");
         return;
     }
     info.isVouched |= node.isVouched;
     if (isForType && !node.isVouched && isSafe)
     {
-        errorWithHint(rangeOf(&node),
-            std::format("the compiler cannot know whether '{}' is safe when several threads change it", info.name),
-            std::format("write 'unsafe {}' if you made sure of that", interface.name));
+        errorWithHint(rangeOf(&node), std::format("the compiler cannot check whether '{}' is safe when several threads change it", info.name), std::format("write 'unsafe {}' if you have made sure of that", interface.name)).explain("thread-safety");
     }
 }
 
@@ -104,25 +102,23 @@ void Checker::setBase(StructInfo& info, StructInfo& base, const Node* node)
 {
     if (!info.isClass)
     {
-        errorWithHint(rangeOf(node), std::format("'{}' is a struct, and only a class can have a base class", info.name),
-            "hold it in a field instead");
+        errorWithHint(rangeOf(node), std::format("'{}' is a struct, and only a class can have a base class", info.name), "store the other struct in a field, or write 'class'").explain("base-class");
         return;
     }
     if (info.base != nullptr)
     {
-        error(rangeOf(node), "a class can have only one base class");
+        error(rangeOf(node), "a class can have only one base class").help("use interfaces for the others, or hold an object in a field").explain("base-class");
         return;
     }
     resolveBases(base);
     if (base.bases == State::Busy)
     {
-        error(rangeOf(node), "the class '{}' is its own base class", base.name);
+        error(rangeOf(node), "the class '{}' is its own base class", base.name).help("remove it from the list behind ':'").explain("base-class");
         return;
     }
     if (!base.isOpen)
     {
-        errorWithHint(rangeOf(node), std::format("'{}' cannot be a base class", base.name),
-            std::format("write 'open class {}' where it is declared, if it is meant for that", base.name));
+        errorWithHint(rangeOf(node), std::format("'{}' is not open, so it cannot be a base class", base.name), std::format("write 'open class {}' where it is declared, if other classes may derive from it", base.name)).explain("base-class");
         return;
     }
     info.base = &base;
@@ -373,7 +369,7 @@ void Checker::resolveInterface(InterfaceInfo& info)
     {
         if (!function->declaration->generics.empty())
         {
-            error(rangeOf(function->declaration->name), "a method of an interface cannot be generic");
+            error(rangeOf(function->declaration->name), "a method of an interface cannot be generic").help("make the interface generic instead");
         }
     }
     info.state = State::Done;
@@ -402,7 +398,7 @@ void Checker::addRequirements(InterfaceInfo& interface, TypeInfo& owner, std::ve
         if (!same.empty() && slots != nullptr)
         {
             const Visit visit(*this, interface.module, &interface);
-            error(rangeOf(function->declaration->name), "'{}' already has a method '{}'", owner.name, function->name);
+            error(rangeOf(function->declaration->name), "'{}' already has a method named '{}'", owner.name, function->name).help("choose another name").explain("duplicate-name");
         }
         same.push_back(function);
         if (slots != nullptr)
@@ -489,8 +485,7 @@ void Checker::checkConformance(TypeInfo& info)
             Function* const found = findImplementation(info, *wanted);
             if (found == nullptr)
             {
-                errorWithHint(rangeOf(name), std::format("'{}' lacks the method '{}' of '{}'", info.name, wanted->name, interface->name),
-                    describe(*wanted));
+                errorWithHint(rangeOf(name), std::format("'{}' does not implement the method '{}' of '{}'", info.name, wanted->name, interface->name), std::format("add the method '{}'", signatureOf(*wanted))).explain("missing-method");
                 continue;
             }
             Function& method = *found;
@@ -506,17 +501,16 @@ void Checker::checkConformance(TypeInfo& info)
             const SourceRange place = rangeOf(method.declaration->name);
             if (method.isTemplate)
             {
-                error(place, "'{}' of '{}' is not generic", method.name, interface->name);
+                error(place, "'{}' of '{}' is not generic", method.name, interface->name).help("remove the generic parameters").explain("missing-method");
             }
             else if (method.infersErrors)
             {
-                errorWithHint(place, std::format("'{}' must name its error type, because '{}' asks for it", method.name, interface->name),
-                    describe(*wanted));
+                errorWithHint(place, std::format("'{}' must name its error type, because '{}' does", method.name, interface->name), describe(*wanted)).explain("missing-method");
             }
             else if (method.type != nullptr && wanted->type != nullptr && !method.type->isError() && !wanted->type->isError() &&
                 (method.type != wanted->type || method.isUnsafe != wanted->isUnsafe || !keepsPromises(method, *wanted)))
             {
-                errorWithHint(place, std::format("'{}' differs from what '{}' asks for", method.name, interface->name), describe(*wanted));
+                errorWithHint(place, std::format("'{}' does not match the method that '{}' asks for", method.name, interface->name), describe(*wanted)).explain("missing-method");
             }
         }
     }
@@ -556,7 +550,7 @@ std::string Checker::describe(const Function& function)
     {
         return {};
     }
-    return std::format("it must be '{}'", signatureOf(function));
+    return std::format("write it as '{}'", signatureOf(function));
 }
 
 std::string Checker::signatureOf(const Function& function)

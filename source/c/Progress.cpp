@@ -28,11 +28,17 @@ std::string shownPath(const std::string& path)
 
 } // namespace
 
+bool Progress::isShown = true;
+
 void Progress::start(const std::string& path)
 {
+    if (!isShown)
+    {
+        return;
+    }
     const std::string shown = shownPath(path);
     const std::scoped_lock guard(lock);
-    std::cerr << std::format("compiling [{}/{}] {}\n", ++started, count, shown);
+    std::cerr << std::format("[{}/{}] {}\n", ++started, count, shown);
 }
 
 } // namespace tempra

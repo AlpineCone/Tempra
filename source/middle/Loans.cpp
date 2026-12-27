@@ -526,7 +526,9 @@ private:
         {
             if (!held.empty())
             {
-                complain(range, "a global variable cannot keep this, because it may point to something that ends", "keep a copy instead");
+                complain(range, "a global variable cannot keep this, because it may point to something that ends",
+                    "store a copy, such as a 'string' instead of a 'str'")
+                    .explain("dangling-pointer");
             }
             return;
         }
@@ -592,12 +594,13 @@ private:
             {
                 if (variable.isPlaceOfCaller)
                 {
-                    complain(range, "an object cannot point into itself, because it may move", "keep the index instead");
+                    complain(range, "an object cannot point into itself, because it may move", "store the index instead").explain("dangling-pointer");
                 }
                 else
                 {
                     complain(range, std::format("{} may end before {}, which would keep a pointer to it", name, describe(target.parameter)),
-                        std::format("make the parameter a pointer, as in '*{} {}'", toString(variable.type->element), variable.name));
+                        std::format("make the parameter a pointer, as in '*{} {}'", toString(variable.type->element), variable.name))
+                        .explain("dangling-pointer");
                 }
                 return;
             }
@@ -608,7 +611,9 @@ private:
                 complain(range,
                     isFromOutside ? std::format("{} may point to something that ends before the variables of this short function", name)
                                   : std::format("{} cannot be kept here, because this method belongs to an interface", name),
-                    isFromOutside ? "keep a copy instead" : "who calls it through the interface cannot know this; keep a copy instead");
+                    "store a copy instead")
+                    .note("{}", isFromOutside ? "" : "who calls the method through the interface cannot know that the object keeps a pointer")
+                    .explain("dangling-pointer");
                 return;
             }
         }
@@ -622,12 +627,9 @@ private:
 
     // ---- the rules
 
-    void complain(SourceRange range, std::string message, std::string hint) const
+    Report complain(SourceRange range, std::string message, std::string hint) const
     {
-        if (isReporting)
-        {
-            report(graph, range, std::move(message), std::move(hint));
-        }
+        return isReporting ? report(graph, range, std::move(message), std::move(hint)) : Report();
     }
 
     enum class Access : uint8_t
@@ -686,40 +688,60 @@ private:
         const std::string by = isOfLoop(holder) ? "" : graph.variables[holder].name;
         const std::string holderName = by.empty() ? "" : std::format("'{}'", by);
         const std::optional<SourceRange> use = findUse(holder);
-        const std::string useText =
-            use ? std::format("{} used in line {}", by.empty() ? "it is still" : holderName + " is", lineOf(graph, *use)) : "";
+        const std::string useText = by.empty() ? "it is still used here" : std::format("{} is still used here", holderName);
+        // The place where it is used, unless that is the place of the error or of the loan itself.
+        const auto showUse = [&](Report report)
+        {
+            const bool isElsewhere = use && !(use->begin == range.begin && use->end == range.end) &&
+                !(use->begin <= loan.range.begin && use->end >= loan.range.end) && use->end > use->begin;
+            if (isElsewhere)
+            {
+                report.at(*use, useText);
+            }
+        };
         if (kind == Access::End)
         {
             if (holder == 0)
             {
                 complain(loan.range, std::format("the result would point to {}, which ends with the function", name),
-                    "return the value itself, or let the caller pass in where it goes");
+                    "return the value itself instead of a pointer to it")
+                    .note("a variable of a function is released when the function returns, so nothing can point to it afterwards")
+                    .explain("dangling-pointer");
                 return;
             }
             const bool isKeeper = alwaysUsed.test(holder);
             if (graph.variables[place.variable].name.empty())
             {
                 complain(loan.range, "this points to a value that ends with this statement",
-                    isKeeper ? "keep a copy instead" : "store the value in a variable first");
+                    isKeeper ? "store a copy instead" : "store the value in a variable first, and point to that variable")
+                    .explain("dangling-pointer");
                 return;
             }
-            complain(loan.range,
+            showUse(complain(loan.range,
                 isKeeper ? std::format("{} ends before {}, which would keep a pointer to it", name, holderName)
                          : std::format("{} ends before the last use of a pointer to it", name),
-                isKeeper ? "keep a copy instead" : useText);
+                isKeeper ? "store a copy instead" : std::format("declare {} before the block, so that it lives as long as the pointer", name))
+                        .explain("dangling-pointer"));
             return;
         }
         const uint32_t line = lineOf(graph, loan.range);
         const std::string where = line == lineOf(graph, range) ? "in the same line" : std::format("in line {}", line);
         const std::string_view what = kind == Access::Read ? "used"
-            : kind == Access::Lend                         ? "borrowed again"
+            : kind == Access::Lend                         ? "changed"
             : kind == Access::Write                        ? "changed"
-            : kind == Access::Move                         ? "given away"
+            : kind == Access::Move                         ? "moved"
                                                            : "replaced";
-        complain(range,
-            std::format(
-                "{} cannot be {} here, because it is {} {}", name, what, loan.isMutable ? "borrowed with 'var'" : "borrowed", where),
-            useText);
+        const std::string holding = by.empty() ? "the last use of the pointer" : std::format("the last use of {}", holderName);
+        Report report = complain(range,
+            std::format("{} cannot be {} here, because it is {} {}", name, what, loan.isMutable ? "borrowed with 'var'" : "borrowed", where),
+            isOfLoop(holder) ? "do this after the loop, or let the loop go through a copy, as in 'list.toList()'"
+                : use        ? std::format("do this after {}, or use a copy there", holding)
+                             : "");
+        report.at(loan.range, isOfLoop(holder) ? "the loop goes through it here" : by.empty() ? "it is borrowed here" : std::format("{} borrows it here", holderName));
+        showUse(report);
+        report.note("{}", loan.isMutable ? "while a pointer can change a value, nothing else can use the value"
+                                         : "while something points to a value, the value cannot change, move or end")
+            .explain("borrow-conflict");
     }
 
     /// The next use of a variable behind the step that is being checked.
@@ -787,8 +809,9 @@ private:
                 value.kind == ValueKind::Closure || (value.kind == ValueKind::Convert && value.conversion == Conversion::Implement);
             if (isHidden && value.type->isOwned() && !held.empty())
             {
-                complain(action.range, std::format("this would hide that {} points to something that may end", withArticle(value.type)),
-                    "give it a copy instead");
+                complain(action.range, std::format("this would hide that '{}' points to something that may end", toString(value.type)),
+                    "use a copy instead")
+                    .explain("dangling-pointer");
             }
             change(known, later, action, properties.holdsBorrow(type) ? held : Held());
             break;
@@ -964,7 +987,8 @@ private:
                 const bool isGood = position == 0 ? loan.kind == Loan::Kind::Content || graph.ownsCaptures : true;
                 if (!isGood)
                 {
-                    complain(resultRange(number), "the result of this short function would point to its own variables", "return a copy");
+                    complain(resultRange(number), "the result of this short function would point to its own variables", "return the value itself, or a copy")
+                        .explain("dangling-pointer");
                 }
                 continue;
             }
@@ -982,8 +1006,10 @@ private:
             {
                 continue;
             }
-            complain(resultRange(number), std::format("the result may point into '{}', and the function does not say so", name),
-                std::format("write 'from {}' after its parameters", name));
+            complain(resultRange(number), std::format("the result may point into '{}', but the function does not say so", name),
+                std::format("write 'from {}' after its parameters", name))
+                .note("'from' tells the caller how long the result can be used")
+                .explain("missing-from");
         }
     }
 

@@ -120,7 +120,7 @@ Code* Generator::shift(BinaryOperator op, const Type* type, const Type* countTyp
     Code* bits = llvm::ConstantInt::get(count->getType(), lane->bits);
     if (options.checksOverflow)
     {
-        require(builder.CreateICmpULT(count, bits), std::format("shift of {} by its width or more", withArticle(type)));
+        require(builder.CreateICmpULT(count, bits), std::format("a value of '{}' is shifted by its width or more", toString(type)));
     }
     else
     {
@@ -272,7 +272,7 @@ Code* Generator::integerToEnum(Code* value, const Type* from, const Type* to)
         Code* number = llvm::ConstantInt::get(context, variant.value->extend(width));
         isKnown = builder.CreateOr(isKnown, builder.CreateICmpEQ(wide, number));
     }
-    require(isKnown, std::format("no value of {} has this number", info.name));
+    require(isKnown, std::format("no value of '{}' has this number", info.name));
     return builder.CreateTrunc(wide, lower(info.tag));
 }
 

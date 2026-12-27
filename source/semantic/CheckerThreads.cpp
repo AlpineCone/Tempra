@@ -26,7 +26,7 @@ std::string Checker::whyNotSendable(const Type* type, const std::string& subject
     case TypeKind::Pointer:
     case TypeKind::Slice:
         // What can be changed has only one user at a time, on every thread.
-        return type->isRaw() ? subject + " has a raw pointer, and nobody knows who else uses what it leads to"
+        return type->isRaw() ? subject + " has a raw pointer, and the compiler cannot know who else uses what it leads to"
                              : whyNotSendable(type->element, subject, visited);
     case TypeKind::Array:
         if (type->length == 0)
@@ -40,7 +40,7 @@ std::string Checker::whyNotSendable(const Type* type, const std::string& subject
         const std::string reason = whyNotSendable(type->element, subject, visited);
         return reason.empty() ? whyNotSendable(type->failure, subject, visited) : reason;
     }
-    case TypeKind::Function: return type->isRaw() ? "" : subject + " has a function, whose type does not tell what it uses";
+    case TypeKind::Function: return type->isRaw() ? "" : subject + " has a function, whose type does not show which variables it uses";
     case TypeKind::InterfacePointer:
         return hasInterface(*type->element->info, "Sendable")
             ? ""
@@ -121,8 +121,7 @@ void Checker::checkSendable(const TypeInfo& info, const Name& name)
     const std::string reason = whyNotSendable(info.type);
     if (!reason.empty())
     {
-        errorWithHint(rangeOf(name), std::format("'{}' is not 'Sendable', because {}", info.name, reason),
-            "write 'unsafe Sendable' if it takes care of that itself");
+        errorWithHint(rangeOf(name), std::format("'{}' cannot be 'Sendable', because {}", info.name, reason), "write 'unsafe Sendable' if it takes care of that itself").explain("thread-safety");
     }
 }
 
@@ -147,7 +146,7 @@ bool Checker::checkThreads(const Local& parameter, const Expr* value)
         {
             return value->kind == ExprKind::Function || checkSent(value->range, "this", value->type);
         }
-        errorWithHint(value->range, "another thread calls this function, and nothing tells what it uses", "write the function here");
+        errorWithHint(value->range, "another thread calls this function, but the compiler cannot see what it uses", "write the function here, as in '() => work()'").explain("thread-safety");
         return false;
     }
     return std::ranges::all_of(value->function->captures, [&](const Local* local)
@@ -159,7 +158,7 @@ bool Checker::checkSent(SourceRange range, std::string_view what, const Type* ty
     const std::string reason = whyNotSendable(type);
     if (!reason.empty())
     {
-        error(range, "another thread cannot use {}, because {}", what, reason);
+        error(range, "{} cannot be used by another thread, because {}", what, reason).explain("thread-safety");
     }
     return reason.empty();
 }

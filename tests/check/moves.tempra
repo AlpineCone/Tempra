@@ -30,7 +30,7 @@ struct Handle
 
     public string bad() own
     {
-        return name; //! 'name' cannot be taken out, because the destructor needs it
+        return name; //! 'name' cannot be moved, because the destructor of its object needs it
     }
 }
 
@@ -46,11 +46,11 @@ struct Half
         {
             b = "b";
         }
-    } //! the constructor does not always set 'b'
+    } //! the constructor does not always give 'b' a value
 
     public this(int32 number)
     {
-        use(b); //! 'b' is used before the constructor has set it
+        use(b); //! 'b' is used before the constructor has given it a value
         a = "a";
         b = "b";
     }
@@ -79,7 +79,7 @@ void use(string text)
 void twice(own string text)
 {
     take(text);
-    take(text); //! 'text' was given away in line 81
+    take(text); //! 'text' was moved in line 81
 }
 
 void sometimes(own string text, bool isLast)
@@ -88,7 +88,7 @@ void sometimes(own string text, bool isLast)
     {
         take(text);
     }
-    use(text); //! 'text' was given away in line 89
+    use(text); //! 'text' was moved in line 89
 }
 
 void sometimesGood(own string text, bool isLast)
@@ -105,7 +105,7 @@ void again(own string text)
 {
     for (i in 0..3)
     {
-        take(text); //! 'text' is given away here again and again
+        take(text); //! 'text' is moved in an earlier pass of this loop
     }
 }
 
@@ -122,12 +122,12 @@ void back()
 
 void borrowed(string text)
 {
-    take(text); //! 'text' belongs to the caller and cannot be given away
+    take(text); //! 'text' is borrowed from the caller and cannot be moved
 }
 
 void changed(var string text)
 {
-    take(text); //! 'text' belongs to the caller and cannot be given away
+    take(text); //! 'text' is borrowed from the caller and cannot be moved
     text = "b";
 }
 
@@ -135,7 +135,7 @@ void parts(own Pair pair)
 {
     take(pair.first);
     use(pair.second);
-    use(pair.first); //! 'pair.first' was given away in line 136
+    use(pair.first); //! 'pair.first' was moved in line 136
 }
 
 void partsAgain()
@@ -154,7 +154,7 @@ void whole(Pair pair)
 void wholeAfterPart(own Pair pair)
 {
     take(pair.second);
-    whole(pair); //! 'pair.second' was given away in line 156
+    whole(pair); //! 'pair.second' was moved in line 156
 }
 
 void late(bool isLong)
@@ -177,14 +177,14 @@ void late(bool isLong)
     val sum = number + 1; //! 'number' may have no value here
     int32 once;
     once = 1;
-    once = 2; //! 'once' may have a value already, and cannot change
+    once = 2; //! 'once' may have a value already and is immutable
 }
 
 void pointers(own *Node node)
 {
     take(node.text);
     val next = node.next;
-    use(node.text); //! 'node.text' was given away in line 185
+    use(node.text); //! 'node.text' was moved in line 185
 }
 
 void swapped(own *Node node)
@@ -197,16 +197,16 @@ void swapped(own *Node node)
 
 void lists([]string texts, own Handle handle)
 {
-    take(texts[0]); //! an element cannot be taken out of its list like this
+    take(texts[0]); //! an element cannot be moved out of its list, because that would leave a gap
     take(handle.release());
-    use(handle.release()); //! 'handle' was given away in line 201
+    use(handle.release()); //! 'handle' was moved in line 201
 }
 
 void nullable(own ?Pair pair)
 {
     if (pair != null)
     {
-        take(pair.first); //! cannot be taken out of a value that may be null
+        take(pair.first); //! 'pair.first' cannot be moved out of a value that may be null
         whole(pair);
         val inside = pair;
         take(inside.first);
@@ -233,7 +233,7 @@ void switches(own Shape shape)
         {
         }
     }
-    switch (shape) //! 'shape' was given away
+    switch (shape) //! 'shape' was moved in line 229
     {
         else =>
         {

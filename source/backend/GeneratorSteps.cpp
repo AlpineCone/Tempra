@@ -238,7 +238,8 @@ Code* Generator::position(Code* index, const Type* type, Code* length, bool isEn
     index = builder.CreateIntCast(index, wide, type->isSigned);
     Code* end = builder.CreateZExt(length, wide);
     require(isEnd ? builder.CreateICmpULE(index, end) : builder.CreateICmpULT(index, end),
-        isEnd ? "the end of the slice is out of range" : "the index is out of range");
+        isEnd ? "the end of the slice is out of range" : "the index is out of range",
+        {.firstName = isEnd ? "end" : "index", .first = index, .isSigned = type->isSigned, .secondName = "length", .second = end});
     return builder.CreateTrunc(index, sizeType);
 }
 
@@ -889,7 +890,8 @@ Code* Generator::slice(const Value& value)
     }
     start = builder.CreateIntCast(
         start, builder.getIntNTy(std::max(start->getType()->getIntegerBitWidth(), 64u)), value.operands[1].type->isSigned);
-    require(builder.CreateICmpULE(start, builder.CreateZExt(end, start->getType())), "the start of the slice is out of range");
+    require(builder.CreateICmpULE(start, builder.CreateZExt(end, start->getType())), "the start of the slice is out of range",
+        {.firstName = "start", .first = start, .isSigned = value.operands[1].type->isSigned, .secondName = "end", .second = end});
     start = builder.CreateTrunc(start, sizeType);
     Code* offset = builder.CreateMul(start, size(sizeOf(value.type->element)), "", true, true);
     return pair(sliceType, builder.CreateInBoundsGEP(builder.getInt8Ty(), builder.CreateExtractValue(whole, 0), offset),
@@ -1081,7 +1083,7 @@ Code* Generator::converted(const Value& value)
 
 // ----------------------------------------------------------------------- traps
 
-void Generator::require(Code* good, std::string_view message)
+void Generator::require(Code* good, std::string_view message, const TrapNumbers& numbers)
 {
     if (good->getType()->isVectorTy())
     {
@@ -1095,11 +1097,11 @@ void Generator::require(Code* good, std::string_view message)
     BasicBlock* after = block("ok");
     builder.CreateCondBr(good, after, bad, llvm::MDBuilder(context).createLikelyBranchWeights());
     builder.SetInsertPoint(bad);
-    trap(message);
+    trap(message, numbers);
     builder.SetInsertPoint(after);
 }
 
-void Generator::trap(std::string_view message)
+void Generator::trap(std::string_view message, const TrapNumbers& numbers)
 {
     const LineColumn place = file != nullptr ? file->lineColumn(here.begin) : LineColumn();
     const std::string path = file != nullptr ? file->path() : "";
@@ -1114,6 +1116,21 @@ void Generator::trap(std::string_view message)
                                             {fields[3].offset, llvm::ConstantInt::get(lower(number), place.column)}},
             bytes);
         builder.CreateCall(codeOf(*handler), {placeOf(value, alignmentOf(type))})->setDoesNotReturn();
+        builder.CreateUnreachable();
+        return;
+    }
+    // To keep the numbers for this can cost optimized code some of its speed.
+    if (numbers.first != nullptr && file != nullptr && options.optimization == Optimization::None)
+    {
+        const std::string start =
+            std::format("{}:{}:{}: the program stopped: {} ({} ", path, place.line, place.column, message, numbers.firstName);
+        const std::string middle = std::format(", {} ", numbers.secondName);
+        llvm::Type* wide = builder.getInt64Ty();
+        builder
+            .CreateCall(numbersHandler(),
+                {text(start), size(start.size()), builder.CreateTrunc(numbers.first, wide), builder.getInt1(numbers.isSigned), text(middle),
+                    size(middle.size()), builder.CreateZExtOrTrunc(numbers.second, wide)})
+            ->setDoesNotReturn();
         builder.CreateUnreachable();
         return;
     }
@@ -1189,6 +1206,87 @@ llvm::Function* Generator::panicHandler()
         builder.CreateUnreachable();
     }
     return panicFunction;
+}
+
+llvm::Function* Generator::numbersHandler()
+{
+    if (numbersFunction == nullptr)
+    {
+        llvm::Type* wide = builder.getInt64Ty();
+        numbersFunction = makeInternal(
+            llvm::FunctionType::get(builder.getVoidTy(), {pointerType, sizeType, wide, builder.getInt1Ty(), pointerType, sizeType, wide}, false),
+            "tempra.trapNumbers");
+        numbersFunction->setDoesNotReturn();
+        numbersFunction->addFnAttr(llvm::Attribute::Cold);
+        numbersFunction->addFnAttr(llvm::Attribute::NoInline);
+        llvm::Function* last = trapHandler();
+        llvm::Function* writeNumber = numberWriter();
+        const Aside aside(*this, *numbersFunction);
+        llvm::FunctionCallee write = writeFunction();
+        const auto writeText = [&](unsigned part)
+        {
+            Code* count = builder.CreateZExtOrTrunc(numbersFunction->getArg(part + 1), write.getFunctionType()->getParamType(2));
+            builder.CreateCall(write, {builder.getInt32(2), numbersFunction->getArg(part), count});
+        };
+        writeText(0);
+        builder.CreateCall(writeNumber, {numbersFunction->getArg(2), numbersFunction->getArg(3)});
+        writeText(4);
+        builder.CreateCall(writeNumber, {numbersFunction->getArg(6), builder.getFalse()});
+        builder.CreateCall(last, {text(")\n"), size(2)})->setDoesNotReturn();
+        builder.CreateUnreachable();
+    }
+    return numbersFunction;
+}
+
+/// Writes a number in decimal digits to the error output. Nothing here may need the library.
+llvm::Function* Generator::numberWriter()
+{
+    if (numberWriterFunction == nullptr)
+    {
+        llvm::Type* wide = builder.getInt64Ty();
+        numberWriterFunction = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {wide, builder.getInt1Ty()}, false), "tempra.writeNumber");
+        numberWriterFunction->addFnAttr(llvm::Attribute::Cold);
+        numberWriterFunction->addFnAttr(llvm::Attribute::NoInline);
+        const Aside aside(*this, *numberWriterFunction);
+        constexpr uint64_t Longest = 20; // A sign and 19 digits, or 20 digits.
+        Code* digits = builder.CreateAlloca(llvm::ArrayType::get(builder.getInt8Ty(), Longest));
+        Code* number = numberWriterFunction->getArg(0);
+        Code* isNegative = builder.CreateAnd(numberWriterFunction->getArg(1), builder.CreateICmpSLT(number, builder.getInt64(0)));
+        Code* size = builder.CreateSelect(isNegative, builder.CreateNeg(number), number);
+        BasicBlock* entry = builder.GetInsertBlock();
+        BasicBlock* loop = BasicBlock::Create(context, "digit", numberWriterFunction);
+        BasicBlock* sign = BasicBlock::Create(context, "sign", numberWriterFunction);
+        BasicBlock* end = BasicBlock::Create(context, "end", numberWriterFunction);
+        builder.CreateBr(loop);
+        builder.SetInsertPoint(loop);
+        llvm::PHINode* rest = builder.CreatePHI(wide, 2);
+        llvm::PHINode* place = builder.CreatePHI(wide, 2);
+        rest->addIncoming(size, entry);
+        place->addIncoming(builder.getInt64(Longest), entry);
+        Code* before = builder.CreateSub(place, builder.getInt64(1));
+        Code* digit = builder.CreateTrunc(builder.CreateURem(rest, builder.getInt64(10)), builder.getInt8Ty());
+        builder.CreateStore(builder.CreateAdd(digit, builder.getInt8('0')), builder.CreateInBoundsGEP(builder.getInt8Ty(), digits, before));
+        Code* next = builder.CreateUDiv(rest, builder.getInt64(10));
+        rest->addIncoming(next, loop);
+        place->addIncoming(before, loop);
+        builder.CreateCondBr(builder.CreateICmpEQ(next, builder.getInt64(0)), sign, loop);
+        builder.SetInsertPoint(sign);
+        Code* withSign = builder.CreateSub(before, builder.getInt64(1));
+        BasicBlock* negative = BasicBlock::Create(context, "negative", numberWriterFunction, end);
+        builder.CreateCondBr(isNegative, negative, end);
+        builder.SetInsertPoint(negative);
+        builder.CreateStore(builder.getInt8('-'), builder.CreateInBoundsGEP(builder.getInt8Ty(), digits, withSign));
+        builder.CreateBr(end);
+        builder.SetInsertPoint(end);
+        llvm::PHINode* start = builder.CreatePHI(wide, 2);
+        start->addIncoming(before, sign);
+        start->addIncoming(withSign, negative);
+        llvm::FunctionCallee write = writeFunction();
+        Code* count = builder.CreateZExtOrTrunc(builder.CreateSub(builder.getInt64(Longest), start), write.getFunctionType()->getParamType(2));
+        builder.CreateCall(write, {builder.getInt32(2), builder.CreateInBoundsGEP(builder.getInt8Ty(), digits, start), count});
+        builder.CreateRetVoid();
+    }
+    return numberWriterFunction;
 }
 
 } // namespace tempra

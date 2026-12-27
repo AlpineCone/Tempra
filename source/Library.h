@@ -15,6 +15,8 @@ extern const LibraryModule LibraryModules[];
 /// The files of `library/core`, which are one module. The last one is null. Compilers have a limit for the length of one literal.
 extern const char* const CoreSources[];
 
+/// The text of `docs/errors.md`, which `tempra explain` shows.
+extern const char* const ErrorsPage;
 /// The text of `runtime/debugger.py`.
 extern const char* const DebuggerScript;
 /// The text of `runtime/windows.c`.

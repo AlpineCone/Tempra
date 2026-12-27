@@ -4,7 +4,7 @@ import cpp "../run/cpp/shapes.hpp" as x;
 import cpp "vector" as v;
 import cpp "string" as s;
 
-struct Holder { x.shapes.Square square; } //! a field is a value, and objects of the class 'Square' are only used through a pointer
+struct Holder { x.shapes.Square square; } //! a field is a value, but objects of the class 'Square' are used only through a pointer
 
 str escaping()
 {
@@ -16,20 +16,20 @@ void take(own *x.shapes.Square square) {}
 
 void main()
 {
-    val shape = new x.shapes.Shape("a"); //! 'Shape' is abstract, so there are no objects of it
+    val shape = new x.shapes.Shape("a"); //! 'Shape' is abstract, so no objects of it can be created
     val a = x.shapes.add("a"); //! no 'add' takes these arguments
     val b = x.shapes.nothing(1); //! 'shapes' has no 'nothing'
-    x.shapes.Square direct = q; //! a variable is a value, and objects of the class 'Square' are only used through a pointer
-    x.shapes.Square(3); //! objects of the class 'Square' live on the heap
+    x.shapes.Square direct = q; //! a variable is a value, but objects of the class 'Square' are used only through a pointer
+    x.shapes.Square(3); //! objects of the class 'Square' must be created with 'new'
     val q = new x.shapes.Square(3);
-    q.grow(1); //! cannot call 'grow' on this: 'q' is immutable
+    q.grow(1); //! cannot call 'grow' on 'q': 'q' is immutable
     val n = q.name(); //! calling 'name' is unsafe
     val list = new v.std.vector<int32>();
     val bad = new v.std.vector<int32, int32, int32>(); //! 'vector' cannot be used: it does not take these arguments
-    val bad2 = new v.std.vector(); //! 'vector' is a template and needs arguments
+    val bad2 = new v.std.vector(); //! 'vector' is a template and needs type arguments
     val mixed = q + q; //! '+' does not work on 'own *Square'
-    q.fly(); //! a Square has no 'fly'
-    val big = x.shapes.largest(1, 2); //! 'largest' is a template and needs arguments
+    q.fly(); //! 'Square' has no member named 'fly'
+    val big = x.shapes.largest(1, 2); //! 'largest' is a template and needs type arguments
     var numbers = new v.std.vector<int32>();
     numbers.push_back(1);
     val first = numbers.front();
@@ -39,9 +39,9 @@ void main()
     take(q);
     c.printLine("{q.area()}");
     x.shapes.Color color = 3;
-    x.Vec2 vec = x.Vec2 { x = 1.0, y = 2.0 }; //! only the constructors of C++ make a 'Vec2'
+    x.Vec2 vec = x.Vec2 { x = 1.0, y = 2.0 }; //! only a constructor of C++ can create a 'Vec2'
     val w = q == q;
-    val p = new x.shapes.Shape(); //! 'Shape' is abstract, so there are no objects of it
-    for (var number in q) {} //! a loop goes over a range, an array, a slice or an iterator
+    val p = new x.shapes.Shape(); //! 'Shape' is abstract, so no objects of it can be created
+    for (var number in q) {} //! a loop needs a range, an array, a slice, a list or an iterator, found 'own *Square'
     for (var each in numbers) {}
 }

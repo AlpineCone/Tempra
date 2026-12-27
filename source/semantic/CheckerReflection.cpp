@@ -137,7 +137,7 @@ std::pair<const Type*, size_t> Checker::describedField(const Local* local, Sourc
     const Expr* value = local->constant != nullptr ? local->constant->value : nullptr;
     if (value == nullptr)
     {
-        errorWithHint(range, "the field must be known while compiling", "use 'comptime for' or 'comptime val'");
+        errorWithHint(range, "the field must be known at compile time", "use 'comptime for' or 'comptime val'").explain("compile-time");
         return {};
     }
     if (value->kind != ExprKind::Struct)
@@ -160,7 +160,7 @@ Expr* Checker::checkFieldOf(const CallExpr& node, const Local* local)
     Expr* pointer = node.arguments.size() == 1 ? settle(checkValue(node.arguments[0], nullptr)) : nullptr;
     if (pointer == nullptr)
     {
-        error(range, "'of' takes one argument, a pointer to the struct");
+        error(range, "'of' takes one argument").help("pass a pointer to the struct, as in 'field.of(&value)'");
     }
     if (type == nullptr || pointer == nullptr || pointer->type->isError())
     {
@@ -168,19 +168,18 @@ Expr* Checker::checkFieldOf(const CallExpr& node, const Local* local)
     }
     if (!pointer->type->is(TypeKind::Pointer) || pointer->type->element != type)
     {
-        error(pointer->range, "this is a field of '{}', and {} is no pointer to one", toString(type), quoted(pointer->type));
+        error(pointer->range, "this is a field of '{}', but {} is not a pointer to one", toString(type), quoted(pointer->type)).help("pass a pointer to a '{}'", toString(type));
         return errorExpr(range);
     }
     const Field& field = type->structure->fields[index];
     const bool isRaw = pointer->type->isRaw();
     if (isRaw && !body.inUnsafe)
     {
-        errorWithHint(range, "the field behind a raw pointer is unsafe to use, because nobody knows whether it points to something",
-            "write 'unsafe' before it");
+        errorWithHint(range, "using a field through a raw pointer is unsafe", "write 'unsafe' before it").note("nobody checks whether it still points to a value").explain("unsafe-code");
     }
     if (field.isShared && !body.inUnsafe)
     {
-        errorWithHint(range, "a field of a union is unsafe to use", "write 'unsafe' before it");
+        errorWithHint(range, "using a field of a union is unsafe", "write 'unsafe' before it").explain("union");
     }
     Expr* place = make(ExprKind::Field, field.type, range, make(ExprKind::Dereference, type, range, pointer));
     place->index = index;
@@ -198,7 +197,7 @@ Expr* Checker::checkFieldDefault(const CallExpr& node, const Local* local)
     const auto [type, index] = describedField(local, range);
     if (!node.arguments.empty())
     {
-        error(range, "'getDefault' takes no arguments");
+        error(range, "'getDefault' takes no arguments").help("write 'field.getDefault()'");
     }
     if (type == nullptr || !node.arguments.empty())
     {
@@ -207,7 +206,7 @@ Expr* Checker::checkFieldDefault(const CallExpr& node, const Local* local)
     const Field& field = type->structure->fields[index];
     if (field.defaultValue == nullptr)
     {
-        errorWithHint(range, std::format("the field '{}' has no default", field.name), "'hasDefault' tells whether there is one");
+        errorWithHint(range, std::format("the field '{}' has no default", field.name), "check 'field.hasDefault' first, with 'comptime if'");
         return errorExpr(range);
     }
     return field.defaultValue;

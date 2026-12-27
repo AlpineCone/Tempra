@@ -19,6 +19,10 @@ std::string pathOf(const Module& module);
 /// a type. Empty if there is none.
 std::string libraryModuleWith(std::string_view method, std::string_view type);
 
+/// The module of `library/std` whose last name is this one, such as `std.console` for `console`.
+/// Empty if there is none.
+std::string libraryModuleNamed(std::string_view name);
+
 /// The file `debugger.py`, which shows debuggers how to print the values of the language.
 std::string debuggerScript();
 

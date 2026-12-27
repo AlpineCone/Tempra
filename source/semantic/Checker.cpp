@@ -171,24 +171,43 @@ SourceRange Checker::rangeOf(const Node* node) const
     return {begin, tokens[node->endToken - 1].range.end};
 }
 
-void Checker::errorWithHint(SourceRange range, std::string message, std::string hint)
+Report Checker::errorWithHint(SourceRange range, std::string message, std::string hint)
 {
     ++errorsFound;
     if (quietDepth > 0)
     {
-        return;
+        return Report();
     }
     const std::string place = instanceName();
+    const FirstUse* const use = place.empty() ? nullptr : currentUse();
+    if (use != nullptr && isOfLibrary(*module))
+    {
+        // Nobody can change the library, so the error is where the program uses it.
+        Diagnostics& diagnostics = use->module->diagnostics;
+        if (diagnostics.hasErrorAt(use->range))
+        {
+            return Report();
+        }
+        return diagnostics.error(use->range, std::move(message), std::move(hint)).note("this happens in '{}'", place);
+    }
     if (!place.empty())
     {
         // The same mistake shows up again for each set of arguments.
         if (module->diagnostics.hasErrorAt(range))
         {
-            return;
+            return Report();
         }
-        hint += std::format("{}this is in '{}'", hint.empty() ? "" : "; ", place);
     }
-    module->diagnostics.error(range, std::move(message), std::move(hint));
+    Report report = module->diagnostics.error(range, std::move(message), std::move(hint));
+    if (!place.empty())
+    {
+        report.note("this happens in '{}'", place);
+        if (use != nullptr)
+        {
+            report.at(use->range, "these type arguments come from here", use->module == module ? nullptr : use->module->file.get());
+        }
+    }
+    return report;
 }
 
 std::string Checker::instanceName() const
@@ -215,7 +234,7 @@ std::string Checker::instanceName() const
 void Checker::unsupported(const Node* node, std::string_view what)
 {
     errorWithHint(
-        rangeOf(node), std::format("{} not supported by the compiler yet", what), "it is part of the language and is being built");
+        rangeOf(node), std::format("{} not supported by the compiler yet", what), "write it in another way for now; it is part of the language, and a later version will support it");
 }
 
 Expr* Checker::make(ExprKind kind, const Type* type, SourceRange range)
@@ -250,7 +269,7 @@ Expr* Checker::errorExpr(SourceRange range)
     else if (!module->diagnostics.hasErrors() && !set.hasErrors())
     {
         // Never lets code through that the compiler did not understand.
-        error(range, "this is a bug in the compiler: it cannot check this code");
+        error(range, "the compiler cannot check this code").help("please report this at https://github.com/AlpineCone/Tempra/issues, with the code around it").note("this is a mistake in the compiler, and not in your program");
     }
     return make(ExprKind::Error, types.error, range);
 }

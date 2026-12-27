@@ -3,6 +3,8 @@
 #include "Library.h"
 #include "syntax/Comments.h"
 
+#include <llvm/ADT/StringRef.h>
+
 #include <algorithm>
 #include <filesystem>
 #include <format>
@@ -21,6 +23,16 @@ bool ModuleSet::hasSyntaxErrors() const
     return std::ranges::any_of(modules, &Module::hasSyntaxErrors);
 }
 
+size_t ModuleSet::countErrors() const
+{
+    size_t count = core.diagnostics.count();
+    for (const Module& module : modules)
+    {
+        count += module.diagnostics.count();
+    }
+    return count;
+}
+
 size_t ModuleSet::countWarnings() const
 {
     size_t count = 0;
@@ -31,16 +43,16 @@ size_t ModuleSet::countWarnings() const
     return count;
 }
 
-std::string ModuleSet::render() const
+std::string ModuleSet::render(bool hasColors) const
 {
     std::string out;
     if (core.file != nullptr)
     {
-        out += core.diagnostics.render(*core.file);
+        out += core.diagnostics.render(*core.file, hasColors);
     }
     for (const Module& module : modules)
     {
-        out += module.diagnostics.render(*module.file);
+        out += module.diagnostics.render(*module.file, hasColors);
     }
     return out;
 }
@@ -203,11 +215,18 @@ private:
                 return found;
             }
             std::string all;
+            std::string nearest;
+            unsigned distance = 4;
             for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
             {
+                if (const unsigned found = llvm::StringRef(name).edit_distance(each->name, true, distance); found < distance)
+                {
+                    nearest = each->name;
+                    distance = found;
+                }
                 all += std::format("{}'{}'", all.empty() ? "" : ", ", each->name);
             }
-            from.diagnostics.error(range, std::format("the standard library has no '{}'", name), "it has " + all);
+            from.diagnostics.error(range, std::format("the standard library has no module '{}'", name), nearest.empty() ? "its modules are " + all : std::format("did you mean '{}'?", nearest)).explain("unknown-module");
             return nullptr;
         }
         if (const auto found = known.find(name); found != known.end())
@@ -218,8 +237,7 @@ private:
         Module* module = load(name, path.generic_string(), package);
         if (module == nullptr)
         {
-            from.diagnostics.error(
-                range, std::format("there is no module '{}'", name), std::format("it would be the file '{}'", path.generic_string()));
+            from.diagnostics.error(range, std::format("there is no module named '{}'", name), std::format("the file '{}' does not exist; check the name, or create it", path.generic_string())).explain("unknown-module");
         }
         return module;
     }

@@ -11,6 +11,7 @@
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Path.h>
 #include <llvm/Support/Threading.h>
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Support/thread.h>
@@ -468,7 +469,8 @@ private:
             }
         }
         Piece piece;
-        llvm::raw_svector_ostream stream(piece);
+        piece.module = name.substr(0, name.rfind(':'));
+        llvm::raw_svector_ostream stream(piece.code);
         llvm::WriteBitcodeToFile(made, stream);
         return piece;
     }
@@ -554,7 +556,7 @@ bool compilePiece(const Piece& piece, const TargetOptions& options, const std::s
 {
     llvm::LLVMContext context;
     llvm::Expected<std::unique_ptr<llvm::Module>> module =
-        llvm::parseBitcodeFile(llvm::MemoryBufferRef(llvm::StringRef(piece.data(), piece.size()), "piece"), context);
+        llvm::parseBitcodeFile(llvm::MemoryBufferRef(llvm::StringRef(piece.code.data(), piece.code.size()), "piece"), context);
     if (!module)
     {
         problem = "a part of the program cannot be read: " + llvm::toString(module.takeError());
@@ -580,13 +582,15 @@ std::vector<Piece> divide(llvm::Module& whole, const Homes& homes, const TargetO
     }
     if (pieces.empty())
     {
-        llvm::raw_svector_ostream stream(pieces.emplace_back());
+        pieces.emplace_back().isWhole = true;
+        llvm::raw_svector_ostream stream(pieces.back().code);
         llvm::WriteBitcodeToFile(whole, stream);
     }
     return pieces;
 }
 
-bool compilePieces(const std::vector<Piece>& pieces, const TargetOptions& options, std::vector<std::string>& objects, std::string& problem)
+bool findPieces(const std::vector<Piece>& pieces, const TargetOptions& options, std::vector<std::string>& objects,
+    std::vector<size_t>& missing, std::string& problem)
 {
     const std::string folder = findCacheFolder("pieces");
     const std::unique_ptr<llvm::TargetMachine> target = createTarget(options, problem);
@@ -597,22 +601,38 @@ bool compilePieces(const std::vector<Piece>& pieces, const TargetOptions& option
     }
     const std::string common = std::format("{}\n{}\n{}\n{}\n{}\n{}\n", Format, compilerId(), target->getTargetTriple().str(),
         target->getTargetCPU().str(), target->getTargetFeatureString().str(), static_cast<int>(options.optimization));
-    objects.assign(pieces.size(), "");
+    for (size_t i = 0; i < pieces.size(); ++i)
+    {
+        const std::string content = hashOf(llvm::StringRef(pieces[i].code.data(), pieces[i].code.size()));
+        objects.push_back(folder + "/" + hashOf(common + content) + ".o");
+        if (llvm::sys::fs::exists(objects[i]))
+        {
+            markAsUsed(objects[i]);
+        }
+        else
+        {
+            missing.push_back(i);
+        }
+    }
+    return true;
+}
+
+bool compilePieces(const std::vector<Piece>& pieces, const TargetOptions& options, const std::vector<std::string>& objects,
+    const std::vector<size_t>& missing, const std::function<void(const Piece&)>& start, std::string& problem)
+{
+    if (missing.empty())
+    {
+        return true;
+    }
+    const std::string folder = llvm::sys::path::parent_path(objects[0]).str();
     std::mutex lock;
     std::atomic<size_t> next = 0;
-    std::atomic<size_t> compiled = 0;
     const auto work = [&]
     {
-        for (size_t i = next++; i < pieces.size(); i = next++)
+        for (size_t index = next++; index < missing.size(); index = next++)
         {
-            const std::string content = hashOf(llvm::StringRef(pieces[i].data(), pieces[i].size()));
-            objects[i] = folder + "/" + hashOf(common + content) + ".o";
-            if (llvm::sys::fs::exists(objects[i]))
-            {
-                markAsUsed(objects[i]);
-                continue;
-            }
-            ++compiled;
+            const size_t i = missing[index];
+            start(pieces[i]);
             // Another compiler may do the same at this time.
             llvm::SmallString<128> unfinished;
             std::string mistake;
@@ -636,7 +656,7 @@ bool compilePieces(const std::vector<Piece>& pieces, const TargetOptions& option
         }
     };
     std::vector<llvm::thread> threads;
-    const size_t count = std::min<size_t>(llvm::hardware_concurrency().compute_thread_count(), pieces.size());
+    const size_t count = std::min<size_t>(llvm::hardware_concurrency().compute_thread_count(), missing.size());
     for (size_t i = 1; i < count; ++i)
     {
         // The default is too small for LLVM on some systems.
@@ -647,10 +667,7 @@ bool compilePieces(const std::vector<Piece>& pieces, const TargetOptions& option
     {
         thread.join();
     }
-    if (compiled != 0)
-    {
-        removeUnused(folder);
-    }
+    removeUnused(folder);
     return problem.empty();
 }
 

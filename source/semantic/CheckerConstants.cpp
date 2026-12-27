@@ -110,7 +110,7 @@ Expr* Checker::computeConstant(Expr* value, const Node* node, std::string_view w
     }
     if (isHugeConstant(value))
     {
-        errorWithHint(range, "this constant would make the program very large", "only an array of zeros may be this long");
+        errorWithHint(range, "this constant would make the program very large", "only an array of zeros may be this long; create others while the program runs");
         return errorExpr(range);
     }
     return value;
@@ -120,7 +120,7 @@ bool Checker::isGood(const Evaluation& result, SourceRange range, std::string_vi
 {
     if (result.status == Evaluation::Status::Failed)
     {
-        errorWithHint(range, std::format("{} must be a constant: {}", what, result.problem), result.trace);
+        errorWithHint(range, std::format("{} must be known at compile time: {}", what, result.problem), result.trace).explain("compile-time");
     }
     return result.status == Evaluation::Status::Done;
 }

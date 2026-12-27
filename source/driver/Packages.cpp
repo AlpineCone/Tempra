@@ -37,7 +37,7 @@ bool runGit(const std::vector<std::string>& arguments, std::string* output = nul
     const llvm::ErrorOr<std::string> git = llvm::sys::findProgramByName("git");
     if (!git)
     {
-        return fail("this needs the program 'git', which was not found");
+        return fail("the program 'git' was not found", "install Git, which gets the packages");
     }
     std::vector<llvm::StringRef> command = {"git"};
     command.insert(command.end(), arguments.begin(), arguments.end());
@@ -48,7 +48,7 @@ bool runGit(const std::vector<std::string>& arguments, std::string* output = nul
     llvm::SmallString<128> written;
     if (llvm::sys::fs::createTemporaryFile("tempra", "txt", written))
     {
-        return fail("cannot make a temporary file");
+        return fail("cannot create a temporary file");
     }
     const llvm::scope_exit cleanup([&] { llvm::sys::fs::remove(written); });
     const std::optional<llvm::StringRef> redirects[] = {std::nullopt, written.str(), std::nullopt};
@@ -106,7 +106,7 @@ struct Versions
         std::string text;
         if (!runGit({"ls-remote", "--symref", "--", address, "HEAD", "refs/tags/*"}, &text))
         {
-            return fail("cannot reach '" + address + "'");
+            return fail("cannot reach '" + address + "'", "check the address and the connection to the internet");
         }
         llvm::StringRef rest = text;
         while (!rest.empty())
@@ -195,7 +195,7 @@ public:
                 (!isPart || (runGit({"-C", at, "config", "extensions.partialClone", "origin"}) && runGit({"-C", at, "sparse-checkout", "init", "--cone"}))) &&
                 runGit({"-C", at, "fetch", "--quiet", "--depth", "1", isPart ? "--filter=blob:none" : "--no-tags", "origin", version}) &&
                 runGit({"-C", at, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"});
-            return isThere ? hasFolder(address, version, folder) : fail(std::format("cannot get commit '{}' of '{}'", version, address));
+            return isThere ? hasFolder(address, version, folder) : fail(std::format("cannot get the commit '{}' of '{}'", version, address), "check that the repository has this commit");
         }
         std::vector<std::string> clone = {"-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", version};
         if (isPart)
@@ -206,7 +206,7 @@ public:
         clone.insert(clone.end(), {"--", address, place.string()});
         if (!runGit(clone))
         {
-            return fail(std::format("cannot get version '{}' of '{}'", version, address));
+            return fail(std::format("cannot get the version '{}' of '{}'", version, address), "check that the repository has a tag or a branch with this name");
         }
         return hasFolder(address, version, folder);
     }
@@ -405,7 +405,7 @@ std::optional<Project> openOwn()
     const std::optional<fs::path> folder = findProject(".");
     if (!folder)
     {
-        fail("go to the folder of a project first; 'tempra new <folder>' makes one");
+        fail("this folder is not part of a project", "go to a folder with a 'project.tempra', or create a project with 'tempra new <folder>'");
         return std::nullopt;
     }
     Project project;
@@ -438,7 +438,7 @@ int addFolder(const Project& project, const fs::path& folder, const std::string&
     const fs::path whole = fs::weakly_canonical(folder, failure);
     if (whole == fs::weakly_canonical(project.folder, failure))
     {
-        fail("a project cannot use itself");
+        fail("a project cannot use itself as a package", "name another folder");
         return 1;
     }
     Project used;
@@ -485,7 +485,7 @@ int addCopy(const Project& project, ProjectPackage wanted)
         std::error_code failure;
         if (fs::exists(goal, failure) && contentHash(goal) != part.listed.hash)
         {
-            fail("'" + goal.generic_string() + "' exists already with other files; delete it first");
+            fail("'" + goal.generic_string() + "' already exists with other files", "move it away or delete it, and try again");
             return 1;
         }
         if (!fs::exists(goal, failure) && !place(part, project.folder))
@@ -520,13 +520,14 @@ int addFrom(const std::string& address, const std::string& version, const std::s
     const std::string inside = folder.empty() ? "" : fs::path(folder).lexically_normal().generic_string();
     if (!folder.empty() && (!fs::path(inside).is_relative() || inside.starts_with("..") || inside == "." || inside.ends_with("/")))
     {
-        fail("'" + folder + "' is not the name of a folder in the repository");
+        fail("'" + folder + "' is not a folder in the repository", "write its path from the start of the repository, as in 'libraries/json'");
         return 2;
     }
     const std::string name = importNameOf(inside.empty() ? address : inside);
     if (!isImportName(name))
     {
-        fail("'" + (inside.empty() ? address : inside) + "' does not end with the name of a library");
+        fail("'" + (inside.empty() ? address : inside) + "' does not end with a name that can be imported",
+            "the last part must be a name such as 'json' or 'my_shapes'");
         return 2;
     }
     const std::optional<Project> project = openOwn();
@@ -536,7 +537,7 @@ int addFrom(const std::string& address, const std::string& version, const std::s
     }
     if (packageOf(*project, name) != nullptr)
     {
-        fail(std::format("the project uses '{0}' already; 'tempra update {0}' looks for a newer version", name));
+        fail(std::format("the project already uses '{}'", name), std::format("'tempra update {}' looks for a newer version", name));
         return 1;
     }
     std::error_code failure;
@@ -553,7 +554,7 @@ int listKnown()
     llvm::SmallString<128> folder;
     if (llvm::sys::fs::createUniqueDirectory("tempra", folder))
     {
-        fail("cannot make a temporary folder");
+        fail("cannot create a temporary folder");
         return 1;
     }
     const llvm::scope_exit cleanup([&] { removeFolder(std::string(folder)); });
@@ -579,7 +580,7 @@ bool takeOption(std::vector<std::string>& arguments, std::string_view name, std:
     }
     if (found + 1 == arguments.end())
     {
-        return fail(std::string(name) + " needs a value");
+        return fail("the option '" + std::string(name) + "' needs a value", "write it behind the option, as in '" + std::string(name) + " 1.2.0'");
     }
     value = found[1];
     arguments.erase(found, found + 2);
@@ -646,9 +647,8 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
     const bool isThere = fs::exists(package.path, failure);
     if (isThere && !isForced && contentHash(package.path) != package.hash)
     {
-        return fail(std::format("{} stays as it is, because its files are not those that were copied, and changes would be lost; "
-                                "'tempra update {} --force' does it anyway",
-            shown, package.name));
+        return fail(std::format("{} was not updated, because its files were changed here, and the changes would be lost", shown),
+            std::format("save your changes elsewhere, and write 'tempra update {} --force'", package.name));
     }
     std::string before;
     if (Project old; isThere && fs::is_regular_file(fs::path(package.path) / "project.tempra", failure) && readProject(package.path, TargetOptions(), old))
@@ -675,7 +675,8 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
     if (!file.set(package.name, "version", wanted.version) || !file.set(package.name, "commit", made.listed.commit) ||
         !file.set(package.name, "hash", made.listed.hash))
     {
-        return fail(std::format("'project.tempra' makes its list of packages in a way of its own, so {} stays as it is", shown));
+        return fail(std::format("{} was not updated, because the list of packages in 'project.tempra' is not written as a plain list", shown),
+            "change the version in the file yourself");
     }
     if (!place(made, project.folder) || !file.save())
     {
@@ -692,7 +693,7 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
             continue;
         }
         const fs::path place = project.folder / parts[i].listed.path;
-        if (fs::exists(place, failure) ? contentHash(place) != parts[i].listed.hash && !fail("'" + place.generic_string() + "' exists already with other files")
+        if (fs::exists(place, failure) ? contentHash(place) != parts[i].listed.hash && !fail("'" + place.generic_string() + "' already exists with other files", "move it away or delete it, and try again")
                                        : !tempra::place(parts[i], project.folder))
         {
             return false;
@@ -781,8 +782,9 @@ int addPackage(const std::vector<std::string>& given)
     }
     if (arguments.empty() || arguments.size() > 2 || hasOptions(arguments))
     {
-        fail("write 'tempra add <name>', or 'tempra add <address of a Git repository> [folder in it]', or 'tempra add <folder on this computer>'; "
-             "'--version <tag, branch or commit>' asks for a certain one, and 'tempra add --list' shows the names");
+        fail(arguments.empty() ? "'tempra add' needs the package to add" : "'tempra add' takes only one package",
+            "write 'tempra add <name>', where 'tempra add --list' shows the names, 'tempra add <address of a Git repository> [folder in it]', "
+            "or 'tempra add <folder on this computer>'; '--version <tag, branch or commit>' asks for a certain version");
         return 2;
     }
     std::error_code failure;
@@ -794,7 +796,7 @@ int vendor(const std::vector<std::string>& arguments)
 {
     if (arguments.size() < 2 || arguments.size() > 3 || hasOptions(arguments))
     {
-        fail("write 'tempra vendor <address of a Git repository> <version> [folder in it]'; the version is a tag or a branch");
+        fail("'tempra vendor' needs an address and a version", "write 'tempra vendor <address of a Git repository> <tag or branch> [folder in it]'");
         return 2;
     }
     return addFrom(arguments[0], arguments[1], arguments.size() == 3 ? arguments[2] : "");
@@ -807,8 +809,9 @@ int updatePackages(const std::vector<std::string>& given)
     const bool isMissing = std::erase(arguments, "--missing") != 0;
     if (arguments.size() > 2 || hasOptions(arguments) || (isMissing && !arguments.empty()))
     {
-        fail("write 'tempra update' for all packages, 'tempra update <name> [version]' for one, or 'tempra update --missing' for those that "
-             "are not in 'libraries'; the version is a tag, a branch or a commit");
+        fail("these arguments do not fit 'tempra update'",
+            "write 'tempra update' for all packages, 'tempra update <name> [tag, branch or commit]' for one, or 'tempra update --missing' for those "
+            "that are not in 'libraries'");
         return 2;
     }
     const std::optional<Project> project = openOwn();
@@ -822,9 +825,9 @@ int updatePackages(const std::vector<std::string>& given)
         const ProjectPackage* const package = packageOf(*project, arguments[0]);
         if (package == nullptr || package->address.empty())
         {
-            fail(package == nullptr ? "the project does not use '" + arguments[0] + "'"
-                                    : "'" + arguments[0] + "' has no 'address' in 'project.tempra', so nobody knows where to look for a newer version; "
-                                                           "'tempra remove' and 'tempra add' it again");
+            fail(package == nullptr ? "the project does not use a package '" + arguments[0] + "'"
+                                    : "'" + arguments[0] + "' has no 'address' in 'project.tempra', so its newer versions cannot be found",
+                package == nullptr ? "'tempra packages' lists those that it uses" : "take it out with 'tempra remove', and add it again with 'tempra add'");
             return 1;
         }
         updates.push_back({.package = package, .version = arguments.size() == 2 ? arguments[1] : ""});
@@ -864,7 +867,7 @@ int listPackages(const std::vector<std::string>& arguments)
 {
     if (!arguments.empty())
     {
-        fail("write only 'tempra packages'");
+        fail("'tempra packages' takes no arguments");
         return 2;
     }
     ProjectGraph graph;
@@ -889,7 +892,7 @@ int removePackage(const std::vector<std::string>& arguments)
 {
     if (arguments.size() != 1 || hasOptions(arguments))
     {
-        fail("write 'tempra remove <name>'");
+        fail("'tempra remove' needs the name of one package", "write 'tempra remove <name>'; 'tempra packages' lists the names");
         return 2;
     }
     const std::optional<Project> project = openOwn();
@@ -901,7 +904,7 @@ int removePackage(const std::vector<std::string>& arguments)
     const ProjectPackage* const package = packageOf(*project, name);
     if (package == nullptr)
     {
-        fail("the project does not use '" + name + "'");
+        fail("the project does not use a package '" + name + "'", "'tempra packages' lists those that it uses");
         return 1;
     }
     std::error_code failure;
@@ -918,14 +921,14 @@ int removePackage(const std::vector<std::string>& arguments)
         const ProjectPackage* const needed = packageOf(user, name);
         if (needed != nullptr && (!fs::exists(needed->path, failure) || (isGone && fs::equivalent(needed->path, package->path, failure))))
         {
-            fail(std::format("'{}' needs '{}'", other.name, name));
+            fail(std::format("'{}' cannot be removed, because '{}' needs it", name, other.name), std::format("remove '{}' first", other.name));
             return 1;
         }
     }
     PackageList file(project->folder);
     if (!file.remove(name))
     {
-        fail("'project.tempra' makes its list of packages in a way of its own, so take '" + name + "' out yourself");
+        fail("the list of packages in 'project.tempra' is not written as a plain list", "take '" + name + "' out of the file yourself");
         return 1;
     }
     if (!file.save())

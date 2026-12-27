@@ -269,11 +269,11 @@ void main()
     (app / "c" / "more.c").write_text("int more(void) { return 1; }\n", encoding="utf-8", newline="\n")
     change(app / "project.tempra", '"c/part.c"', '"c/part.c", "c/more.c"')
     time.sleep(1.1)
-    for step, text in [("c/more.c", "compiling [1/1] c/more.c\n"), ("c/value.h", "compiling [1/1] c/part.c\n"), ("", "")]:
+    for step, text in [("c/more.c", "[1/1] c/more.c\n"), ("c/value.h", "[1/1] c/part.c\n"), ("", "")]:
         if step:
             (app / step).write_text((app / step).read_text(encoding="utf-8") + "// Changed\n", encoding="utf-8", newline="\n")
         written = expect(app, ["build"], text)
-        if written.count("compiling [") != (1 if step else 0):
+        if written.count("[1/") != (1 if step else 0):
             problems.append(f"after a change in {step!r}, the build wrote\n{written}")
 
     # The time decides about the result only where a file asks for it, and not where it only names it.
@@ -281,10 +281,10 @@ void main()
     for content, isMadeAgain in [("// __TIME__ and __DATE__\nint more(void) { return 2; }\n", False), ("const char *more(void) { return __TIME__; }\n", True)]:
         more.write_text(content, encoding="utf-8", newline="\n")
         time.sleep(1.1)
-        expect(app, ["build"], "compiling [1/1] c/more.c\n")
+        expect(app, ["build"], "[1/1] c/more.c\n")
         with open(app / "source" / "main.tempra", "a", encoding="utf-8") as file:
             file.write("// Changed\n")
-        if ("compiling [" in expect(app, ["build"], "")) != isMadeAgain:
+        if ("] c/more.c" in expect(app, ["build"], "")) != isMadeAgain:
             problems.append(f"a file was {'not ' if isMadeAgain else ''}compiled again with\n{content}")
 
 

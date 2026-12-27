@@ -283,19 +283,23 @@ Local* Checker::declareLocal(const Name& name, const Type* type, bool isMutable)
     }
     if (findLocal(name.text) != nullptr)
     {
-        error(rangeOf(name), "'{}' is already declared in this function", name.text);
+        const Local& other = *findLocal(name.text);
+        pointTo(error(rangeOf(name), "'{}' is already declared in this function", name.text)
+                    .help("choose another name{}", other.isMutable ? std::format(", or write '{} = ...' to change the variable that exists", name.text) : "")
+                    .explain("duplicate-name"),
+            module, other.range, "it is declared here first");
     }
     else if (isMember(name.text))
     {
-        error(rangeOf(name), "'{}' already has something with the name '{}'", currentType->name, name.text);
+        error(rangeOf(name), "'{}' already has a member named '{}'", currentType->name, name.text).help("choose another name").explain("duplicate-name");
     }
     else if (findArgument(name.text) != nullptr)
     {
-        error(rangeOf(name), "'{}' is already the name of a generic parameter", name.text);
+        error(rangeOf(name), "'{}' is already the name of a generic parameter", name.text).help("choose another name").explain("duplicate-name");
     }
     else if (types.find(name.text) != nullptr)
     {
-        error(rangeOf(name), "'{}' is a built-in type", name.text);
+        error(rangeOf(name), "'{}' is the name of a built-in type", name.text).help("choose another name");
     }
     body.locals.push_back(local);
     noteLocal(local->range, *local);
@@ -381,18 +385,18 @@ void Checker::checkBody(Function& function)
     {
         if (const Stmt* stmt = findOther(function.body))
         {
-            error(stmt->range, "a function with '@naked' has only assembly without values, because nothing prepares the stack for more");
+            error(stmt->range, "a function with '@naked' can contain only assembly without values").note("nothing prepares the stack for more");
         }
     }
     else if (body.isReachable && !body.isUncertain && !success->isError())
     {
         if (success->is(TypeKind::Never))
         {
-            error(name, "{} returns never, but its end can be reached", described(function));
+            error(name, "{} is declared as 'never', but its end can be reached", described(function)).help("end it with 'panic(...)' or an endless loop, or change the result to 'void'").explain("missing-return");
         }
         else if (!success->is(TypeKind::Void))
         {
-            error(name, "{} must return {} on every path", described(function), withArticle(success));
+            error(name, "{} must return {} on every path", described(function), quoted(success)).help("add a 'return' at the end, or in the branch that lacks one").explain("missing-return");
         }
     }
     if (function.infersErrors)
@@ -440,7 +444,7 @@ Stmt* Checker::checkShortBody(Function& function)
             value = settle(value);
             if (value->kind == ExprKind::Null)
             {
-                error(value->range, "the type of 'null' is not known here");
+                error(value->range, "the type of 'null' cannot be inferred here").help("write the type, as in '?int32'").explain("cannot-infer");
                 value = errorExpr(value->range);
             }
             function.success = value->type;
@@ -466,7 +470,7 @@ void Checker::checkDelegation(Function& function)
     {
         if (delegation.target != nullptr)
         {
-            error(rangeOf(delegation.target), "'{}' has no base class", info.name);
+            error(rangeOf(delegation.target), "'{}' has no base class", info.name).help("remove ': base(...)'").explain("constructor");
         }
         return;
     }
@@ -505,7 +509,7 @@ Stmt* Checker::checkBlock(const Block& block)
         }
         if (!body.isReachable && !body.reportedUnreachable && node->kind != NodeKind::ErrorNode)
         {
-            error(rangeOf(node), "this code can never run");
+            error(rangeOf(node), "this code can never run").help("remove it, or move it above the statement that leaves").explain("unreachable-code");
             body.reportedUnreachable = true;
         }
         if (Stmt* statement = checkStatement(node))
@@ -537,7 +541,7 @@ Stmt* Checker::checkStatement(const Node* node)
         const auto& defer = *as<DeferStmt>(node);
         if (defer.onErrorOnly && !body.function->isFallible)
         {
-            errorWithHint(range, std::format("'{}' cannot fail, so this never runs", body.function->name), "use 'defer'");
+            errorWithHint(range, std::format("'{}' cannot fail, so this never runs", body.function->name), "write 'defer', which runs whenever the block ends").explain("cannot-fail");
         }
         Stmt* stmt = makeStmt(StmtKind::Defer, range);
         stmt->onErrorOnly = defer.onErrorOnly;
@@ -550,7 +554,7 @@ Stmt* Checker::checkStatement(const Node* node)
             // A jump out of it was reported already.
             if (errorsFound == errorCount)
             {
-                error(range, "a 'defer' must reach its end");
+                error(range, "a 'defer' must reach its end").help("remove what leaves it, such as an endless loop");
             }
             body.isReachable = true;
         }
@@ -596,13 +600,12 @@ Stmt* Checker::checkDiscard(SourceRange range)
         function->owner->type->is(TypeKind::Struct) && function->owner->destructor != nullptr;
     if (!isGood)
     {
-        errorWithHint(range, "there is nothing to discard here",
-            "'discard this;' stands in a method that ends with 'own', of a type with a destructor, and leaves that destructor out");
+        errorWithHint(range, "'discard this;' has no meaning here", "remove it").note("it belongs in a method that ends with 'own', of a type with a destructor, and leaves that destructor out").explain("destructor");
         return nullptr;
     }
     if (function->owner->type->structure->isOpen)
     {
-        errorWithHint(range, "the destructor of an open class cannot be left out", "the object may be one of a class that derives from it");
+        errorWithHint(range, "the destructor of an open class cannot be left out", "declare the class without 'open'").note("the object may be one of a class that derives from it").explain("destructor");
         return nullptr;
     }
     return makeStmt(StmtKind::Discard, range);
@@ -620,24 +623,24 @@ Stmt* Checker::checkComptime(const ComptimeStmt& node)
     {
         if (local->isMutable)
         {
-            errorWithHint(range, "a compile-time variable cannot change", "use 'comptime val'");
+            errorWithHint(range, "a compile-time variable cannot change", "write 'comptime val'").explain("compile-time");
         }
         const Type* wanted = local->type != nullptr ? resolveValueType(local->type, "a variable is") : nullptr;
         if (local->value == nullptr)
         {
-            errorWithHint(range, "a compile-time value has to be given here", std::format("write 'comptime val {} = ...;'", local->name.text));
+            errorWithHint(range, "a compile-time variable needs a value", std::format("write 'comptime val {} = ...;'", local->name.text)).explain("compile-time");
             declareLocal(local->name, types.error, false);
             return nullptr;
         }
         Expr* value = checkConstant(local->value, wanted, "this value", true);
         if (value->type->is(TypeKind::Void) || value->type->is(TypeKind::Never))
         {
-            error(value->range, "this gives no value");
+            error(value->range, "this gives no value").help("use a function that returns something");
             value = errorExpr(value->range);
         }
         else if (value->kind == ExprKind::Null && wanted == nullptr)
         {
-            error(value->range, "the type of 'null' is not known here");
+            error(value->range, "the type of 'null' cannot be inferred here").help("write the type, as in '?int32'").explain("cannot-infer");
             value = errorExpr(value->range);
         }
         Local* made = declareLocal(local->name, value->type, false);
@@ -652,8 +655,7 @@ Stmt* Checker::checkComptime(const ComptimeStmt& node)
     {
         return checkComptimeFor(*loop);
     }
-    errorWithHint(
-        range, "a loop that runs while compiling is 'comptime for'", "put other loops in a function, and call it with 'comptime'");
+    errorWithHint(range, "a loop at compile time is written 'comptime for'", "put other loops into a function, and call it with 'comptime'").explain("compile-time");
     return nullptr;
 }
 
@@ -663,7 +665,7 @@ Stmt* Checker::checkComptimeFor(const ForStmt& node)
     std::vector<Expr*> elements;
     if (node.item.kind != BindingKind::Value)
     {
-        error(rangeOf(node.item.name), "the elements of a compile-time loop are constants without an address");
+        error(rangeOf(node.item.name), "an element of a compile-time loop has no address").help("remove '*'").note("the elements are constants");
     }
     if (!listElements(node, elements))
     {
@@ -680,7 +682,7 @@ Stmt* Checker::checkComptimeFor(const ForStmt& node)
         step = wanted->integer->getLimitedValue();
         if (step == 0)
         {
-            error(wanted->range, "a step is above 0");
+            error(wanted->range, "a step must be greater than 0").explain("for-loop");
             return nullptr;
         }
     }
@@ -730,7 +732,7 @@ bool Checker::listElements(const ForStmt& node, std::vector<Expr*>& elements)
     const SourceRange range = rangeOf(node.sequence);
     const auto tooMany = [&]
     {
-        error(range, "a compile-time loop has at most {} elements", most);
+        error(range, "a compile-time loop can have at most {} elements", most).help("use an ordinary loop, or split it").explain("compile-time");
         return false;
     };
     if (node.isRange)
@@ -766,7 +768,7 @@ bool Checker::listElements(const ForStmt& node, std::vector<Expr*>& elements)
     }
     if (!type->isRow() && !type->is(TypeKind::Slice))
     {
-        error(range, "a loop goes over a range, an array or a slice, not {}", quoted(type));
+        error(range, "a loop needs a range, an array or a slice, found {}", quoted(type)).explain("for-loop");
         return false;
     }
     if (sequence->kind == ExprKind::Unknown)
@@ -836,7 +838,7 @@ Stmt* Checker::checkLocal(const LocalStmt& node)
         stmt->local->isLate = true;
         if (wanted == nullptr)
         {
-            error(rangeOf(node.name), "the type of '{}' is not known without a value", node.name.text);
+            error(rangeOf(node.name), "the type of '{}' cannot be inferred without a value", node.name.text).help("write its type instead of 'var', or give it a value").explain("cannot-infer");
         }
         return stmt;
     }
@@ -852,12 +854,12 @@ Stmt* Checker::checkLocal(const LocalStmt& node)
         value = settle(value);
         if (value->kind == ExprKind::Null)
         {
-            errorWithHint(value->range, "the type of 'null' is not known here", "write the type, as in '?int32 name = null;'");
+            errorWithHint(value->range, "the type of 'null' cannot be inferred here", "write the type, as in '?int32 name = null;'").explain("cannot-infer");
             value = errorExpr(value->range);
         }
         else if (value->type->is(TypeKind::Void) || value->type->is(TypeKind::Never))
         {
-            error(value->range, "this gives no value");
+            error(value->range, "this gives no value").help("call it as a statement of its own, or use a function that returns something");
             value = errorExpr(value->range);
         }
     }
@@ -880,13 +882,13 @@ Stmt* Checker::checkAssign(const AssignStmt& node)
     {
         if (node.isCompound)
         {
-            error(rangeOf(node.target), "'_' has no value");
+            error(rangeOf(node.target), "'_' has no value").help("use a variable with a name");
         }
         stmt->kind = StmtKind::Expr;
         stmt->value = settle(checkValue(node.value, nullptr));
         if (stmt->value->type->is(TypeKind::Void) || stmt->value->type->is(TypeKind::Never) || stmt->value->kind == ExprKind::Null)
         {
-            error(stmt->value->range, "there is no value here to discard");
+            error(stmt->value->range, "there is no value here to discard").help("remove '_ ='").note("the function returns nothing");
         }
         return stmt;
     }
@@ -938,7 +940,7 @@ Stmt* Checker::checkAssign(const AssignStmt& node)
     }
     if (whole->type != target->type)
     {
-        error(rangeOf(&node), "the result is {}, which does not fit back into {}", withArticle(whole->type), withArticle(target->type));
+        error(rangeOf(&node), "the result is {}, which does not fit back into {}", quoted(whole->type), quoted(target->type)).help("convert the result: 'x = cast<{}>(x + ...)'", toString(target->type)).explain("mixed-types");
         return nullptr;
     }
     // An operator of the program is a call, which gives the new value.
@@ -961,7 +963,7 @@ Stmt* Checker::checkAssembly(const AsmStmt& node)
     const SourceRange range = rangeOf(&node);
     if (!body.inUnsafe)
     {
-        errorWithHint(range, "inline assembly is unsafe, because the compiler does not know what it does", "write 'unsafe' before it");
+        errorWithHint(range, "inline assembly is unsafe", "write 'unsafe' before it").note("the compiler does not know what it does").explain("unsafe-code");
     }
     Stmt* stmt = makeStmt(StmtKind::Asm, range);
     std::vector<AssemblyOperand> operands;
@@ -994,7 +996,7 @@ Stmt* Checker::checkAssembly(const AsmStmt& node)
             const Type* type = made.value->type;
             if (!isAbstract(type) && !fitsRegister(type))
             {
-                error(made.value->range, "{} does not fit in a register", quoted(type));
+                error(made.value->range, "{} does not fit in a register", quoted(type)).help("use a number, a pointer or a character");
                 isGood = false;
             }
         }
@@ -1032,7 +1034,7 @@ bool Checker::checkAssemblyText(const Stmt& stmt, SourceRange range)
         const std::optional<AssemblyReference> found = readReference(stmt.code, at);
         if (found && (found->operand >= stmt.operands.size() || stmt.operands[found->operand].value == nullptr))
         {
-            error(range, "there is no operand {} for this", stmt.code.substr(at, found->length));
+            error(range, "this assembly has no operand {}", stmt.code.substr(at, found->length)).help("name one of the operands behind the code");
             return false;
         }
     }
@@ -1047,13 +1049,11 @@ Stmt* Checker::checkCallStatement(const CallStmt& node)
     const bool isOptional = called != nullptr && called->isResultOptional;
     if (type->is(TypeKind::Result))
     {
-        errorWithHint(
-            value->range, "this call can fail, and its error is not handled", "write 'try' before it or 'catch (e) { ... }' after it");
+        errorWithHint(value->range, "this call can fail, but its error is not handled", "write 'try' before it to pass the error on, or 'catch (e) { ... }' after it").explain("unhandled-error");
     }
     else if (!type->isError() && !type->is(TypeKind::Void) && !type->is(TypeKind::Never) && !isOptional)
     {
-        errorWithHint(
-            value->range, std::format("this call gives {} that is not used", withArticle(type)), "write '_ = ...;' to discard it");
+        errorWithHint(value->range, "the result of this call is not used", std::format("use the value, or write '_ = {};' to discard it", shown(value->range))).note("it returns {}", quoted(type)).explain("unused-result");
     }
     Stmt* stmt = makeStmt(StmtKind::Expr, rangeOf(&node));
     stmt->value = value;
@@ -1066,16 +1066,30 @@ Expr* Checker::checkCondition(const Node* node)
     if (!value->type->isError() && !value->type->is(TypeKind::Bool) && !value->type->is(TypeKind::Never))
     {
         std::string hint;
+        const std::string code = shown(value->range);
         if (value->type->is(TypeKind::Optional))
         {
-            hint = "write '!= null'";
+            hint = std::format("write '{} != null'", code);
         }
         else if (value->type->is(TypeKind::Integer))
         {
-            hint = "write '!= 0'";
+            hint = std::format("write '{} != 0'", code);
+        }
+        else if (!methodsOf(value->type, "isEmpty").empty() || value->type->is(TypeKind::Slice))
+        {
+            hint = std::format("write '!{}.isEmpty'", code);
+        }
+        else if (value->type->is(TypeKind::Result))
+        {
+            hint = "write 'try' before it to pass the error on, or 'catch (e) ...' after it to handle the error";
+        }
+        else if (value->type->is(TypeKind::Pointer))
+        {
+            hint = "remove the condition, because this pointer is never null";
         }
         errorWithHint(value->range,
-            std::format("a condition is a bool, and this is {}", value->isUntyped ? "a number" : withArticle(value->type)), hint);
+            std::format("a condition must be a 'bool', found {}", value->isUntyped ? "a number" : quoted(value->type)), hint)
+            .explain("condition");
         return errorExpr(value->range);
     }
     return coerce(value, types.boolean);
@@ -1127,7 +1141,7 @@ void Checker::checkLabel(const Name& label)
     {
         if (label && loop.label == label.text)
         {
-            error(rangeOf(label), "there is already a loop named '{}' around this one", label.text);
+            error(rangeOf(label), "there is already a loop named '{}' around this one", label.text).help("choose another label").explain("duplicate-name");
         }
     }
 }
@@ -1209,7 +1223,7 @@ Stmt* Checker::checkElements(const ForStmt& node, Expr* sequence, Expr* keys)
     {
         if (node.isRange)
         {
-            error(rangeOf(node.index), "a loop over a range has no separate index");
+            error(rangeOf(node.index), "a loop over a range has no separate index").help("remove the first name").note("the numbers of the range already count");
         }
         stmt->index = declareLocal(node.index, keys != nullptr ? keys->type->element : types.usize, false);
         stmt->index->isAlias = keys != nullptr && !isCopyable(keys->type->element);
@@ -1236,7 +1250,7 @@ const Type* Checker::checkRange(const ForStmt& node, Stmt& stmt)
     Expr* high = checkValue(node.rangeEnd, nullptr);
     if (node.item.kind != BindingKind::Value)
     {
-        error(rangeOf(node.item.name), "the numbers of a range have no address");
+        error(rangeOf(node.item.name), "the numbers of a range have no address").help("remove '*'").explain("for-loop");
     }
     if (!unify(low, high))
     {
@@ -1245,13 +1259,12 @@ const Type* Checker::checkRange(const ForStmt& node, Stmt& stmt)
     const Type* type = low->type;
     if (!type->isError() && !isIntegral(type) && !type->is(TypeKind::Character))
     {
-        error(low->range, "a range counts integers or characters, not {}", quoted(type));
+        error(low->range, "a range counts integers or characters, found {}", quoted(type)).help("convert the ends with 'cast<int32>(...)'").explain("for-loop");
         return types.error;
     }
     if (low->kind == ExprKind::Integer && high->kind == ExprKind::Integer && *high->integer < *low->integer)
     {
-        errorWithHint(low->range, "this range ends before it starts, so the loop never runs",
-            "to count down, write the smaller number first and 'reversed' at the end, as in '0..10 reversed'");
+        errorWithHint(low->range, "this range ends before it starts, so the loop never runs", "to count down, write the smaller number first and 'reversed' at the end, as in '0..10 reversed'").explain("for-loop");
     }
     stmt.value = low;
     stmt.end = high;
@@ -1268,7 +1281,7 @@ Expr* Checker::checkStep(const ForStmt& node, const Type* type)
     }
     if (type->is(TypeKind::Character))
     {
-        error(rangeOf(node.step), "a loop over characters takes all of them");
+        error(rangeOf(node.step), "a loop over characters cannot have a step").help("remove 'by'").explain("for-loop");
         return nullptr;
     }
     Expr* step = checkValue(node.step, type);
@@ -1276,7 +1289,7 @@ Expr* Checker::checkStep(const ForStmt& node, const Type* type)
     {
         if (!step->integer->isStrictlyPositive())
         {
-            errorWithHint(step->range, "a step is above 0", "to count down, write 'reversed' at the end, as in '0..10 by 2 reversed'");
+            errorWithHint(step->range, "a step must be greater than 0", "to count down, write 'reversed' at the end, as in '0..10 by 2 reversed'").explain("for-loop");
             return nullptr;
         }
     }
@@ -1287,8 +1300,7 @@ void Checker::requireForward(const ForStmt& node, const Expr* sequence)
 {
     if (node.isReversed || node.step != nullptr)
     {
-        errorWithHint(sequence->range, std::format("{} gives one item after the other, so a loop takes all of them in this order", quoted(sequence->type)),
-            "put them into a list first");
+        errorWithHint(sequence->range, std::format("{} gives one item after the other, so it cannot have a step or be reversed", quoted(sequence->type)), "put the items into a list first").explain("for-loop");
     }
 }
 
@@ -1369,7 +1381,7 @@ Stmt* Checker::checkPairs(const ForStmt& node, Expr* sequence)
     }
     if (!node.index)
     {
-        errorWithHint(sequence->range, "a loop over a map gives two things", "write names for both, as in 'for (key, value in map)'");
+        errorWithHint(sequence->range, "a loop over a map gives a key and a value", "write a name for both, as in 'for (key, value in map)'").explain("for-loop");
         sequence = errorExpr(sequence->range);
         return checkElements(node, sequence, nullptr);
     }
@@ -1405,7 +1417,7 @@ Stmt* Checker::checkIteration(const ForStmt& node, Expr* sequence)
     const bool isPointer = !isOfCpp && (sequence->type->is(TypeKind::Pointer) || sequence->type->is(TypeKind::InterfacePointer));
     if (node.item.kind != BindingKind::Value && !(isOfCpp && node.item.kind == BindingKind::Change))
     {
-        error(rangeOf(node.item.name), "what an iterator gives has no address");
+        error(rangeOf(node.item.name), "the items of an iterator have no address").help("remove '*'").explain("for-loop");
     }
     requireForward(node, sequence);
     const size_t scope = body.locals.size();
@@ -1462,8 +1474,7 @@ Stmt* Checker::checkIteration(const ForStmt& node, Expr* sequence)
             item = make(ExprKind::Dereference, itemType, range, item);
             if (node.item.kind == BindingKind::Change)
             {
-                errorWithHint(rangeOf(node.item.name), "the numbers and plain values of this C++ class can only be read in a loop",
-                    "leave out 'var'");
+                errorWithHint(rangeOf(node.item.name), "the plain values of this C++ class can only be read in a loop", "remove 'var'");
             }
         }
     }
@@ -1526,7 +1537,7 @@ const Type* Checker::checkSequence(const ForStmt& node, Stmt& stmt, Expr* sequen
     }
     if (!type->isRow() && !type->is(TypeKind::Slice))
     {
-        error(sequence->range, "a loop goes over a range, an array, a slice or an iterator, not {}", quoted(type));
+        error(sequence->range, "a loop needs a range, an array, a slice, a list or an iterator, found {}", quoted(type)).help("write 'for (i in 0..count)' to count").explain("for-loop");
         return types.error;
     }
     const Type* element = type->element;
@@ -1536,7 +1547,7 @@ const Type* Checker::checkSequence(const ForStmt& node, Stmt& stmt, Expr* sequen
         {
             if (!isPlace(sequence))
             {
-                error(sequence->range, "this is a temporary value, so there is no use in changing it");
+                error(sequence->range, "this is a temporary value, so changing it has no effect").help("store it in a 'var' variable first").explain("mutable-argument");
                 return types.error;
             }
             if (!requireMutable(sequence, "change"))
@@ -1553,8 +1564,7 @@ const Type* Checker::checkSequence(const ForStmt& node, Stmt& stmt, Expr* sequen
         stmt.isAlias = true;
         if (!isMutable)
         {
-            errorWithHint(sequence->range, "the elements cannot be changed through this",
-                std::format("it would need the type '{}'", toString(types.slice(element, true))));
+            errorWithHint(sequence->range, "these elements can only be read", std::format("the type would have to be '{}'", toString(types.slice(element, true)))).explain("immutable");
         }
         return element;
     }
@@ -1568,8 +1578,7 @@ const Type* Checker::checkSequence(const ForStmt& node, Stmt& stmt, Expr* sequen
     const bool wantsMutable = node.item.kind == BindingKind::MutablePointer;
     if (!isAddress || (wantsMutable && !isMutable))
     {
-        errorWithHint(rangeOf(node.item.name), "the elements cannot be reached through this pointer",
-            wantsMutable ? "loop over '&var ...'" : "loop over '&...'");
+        errorWithHint(rangeOf(node.item.name), "the elements cannot be reached through this pointer", wantsMutable ? "loop over '&var ...'" : "loop over '&...'");
     }
     return types.pointer(element, wantsMutable);
 }
@@ -1579,7 +1588,7 @@ Stmt* Checker::checkJump(const JumpExpr& node)
     const SourceRange range = rangeOf(&node);
     if (body.function == nullptr)
     {
-        error(range, "this is allowed only inside a function");
+        error(range, "this is allowed only inside a function").help("move it into a function");
         return nullptr;
     }
     Stmt* stmt = nullptr;
@@ -1601,7 +1610,7 @@ Stmt* Checker::checkReturn(const JumpExpr& node)
     const Type* result = body.function->success;
     if (body.deferLoops >= 0)
     {
-        error(range, "'return' is not allowed inside 'defer'");
+        error(range, "'return' is not allowed inside 'defer'").help("remove it").note("the function is already being left when this runs");
     }
     if (result == nullptr)
     {
@@ -1609,13 +1618,13 @@ Stmt* Checker::checkReturn(const JumpExpr& node)
     }
     if (result->is(TypeKind::Never))
     {
-        error(range, "'{}' returns never, so it cannot return", body.function->name);
+        error(range, "'{}' is declared as 'never', so it cannot return", body.function->name).help("change the type of its result").explain("missing-return");
     }
     if (node.value == nullptr)
     {
         if (!result->is(TypeKind::Void) && !result->is(TypeKind::Never) && !result->isError())
         {
-            error(range, "'{}' must return {}", body.function->name, withArticle(result));
+            error(range, "'{}' must return {}", body.function->name, quoted(result)).help("write a value behind 'return'").explain("missing-return");
         }
         return stmt;
     }
@@ -1628,14 +1637,14 @@ Stmt* Checker::returnValue(Expr* value, SourceRange range)
     const Type* result = body.function->success;
     if (value->type->is(TypeKind::Result))
     {
-        errorWithHint(value->range, "this can be an error", "write 'return try ...'");
+        errorWithHint(value->range, "this can be an error, but the function cannot return one here", "write 'return try ...'").explain("unhandled-error");
         return stmt;
     }
     if (result->is(TypeKind::Void))
     {
         if (!value->type->is(TypeKind::Void) && !value->type->isError())
         {
-            error(value->range, "'{}' returns nothing", body.function->name);
+            error(value->range, "'{}' returns nothing, but a value is given", body.function->name).help("remove the value, or write its type instead of 'void'").explain("type-mismatch");
         }
         stmt->value = value;
         return stmt;
@@ -1656,7 +1665,7 @@ Stmt* Checker::returnFirst(const JumpExpr& node, SourceRange range)
     Expr* value = settle(checkValue(node.value, nullptr));
     if (value->kind == ExprKind::Null)
     {
-        errorWithHint(value->range, "the type of 'null' is not known here", "write the function with a name and a result type");
+        errorWithHint(value->range, "the type of 'null' cannot be inferred here", "write a function with a name and a result type").explain("cannot-infer");
         value = errorExpr(value->range);
     }
     function.result = function.success = value->type;
@@ -1667,16 +1676,15 @@ bool Checker::canFail(SourceRange range, std::string_view word)
 {
     if (body.function == nullptr)
     {
-        error(range, "'{}' is allowed only inside a function", word);
+        error(range, "'{}' is allowed only inside a function", word).help("move it into a function");
     }
     else if (body.deferLoops >= 0)
     {
-        error(range, "'{}' is not allowed inside 'defer'", word);
+        error(range, "'{}' is not allowed inside 'defer'", word).help("handle the error with 'catch (e) {{ ... }}'").note("the function is already being left when this runs");
     }
     else if (!body.function->isFallible)
     {
-        errorWithHint(range, std::format("'{}' cannot fail, so '{}' is not allowed in it", body.function->name, word),
-            body.function->success != nullptr ? std::format("write '!{}' as its result type", toString(body.function->success)) : "");
+        errorWithHint(range, std::format("'{}' cannot fail, so '{}' is not allowed in it", body.function->name, word), body.function->success != nullptr ? std::format("write '!{}' as its result type", toString(body.function->success)) : "").explain("cannot-fail");
     }
     else
     {
@@ -1708,8 +1716,7 @@ bool Checker::passError(const Type* failure, SourceRange range)
     {
         return true;
     }
-    errorWithHint(range, std::format("'{}' fails with {}, and this error is {}", function.name, withArticle(wanted), withArticle(failure)),
-        "handle it with 'catch', or leave out the error type before '!'");
+    errorWithHint(range, std::format("'{}' fails with {}, but this error is {}", function.name, quoted(wanted), quoted(failure)), "handle it with 'catch', or remove the error type before '!' to allow any error").explain("unhandled-error");
     return false;
 }
 
@@ -1730,7 +1737,7 @@ Stmt* Checker::checkFail(const JumpExpr& node)
     }
     if (!value->type->is(TypeKind::Enum))
     {
-        error(value->range, "an error is an enum, not {}", value->isUntyped ? describeLiteral(value) : quoted(value->type));
+        error(value->range, "an error must be a value of an enum, found {}", value->isUntyped ? describeLiteral(value) : quoted(value->type)).help("declare one, as in 'enum LoadError {{ NotFound }}', and write 'fail LoadError.NotFound;'").explain("unhandled-error");
         return nullptr;
     }
     if (!passError(value->type, value->range))
@@ -1756,12 +1763,12 @@ Stmt* Checker::checkLoopJump(const JumpExpr& node)
         }
         if (loop.stmt == nullptr)
         {
-            errorWithHint(range, std::format("'{}' cannot leave a compile-time loop", word), "use 'comptime if' to skip code");
+            errorWithHint(range, std::format("'{}' cannot leave a compile-time loop", word), "use 'comptime if' to skip code").note("the code of the loop is written out once for each element").explain("compile-time");
             return nullptr;
         }
         if (static_cast<int>(i) < body.deferLoops)
         {
-            error(range, "'{}' cannot leave a 'defer'", word);
+            error(range, "'{}' cannot leave a 'defer'", word).help("remove it");
             return nullptr;
         }
         if (isBreak)
@@ -1775,11 +1782,11 @@ Stmt* Checker::checkLoopJump(const JumpExpr& node)
     }
     if (node.label)
     {
-        error(rangeOf(node.label), "there is no loop named '{}' around this", node.label.text);
+        error(rangeOf(node.label), "there is no loop named '{}' around this", node.label.text).help("put the label in front of the loop, as in '{}: for (...)'", node.label.text);
     }
     else
     {
-        error(range, "'{}' is allowed only inside a loop", word);
+        error(range, "'{}' is allowed only inside a loop", word).help("use 'return' to leave a function");
     }
     return nullptr;
 }

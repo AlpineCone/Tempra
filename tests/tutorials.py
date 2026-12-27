@@ -133,7 +133,7 @@ def run(compiler: str, folder: pathlib.Path, here: pathlib.Path, command: str, t
     if os.name == "nt":
         printed = re.sub(r"\\(?=\w)", "/", printed.replace(folder.as_posix(), "/home/ada")).replace(".exe\n", "\n")
     # What the compiler prepares once for all programs depends on what this computer has built before.
-    return here, re.sub(r"^compiling .*\n", "", printed, flags=re.MULTILINE)
+    return here, re.sub(r"^(compiling |\[\d+/\d+\] ).*\n", "", printed, flags=re.MULTILINE)
 
 
 def follow(compiler: str, page: pathlib.Path) -> tuple[list[str], dict[str, str]]:

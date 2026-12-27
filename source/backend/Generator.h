@@ -34,6 +34,16 @@ using llvm::BasicBlock;
 /// not known.
 bool mayChangeQuietly(const Type* type);
 
+/// Two numbers that say more about a mistake, such as the index and the length.
+struct TrapNumbers
+{
+    std::string_view firstName;
+    llvm::Value* first = nullptr;
+    bool isSigned = false;
+    std::string_view secondName;
+    llvm::Value* second = nullptr;
+};
+
 /// Turns graphs into code of LLVM. All variables have memory, and the steps of
 /// a graph read and write it. LLVM puts them into registers when it optimizes.
 ///
@@ -334,9 +344,14 @@ private:
     // ---- traps (GeneratorSteps.cpp)
     llvm::Function* trapFunction = nullptr;
     llvm::Function* panicFunction = nullptr;
+    llvm::Function* numbersFunction = nullptr;
+    llvm::Function* numberWriterFunction = nullptr;
     /// Stops the program with a message unless `good` is true.
-    void require(Code* good, std::string_view message);
-    void trap(std::string_view message);
+    void require(Code* good, std::string_view message, const TrapNumbers& numbers = {});
+    void trap(std::string_view message, const TrapNumbers& numbers = {});
+    /// Writes a message with two numbers and stops.
+    llvm::Function* numbersHandler();
+    llvm::Function* numberWriter();
     void panic(Code* message);
     llvm::Function* trapHandler();
     llvm::Function* panicHandler();

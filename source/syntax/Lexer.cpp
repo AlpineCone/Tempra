@@ -1,6 +1,7 @@
 #include "syntax/Lexer.h"
 
 #include <array>
+#include <algorithm>
 #include <format>
 #include <utility>
 
@@ -81,7 +82,7 @@ public:
             if (peek() == '\\')
             {
                 ++position;
-                error(start, "an expression in a text cannot have escapes", "put it in a variable first");
+                error(start, "a value in braces cannot contain a backslash escape", "compute the text in a variable first, and put the variable in the braces").explain("text-format");
                 return end;
             }
             const TokenKind kind = next();
@@ -120,10 +121,10 @@ private:
 
     bool startsWith(std::string_view what) const { return text.substr(position).starts_with(what); }
 
-    void error(uint32_t begin, std::string message, std::string hint = {})
+    Report error(uint32_t begin, std::string message, std::string hint = {})
     {
-        diagnostics.error({begin, position}, std::move(message), std::move(hint));
         isBroken = true;
+        return diagnostics.error({begin, position}, std::move(message), std::move(hint));
     }
 
     void skipSpaceAndComments()
@@ -149,7 +150,7 @@ private:
                 if (close == std::string_view::npos)
                 {
                     position += 2;
-                    error(begin, "this comment is never closed", "add '*/' where it ends");
+                    error(begin, "this comment is never closed", "add '*/' where the comment ends");
                     position = static_cast<uint32_t>(text.size());
                 }
                 else
@@ -204,13 +205,17 @@ private:
         }
         if (!valid)
         {
-            error(begin, "the file is not valid UTF-8 here", "save it as UTF-8");
+            error(begin, "the file is not valid UTF-8 here", "save the file with the encoding UTF-8");
         }
         else
         {
+            const bool isForeign = static_cast<unsigned char>(c) >= 0x80;
             error(begin,
-                static_cast<unsigned char>(c) >= 0x80 ? "names may use only the letters a to z, digits and '_'"
-                                                      : "this character has no meaning in Tempra");
+                isForeign ? "this character is not allowed in a name" : "this character has no meaning in Tempra",
+                isForeign      ? "use only the letters a to z, digits and '_'; every other character can be in a text"
+                    : c == '#' ? "there is no preprocessor; write 'import c \"header.h\" as name;' for a header, and 'comptime if' for '#if'"
+                    : c == '`' ? "write a text with \"...\", or with \"\"\" for several lines"
+                               : "remove it");
         }
         return TokenKind::Invalid;
     }
@@ -237,7 +242,7 @@ private:
         const uint32_t begin = position++;
         if (peek() < 'a' || peek() > 'z')
         {
-            error(begin, "'@' must be followed by an attribute name");
+            error(begin, "expected the name of an attribute after '@'", "write it without a space, as in '@inline'");
             return TokenKind::Invalid;
         }
         while (isNamePart(peek()))
@@ -270,7 +275,7 @@ private:
             const int base = prefix == 'x' ? 16 : prefix == 'b' ? 2 : 8;
             if (!digits(base))
             {
-                finishBadNumber(begin, "this number has no digits");
+                finishBadNumber(begin, "this number has no digits", "write digits behind the letter, as in '0xFF'");
                 return kind;
             }
         }
@@ -299,13 +304,25 @@ private:
             }
             if (leadingZero)
             {
-                finishBadNumber(begin, "a number cannot start with 0", "remove the 0, or write 0o for an octal number");
+                finishBadNumber(begin, "a number cannot start with 0", "remove the 0, or write '0o' in front of an octal number");
                 return kind;
             }
         }
-        if (isNamePart(peek()))
+        std::string suffix;
+        for (size_t i = 0; isNamePart(peek(i)); ++i)
         {
-            finishBadNumber(begin, "this is not a valid number");
+            suffix += peek(i);
+        }
+        if (constexpr std::string_view Suffixes[] = {"f", "F", "d", "D", "m", "u", "U", "l", "L", "ul", "UL", "ll", "LL", "ull", "ULL", "i32", "i64", "u32", "u64", "f32", "f64"};
+            !suffix.empty() && std::ranges::contains(Suffixes, suffix))
+        {
+            const bool isReal = kind == TokenKind::Float || suffix[0] == 'f' || suffix[0] == 'F';
+            finishBadNumber(begin, std::format("a number has no suffix such as '{}'", suffix),
+                std::format("remove it, and write the type at the variable if it matters, as in '{}'", isReal ? "float32 x = 1.5" : "uint64 x = 42"));
+        }
+        else if (!suffix.empty())
+        {
+            finishBadNumber(begin, "this is not a valid number", "write it as in '42', '0xFF', '0b1010', '1.5' or '1_000_000'; a name cannot begin with a digit");
         }
         return kind;
     }
@@ -357,7 +374,7 @@ private:
         {
             if (!skipCodePoint())
             {
-                error(begin, "the file is not valid UTF-8 here", "save it as UTF-8");
+                error(begin, "the file is not valid UTF-8 here", "save the file with the encoding UTF-8");
             }
             return;
         }
@@ -374,7 +391,7 @@ private:
             {
                 if (digitValue(peek()) >= 16)
                 {
-                    error(begin, "'\\x' needs two hexadecimal digits");
+                    error(begin, "'\\x' must be followed by two hexadecimal digits", "write both digits, as in '\\x0A'");
                     return;
                 }
                 ++position;
@@ -391,7 +408,7 @@ private:
             {
                 skipCodePoint();
             }
-            error(begin, "unknown escape", "write '\\\\' for a backslash");
+            error(begin, "unknown escape sequence", "write '\\\\' for a backslash; the others are '\\n', '\\t', '\\r', '\\0', '\\\"', '\\'', '\\x41' and '\\u{1F600}'");
         }
     }
 
@@ -409,13 +426,13 @@ private:
         }
         if (count == 0 || count > 6 || peek() != '}')
         {
-            error(begin, "a code point is written with up to six hexadecimal digits, as in '\\u{1F600}'");
+            error(begin, "'\\u' must be followed by one to six hexadecimal digits in braces", "write it as in '\\u{1F600}'");
             return;
         }
         ++position;
         if (value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF))
         {
-            error(begin, std::format("U+{:04X} is not a Unicode code point", value));
+            error(begin, std::format("U+{:04X} is not a Unicode code point", value)).note("code points end at U+10FFFF, and those from U+D800 to U+DFFF are reserved for UTF-16");
         }
     }
 
@@ -478,7 +495,7 @@ private:
         }
         else
         {
-            error(begin, "this string is never closed", "use \"\"\" for text over several lines");
+            error(begin, "this string is never closed", "add '\"' at its end, or use \"\"\" for text that spans several lines").explain("text-literal");
         }
         return TokenKind::String;
     }
@@ -490,7 +507,7 @@ private:
         if (close == std::string_view::npos)
         {
             position += 3;
-            error(begin, "this string is never closed", "add '\"\"\"' where it ends");
+            error(begin, "this string is never closed", "add '\"\"\"' where the text ends").explain("text-literal");
             position = static_cast<uint32_t>(text.size());
             return TokenKind::RawString;
         }
@@ -500,7 +517,7 @@ private:
             const uint32_t at = position;
             if (!skipCodePoint())
             {
-                error(at, "the file is not valid UTF-8 here", "save it as UTF-8");
+                error(at, "the file is not valid UTF-8 here", "save the file with the encoding UTF-8");
             }
         }
         position = static_cast<uint32_t>(close + 3);
@@ -513,7 +530,7 @@ private:
         if (peek() == '\'')
         {
             ++position;
-            error(begin, "a character literal cannot be empty");
+            error(begin, "a character literal cannot be empty", "write \"\" for an empty text, or ' ' for a space").explain("text-literal");
             return TokenKind::Character;
         }
         int count = 0;
@@ -524,13 +541,13 @@ private:
         }
         if (peek() != '\'')
         {
-            error(begin, "this character literal is never closed");
+            error(begin, "this character literal is never closed", "add a ' after the character, or use \"...\" for text").explain("text-literal");
             return TokenKind::Character;
         }
         ++position;
         if (count > 1)
         {
-            error(begin, "a character literal holds one character", "use \"...\" for text");
+            error(begin, "a character literal holds exactly one character", "use \"...\" for text").explain("text-literal");
         }
         return TokenKind::Character;
     }
