@@ -531,6 +531,8 @@ struct Modifiers
     List<Attribute> attributes;
     Access access = Access::File;
     uint32_t accessToken = 0; ///< Only if one is written.
+    bool isFromBlock = false; ///< The access is the one of the block around it.
+    uint32_t startToken = 0; ///< The first one behind the attributes.
     MethodKind method = MethodKind::Plain;
     uint32_t methodToken = 0; ///< Only if one is written.
 };
@@ -679,6 +681,14 @@ struct ExternBlock : NodeOf<NodeKind::ExternBlock>
 {
     uint32_t language = 0; ///< The string token.
     List<Node*> members;
+};
+
+/// `public { ... }` or `internal { ... }`. What is in it belongs to the file, the type or the `extern`
+/// block around it, as if the word stood in front of each declaration.
+struct AccessBlock
+{
+    uint32_t firstToken = 0; ///< The word, with the '{' right behind it.
+    uint32_t endToken = 0; ///< The one after the '}'.
 };
 
 struct ComptimeDecl : NodeOf<NodeKind::ComptimeDecl>

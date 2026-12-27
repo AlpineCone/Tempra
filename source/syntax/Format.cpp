@@ -62,10 +62,20 @@ public:
 
     std::string run()
     {
+        // First, because the braces of types are looked for among those that are not known.
+        for (const AccessBlock& block : tree.accessBlocks)
+        {
+            markBrace(block.firstToken + 1, BraceOwner::Statement, block.firstToken);
+        }
         for (const Node* item : tree.items)
         {
             startsItem[item->firstToken] = true;
             visit(item);
+        }
+        for (const AccessBlock& block : tree.accessBlocks)
+        {
+            startsItem[block.firstToken] = true;
+            startsLine[block.firstToken] = true;
         }
         matchBrackets();
         collectPieces();
@@ -179,9 +189,9 @@ private:
 
     void markMembers(const Node* declaration, List<Node*> members)
     {
-        // The members come last, so the brace is the last one before them.
+        // The members come last, so the brace is the last one before them that does not belong to a `public` block.
         uint32_t brace = members.empty() ? declaration->endToken - 1 : members.front()->firstToken;
-        while (brace > declaration->firstToken && kindOf(brace) != TokenKind::LeftBrace)
+        while (brace > declaration->firstToken && (kindOf(brace) != TokenKind::LeftBrace || braces[brace].isKnown))
         {
             --brace;
         }
@@ -528,7 +538,7 @@ private:
         const bool isTopLevel = open.empty() && before != TokenKind::Comma;
         const bool isStatement =
             !open.empty() && braces[open.back().token].hasStatements && isBroken(open.back().token) && before != TokenKind::Comma;
-        return isTopLevel || isStatement || (startsLine[piece.token] && isBroken(open.back().token)) ? std::max<size_t>(written, 1)
+        return isTopLevel || isStatement || (startsLine[piece.token] && !open.empty() && isBroken(open.back().token)) ? std::max<size_t>(written, 1)
                                                                                                      : written;
     }
 

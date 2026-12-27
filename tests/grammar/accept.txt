@@ -191,3 +191,17 @@ for (i in 0..10 by 2) { f(i); }
 for (i in a..=b by c + 1 reversed) { f(i); }
 for (i, var x in g(y) reversed) { x = i; }
 for (reversed in by reversed) {}
+=== file blocks of public and internal declarations
+public
+{
+    import a.b;
+    int32 count = 0;
+    @noinline
+    void f() {}
+    struct Point { public { int32 x; int32 y = 2; this() {} ~this() {} int32 sum => x + y; static void f() {} } int32 z; }
+    enum E { A, B, internal { void f() {} } void g() {} }
+    union U { public { int32 a; } }
+    extern "C" { int32 abs(int32 number); }
+}
+internal {}
+extern "C" { internal { int32 f(); int32 errors; } void g(); }

@@ -1501,6 +1501,32 @@ Without a word in front, only the same file can use a field, a method, or anythi
 
 Leave the word away as long as you can. What only one file uses can be changed at any time, and what is `public` is a promise to others. A common form is a private field with a computed value for all: `int32 count = 0;` and `public int32 total => count;`.
 
+`public` and `internal` can also stand in front of braces. Then they count for each declaration in there:
+
+```tempra
+public
+{
+    int32 mostPlayers = 4;
+
+    struct Player
+    {
+        public
+        {
+            string name;
+            int32 points = 0;
+
+            this(str name) { this.name = string(name); }
+
+            bool isAhead(Player other) { return points > other.points; }
+        }
+
+        int32 secret = 7; // Only for this file.
+    }
+}
+```
+
+Such a block changes nothing else: its names are used as if the braces were not there. It can be in a file, in a struct, a class, a union, or behind the values of an enum, and also in or around an `extern "C"` block. What is in a type needs a block of its own, as in `Player`. Another `public` or `internal` in a block is an error, and so is a `test`, which nobody else could use.
+
 A default is a constant, and it cannot own memory: `List<string> all = [];` is fine because an empty list has none, but `[string("a")]` is not. Give such a field its value in a constructor. Fields that are borrowed pointers need a [`ref struct`](#ref-struct).
 
 ### Methods

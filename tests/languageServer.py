@@ -701,6 +701,9 @@ public abstract class Shape<T>
     expect("override asks for the methods", found["override"]["insertText"] == "override $0" and found["override"]["command"]["command"] == "editor.action.triggerSuggest", found["override"])
     place, found = suggested("open class A { public virtual void f() { } }\nclass B : A { override <1> }\n", **after_space)
     expect("override in one line", list(found) == ["f"], list(found))
+    place, found = suggested("open class A { public virtual void f() { } }\nclass B : A\n{\n    public\n    {\n        override <1>\n    }\n}\n")
+    changed = taken(editor.texts[path], found["f"], place, editor)
+    expect("override in a public block", "        override void f()\n" in changed, changed)
     place, found = suggested("enum E { Bad }\nopen class A { public virtual !void f() { fail E.Bad; } }\nclass B : A { override <1> }\n", **after_space)
     expect("override with errors that are not named", found["f"]["insertText"].startswith("E!void f()"), found["f"])
     for code in ("struct A {\n    override <1>\n}\n", "class A {\n    override <1>\n}\n", "void f() {\n    int32 a = <1>\n}\n", "// override <1>\n"):
@@ -857,6 +860,10 @@ KEYWORDS = [  # A program with a '|', names that must be suggested there, and na
     ("abstract |\n\nvoid main() {}\n", "class", "int32 struct"),
     ("struct A {\n    |\n}\n", "public int32 method Self constructor destructor static own", "import return struct protected virtual"),
     ("class A {\n    |\n}\n", "public int32 method constructor destructor protected virtual override", "import return struct"),
+    ("struct A {\n    public {\n        |\n    }\n}\n", "int32 method constructor destructor static", "public internal import return struct"),
+    ("public {\n    |\n}\n", "struct class int32 import function", "public internal test return"),
+    ("enum A {\n    One,\n    public {\n        |\n    }\n}\n", "int32 method static", "public struct return"),
+    ("extern \"C\" {\n    public {\n        |\n    }\n}\n", "int32 struct", "public return"),
     ("class A {\n    public |\n}\n", "int32 method constructor static virtual", "public destructor protected"),
     ("class A {\n    public static |\n}\n", "int32 A", "public constructor virtual"),
     ("struct A {\n    ~|\n}\n", "this", "int32"),

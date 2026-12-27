@@ -283,6 +283,17 @@ void testMessages()
         {"void f() { void g() { } }", file, {"inside another function"}},
         {"void f() { for (int32 i = 0; i < 9; i++) { } g(); 5; }", file, {"three parts", "1:51"}, 2},
         {"extern \"C\" { import a; }", file, {"not allowed inside an 'extern' block"}},
+        {"public { int32 a = 1; public int32 b = 2; int32 c = ; }", file, {"already 'public'", "remove 'public'", "1:53"}, 2},
+        {"class A { public { int32 a; protected int32 b; } int32 c }", file, {"'protected' is not allowed inside a 'public' block", "1:57"}, 2},
+        {"public { internal { int32 a = 1; } }", file, {"'internal' is not allowed inside a 'public' block"}},
+        {"public { test \"a\" { } }", file, {"'test' is not allowed inside a 'public' block"}},
+        {"class A { protected { int32 a; int32 b; } }", file, {"only 'public' and 'internal' can have a block"}},
+        {"struct A { private { int32 a; } }", file, {"there is no 'private'"}},
+        {"interface I { public { void f(); void g(); } }", file, {"not used on methods of an interface"}},
+        {"enum E { public { A } }", file, {"the values of an enum cannot be in a 'public' block"}},
+        {"enum E { A public { void f() { } } }", file, {"expected ',' before the first method"}},
+        {"public extern \"C\" { int32 f(); }", file, {"inside the block, around what is public"}},
+        {"public { int32 a = 1;", file, {"1:8", "never closed"}},
     };
     for (const Case& test : cases)
     {
@@ -301,6 +312,28 @@ void testMessages()
     }
 }
 
+/// A block means the same as the word in front of each declaration in it.
+void testAccessBlocks()
+{
+    const std::pair<std::string_view, std::string_view> cases[] = {
+        {"public { int32 a = 1; @x void f() { } import b; } int32 c = 2;",
+            "public int32 a = 1; @x public void f() { } public import b; int32 c = 2;"},
+        {"internal { struct A { int32 a; public { int32 b; this() { } ~this() { } } int32 c; } }",
+            "internal struct A { int32 a; public int32 b; public this() { } ~this() { } int32 c; }"},
+        {"public { extern \"C\" { int32 f(); } }", "extern \"C\" { public int32 f(); }"},
+        {"enum E { A, public { void f() { } } void g() { } }", "enum E { A, public void f() { } void g() { } }"},
+        {"public { type T = comptime f(struct { int32 a; }); } void f() { val x = struct { public { int32 a; } }; }",
+            "public type T = comptime f(struct { int32 a; }); void f() { val x = struct { public int32 a; }; }"},
+    };
+    for (const auto& [block, words] : cases)
+    {
+        const Result one = parseText(std::string(block), ParseMode::File);
+        const Result other = parseText(std::string(words), ParseMode::File);
+        expect(one.ok && other.ok && one.tree == other.tree,
+            std::format("a block and words: {}\n{}{}{}\n{}", block, one.messages, other.messages, one.tree, other.tree));
+    }
+}
+
 /// Input that would exhaust the stack or take forever in a careless parser.
 void testExtremes()
 {
@@ -316,7 +349,7 @@ void testExtremes()
     constexpr int many = 20'000;
     for (const char* piece : {"(", "[", "{", "f(", "-", "*", "?", "!", "a<", "a.", "a+", "a ?? ", "[]", "if (a) { } else ", "if (a) ",
              "switch (a) { 1 => ", "struct { ", "() => ", "own ", "new ", "own void(", "new? [", "raw ", "f()", "x catch (e) ", "try ", ";",
-             "}", ")", "a(b(", "@a ", "int32(", "a: ", ".a(", "\"", "'", "/*", "comptime ", "else "})
+             "}", ")", "a(b(", "@a ", "int32(", "a: ", ".a(", "\"", "'", "/*", "comptime ", "else ", "public {", "public { struct A { "})
     {
         for (const char* prefix : {"", "val x = ", "[a"})
         {
@@ -344,7 +377,7 @@ void testDamaged()
 {
     const std::vector<Sample> samples = readSamples("tests/grammar/accept.txt");
     constexpr std::string_view pieces[] = {"(", ")", "[", "]", "{", "}", "<", ">", ",", ";", "=", "*", "?", "!", "&", ".", "..", ":", "\"",
-        "'", "@", "/*", "\xFF", " var ", " if ", " else ", " switch ", " this ", " own ", " new ", " val ", " struct ", " a ", " catch ",
+        "'", "@", "/*", "\xFF", " var ", " if ", " else ", " switch ", " this ", " own ", " new ", " val ", " struct ", " public { ", " a ", " catch ",
         "0x", "\\", "\n", "=>"};
     std::mt19937 random(20261222);
     const auto below = [&](size_t limit) { return static_cast<size_t>(random()) % limit; };
@@ -390,6 +423,7 @@ int main(int argc, char** argv)
     testSamples();
     testTrees();
     testMessages();
+    testAccessBlocks();
     testExtremes();
     testDamaged();
     std::cout << Checks << " checks, " << Failures << " failures\n";

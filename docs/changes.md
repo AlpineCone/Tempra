@@ -7,6 +7,10 @@
 - Ten [tutorials](tutorials/README.md) for beginners, each of which builds a real program: from splitting a bill to a website, a spreadsheet, a library and a game. Their steps are run whenever Tempra changes.
 - The [reference](reference.md) explains much more, with almost twice as many examples, and has a list of what the compiler says and what helps.
 
+**Language**
+
+- `public { ... }` and `internal { ... }` count for everything between the braces, so the word does not have to be in front of each declaration.
+
 **Errors**
 
 - All messages of the compiler are new, about 700. They say what is wrong in plain words, show the code with the names from your program, and nearly always say what to write instead.

@@ -248,7 +248,9 @@ private:
         uint32_t first = node->firstToken;
         if (modifiers != nullptr && modifiers->access != Access::File)
         { // Attributes are in front of it.
-            first = modifiers->accessToken + (modifiers->access == Access::Public ? 1 : 0);
+            first = modifiers->isFromBlock     ? modifiers->startToken
+                : modifiers->access == Access::Public ? modifiers->accessToken + 1
+                                                      : modifiers->accessToken;
         }
         uint32_t end = endOfHead(page->tree, node);
         if (const auto* global = as<GlobalDecl>(node); global != nullptr && global->type != nullptr)

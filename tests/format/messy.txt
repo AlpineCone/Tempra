@@ -13,6 +13,14 @@ public struct List2< T:Sendable+Copyable >:Sequence<T>{ ?own*T first ; [ 4 ] int
 }
 
 
+public{ struct Pair{ public { int32 first ;int32 second;
+}
+int32 third; }
+  @noinline void swap( ) { }
+    // Both.
+  extern "C"{ int32 abs( int32 number ) ; }
+}
+internal   {int32 one=1;}
 enum Shape{ Circle( float32 radius ),Square  }
 
 

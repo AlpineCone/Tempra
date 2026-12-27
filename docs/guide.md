@@ -809,6 +809,24 @@ public struct Thermometer
 }
 ```
 
+If many names in a row are for everybody, write the word once and put them in braces:
+
+```tempra
+public struct Weather
+{
+    public
+    {
+        float64 temperature = 20;
+        float64 wind = 0;
+        bool isRaining = false;
+
+        bool isNice() { return temperature > 18 && wind < 5 && !isRaining; }
+    }
+
+    int32 timesRead = 0; // Still only for this file.
+}
+```
+
 > **C++:** There are no copy constructors, move constructors or assignment operators to write. A struct of plain numbers is copied, and everything else moves; `clone()` copies a text and `toList()` a list where you want that, and a struct gets a method for it if it needs one. A destructor never runs twice for the same value. A constructor can fail, as [the chapter about errors](#when-something-goes-wrong) shows. A `struct` has no base class and no virtual functions; a [class](#classes) has.
 
 ## Enums

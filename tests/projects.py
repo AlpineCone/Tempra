@@ -44,6 +44,19 @@ def main() -> int:
         expect(shop, ["test"], "3 tests, 0 failed")
         expect(shop, ["test", "tool"], "1 test, 0 failed")
 
+        # What is in a block can be used where the word in front of it allows it.
+        blocks = shop / "source" / "blocks.tempra"
+        blocks.write_text(
+            "public\n{\n    struct Size\n    {\n        public { int32 width; int32 height; }\n        int32 hidden = 1;\n    }\n    int32 one() { return 1; }\n    Size makeSize() { return Size { width = 0, height = 0 }; }\n}\n"
+            "internal { int32 two() { return 2; } }\nint32 three() { return 3; }\n", encoding="utf-8", newline="\n")
+        use = shop / "source" / "useBlocks.tempra"
+        code = "import blocks;\nimport std.console;\n\nvoid main()\n{\n    var size = blocks.makeSize();\n    size.width = blocks.one() + blocks.two();\n    console.printLine(\"{size.width}\");\n}\n"
+        use.write_text(code, encoding="utf-8", newline="\n")
+        expect(shop, ["run", "source/useBlocks.tempra"], "3\n")
+        for old, new, text in [("blocks.two()", "blocks.three()", "'three' of the module 'blocks' can be used only in its file"), ("size.width = ", "size.hidden = ", "can be used only in its file")]:
+            use.write_text(code.replace(old, new), encoding="utf-8", newline="\n")
+            expect(shop, ["check", "source/useBlocks.tempra"], text, 1)
+
         project = shop / "project.tempra"
         original = project.read_text(encoding="utf-8")
         for old, new, text in [
