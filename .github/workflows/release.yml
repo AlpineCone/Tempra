@@ -47,5 +47,7 @@ jobs:
       - name: Release
         run: |
           # The part of the newest version, without its heading.
-          awk '/^## /{ if (++count > 1) exit; next } count' docs/changes.md > notes.md
+          # Links to other pages of the documentation lead to those of this version.
+          awk '/^## /{ if (++count > 1) exit; next } count' docs/changes.md |
+            sed -E "s,\]\(([a-zA-Z0-9_/-]+\.md),](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/docs/\1,g" > notes.md
           gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --title "Tempra $VERSION" --notes-file notes.md
