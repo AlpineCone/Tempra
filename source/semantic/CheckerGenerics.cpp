@@ -24,8 +24,9 @@ void Checker::loadCore()
     }
     set.core.file = std::make_unique<SourceFile>("core.tempra",
         std::format("{}public Target target = Target {{ system = .{}, architecture = .{}, optimization = .{}, checksOverflow = {}, "
-                    "isAndroid = {} }};\n",
-            text, target.operatingSystem, target.architecture, target.optimization, target.checksOverflow, target.isAndroid));
+                    "isAndroid = {}, isProgram = {} }};\n",
+            text, target.operatingSystem, target.architecture, target.optimization, target.checksOverflow, target.isAndroid,
+            target.isProgram));
     parse(*set.core.file, set.core.diagnostics, set.core.tree);
     module = &set.core;
     for (const Node* node : set.core.tree.items)

@@ -251,6 +251,8 @@ public struct Target
     public bool checksOverflow;
     /// The system in Android is Linux, but its apps cannot do everything that programs do.
     public bool isAndroid = false;
+    /// Whether this makes a program, and not a library or an object file for another one.
+    public bool isProgram = true;
 }
 
 /// What a function with `@trapHandler` gets when a check fails.

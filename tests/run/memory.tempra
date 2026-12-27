@@ -37,8 +37,10 @@ Block fill(var random.Random chance)
     return Block { numbers = numbers, seed = seed };
 }
 
+threads.Locked<List<?Block>> shared = threads.Locked<List<?Block>>(List<?Block>());
+
 /// Swaps blocks with those of other threads, and says how many were broken.
-usize work(uint64 seed, threads.Locked<List<?Block>> shared)
+usize work(uint64 seed)
 {
     var chance = random.Random(seed);
     var usize broken = 0;
@@ -61,23 +63,29 @@ usize work(uint64 seed, threads.Locked<List<?Block>> shared)
 
 !void main()
 {
-    var places = List<?Block>();
-    for (_ in 0..256)
+    shared.use((blocks) =>
     {
-        places.add(null);
-    }
-    val shared = threads.Locked<List<?Block>>(places);
-    val broken = threads.Locked<usize>(0);
+        for (_ in 0..256)
+        {
+            blocks.add(null);
+        }
+    });
+    var usize broken = 0;
     // New threads take over what those before left behind.
     for (round in 0..3)
     {
-        threads.forEachIndex(6, (index) =>
+        var tasks = List<threads.Task<usize>>();
+        for (index in cast<uint64>(0)..6)
         {
-            val found = work(cast<uint64>(round) * 10 + index, shared);
-            broken.use((count) => { count += found; });
-        });
+            tasks.add(try threads.compute(own () => work(cast<uint64>(round) * 10 + index)));
+        }
+        while (true)
+        {
+            val task = tasks.removeLast() ?? break;
+            broken += task.result();
+        }
     }
-    console.printLine("{broken.copy()} broken");
+    console.printLine("{broken} broken");
 }
 // prints:
 // 0 broken

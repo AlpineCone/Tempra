@@ -1,0 +1,76 @@
+// The threads of `forEachIndex` stay for the next time. Whoever calls it, from wherever, gets
+// every index once.
+// not on the web: programs there have one thread
+import std.atomics;
+import std.console;
+import std.threads;
+import std.time;
+
+/// Whether every index came once.
+bool isComplete(usize count)
+{
+    var seen = new [cast<uint8>(0); count];
+    threads.changeEach(&var seen[..], (place) => { place += 1; });
+    return seen.all((each) => each == 1);
+}
+
+!void main()
+{
+    // Many calls one after the other, of each size.
+    var wrong = 0;
+    for (round in cast<usize>(0)..3000)
+    {
+        wrong += if (isComplete(round % 70)) 0 else 1;
+    }
+    for (count in [cast<usize>(1000), 4096, 100_003])
+    {
+        wrong += if (isComplete(count)) 0 else 1;
+    }
+    console.printLine("{wrong} wrong");
+
+    // Calls inside of others.
+    val inner = atomics.Atomic<usize>(0);
+    threads.forEachIndex(40, (i) =>
+    {
+        threads.forEachIndex(50, (j) =>
+        {
+            threads.forEachIndex(3, (k) => { inner.add(i * j + k); });
+        });
+    });
+    console.printLine("{inner.load()}");
+
+    // Calls from several threads at the same time.
+    var tasks = List<threads.Task<int32>>();
+    for (caller in cast<usize>(0)..6)
+    {
+        tasks.add(try threads.compute(own () =>
+        {
+            var int32 found = 0;
+            for (round in cast<usize>(0)..500)
+            {
+                found += if (isComplete(caller * 7 + round % 40)) 0 else 1;
+            }
+            return found;
+        }));
+    }
+    while (true)
+    {
+        val task = tasks.removeLast() ?? break;
+        wrong += task.result();
+    }
+    console.printLine("{wrong} wrong");
+
+    // Long enough apart that the threads sleep.
+    for (_ in 0..20)
+    {
+        time.sleep(time.milliseconds(2));
+        wrong += if (isComplete(5000)) 0 else 1;
+    }
+    console.printLine("{wrong} wrong");
+}
+
+// prints:
+// 0 wrong
+// 2872500
+// 0 wrong
+// 0 wrong

@@ -519,6 +519,7 @@ struct TargetNames
     std::string optimization = "None";
     bool checksOverflow = true;
     bool isAndroid = false;
+    bool isProgram = true;
 };
 
 /// Everything that code generation needs from all modules.

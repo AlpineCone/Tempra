@@ -31,6 +31,11 @@
 - Functions for C can take pointers to types whose fields C hides, such as `SDL_AudioStream` in the callback that fills a sound.
 - Every file is named when it is compiled, in Tempra as well as in C and C++, with how many there are, such as `[3/57] source/shapes.c`. `--no-progress` turns that off. Files that have not changed since the last time are not compiled again, and not named.
 - Programs that use `random.Random()` can be built for Windows.
+- `target.isProgram` tells whether a program is made, and not a library or an object file.
+
+**Library**
+
+- `threads.forEach`, `changeEach` and `forEachIndex` keep their threads for the next call, and hand out short work many items at once. A call for a few short items took about 110 microseconds on a computer with 4 processors, and takes 10 now. Items must not wait for each other.
 
 **Editor**
 

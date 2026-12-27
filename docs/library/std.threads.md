@@ -124,7 +124,11 @@ void forEachIndex(usize count, @shared void(usize) work)
 ```
 
 Calls the function for every index from 0 up to the count, on as many threads as there
-are processors, and returns when all calls are done. Their order is not known.
+are processors, and returns when all calls are done. Their order is not known, and none
+of them may wait for another one.
+
+In a program, the threads stay for the next time, so this is also good for short work that
+comes often. A library starts new ones each time, because it can be unloaded.
 
     val total = atomics.Atomic<usize>(0);
     threads.forEachIndex(1000, (index) => { total.add(index); });

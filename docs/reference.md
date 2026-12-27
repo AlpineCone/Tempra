@@ -2531,7 +2531,7 @@ This is how [`std.json`](library/std.json.md) reads and writes any struct withou
 
 ### The target
 
-`target` says what the program is built for: `target.system`, `target.architecture`, `target.optimization`, `target.isAndroid` and `target.checksOverflow`.
+`target` says what the program is built for: `target.system`, `target.architecture`, `target.optimization`, `target.isAndroid`, `target.isProgram` and `target.checksOverflow`.
 
 ```tempra
 str lineEnd()
@@ -2586,7 +2586,9 @@ void main()
 | Change a list, a map or a text from many threads | `threads.Locked` |
 | Hand over work, one piece after the other | `threads.Queue` |
 
-Threads help where the work is long compared with the start of a thread, and where each part can be done alone. Often it is best to let each part work out its own result, and to put the results together at the end. The [tutorial about duplicate files](tutorials/07-find-duplicates.md) does so, and measures what it brings.
+The threads of `forEach`, `changeEach` and `forEachIndex` stay for the next call and sleep until then, so these are also good for work that comes many times in a second, such as in a game. Short work is handed out many items at once, and long work one by one. No item may wait for another one, because the same thread may have to do both. In a library, each call starts new threads, because a program can unload the library.
+
+Threads help where the work takes longer than waking them, which is some 10 to 100 microseconds, and where each part can be done alone. Often it is best to let each part work out its own result, and to put the results together at the end. The [tutorial about duplicate files](tutorials/07-find-duplicates.md) does so, and measures what it brings.
 
 If you write `count += 1` for an ordinary variable in there, the compiler says that several threads run this function at once. In many languages, that would be a wrong number every now and then.
 
