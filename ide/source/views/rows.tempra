@@ -36,6 +36,9 @@ public struct Rows
     public usize first => min(cast<usize>(scroll / height), count);
     public usize end => min(cast<usize>((scroll + area.height) / height) + 1, count);
 
+    /// Whether the last row is visible, or was before the list got longer.
+    public bool isAtEnd => scroll >= max(cast<float32>(count) * height - area.height, 0) - 1;
+
     public shapes.Area areaOf(usize index)
     {
         return shapes.Area { x = area.x, y = area.y + cast<float32>(index) * height - scroll, width = area.width, height = height };

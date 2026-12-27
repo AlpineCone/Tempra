@@ -3,6 +3,7 @@ import app;
 import drawing.icons;
 import drawing.shapes;
 import pages.debuggerPage;
+import pages.outputPage;
 import programs;
 import std.math;
 import std.paths;
@@ -234,28 +235,42 @@ void showOutput(this var app.App editor, shapes.Area area)
     {
         content.scrollX = 0;
     }
-    // What was written after the last whole line, such as a question, is there as well.
-    val hasMore = !editor.panel.started.isEmpty;
-    val count = content.items.length + (if (hasMore) cast<usize>(1) else 0);
-    var ?usize clicked = null;
-    val list = editor.ui.startList(widgets.numberOf("outputScroll"), var content.rows, rest, editor.ui.of(20), count);
-    for (index in content.rows.first..content.rows.end)
+    val count = editor.panel.outputCount;
+    val rowHeight = editor.outputRowHeight();
+    if (editor.ui.wheelY != 0)
     {
-        val place = content.rows.areaOf(index);
+        // The wheel starts from what is visible, even if there are new lines.
+        editor.panel.output.rows.place(editor.panel.output.rows.area, rowHeight, count);
+    }
+    else if (editor.panel.output.rows.isAtEnd && !editor.panel.isSelecting)
+    {
+        editor.panel.output.rows.scroll = 1e9; // The end stays visible when there is less room.
+    }
+    val list = editor.ui.startList(widgets.numberOf("outputScroll"), var editor.panel.output.rows, rest, rowHeight, count);
+    val clicked = editor.useOutput(list);
+    val isBusy = editor.panel.isSelecting && editor.outputState.hasMoved;
+    for (index in editor.panel.output.rows.first..editor.panel.output.rows.end)
+    {
+        val place = editor.panel.output.rows.areaOf(index);
         var row = widgets.withMargin(place, editor.ui.of(14));
-        row.x -= content.scrollX;
+        row.x -= editor.panel.output.scrollX;
         row.width = max(whole, row.width);
-        if (index == content.items.length)
+        val hasGoal = index < editor.panel.output.items.length && editor.panel.output.items[index].goal != null;
+        if (hasGoal && !isBusy && editor.ui.isOver(place.common(list)))
+        {
+            editor.ui.pointerShape = .Hand;
+            editor.ui.screen.fillRound(widgets.withMargin(place, editor.ui.of(6)), editor.ui.of(4), look.theme.hovered);
+        }
+        editor.markSelected(index, place, row.x);
+        if (index == editor.panel.output.items.length)
         {
             editor.ui.writeCode(row, editor.panel.started, look.theme.text);
             continue;
         }
-        val item = &content.items[index];
-        if (item.goal != null)
+        val item = &editor.panel.output.items[index];
+        if (hasGoal)
         {
-            val touch = editor.ui.row(widgets.numberOf("output", index), widgets.withMargin(place, editor.ui.of(6)), list, false);
             editor.ui.name(item.content, place.common(list));
-            clicked = if (touch.isClicked) index else clicked;
         }
         val color = switch (item.kind)
         {
@@ -267,9 +282,9 @@ void showOutput(this var app.App editor, shapes.Area area)
         editor.ui.writeCode(row, item.content, color);
     }
     editor.ui.endList();
-    if (clicked != null)
+    if (clicked != null && clicked < editor.panel.output.items.length)
     {
-        val goal = (content.goalAt(clicked) ?? return).clone();
+        val goal = (editor.panel.output.goalAt(clicked) ?? return).clone();
         editor.goTo(goal.path, goal.span);
     }
 }

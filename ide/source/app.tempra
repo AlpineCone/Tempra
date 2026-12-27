@@ -10,6 +10,7 @@ import language.client;
 import language.messages;
 import packages;
 import pages.dialogs;
+import pages.outputPage;
 import pages.popups;
 import pages.settingsPage;
 import programs;
@@ -198,6 +199,7 @@ public struct App
     internal bool needsReveal = false; // Whether the file that is visible has to be visible in the tree.
     internal panel.Panel panel = panel.Panel {};
     internal bool showsPanel = false;
+    internal outputPage.State outputState = outputPage.State {};
     internal Map<string, List<messages.Problem>> problems = Map<string, List<messages.Problem>>();
 
     internal Popup popup = .Nothing;
@@ -751,7 +753,7 @@ public struct App
     {
         needsPicture = true;
         hover = null;
-        if (!canDo(command))
+        if (!canDo(command) || this.hasOutputFocus() && this.runInOutput(command))
         {
             return;
         }
@@ -934,6 +936,10 @@ public struct App
     /// Whether a command does something now. The others are pale in the menus.
     internal bool canDo(commands.Command command)
     {
+        if (this.hasOutputFocus() && (command == .Copy || command == .SelectAll))
+        {
+            return command == .SelectAll || !panel.selection.isEmpty;
+        }
         val hasFile = current < views.length;
         val isWritable = hasFile && !views[current].isReadOnly;
         val isTempra = hasFile && views[current].file.language == .Tempra && server != null;

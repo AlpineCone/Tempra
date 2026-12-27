@@ -5,6 +5,7 @@ import commands;
 import language.addresses;
 import pages.bars;
 import pages.filesPage;
+import pages.outputPage;
 import pages.popups;
 import std.files;
 import text.editing;
@@ -124,6 +125,14 @@ void press(this var app.App editor, window.Key key, window.Modifiers modifiers)
             return;
         }
         editor.ui.focused = 0; // Everything else is for the code, as if nobody had clicked on a file.
+    }
+    if (editor.ui.focused == outputPage.outputFocus)
+    {
+        if (key == .Other || editor.pressInOutput(key, modifiers))
+        {
+            return;
+        }
+        editor.leaveOutput();
     }
     if (editor.suggestions.isOpen && editor.pressInSuggestions(key, modifiers))
     {
@@ -311,7 +320,14 @@ void escape(this var app.App editor)
 void typeText(this var app.App editor, own string typed)
 {
     editor.caretMovedAt = window.now();
-    editor.ui.focused = if (editor.ui.focused == filesPage.filesFocus) 0 else editor.ui.focused;
+    if (editor.ui.focused == filesPage.filesFocus)
+    {
+        editor.ui.focused = 0;
+    }
+    else if (editor.ui.focused == outputPage.outputFocus)
+    {
+        editor.leaveOutput();
+    }
     if (editor.hasKeysAbove() || editor.ui.focused != 0)
     {
         editor.ui.inputs.add(.Text(typed));
