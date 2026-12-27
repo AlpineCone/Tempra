@@ -67,7 +67,7 @@ void main()
     }
     else
     {
-        console.printLine("0.3333333333 0.3333 0.0 2.5"); // Computing with these needs float128.
+        console.printLine("0.33333333 0.3333 0.0 2.5"); // Computing with these needs float128.
         console.printLine("0.333333333333 0.33333334 0.334 0.333334");
         console.printLine("Large {{ help = false, float = 0.0 }}");
     }
