@@ -28,7 +28,7 @@ public List<string> commandToStart(str compiler)
         return command;
     }
     // Code without a style of its own is formatted like Tempra: braces in their own lines, and four spaces.
-    for (option in ["--log=verbose", "--background-index", "--use-dirty-headers", "--fallback-style=Microsoft"])
+    for (option in ["--log=error", "--background-index", "--use-dirty-headers", "--fallback-style=Microsoft"])
     {
         command.add(string(option));
     }

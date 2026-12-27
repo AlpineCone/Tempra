@@ -3,7 +3,8 @@ expect int main()
 expectProblems 0
 
 # The project says where the headers are, and the compiler brings those of the library of C++.
-wait 2500
+# The hints move the code, so the pointer has to wait for them.
+expectHint radius:
 rest area()
 expectHover How large it is
 picture cppHover.png

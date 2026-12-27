@@ -26,6 +26,7 @@
 //     expectGone Cancel
 //     expectMessage some text  at the bottom
 //     expectFile some.tempra   is the visible one
+//     expectHint radius:       is written between the code of the visible file
 //     expectHover some text    in the explanation
 //     expectAbout some text    in what is said about the chosen suggestion
 //     outside a => b           replaces text in the visible file as another program would
@@ -307,6 +308,7 @@ bool isTrue(str what, str wanted, app.App editor)
         "expectGone" => return areaOf(wanted, editor) == null,
         "expectMessage" => return editor.message.contains(wanted),
         "expectFile" => return editor.current < editor.views.length && editor.views[editor.current].path.endsWith(wanted),
+        "expectHint" => return editor.current < editor.views.length && editor.views[editor.current].file.hints.any((hint) => hint.text.contains(wanted)),
         "expectHover" => return editor.hover != null && editor.hover.words.contains(wanted),
         "expectAbout" => return editor.suggestions.aboutContains(wanted),
         "expectProblems" => return "{editor.panel.problems.items.length}" == wanted,
