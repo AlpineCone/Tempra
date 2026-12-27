@@ -719,19 +719,19 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
     if (fits.empty())
     {
         std::ranges::for_each(candidates.functions, [&](Function* function) { show(*function); });
-        std::string types;
+        std::string described;
         for (size_t i = candidates.receiver != nullptr ? 1 : 0; i < given.size(); ++i)
         {
             const Expr* const value = given[i];
-            types += std::format("{}{}", types.empty() ? "" : ", ",
+            described += std::format("{}{}", described.empty() ? "" : ", ",
                 value == nullptr || value->type == nullptr || value->type->isError() ? "..." : describe(value));
         }
         Report report = errorWithHint(range, std::format("no '{}' takes these arguments", candidates.name),
             std::format("{} {}{}", "use arguments that fit", list, count > 3 ? " and more" : ""));
         report.explain("wrong-arguments");
-        if (!types.empty())
+        if (!described.empty())
         {
-            report.note("the arguments are {}", types);
+            report.note("the arguments are {}", described);
         }
         if (candidates.functions.size() == 1)
         {

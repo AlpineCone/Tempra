@@ -1124,12 +1124,12 @@ void Generator::trap(std::string_view message, const TrapNumbers& numbers)
     {
         const std::string start =
             std::format("{}:{}:{}: the program stopped: {} ({} ", path, place.line, place.column, message, numbers.firstName);
-        const std::string middle = std::format(", {} ", numbers.secondName);
+        const std::string between = std::format(", {} ", numbers.secondName);
         llvm::Type* wide = builder.getInt64Ty();
         builder
             .CreateCall(numbersHandler(),
-                {text(start), size(start.size()), builder.CreateTrunc(numbers.first, wide), builder.getInt1(numbers.isSigned), text(middle),
-                    size(middle.size()), builder.CreateZExtOrTrunc(numbers.second, wide)})
+                {text(start), size(start.size()), builder.CreateTrunc(numbers.first, wide), builder.getInt1(numbers.isSigned),
+                    text(between), size(between.size()), builder.CreateZExtOrTrunc(numbers.second, wide)})
             ->setDoesNotReturn();
         builder.CreateUnreachable();
         return;
