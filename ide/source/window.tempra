@@ -82,6 +82,48 @@ WindowError lastError()
     return .Failed(if (text != null) string(unsafe system.textFromC(text)) else string("unknown"));
 }
 
+/// Prefers Wayland on a desktop that has it. SDL alone takes X11 on many of them, where letters are
+/// blurred if the screen is scaled. SDL_VIDEO_DRIVER in the environment still decides.
+void chooseDisplay()
+{
+    var isWayland = valueOf("WAYLAND_DISPLAY\0") != "" || valueOf("XDG_SESSION_TYPE\0") == "wayland";
+    if (isWayland && valueOf("XDG_CURRENT_DESKTOP\0").contains("GNOME"))
+    {
+        // GNOME leaves the title bar to the program, and libdecor draws it. Without it, X11 is better.
+        val library = sdl.SDL_LoadObject("libdecor-0.so.0\0".pointer);
+        isWayland = library != null;
+        sdl.SDL_UnloadObject(library);
+    }
+    val order = if (isWayland) "wayland,x11\0" else "x11,wayland\0";
+    _ = sdl.SDL_SetHint("SDL_VIDEO_DRIVER\0".pointer, order.pointer);
+}
+
+/// What the environment has for a name, which ends with a zero.
+string valueOf(str name)
+{
+    val value = sdl.SDL_getenv(name.pointer);
+    return string(if (value != null) unsafe system.textFromC(value) else "");
+}
+
+/// The room for a window on the largest screen. The size from the last time can be too much for it,
+/// because X11 counts the pixels of a scaled screen, and Wayland does not.
+?[2]int32 largestScreen()
+{
+    var int32 count = 0;
+    val screens = sdl.SDL_GetDisplays(&var count) ?? return null;
+    defer sdl.SDL_free(screens);
+    var [2]int32 largest = [0, 0];
+    for (screen in unsafe sliceFrom(screens, cast<usize>(count)))
+    {
+        var area = sdl.SDL_Rect { x = 0, y = 0, w = 0, h = 0 };
+        if (sdl.SDL_GetDisplayUsableBounds(screen, &var area) && area.w >= largest[0])
+        {
+            largest = [area.w, area.h];
+        }
+    }
+    return if (largest[0] > 0 && largest[1] > 0) largest else null;
+}
+
 public struct Window
 {
     raw *var sdl.SDL_Window window;
@@ -91,12 +133,17 @@ public struct Window
     public WindowError!this(str title, int32 width, int32 height)
     {
         val name = system.CText(title) catch (_) fail .Failed(string("the title has a zero"));
+        if (target.system == .Linux)
+        {
+            chooseDisplay();
+        }
         if (!sdl.SDL_Init(sdl.SDL_INIT_VIDEO))
         {
             fail lastError();
         }
         val flags = sdl.SDL_WINDOW_RESIZABLE | sdl.SDL_WINDOW_HIGH_PIXEL_DENSITY;
-        window = sdl.SDL_CreateWindow(name.pointer, width, height, flags) ?? fail lastError();
+        val largest = largestScreen() ?? [width, height];
+        window = sdl.SDL_CreateWindow(name.pointer, min(width, largest[0]), min(height, largest[1]), flags) ?? fail lastError();
         _ = sdl.SDL_StartTextInput(window);
     }
 

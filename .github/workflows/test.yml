@@ -110,7 +110,7 @@ jobs:
           ../compiler/tempra build -O2
       - name: Screen
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb libegl1 libgles2 libgl1-mesa-dri libxcursor1 libxi6 libxrandr2 libxss1 libxfixes3
+        run: sudo apt-get update && sudo apt-get install -y xvfb libegl1 libgles2 libgl1-mesa-dri libxcursor1 libxi6 libxrandr2 libxss1 libxfixes3 weston libwayland-egl1 libwayland-cursor0 libxkbcommon0
       - name: Use the editor
         run: |
           mkdir files && cd files
@@ -119,6 +119,18 @@ jobs:
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor saving
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor looking
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor helping
+      - name: Use the editor on Wayland
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -m 700 wayland && export XDG_RUNTIME_DIR="$PWD/wayland" WAYLAND_DISPLAY=wayland-5
+          weston --backend=headless-backend.so --width=1600 --height=1000 --socket=$WAYLAND_DISPLAY --idle-time=0 > weston.log 2>&1 &
+          for i in {1..50}; do if [ -S wayland/$WAYLAND_DISPLAY ]; then break; fi; sleep 0.2; done
+          if [ ! -S wayland/$WAYLAND_DISPLAY ]; then cat weston.log; exit 1; fi
+          mkdir filesOnWayland && cd filesOnWayland
+          # Without a DISPLAY there is no X11 that the editor could take instead.
+          for script in editor looking helping; do
+            env -u DISPLAY bash ../ide/tests/editor.sh "$PWD/../compiler/tempra" ../ide/build/O2/tempraEditor $script
+          done
       - name: Debug with the editor
         if: runner.os == 'Linux' # The others have no GDB.
         run: |

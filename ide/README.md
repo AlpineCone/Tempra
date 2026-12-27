@@ -11,6 +11,8 @@ build/O2/tempraEditor <folder or file>
 
 It finds the compiler by itself if that is in the folder of this repository, in `build` for example, or next to the editor, or in `PATH`. `TEMPRA` can name another one. If there is none, the editor asks where it is and remembers that; *Help > Choose the compiler…* changes it.
 
+On Linux it runs on Wayland and on X11, and takes Wayland if the desktop has it. `SDL_VIDEO_DRIVER=x11` in the environment chooses X11 anyway. On GNOME, the title bar comes from libdecor (`libdecor-0-0` and `libdecor-0-plugin-1-gtk` on Ubuntu, usually there already). Without that library, the editor uses X11 there.
+
 ## What it does
 
 Everything is in the menus, on buttons, and in the menus of the right mouse button. Keys are only a shorter way: each menu shows the one for its commands. On a Mac, the command key takes the place of `Ctrl`.
@@ -27,4 +29,4 @@ Everything is in the menus, on buttons, and in the menus of the right mouse butt
 
 ## Tests
 
-`tempra test` runs the tests of the parts. `tests/editor.sh <compiler> <editor>` starts the editor and uses it as a person would, with the steps in [tests/editor.txt](tests/editor.txt). With `projects`, `debugging`, `saving`, `looking` or `helping` as the third argument, it follows the file with that name.
+`tempra test` runs the tests of the parts. `tests/editor.sh <compiler> <editor>` starts the editor and uses it as a person would, with the steps in [tests/editor.txt](tests/editor.txt). With `projects`, `debugging`, `saving`, `looking` or `helping` as the third argument, it follows the file with that name. On Linux it uses the desktop that it is started from, or a hidden X11 screen (`xvfb-run`) if there is none.
