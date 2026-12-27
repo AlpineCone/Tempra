@@ -98,6 +98,7 @@ TargetNames namesOf(const TargetOptions& options, const llvm::Triple& triple)
     names.optimization = levels[static_cast<size_t>(options.optimization)];
     names.checksOverflow = options.checksOverflow;
     names.isAndroid = triple.isAndroid();
+    names.isProgram = options.kind == OutputKind::Executable;
     return names;
 }
 

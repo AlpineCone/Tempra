@@ -365,6 +365,10 @@ What the program is built for.
 
   The system in Android is Linux, but its apps cannot do everything that programs do.
 
+- `bool isProgram = true`
+
+  Whether this makes a program, and not a library or an object file for another one.
+
 ### TrapInfo
 
 ```tempra declaration

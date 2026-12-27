@@ -36,6 +36,7 @@
 
 import std.atomics;
 import std.system;
+import std.time;
 
 extern "C"
 {
@@ -54,6 +55,7 @@ extern "C"
     int32 pthread_mutex_unlock(raw *var void mutex);
     int32 pthread_mutex_destroy(raw *var void mutex);
     int32 pthread_cond_wait(raw *var void condition, raw *var void mutex);
+    int32 pthread_cond_signal(raw *var void condition);
     int32 pthread_cond_broadcast(raw *var void condition);
     int32 pthread_cond_destroy(raw *var void condition);
 
@@ -65,6 +67,7 @@ extern "C"
     void AcquireSRWLockExclusive(raw *var void lock);
     void ReleaseSRWLockExclusive(raw *var void lock);
     int32 SleepConditionVariableSRW(raw *var void condition, raw *var void lock, uint32 milliseconds, uint32 flags);
+    void WakeConditionVariable(raw *var void condition);
     void WakeAllConditionVariable(raw *var void condition);
     uint32 GetActiveProcessorCount(uint16 group);
 }
@@ -224,59 +227,296 @@ public usize processorCount()
 
 // ------------------------------------------------------------- many at once
 
-/// What the threads of `forEachIndex` use together. It is safe because `forEachIndex` waits
+/// A call of `forEachIndex`. It is safe that several threads use it, because `forEachIndex` waits
 /// for all of them, and because `work` changes nothing that it shares.
 struct SharedWork
 {
     raw *var (void(usize)) work;
     usize count;
-    atomics.Atomic<usize> next;
+    usize threadCount; // How many take part at most.
+    // What follows belongs to the crew, and only changes under its lock.
+    usize freePlaces = 0; // For how many more threads there is something to do.
+    ?raw *var SharedWork following = null;
+    // What all threads change is not next to what they read.
+    [64]uint8 gap = [0; 64];
+    atomics.Atomic<usize> next = atomics.Atomic<usize>(0);
+    [64]uint8 otherGap = [0; 64];
+    atomics.Atomic<usize> helperCount = atomics.Atomic<usize>(0);
 }
 
 struct SharedPointer : unsafe Sendable
 {
-    raw *SharedWork pointer;
+    raw *var SharedWork pointer;
 }
 
+/// Works until there is nothing left to take. Long work is taken one index at a time, and of
+/// short work many at once, because taking it could last longer than the work.
 void takeWork(SharedPointer shared)
 {
     unsafe
     {
+        val count = shared.pointer.count;
+        // Near the end, all threads should have something to do.
+        val shares = shared.pointer.threadCount * 4;
+        val isMeasured = count / 2 >= shares;
+        var usize size = 1;
+        var watch = if (isMeasured) time.Stopwatch() else null;
         while (true)
         {
-            val index = shared.pointer.next.addUnordered(1);
-            if (index >= shared.pointer.count)
+            val first = shared.pointer.next.addUnordered(size);
+            if (first >= count)
             {
                 return;
             }
-            (*shared.pointer.work)(index);
+            val end = first + min(size, count - first);
+            for (index in first..end)
+            {
+                (*shared.pointer.work)(index);
+            }
+            if (watch != null)
+            {
+                // The next ones may take longer, so the size only grows step by step.
+                val taken = cast<usize>(max(watch.restart().nanoseconds, 1));
+                val done = min(end - first, 0x1_0000);
+                val inOneMicrosecond = done * 1000 / taken;
+                val largest = max((count - end) / shares, inOneMicrosecond / 8);
+                size = max(min(min(inOneMicrosecond * 10, done * 8), largest), 1);
+            }
         }
     }
 }
 
+/// Threads that help with `forEachIndex`, and stay for the next time, because starting them can
+/// last longer than the work. While nothing is to do, they sleep.
+///
+/// Whoever calls `forEachIndex` works as well, and only waits for threads that have begun to
+/// help. So it always comes to its end, also when all threads are busy, when one of them calls
+/// `forEachIndex` itself, or when there are none.
+struct Crew : unsafe ThreadSafe
+{
+    Lock lock = Lock {};
+    Signal called = Signal {}; // There is work.
+    Signal left = Signal {}; // Nobody helps any more with some work.
+    atomics.Atomic<usize> freePlaces = atomics.Atomic<usize>(0); // Of all work together.
+    CrewState members = CrewState {};
+
+    /// Only for those who have the lock.
+    raw *var CrewState place()
+    {
+        raw *CrewState start = &members;
+        return unsafe bitCast<raw *var CrewState>(bitCast<usize>(start));
+    }
+
+    /// Lets others help with some work, does it, and waits until nobody uses it any more.
+    void share(SharedPointer shared)
+    {
+        unsafe
+        {
+            val work = shared.pointer;
+            val state = place();
+            lock.take();
+            work.freePlaces = work.threadCount - 1;
+            work.following = state.first;
+            state.first = work;
+            freePlaces.addUnordered(work.freePlaces);
+            while (state.idleCount < work.freePlaces && state.threadCount + 1 < processorCount())
+            {
+                val thread = start(own () => { crew.help(); }) catch (_) break;
+                thread.detach();
+                state.threadCount += 1;
+                state.idleCount += 1;
+            }
+            val sleepers = min(state.sleeperCount, work.freePlaces);
+            if (sleepers != 0)
+            {
+                called.ring(sleepers);
+            }
+            lock.giveBack();
+
+            takeWork(shared);
+
+            finish(work);
+        }
+    }
+
+    unsafe void finish(raw *var SharedWork work)
+    {
+        unsafe
+        {
+            val state = place();
+            lock.take();
+            remove(work);
+            lock.giveBack();
+            // Those who still help are often about to be done.
+            if (waitShortly(() => unsafe work.helperCount.loadAcquired() == 0))
+            {
+                return;
+            }
+            lock.take();
+            state.waiterCount += 1;
+            while (work.helperCount.loadAcquired() != 0)
+            {
+                left.waitWith(lock);
+            }
+            state.waiterCount -= 1;
+            lock.giveBack();
+        }
+    }
+
+    /// Nobody begins to help with this work any more.
+    unsafe void remove(raw *var SharedWork work)
+    {
+        unsafe
+        {
+            val state = place();
+            if (work.freePlaces == 0)
+            {
+                return; // Then it is not there.
+            }
+            freePlaces.subtract(work.freePlaces);
+            work.freePlaces = 0;
+            var raw *var ?raw *var SharedWork link = &var state.first;
+            while (true)
+            {
+                val here = *link ?? return;
+                if (here == work)
+                {
+                    *link = work.following;
+                    return;
+                }
+                link = &var here.following;
+            }
+        }
+    }
+
+    /// What the threads do.
+    void help()
+    {
+        unsafe
+        {
+            val state = place();
+            while (true)
+            {
+                // Often the next call comes right after the last one.
+                _ = waitShortly(() => freePlaces.loadUnordered() != 0);
+                lock.take();
+                while (state.first == null)
+                {
+                    state.sleeperCount += 1;
+                    called.waitWith(lock);
+                    state.sleeperCount -= 1;
+                }
+                val work = state.first ?? continue;
+                work.helperCount.add(1);
+                state.idleCount -= 1;
+                if (work.freePlaces == 1)
+                {
+                    remove(work);
+                }
+                else
+                {
+                    work.freePlaces -= 1;
+                    freePlaces.subtract(1);
+                }
+                lock.giveBack();
+
+                takeWork(SharedPointer { pointer = work });
+
+                lock.take();
+                state.idleCount += 1;
+                val hasWaiters = state.waiterCount != 0;
+                // From here on, the work may be gone.
+                if (work.helperCount.subtract(1) == 1 && hasWaiters)
+                {
+                    left.ring();
+                }
+                lock.giveBack();
+            }
+        }
+    }
+}
+
+struct CrewState
+{
+    ?raw *var SharedWork first = null; // All work with places that are free.
+    usize threadCount = 0;
+    usize idleCount = 0; // How many of the threads do not help with anything.
+    usize sleeperCount = 0;
+    usize waiterCount = 0; // How many wait until the others are done with their work.
+}
+
+Crew crew = Crew {};
+
+/// Waits up to 50 microseconds without going to sleep, because waking up would take about as
+/// long. Returns whether the condition holds.
+bool waitShortly(bool() condition)
+{
+    if (condition())
+    {
+        return true;
+    }
+    val watch = time.Stopwatch();
+    while (watch.elapsed().nanoseconds < 50_000)
+    {
+        for (_ in 0..16)
+        {
+            if (condition())
+            {
+                return true;
+            }
+            // Tells the processor that this is only waiting.
+            comptime if (target.architecture == .X64)
+            {
+                unsafe asm("pause");
+            }
+            else if (target.architecture == .Arm64)
+            {
+                unsafe asm("isb");
+            }
+        }
+    }
+    return false;
+}
+
 /// Calls the function for every index from 0 up to the count, on as many threads as there
-/// are processors, and returns when all calls are done. Their order is not known.
+/// are processors, and returns when all calls are done. Their order is not known, and none
+/// of them may wait for another one.
+///
+/// In a program, the threads stay for the next time, so this is also good for short work that
+/// comes often. A library starts new ones each time, because it can be unloaded.
 ///
 ///     val total = atomics.Atomic<usize>(0);
 ///     threads.forEachIndex(1000, (index) => { total.add(index); });
 public void forEachIndex(usize count, @shared void(usize) work)
 {
-    if (count == 0)
+    val threadCount = min(processorCount(), count);
+    if (threadCount < 2)
     {
+        for (index in 0..count)
+        {
+            work(index);
+        }
         return;
     }
     var function = work;
-    val shared = SharedWork { work = &var function, count = count, next = atomics.Atomic<usize>(0) };
-    val pointer = SharedPointer { pointer = &shared };
-    var threads = List<Thread>();
-    // This thread works too, so it is one less. If the system refuses more threads, the
-    // others do all of it.
-    for (_ in 1..min(processorCount(), count))
+    var shared = SharedWork { work = &var function, count = count, threadCount = threadCount };
+    val pointer = SharedPointer { pointer = &var shared };
+    comptime if (target.isProgram)
     {
-        threads.add(start(own () => takeWork(pointer)) catch (_) break);
+        crew.share(pointer);
     }
-    takeWork(pointer);
-    threads.clear();
+    else
+    {
+        var threads = List<Thread>();
+        // This thread works too, so it is one less. If the system refuses more threads, the
+        // others do all of it.
+        for (_ in 1..threadCount)
+        {
+            threads.add(start(own () => takeWork(pointer)) catch (_) break);
+        }
+        takeWork(pointer);
+        threads.clear();
+    }
 }
 
 /// Calls the function for every item in the same way. It can read what is around it.
@@ -446,12 +686,21 @@ struct Signal : unsafe ThreadSafe
         }
     }
 
-    /// Wakes all that wait. The caller has the lock.
-    void ring()
+    /// Wakes all that wait, or only as many as this. The caller has the lock.
+    void ring(usize count = 0x7FFF_FFFF)
     {
+        val isForAll = count == 0x7FFF_FFFF;
         comptime if (target.system == .Windows)
         {
-            unsafe WakeAllConditionVariable(place());
+            if (isForAll)
+            {
+                unsafe WakeAllConditionVariable(place());
+                return;
+            }
+            for (_ in 0..count)
+            {
+                unsafe WakeConditionVariable(place());
+            }
         }
         else if (target.system == .MacOs)
         {
@@ -461,14 +710,21 @@ struct Signal : unsafe ThreadSafe
                 val here = *bell ?? return;
                 _ = pthread_mutex_lock(&var here.mutex);
                 here.rings +%= 1;
-                _ = pthread_cond_broadcast(&var here.condition);
+                if (isForAll)
+                {
+                    _ = pthread_cond_broadcast(&var here.condition);
+                }
+                for (_ in 0..(if (isForAll) 0 else count))
+                {
+                    _ = pthread_cond_signal(&var here.condition);
+                }
                 _ = pthread_mutex_unlock(&var here.mutex);
             }
         }
         else
         {
             _ = unsafe atomics.addInOrder<uint32, 2>(place(), 1);
-            unsafe wake(place(), 0x7FFF_FFFF);
+            unsafe wake(place(), cast<int32>(count));
         }
     }
 
