@@ -1,0 +1,247 @@
+// Selecting and copying in what programs and the compiler write.
+import app;
+import commands;
+import drawing.shapes;
+import pages.bars;
+import text.documents;
+import text.places;
+import views.widgets;
+import window;
+
+/// Gets the keys after a click on the output.
+internal uint64 outputFocus = widgets.numberOf("outputText");
+
+/// What the mouse does in the output.
+internal struct State
+{
+    internal places.Span start = nothing; // Where it was pressed: a place, a word or a line.
+    internal uint32 clicks = 1;
+    internal shapes.Point pressedAt = shapes.Point { x = 0, y = 0 };
+    internal bool hasMoved = false; // Otherwise it is a click.
+    internal uint64 scrolledAt = 0;
+    internal bool wasAnswering = false; // Somebody was typing something for the program before.
+}
+
+places.Span nothing = places.Span { start = places.Place { line = 0, column = 0 }, end = places.Place { line = 0, column = 0 } };
+
+internal float32 outputRowHeight(this app.App editor)
+{
+    return editor.ui.of(20);
+}
+
+/// Selects what the mouse is pulled over. Returns the row that was only clicked.
+internal ?usize useOutput(this var app.App editor, shapes.Area list)
+{
+    val touch = editor.ui.touch(outputFocus, list);
+    if (touch.isOver || touch.isHeld)
+    {
+        editor.ui.pointerShape = .Text;
+    }
+    val place = editor.placeInOutput(editor.ui.pointer);
+    if (touch.isRightClicked)
+    {
+        if (!editor.panel.selection.contains(place))
+        {
+            editor.panel.select(place, place);
+        }
+        editor.focusOutput();
+        editor.openMenuFor(.InOutput, "");
+        return null;
+    }
+    if (touch.isPressed)
+    {
+        val clicks = editor.ui.clicks;
+        val isLonger = editor.ui.modifiers.shift && editor.ui.focused == outputFocus;
+        val anchor = editor.panel.anchor;
+        val start = if (isLonger) places.Span { start = anchor, end = anchor } else editor.spanInOutput(place, clicks);
+        editor.focusOutput();
+        editor.selecting = null;
+        editor.outputState.start = start;
+        editor.outputState.clicks = if (isLonger) 1 else clicks;
+        editor.outputState.pressedAt = editor.ui.pointer;
+        editor.outputState.hasMoved = isLonger;
+        editor.outputState.scrolledAt = window.now();
+        editor.panel.select(start.start, if (isLonger) place else start.end);
+    }
+    else if (touch.isHeld)
+    {
+        editor.pullInOutput(list);
+    }
+    editor.panel.isSelecting = touch.isHeld;
+    val isClick = touch.isClicked && !editor.outputState.hasMoved && editor.outputState.clicks <= 1;
+    return if (isClick) editor.panel.output.rows.at(editor.ui.pointer) else null;
+}
+
+/// Selects from where the mouse was pressed to where it is now, and scrolls if that is outside.
+void pullInOutput(this var app.App editor, shapes.Area list)
+{
+    val pointer = editor.ui.pointer;
+    val pressedAt = editor.outputState.pressedAt;
+    // A hand is never quite still during a click.
+    val isFar = abs(pointer.x - pressedAt.x) + abs(pointer.y - pressedAt.y) > editor.ui.of(3);
+    if (!isFar && !editor.outputState.hasMoved)
+    {
+        return;
+    }
+    editor.outputState.hasMoved = true;
+    val now = window.now();
+    val seconds = cast<float32>(min(now - editor.outputState.scrolledAt, 100)) / 1000;
+    editor.outputState.scrolledAt = now;
+    val down = speedFor(pointer.y, list.y, list.bottom) * seconds;
+    val right = speedFor(pointer.x, list.x, list.right) * seconds;
+    if (down != 0 || right != 0)
+    {
+        editor.panel.output.rows.scrollBy(-down);
+        editor.panel.output.scrollX = max(editor.panel.output.scrollX + right, 0); // The bar below limits it.
+        editor.ui.drawAgainAt(now + 16);
+    }
+    val nearest = shapes.Point { x = pointer.x, y = pointer.y.clamp(list.y, max(list.bottom - 1, list.y)) };
+    val here = editor.spanInOutput(editor.placeInOutput(nearest), editor.outputState.clicks);
+    val first = editor.outputState.start;
+    if (here.start < first.start)
+    {
+        editor.panel.select(first.end, here.start);
+    }
+    else
+    {
+        editor.panel.select(first.start, here.end);
+    }
+}
+
+/// How many pixels in a second the text moves if the mouse is outside, faster if it is further away.
+float32 speedFor(float32 place, float32 start, float32 end)
+{
+    val outside = if (place < start) place - start else if (place > end) place - end else 0;
+    return if (outside == 0) 0 else outside * 12 + (if (outside < 0) cast<float32>(-100) else 100);
+}
+
+/// The place between two letters that is nearest to a point.
+places.Place placeInOutput(this app.App editor, shapes.Point point)
+{
+    val list = editor.panel.output.rows.area;
+    val row = cast<usize>(max(point.y - list.y + editor.panel.output.rows.scroll, 0) / editor.outputRowHeight());
+    val count = editor.panel.outputCount;
+    if (row >= count)
+    {
+        return editor.panel.outputEnd();
+    }
+    var x = list.x + editor.ui.of(14) - editor.panel.output.scrollX;
+    var usize column = 0;
+    for (character in editor.panel.outputLine(row).characters())
+    {
+        val width = editor.ui.screen.widthOfCharacter(character, editor.ui.look.fixed);
+        if (point.x < x + width / 2)
+        {
+            break;
+        }
+        x += width;
+        column += documents.bytesOf(character);
+    }
+    return places.Place { line = row, column = column };
+}
+
+/// What one, two or three clicks select: nothing, a word, or a line.
+places.Span spanInOutput(this app.App editor, places.Place place, uint32 clicks)
+{
+    return switch (clicks)
+    {
+        0, 1 => places.Span { start = place, end = place },
+        2 => editor.panel.wordInOutput(place),
+        else => places.Span { start = places.Place { line = place.line, column = 0 }, end = places.Place { line = place.line, column = editor.panel.outputLine(place.line).length } },
+    };
+}
+
+/// Draws what is behind the selected letters of a row that starts at 'x'.
+internal void markSelected(this var app.App editor, usize row, shapes.Area place, float32 x)
+{
+    val span = editor.panel.selection;
+    if (span.isEmpty || row < span.start.line || row > span.end.line)
+    {
+        return;
+    }
+    val style = editor.ui.look.fixed;
+    val line = editor.panel.outputLine(row);
+    val from = if (row == span.start.line) editor.ui.screen.widthOf(line[..span.start.column], style) else 0;
+    // The end of a line can be selected as well.
+    val to = if (row == span.end.line) editor.ui.screen.widthOf(line[..span.end.column], style)
+        else editor.ui.screen.widthOf(line, style) + editor.ui.screen.widthOfCharacter(' ', style);
+    editor.ui.screen.fill(shapes.Area { x = x + from, y = place.y, width = to - from, height = place.height }, editor.ui.look.theme.selection);
+}
+
+// --------------------------------------------------------------------- keys
+
+void focusOutput(this var app.App editor)
+{
+    if (editor.ui.focused != outputFocus)
+    {
+        editor.outputState.wasAnswering = editor.ui.focused == widgets.numberOf("programInput");
+        editor.ui.focused = outputFocus;
+    }
+}
+
+/// Gives the keys back to what had them before the click on the output.
+internal void leaveOutput(this var app.App editor)
+{
+    val answers = editor.outputState.wasAnswering && editor.job != null && editor.jobTitle == "Running";
+    editor.ui.focused = if (answers) widgets.numberOf("programInput") else 0;
+}
+
+/// Whether 'Copy' and 'Select all' are about the output.
+internal bool hasOutputFocus(this app.App editor)
+{
+    return editor.ui.focused == outputFocus && editor.showsPanel && editor.panel.page == .Output && !editor.settings.folded.panel;
+}
+
+/// Returns whether the key was for the output. All others are for what had them before.
+internal bool pressInOutput(this var app.App editor, window.Key key, window.Modifiers modifiers)
+{
+    if (!editor.hasOutputFocus())
+    {
+        return false;
+    }
+    if (key == .Escape)
+    {
+        val end = editor.panel.selection.end;
+        editor.panel.select(end, end);
+        editor.leaveOutput();
+        return true;
+    }
+    val command = editor.shortcuts.commandFor(commands.Combination { key = key, modifiers = modifiers }) ?? return false;
+    return editor.runInOutput(command);
+}
+
+/// Returns whether the command was for the output.
+internal bool runInOutput(this var app.App editor, commands.Command command)
+{
+    switch (command)
+    {
+        .Copy, .Cut =>
+        {
+            if (editor.panel.selection.isEmpty)
+            {
+                return false;
+            }
+            window.copyText(editor.panel.selectedOutput());
+        }
+        .SelectAll => editor.panel.select(nothing.start, editor.panel.outputEnd()),
+        else => return false,
+    }
+    return true;
+}
+
+/// Where a text is in the output, which scrolls there, for tests.
+internal ?shapes.Area areaInOutput(this var app.App editor, str text)
+{
+    val style = editor.ui.look.fixed;
+    for (row in 0..editor.panel.outputCount)
+    {
+        val line = string(editor.panel.outputLine(row));
+        val start = line.find(text) ?? continue;
+        editor.panel.output.rows.chosen = row;
+        editor.panel.output.rows.showChosen();
+        val place = editor.panel.output.rows.areaOf(row);
+        val x = place.x + editor.ui.of(14) - editor.panel.output.scrollX + editor.ui.screen.widthOf(line[..start], style);
+        return shapes.Area { x = x, y = place.y, width = editor.ui.screen.widthOf(text, style), height = place.height };
+    }
+    return null;
+}

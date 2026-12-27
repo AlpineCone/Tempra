@@ -1,0 +1,114 @@
+# Lists, menus and tabs with keys and the wheel, in a small window. Run it with tests/editor.sh.
+expect void main()
+wait 300
+
+# After a click on a file, Delete is for the file, and what is typed is for the code.
+press shapes.tempra
+expectFile shapes.tempra
+key delete
+expectSeen Move to the trash
+key escape
+expectGone Move to the trash
+key delete
+press Cancel
+expectSeen shapes.tempra
+type // Written.
+expect // Written.
+key delete
+expectGone Move to the trash
+key ctrl+s
+
+# The arrow keys go through the list, and open and close folders.
+press docs
+expectSeen about.md
+key left
+expectGone about.md
+key right
+expectSeen about.md
+key down
+key enter
+expectFile about.md
+press docs
+expectGone about.md
+
+# F2 gives another name, and Delete with Enter takes the file away.
+press shapes.tempra
+key f2
+expectSeen Rename
+type figures
+key enter
+expectFile figures.tempra
+press figures.tempra
+key delete
+key enter
+expectGone figures.tempra
+# The keys stay in the list, but the project itself is safe.
+key delete
+expectSeen Move to the trash
+key escape
+expectSeen project.tempra
+
+# Packages: the list scrolls, and what is typed makes it shorter.
+press Menu File
+press Packages…
+expectSeen sdl
+expectGone sdlTtf
+wheel 300 300 -40
+expectSeen sdlTtf
+picture packagesBelow.png
+type ttf
+expectSeen sdlTtf
+expectGone sdlImage
+picture packagesSearch.png
+press Close
+
+# Menus: down to a command, and over to the next menu.
+press Menu Help
+key left
+key down
+expectSeen Run all tests
+key escape
+expectGone Arguments and folder…
+press Menu Edit
+key left
+key down
+key down
+key enter
+expectSeen Open this folder
+
+# Folders: into one and back, and a question before something is deleted there.
+key down
+key enter
+expectSeen project.tempra
+key left
+key down
+key delete
+expectSeen Keep
+picture folders.png
+press Keep
+key escape
+expectGone Open this folder
+
+# More tabs than there is room for.
+press main.tempra
+press project.tempra
+press about.md
+press picture.png
+expectSeen Tab picture.png
+expectGone Tab main.tempra
+wheel 400 60 20
+expectSeen Tab main.tempra
+picture tabs.png
+press More files at the right
+expectSeen Tab picture.png
+
+# Little room, but every button is there.
+press main.tempra
+key ctrl+f
+expectSeen Replace…
+press Previous
+key escape
+expectSeen Run
+expectSeen Debug
+picture small.png
+close

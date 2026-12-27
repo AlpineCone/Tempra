@@ -3121,6 +3121,7 @@ A package is another project that this one uses. Its modules are imported with i
 | `tempra add <folder>` | Uses a project on this computer, where it is |
 | `tempra update [<name> [<version>]]` | Fetches the newest version of one package, or of all |
 | `tempra update --missing` | Fetches what is not in `libraries`, exactly as the project lists it |
+| `tempra add <name> --sources` | Adds the source files of a package, and not its [compiled library](#compiled-libraries). `tempra update <name> --sources` changes to them later, and `--prebuilt` changes back |
 | `tempra remove <name>` | Takes one away, with its copy in `libraries` |
 | `tempra packages` | Lists them |
 
@@ -3130,6 +3131,18 @@ These commands copy the package into `libraries` and change `packages` in `proje
 - **What the project lists itself decides** for everybody. If two packages bring different versions of the same C code, the compiler names both, and adding that package to the project settles it.
 - **`tempra update`** follows a branch to its end. From a version such as `v1.4.0` it goes to the newest one with the same first number, and mentions if there is a higher one. `tempra update lines v2.0.0` goes there. A copy that was changed by hand is left alone, unless you say `--force`.
 - **Every package stays at one commit** until you update it. The project lists the `commit` and a `hash` of the files, so `tempra update --missing` gives everybody the same ones, even if somebody has moved a branch or a tag. If the version is a commit itself, `tempra update` changes nothing.
+
+#### Compiled libraries
+
+The packages in TempraPackages are compiled already, for Linux, Windows, macOS and Android on x64 and ARM64, and for the web. `tempra add sdl` gets the headers and the library for this computer, so nobody has to wait until all of SDL is compiled. The library is optimized, also in a program without optimization, and has all that belongs to the package. Other packages that it needs are libraries of their own.
+
+- **Other targets** have libraries of their own. Those in `targets` of the project come along. For one more, write `tempra update --missing --target arm64-linux`. The build says so if one is not there.
+- **Source files** come with `--sources`. A package needs them if a macro in `definitions` changes it, such as `SDL_NO_AUDIO`, which leaves sound out of SDL. `tempra add` sees that by itself, and the build says it if the macro comes later. They are also there for packages and versions that nobody has compiled.
+- **The project lists a hash** that counts for the libraries too, and the compiler looks at it. The libraries do not go into Git, because the package has a `.gitignore`. After `git clone`, `tempra update --missing` gets them.
+
+A repository on GitHub can have such libraries for its own packages, if they are in folders of it. `tempra pack` compiles the package in this folder for one target into `build/pack`, or the folder behind `-o`, where several targets can come together. `--setting 'SDL_NO_*'` names macros that would change it. The files go into a release `prebuilt-<name>-<number>`, where the number is the start of what `git rev-parse HEAD:<folder>` says, with 12 digits. `package.tar.gz` has everything but the folder `prebuilt`, and an archive such as `x64-linux.tar.gz` has `prebuilt/x64-linux`. [The workflow of TempraPackages](https://github.com/AlpineCone/TempraPackages/blob/main/.github/workflows/libraries.yml) does all of that.
+
+#### Libraries for others
 
 A static library contains everything that it needs: the C and C++ files of the project, its packages, and other static libraries. It also names the libraries of the system, and linkers read that, so a program that links the library names nothing else. Linkers for Linux other than LLD ignore those names and want them, for example `-lm`.
 
@@ -3183,7 +3196,7 @@ Good things to test are the ends: nothing, one, exactly full, one too many. And 
 | `tempra format` | Puts files into the usual style, but no packages in `libraries`. `--check` only names them |
 | `tempra docs` | Writes a page in Markdown about each module, from its comments. It reads `source` and writes to `docs`, unless you name others: `tempra docs library -o pages`. If the folder has a `README.md`, the list of modules begins with it |
 | `tempra new` | Makes the folder of a new project. `--library` makes one for others to use |
-| `tempra add`, `tempra update`, `tempra remove`, `tempra packages` | See [packages](#packages) |
+| `tempra add`, `tempra update`, `tempra remove`, `tempra packages`, `tempra pack` | See [packages](#packages) |
 | `tempra outputs` | Lists the programs and libraries that the project builds, with the file where each one begins |
 | `tempra explain` | Explains a kind of error, with an example and how to do it right: `tempra explain moved-value`. Without a name, it lists all of them. See [errors explained](errors.md) |
 | `tempra version` | Says which version of Tempra and LLVM this is, and where it stands |

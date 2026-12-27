@@ -4,9 +4,120 @@ import commands;
 import drawing.icons;
 import drawing.shapes;
 import pages.bars;
+import pages.dialogs;
 import std.paths;
 import views.textView;
 import views.widgets;
+import window;
+
+/// What 'focused' is while the keys are for the list of files.
+internal uint64 filesFocus = widgets.numberOf("files");
+
+/// The only project does not need a row of its own.
+usize hiddenRows(this app.App editor)
+{
+    return if (editor.folders.length > 1) 0 else min(cast<usize>(1), editor.tree.nodes.length);
+}
+
+/// Does what a key means in the list of files. Returns whether it has a meaning there.
+internal bool pressInFiles(this var app.App editor, window.Key key, window.Modifiers modifiers)
+{
+    val index = editor.treeRows.chosen + editor.hiddenRows();
+    if (index >= editor.tree.nodes.length || !editor.showsTree || editor.settings.folded.files || modifiers.control || modifiers.alt)
+    {
+        return false;
+    }
+    val node = &editor.tree.nodes[index];
+    val path = node.path.clone();
+    val isFolder = node.isFolder;
+    val isOpen = node.isOpen;
+    val depth = node.depth;
+    // The key above Enter is the one that a Mac calls 'delete'.
+    val isDelete = key == .Delete || target.system == .MacOs && key == .Backspace;
+    if (isDelete || key == .Function(2))
+    {
+        if (depth == 0)
+        {
+            editor.say(string("This is the project itself. Only what is in it can be deleted or renamed here"));
+            return true;
+        }
+        editor.subject = path.clone();
+        if (!isDelete)
+        {
+            editor.run(.RenameFile);
+        }
+        else if (modifiers.shift)
+        {
+            editor.ask(.DeleteForGood, path);
+        }
+        else
+        {
+            editor.run(.DeleteFile);
+        }
+        editor.asked.returnsToFiles = true;
+        return true;
+    }
+    switch (key)
+    {
+        .Escape => editor.ui.focused = 0,
+        .Up => editor.treeRows.moveChosen(-1),
+        .Down => editor.treeRows.moveChosen(1),
+        .PageUp => editor.treeRows.moveChosen(-10),
+        .PageDown => editor.treeRows.moveChosen(10),
+        .Home => editor.treeRows.moveChosen(-1000000),
+        .End => editor.treeRows.moveChosen(1000000),
+        .Enter =>
+        {
+            if (isFolder)
+            {
+                editor.tree.toggle(index);
+            }
+            else
+            {
+                _ = editor.open(path);
+            }
+        }
+        .Right =>
+        {
+            if (isFolder && !isOpen)
+            {
+                editor.tree.toggle(index);
+            }
+            else
+            {
+                editor.treeRows.moveChosen(1);
+            }
+        }
+        .Left =>
+        {
+            if (isFolder && isOpen)
+            {
+                editor.tree.toggle(index);
+                return true;
+            }
+            // The folder that it is in.
+            var outer = index;
+            while (outer > editor.hiddenRows() && editor.tree.nodes[outer].depth >= depth)
+            {
+                outer -= 1;
+            }
+            if (editor.tree.nodes[outer].depth < depth)
+            {
+                editor.treeRows.moveChosen(cast<int32>(outer) - cast<int32>(index));
+            }
+        }
+        else => return false,
+    }
+    return true;
+}
+
+/// Lets the keys go on in the list, after something in it was deleted or renamed.
+internal void returnToFiles(this var app.App editor, usize row)
+{
+    editor.treeRows.chosen = row;
+    editor.needsReveal = false;
+    editor.ui.focused = filesFocus;
+}
 
 internal void showFiles(this var app.App editor, shapes.Area area)
 {
@@ -42,9 +153,8 @@ internal void showFiles(this var app.App editor, shapes.Area area)
     val name = string(paths.fileName(editor.folder()));
     editor.ui.writeTitle(head, if (hasMany) "Projects" else name, colors.text);
 
-    // The only project does not need a row of its own.
-    val hidden = if (hasMany) cast<usize>(0) else 1;
-    val count = editor.tree.nodes.length - min(hidden, editor.tree.nodes.length);
+    val hidden = editor.hiddenRows();
+    val count = editor.tree.nodes.length - hidden;
     val height = editor.ui.look.rowHeight;
     val list = editor.ui.startList(widgets.numberOf("filesScroll"), var editor.treeRows, rest, height, count);
     if (exchange(var editor.needsReveal, false) && editor.current < editor.views.length)
@@ -67,6 +177,8 @@ internal void showFiles(this var app.App editor, shapes.Area area)
         if (touch.isRightClicked)
         {
             isMenuOpen = true;
+            editor.treeRows.chosen = index;
+            editor.ui.focused = filesFocus;
             val node = &editor.tree.nodes[index + hidden];
             val path = node.path.clone();
             editor.openMenuFor(if (node.depth == 0) .InProject else .InFiles, path);
@@ -81,6 +193,7 @@ internal void showFiles(this var app.App editor, shapes.Area area)
     }
     if (clicked != null && clicked < editor.tree.nodes.length)
     {
+        editor.treeRows.chosen = clicked - hidden;
         if (editor.tree.nodes[clicked].isFolder)
         {
             editor.tree.toggle(clicked);
@@ -90,6 +203,8 @@ internal void showFiles(this var app.App editor, shapes.Area area)
             val path = editor.tree.nodes[clicked].path.clone();
             _ = editor.open(path);
         }
+        // What somebody types goes to the code, but Delete and the arrow keys are for the list.
+        editor.ui.focused = filesFocus;
     }
 }
 
@@ -118,6 +233,10 @@ widgets.Touch showFile(this var app.App editor, usize index, shapes.Area place, 
     }
     val isShown = editor.current < editor.views.length && editor.views[editor.current].path == path;
     val touch = editor.ui.row(widgets.numberOf("file", index), free, list, isShown);
+    if (editor.ui.focused == filesFocus && editor.treeRows.chosen + hidden == index)
+    {
+        editor.ui.screen.fillOutlined(row, editor.ui.of(4), colors.accent, colors.chosen);
+    }
     editor.ui.name(name, free.common(list));
     _ = row.takeLeft(editor.ui.of(4 + cast<float32>(depth - min(depth, cast<uint32>(hidden))) * 14));
     val arrow = row.takeLeft(editor.ui.of(16));
@@ -137,6 +256,10 @@ widgets.Touch showFile(this var app.App editor, usize index, shapes.Area place, 
     }
     val worst = editor.worstProblemOf(path, isFolder && !isOpen);
     val color = if (worst != null) textView.colorOf(worst, editor.ui.look) else colors.text;
+    if (touch.isOver && editor.ui.widthOf(name) > row.width)
+    {
+        editor.ui.explain(widgets.numberOf("file", index), place, name);
+    }
     if (isProject)
     {
         editor.ui.writeTitle(row, name, color);

@@ -7,6 +7,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -118,6 +119,7 @@ def main() -> int:
         test_parts(folder, expect, change, problems)
         test_packages(folder, expect, change, problems)
         test_clangd(folder, expect, change, problems)
+        test_prebuilt(folder / "ready", expect, change, problems)
 
         # What is kept of C++ headers must follow them when they change.
         headers = folder / "headers"
@@ -456,6 +458,126 @@ def test_packages(folder, expect, change, problems) -> None:
     with open(app / "project.tempra", "a", encoding="utf-8") as file:
         file.write("\nList<Package> more()\n{\n    return [];\n}\n")
     expect(app, ["add", adding.as_uri(), "--version", "v1.0"], "so add this to 'packages' yourself:\nPackage\n{\n    name = \"adding\"")
+
+
+def test_prebuilt(folder, expect, change, problems) -> None:
+    """Packages that come with libraries in place of their files in C."""
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"]
+    packages = folder / "packages"
+    header = "#ifdef TINY_NO_TEN\nenum { ten = 0 };\n#else\nenum { ten = 10 };\n#endif\nint tiny(void);\n"
+    write_project(packages / "tiny", 'Project project = Project\n{\n    name = "tiny",\n    includeFolders = ["include"],\n'
+        '    parts = [Part { files = ["c/*.c"], includeFolders = ["c"] }],\n};\n',
+        include__tiny_h=header, c__secret_h="#define SECRET 1\n", c__start_c='#include <stdio.h>\n__attribute__((constructor)) static void start(void) { puts("started"); }\n',
+        c__tiny_c='#include <tiny.h>\n#include "secret.h"\nint tiny(void) { return ten + SECRET; }\n',
+        LICENSE_txt="Free\n", tests__notes_txt="Not for programs\n")
+    # This one has C++ and Tempra in it too.
+    write_project(packages / "large", 'Project project = Project\n{\n    name = "large",\n    includeFolders = ["."],\n    files = ["large.cpp"],\n'
+        '    packages = [Package { name = "tiny", path = "../tiny" }],\n};\n',
+        large_h="int large(void);\n", large_cpp='#include <string>\nextern "C"\n{\n#include <tiny.h>\nint large(void) { return tiny() + (int)std::to_string(tiny()).size(); }\n}\n',
+        source__large_tempra='unsafe import c "large.h" as inC;\n\npublic int32 count()\n{\n    return inC.large();\n}\n')
+    subprocess.run([*git, "init", "--quiet", "--initial-branch=main"], cwd=packages, check=True)
+    subprocess.run([*git, "config", "uploadpack.allowFilter", "true"], cwd=packages, check=True)
+
+    def commit() -> None:
+        subprocess.run([*git, "add", "."], cwd=packages, check=True)
+        subprocess.run([*git, "commit", "--quiet", "-m", "More"], cwd=packages, check=True)
+
+    releases = folder / "releases"
+
+    def release(name: str) -> None:
+        """What the workflow of TempraPackages does."""
+        packed = folder / "packed" / name
+        shutil.rmtree(packed, ignore_errors=True)
+        for target in ([], ["--target", "web"]):
+            expect(packages / name, ["pack", "-o", str(packed), "--setting", "TINY_NO_*", *target], f"packed '{name}' for ")
+        number = subprocess.run([*git, "rev-parse", f"HEAD:{name}"], cwd=packages, check=True, capture_output=True, text=True).stdout.strip()
+        goal = releases / f"prebuilt-{name}-{number[:12]}"
+        goal.mkdir(parents=True)
+        for target in (packed / "prebuilt").iterdir():
+            with tarfile.open(goal / f"{target.name}.tar.gz", "w:gz") as archive:
+                archive.add(target, f"prebuilt/{target.name}")
+        shutil.rmtree(packed / "prebuilt")
+        with tarfile.open(goal / "package.tar.gz", "w:gz") as archive:
+            archive.add(packed, ".")
+
+    commit()
+    os.environ["TEMPRA_PREBUILT"] = releases.as_uri()
+    release("tiny")
+    release("large")
+    address = packages.as_uri()
+    app = write_project(folder / "app", 'Project project = Project\n{\n    name = "app",\n};\n',
+        source__main_tempra='import large;\nimport std.console;\n\nvoid main()\n{\n    console.print("{large.count()}");\n}\n')
+    written = expect(app, ["add", address, "large"], "added 'large' 0.1.0 to 'libraries/large', and what it needs: 'tiny' 0.1.0")
+    if written.count("getting the library of") != 2:
+        problems.append(f"'add' did not get two libraries:\n{written}")
+    there = {path.relative_to(app / "libraries").as_posix() for path in (app / "libraries").rglob("*.*") if path.is_file() and path.parent.parent.name != "prebuilt"}
+    wanted = {f"{name}/{file}" for name in ("large", "tiny") for file in ("project.tempra", "prebuilt.txt", ".gitignore")}
+    wanted |= {"large/large.h", "large/source/large.tempra", "tiny/include/tiny.h", "tiny/LICENSE.txt"}
+    if there != wanted:
+        problems.append(f"packages with libraries have {sorted(there)}")
+    for level in ("-O0", "-O2"):
+        written = expect(app, ["run", level], "13")
+        if "started" not in written:
+            problems.append("a file that nobody asks for is missing in the program")
+        if ".c" in written:
+            problems.append(f"a package with a library was compiled:\n{written}")
+    expect(app, ["check"], "")
+    expect(app, ["update"], "'large' 0.1.0 is up to date")
+
+    # Libraries for other targets come when they are wanted.
+    expect(app, ["build", "--target", "web"], "'tempra update --missing --target web' gets it", 1)
+    expect(app, ["update", "--missing", "--target", "web"], "got what was missing of 'tiny'")
+    expect(app, ["build", "--target", "web"], "built build/web/O0/app.js")
+    expect(app, ["update", "--missing", "--target", "web"], "nothing is missing")
+    expect(app, ["build", "--target", "x64-android"], "the package 'large' has no library for x64-android\n  help: 'tempra update large --sources'", 1)
+    for library in (app / "libraries" / "tiny" / "prebuilt").rglob("library.*"):
+        library.write_bytes(b"wrong")
+    expect(app, ["run"], "is not the library of the package 'tiny' anymore", 1)
+    expect(app, ["update", "--missing"], "got what was missing of 'tiny'")
+    shutil.rmtree(app / "libraries" / "large")
+    shutil.rmtree(app / "libraries" / "tiny" / "prebuilt")
+    expect(app, ["run"], "'tempra update --missing' gets it", 1)
+    expect(app, ["update", "--missing"], "got 'large' 0.1.0")
+    expect(app, ["run"], "13")
+
+    # Source files, for one of them and back.
+    listing = app / "project.tempra"
+    original = listing.read_text(encoding="utf-8")
+    change(listing, '    name = "app",', '    name = "app",\n    definitions = ["TINY_NO_TEN"],')
+    expect(app, ["run"], "'TINY_NO_TEN' changes the package 'large', but its library was compiled without that", 1)
+    expect(app, ["update", "--sources"], "updated 'tiny' 0.1.0")
+    expect(app, ["run"], "2")
+    if "prebuilt" in listing.read_text(encoding="utf-8") or not (app / "libraries" / "tiny" / "c" / "secret.h").exists():
+        problems.append("'update --sources' did not get the source files")
+    expect(app, ["update"], "'tiny' 0.1.0 is up to date")
+    listing.write_text(listing.read_text(encoding="utf-8").replace('    definitions = ["TINY_NO_TEN"],\n', ""), encoding="utf-8", newline="\n")
+    expect(app, ["update", "--prebuilt"], "updated 'tiny' 0.1.0")
+    if listing.read_text(encoding="utf-8") != original:
+        problems.append(f"after '--sources' and '--prebuilt', the project is\n{listing.read_text(encoding='utf-8')}")
+    expect(app, ["run"], "13")
+
+    # A version without libraries.
+    change(packages / "tiny" / "c" / "secret.h", "1", "2")
+    commit()
+    expect(app, ["update", "tiny"], "nobody has made its libraries yet, so this one stays")
+    expect(app, ["run"], "13")
+    release("tiny")
+    expect(app, ["update", "tiny"], "updated 'tiny' 0.1.0")
+    expect(app, ["run"], "14")
+    expect(app, ["remove", "large"], "does not use 'large' anymore")
+    expect(app, ["remove", "tiny"], "does not use 'tiny' anymore")
+    if (app / "libraries").exists():
+        problems.append("'remove' left libraries behind")
+    expect(app, ["add", address, "large", "--sources"], "added 'large' 0.1.0")
+    expect(app, ["run"], "14")
+    if "prebuilt" in listing.read_text(encoding="utf-8"):
+        problems.append("'add --sources' got libraries")
+    shutil.rmtree(app / "libraries")
+    listing.write_text('Project project = Project\n{\n    name = "app",\n    definitions = ["TINY_NO_TEN"],\n};\n', encoding="utf-8", newline="\n")
+    expect(app, ["add", address, "large"], "the project defines 'TINY_NO_TEN', which changes the package, so this gets source files")
+    expect(app, ["run"], "3")
+    del os.environ["TEMPRA_PREBUILT"]
+    expect(packages / "tiny", ["pack", "--nothing"], "do not fit 'tempra pack'", 2)
 
 
 if __name__ == "__main__":

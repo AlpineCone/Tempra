@@ -191,6 +191,10 @@ expectMessage done
 picture editor.png
 wait 300
 
+# The mouse selects what it wrote, which tests/projects.txt also copies.
+selectOutput all 3 shapes
+picture output.png
+
 # With arguments, in another folder, and with an environment variable.
 press Menu Run
 press Arguments and folder…
@@ -222,12 +226,15 @@ press main.tempra
 key ctrl+a
 type import std.console;
 key enter
-type void main() { console.printLine("hello {console.readLine() ?? "nobody"}"); }
+type void main() { console.printLine("Who is it?"); console.printLine("hello {console.readLine() ?? "nobody"}"); }
 expect console.printLine("hello {console.readLine() ?? "nobody"}"); }
 press Run
 expectSeen Type something for the program, and press Enter
 press Type something for the program, and press Enter
-type Ada
+type A
+expectOutput Who is it?
+selectOutput Who
+type da
 key enter
 expectOutput hello Ada
 expectMessage done

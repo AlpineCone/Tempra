@@ -41,6 +41,7 @@ struct ProjectPackage
     std::string folder{};
     std::string commit{};
     std::string hash{};
+    std::string prebuilt{}; ///< The number that Git has for the folder of the sources. Empty if those are here.
 };
 
 struct Project : ProjectParts
@@ -55,6 +56,7 @@ struct Project : ProjectParts
     std::vector<std::string> includeFolders;
     std::vector<std::string> definitions;
     std::vector<SourceGroup> groups; ///< Also those of the packages.
+    std::vector<Prebuilt> prebuilts; ///< Its own, or those of the packages.
     bool loadsLibraries = false;
     WarningLevel warnings = WarningLevel::Usual;
     std::set<std::string> packageFiles; ///< Those of `files` that belong to a package.
@@ -76,6 +78,9 @@ struct ProjectGraph
     std::deque<Package> packages; ///< The first one is the project.
     std::vector<std::filesystem::path> files; ///< Each `project.tempra` that was read.
 };
+
+/// The output that has everything others can import. Null if it is not clear which one that is.
+const ProjectOutput* libraryOf(const Project& project);
 
 /// The folder with `project.tempra` that a folder belongs to, if there is one.
 std::optional<std::filesystem::path> findProject(const std::filesystem::path& start);

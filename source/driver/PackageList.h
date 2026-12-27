@@ -20,6 +20,8 @@ public:
     bool remove(const std::string& name);
     /// Changes one field of a package, such as `hash`.
     bool set(const std::string& name, const std::string& field, const std::string& value);
+    /// Takes away one field of a package, if it is there.
+    bool clear(const std::string& name, const std::string& field);
 
     /// Writes the file. Prints what is wrong if that fails.
     bool save() const;

@@ -132,6 +132,7 @@ jobs:
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor looking
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor helping
           bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor cpp
+          bash ../ide/tests/editor.sh "$(ls -d "$PWD"/../compiler/tempra*)" ../ide/build/O2/tempraEditor lists
       - name: Use the editor on Wayland
         if: runner.os == 'Linux'
         run: |
@@ -141,7 +142,7 @@ jobs:
           if [ ! -S wayland/$WAYLAND_DISPLAY ]; then cat weston.log; exit 1; fi
           mkdir filesOnWayland && cd filesOnWayland
           # Without a DISPLAY there is no X11 that the editor could take instead.
-          for script in editor looking helping; do
+          for script in editor looking helping lists; do
             env -u DISPLAY bash ../ide/tests/editor.sh "$PWD/../compiler/tempra" ../ide/build/O2/tempraEditor $script
           done
       - name: Debug with the editor

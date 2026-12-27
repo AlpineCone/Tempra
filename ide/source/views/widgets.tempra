@@ -69,6 +69,7 @@ public struct Interface
     public uint32 clicks = 0;
     /// What was typed for the field that is focused, or for a dialog.
     public List<Input> inputs = [];
+    bool hadInputs = false; // When this picture began.
     /// The field that gets what is typed, or 0 for the code.
     public uint64 focused = 0;
     /// What the mouse was pressed on, until it is released.
@@ -109,15 +110,16 @@ public struct Interface
         named.clear();
         typingArea = null;
         isAbove = false;
+        hadInputs = !inputs.isEmpty;
     }
 
     /// Forgets what happened, because all of it was used.
     public void finish() var
     {
         drawHint();
-        if (wasPressed || wasReleased || wasRightPressed || wasMiddlePressed || !inputs.isEmpty)
+        if (wasPressed || wasReleased || wasRightPressed || wasMiddlePressed || hadInputs)
         {
-            // What was drawn before the click was noticed can be out of date.
+            // What was drawn before the click or the key was noticed can be out of date.
             drawAgainAt(now);
         }
         wheelX = 0;
@@ -365,6 +367,19 @@ public struct Interface
         return button(number, area, icon, "", ButtonLook { iconSize = size, color = look.theme.faint, hint = hint });
     }
 
+    /// The same for a row of a list, which can be partly outside of it.
+    public bool rowButton(uint64 number, shapes.Area area, shapes.Area limit, icons.Icon icon, ButtonLook style) var
+    {
+        if (isOver(limit))
+        {
+            return button(number, area, icon, "", style);
+        }
+        // What the list hides is not in the way of what lies there.
+        name(style.hint, area.common(limit));
+        screen.drawIcon(icon, area, of(style.iconSize), style.color ?? look.theme.text);
+        return false;
+    }
+
     /// Takes a button of the right width off the right side of a bar. Returns whether it was clicked.
     public bool buttonAtRight(var shapes.Area bar, str label, ?icons.Icon icon, ButtonLook style) var
     {
@@ -554,6 +569,17 @@ public struct Interface
         }
         content.draw(var screen, look, area, invitation, hasFocus, isBlinkOn);
         return isDone;
+    }
+
+    /// How many rows the arrow keys go down, or up below 0.
+    public int32 takeSteps() var
+    {
+        var int32 steps = 0;
+        while (takeKey(.Up)) { steps -= 1; }
+        while (takeKey(.Down)) { steps += 1; }
+        while (takeKey(.PageUp)) { steps -= 8; }
+        while (takeKey(.PageDown)) { steps += 8; }
+        return steps;
     }
 
     /// Takes a key out of those that were pressed, if it is there.

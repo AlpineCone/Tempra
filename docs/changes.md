@@ -8,6 +8,12 @@
 
 - `.{ x = 1 }` and `.(1)` make a value of the type that is wanted, without its name: `List<Point> path = [.{ x = 1 }, .{ x = 5 }];`. `new .(1)` does the same for a pointer. The name can still be written.
 
+**Packages**
+
+- `tempra add sdl` gets a library that is compiled already, and the first build no longer takes minutes. All packages in [TempraPackages](https://github.com/AlpineCone/TempraPackages) have [compiled libraries](reference.md#compiled-libraries) for Linux, Windows, macOS, Android and the web. `--sources` gets the source files, as before.
+- `tempra update sdl --prebuilt` changes a project that has the source files, and `--sources` changes back.
+- `tempra pack` compiles a package for others, for one target after the other.
+
 **Compiler**
 
 - clangd is a part of the compiler. `tempra clangd` runs it, for every editor that wants to help with C and C++.
@@ -23,6 +29,13 @@
 **Editor**
 
 - C and C++ get the same help as Tempra: suggestions, explanations, parameters, problems and what mends them, colors by meaning, hints, going to declarations, all uses, callers, and renaming. Projects of Tempra need no settings for that. Files without a project get it too, with the headers that the compiler brings along.
+- *File > Packages…* fits into every window. What the project uses and what can be added are in one list that scrolls, and the field above it searches both.
+- `Delete` moves the chosen file or folder in the list on the left to the trash, after a question that Enter confirms. `Shift+Delete` deletes it for good, and `F2` renames it. The arrow keys go through the list, open and close folders, and Enter opens a file. All of this also works in the window that opens a folder. Letters typed after a click on a file still go to the code.
+- The arrow keys and Enter work in every menu, and Left and Right go to the next one.
+- Tabs that do not fit scroll with the wheel and with two arrows, and the chosen one is always visible. The projects on the start page scroll too, and the bar of the suggestions can be dragged.
+- The mouse selects text in *Output*: a double click takes a word, a third one the line, and `Shift` with a click makes it longer. `Ctrl+C` or the right mouse button copies it, and `Ctrl+A` selects everything. If you have scrolled up or are selecting something, new lines no longer move the text away.
+- Buttons are as wide as their text in every size and font. In some sizes, those of the lower part ended in `…`, as in `Out…`.
+- In a small window, the buttons at the top, the bar that finds text, the search in all files and the settings take less room, so that nothing is cut off.
 
 ## 0.1.1
 

@@ -7,6 +7,7 @@
 #include "driver/Explain.h"
 #include "driver/Format.h"
 #include "driver/Packages.h"
+#include "driver/Prebuilt.h"
 #include "driver/Project.h"
 #include "driver/Upgrade.h"
 #include "server/LanguageServer.h"
@@ -45,15 +46,20 @@ Other commands:
   add      Add a package to the project: tempra add <name>, for those in 'tempra add --list'.
            Or tempra add <git address> [folder in it] [--version <tag, branch or
            commit>], or
-           tempra add <folder> for a project on this computer
+           tempra add <folder> for a project on this computer. Files in C and C++ come as a
+           library that is compiled already, if there is one. With --sources, they come as
+           source files. With --target <target>, the library for that comes too
   update   Get newer versions of the packages, or only of one: tempra update [<name> [version]].
-           With --missing, get exactly those that the project lists and does not have
+           With --missing, get exactly those that the project lists and does not have.
+           --sources and --prebuilt change between source files and libraries
   packages List what the project uses, also through other packages
   outputs  List the programs and libraries that the project builds
   compile-commands
            Write build/compile_commands.json, which tells clangd and others how the C and C++ files
            of the project are compiled. With files, print the same for those
   remove   Take a package out of the project: tempra remove <name>
+  pack     Compile the C and C++ files of this package into a library that others can use:
+           tempra pack [--target <target>] [-o <folder>] [--setting <macro that would change it>]
   explain  Explain an error with an example, by the name behind it: tempra explain immutable.
            Without a name, it lists all of them
   language-server
@@ -100,7 +106,7 @@ int showGraph(const Options& options, std::string_view name)
 }
 
 constexpr std::string_view Commands[] = {"build", "run", "debug", "test", "check", "format", "docs", "new", "add", "update", "packages",
-    "outputs", "compile-commands", "remove", "vendor", "explain", "language-server", "clangd", "debug-adapter", "version", "upgrade", "graph", "help"};
+    "outputs", "compile-commands", "remove", "pack", "vendor", "explain", "language-server", "clangd", "debug-adapter", "version", "upgrade", "graph", "help"};
 
 /// A short answer to a command that does not exist, because the whole help would hide the mistake.
 int explainUnknown(const std::string& command)
@@ -193,6 +199,10 @@ int main(int count, char** values)
     if (command == "remove")
     {
         return removePackage(arguments);
+    }
+    if (command == "pack")
+    {
+        return packPackage(arguments);
     }
     if (command == "explain")
     {

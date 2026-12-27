@@ -4,6 +4,7 @@
 #include "c/Clang.h"
 #include "text/Diagnostics.h"
 
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -23,6 +24,21 @@ struct SourceGroup
     std::vector<std::string> flags;
 };
 
+/// The files in C of a package, compiled by somebody else. `prebuilt.txt` in its folder describes them.
+struct Prebuilt
+{
+    struct Library
+    {
+        std::string hash; ///< Of the file.
+        bool usesCpp = false;
+    };
+
+    std::string name; ///< That of the package.
+    std::string folder;
+    std::map<std::string, Library> libraries; ///< By the names of their targets.
+    std::vector<std::string> settings; ///< Patterns for macros that would have changed the files.
+};
+
 /// What the user asks for on the command line.
 struct Options
 {
@@ -38,7 +54,9 @@ struct Options
     std::vector<std::string> cSources;
     std::set<std::string> quietSources; ///< Those of `cSources` whose warnings nobody here can fix.
     std::vector<SourceGroup> groups; ///< Their files stand in `cSources` too.
+    std::vector<Prebuilt> prebuilts; ///< `usePrebuilts` finds their libraries.
     std::vector<std::string> objects; ///< Also libraries that have a path.
+    std::vector<std::string> wholeLibraries; ///< Those of the packages, from which every object file is taken.
     std::vector<std::string> libraries; ///< Names, as in `-lm`.
     std::vector<std::string> frameworks;
     std::vector<std::string> includePaths;

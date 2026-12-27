@@ -36,6 +36,19 @@ void showSuggestions(this var app.App editor, shapes.Area area)
         editor.suggestions.rows.scrollBy(editor.ui.wheelY * editor.ui.of(72));
         editor.ui.drawAgainAt(editor.ui.now);
     }
+    val all = cast<float32>(editor.suggestions.shownCount) * editor.ui.of(24);
+    val shown = editor.suggestions.rows.area;
+    if (all > shown.height)
+    {
+        val bar = shapes.Area { x = shown.right - editor.ui.of(8), y = shown.y, width = editor.ui.of(12), height = shown.height };
+        val before = editor.suggestions.rows.scroll;
+        val scroll = editor.ui.scrollBar(widgets.numberOf("suggestionsScroll"), bar, before, shown.height, all);
+        if (scroll != before)
+        {
+            editor.suggestions.rows.scrollBy(before - scroll);
+            editor.ui.drawAgainAt(editor.ui.now);
+        }
+    }
     val about = editor.suggestions.aboutArea;
     if (about.width > 0)
     {

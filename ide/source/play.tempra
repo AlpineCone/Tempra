@@ -13,6 +13,8 @@
 //     hold 100 200             moves the mouse to a point
 //     pressAt 100 200          the same with a click
 //     drag 230 300 400 300     presses at the first point and lets go at the second one
+//     wheel 230 300 -3         turns the wheel there, down below 0
+//     selectOutput some text   pulls the mouse over this text in the output
 //     grab 230 300             presses there, and holds until there is 'letGo'
 //     wait 500                 milliseconds
 //     picture /tmp/name.png
@@ -38,6 +40,7 @@
 import app;
 import drawing.shapes;
 import input;
+import pages.outputPage;
 import picture;
 import std.console;
 import std.files;
@@ -154,15 +157,12 @@ public struct Player
             }
             "drag" =>
             {
-                val start = pointFrom(rest);
-                val end = pointFrom(afterWords(rest, 2));
-                _ = editor.handle(.Move(start));
-                editor.draw();
-                _ = editor.handle(.Press(start, .Left, 1, window.Modifiers {}));
-                editor.draw();
-                _ = editor.handle(.Move(end));
-                editor.draw();
-                _ = editor.handle(.Release(end, .Left));
+                pull(var editor, pointFrom(rest), pointFrom(afterWords(rest, 2)));
+            }
+            "selectOutput" =>
+            {
+                val found = editor.areaInOutput(rest) ?? return stop(step);
+                pull(var editor, shapes.Point { x = found.x, y = found.center.y }, shapes.Point { x = found.right, y = found.center.y });
             }
             "grab" =>
             {
@@ -171,6 +171,11 @@ public struct Player
                 editor.draw();
                 _ = editor.handle(.Press(place, .Left, 1, window.Modifiers {}));
                 editor.draw();
+            }
+            "wheel" =>
+            {
+                val lines = afterWords(rest, 2).trim().parse<float32>() catch (_) 0;
+                _ = editor.handle(.Wheel(pointFrom(rest), 0, lines, window.Modifiers {}));
             }
             "letGo" => _ = editor.handle(.Release(editor.ui.pointer, .Left)),
             "picture" => editor.savePicture(rest),
@@ -210,6 +215,18 @@ void click(var app.App editor, shapes.Area area, window.MouseButton button)
     editor.draw();
     _ = editor.handle(.Release(area.center, button));
     editor.draw();
+}
+
+/// Presses at one point and lets go at another one.
+void pull(var app.App editor, shapes.Point start, shapes.Point end)
+{
+    _ = editor.handle(.Move(start));
+    editor.draw();
+    _ = editor.handle(.Press(start, .Left, 1, window.Modifiers {}));
+    editor.draw();
+    _ = editor.handle(.Move(end));
+    editor.draw();
+    _ = editor.handle(.Release(end, .Left));
 }
 
 /// Where something with this name is. What lies above the others is drawn last, and the list of

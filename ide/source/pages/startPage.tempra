@@ -13,14 +13,21 @@ internal void showStart(this var app.App editor, shapes.Area area)
     val colors = editor.ui.look.theme;
     editor.ui.screen.fill(area, colors.background);
     val count = editor.settings.projects.length;
-    val listHeight = editor.ui.of(if (count == 0) 0 else 44 + cast<float32>(count) * 40);
+    // If the window is too low for all of them, the list scrolls. The logo makes room for it first.
+    val wanted = editor.ui.of(if (count == 0) 0 else 32 + cast<float32>(count) * 40);
+    val hasLogo = area.height > editor.ui.of(312) + min(wanted, editor.ui.of(152)) + editor.ui.of(8);
+    val head = editor.ui.of(if (hasLogo) 312 else 252);
+    val listHeight = min(wanted, max(area.height - head - editor.ui.of(8), editor.ui.of(if (count == 0) 0 else 72)));
     val middle = (area.x + area.width / 2).round();
-    var top = (area.y + max(area.height - editor.ui.of(292) - listHeight, 0) / 2.2).round();
-    val logoSize = editor.ui.of(60);
-    val logo = shapes.Area { x = middle - logoSize / 2, y = top, width = logoSize, height = logoSize };
-    editor.ui.screen.drawIcon(.LogoBar, logo, logoSize, colors.accent);
-    editor.ui.screen.drawIcon(.LogoAnvil, logo, logoSize, colors.text);
-    top += editor.ui.of(76);
+    var top = (area.y + max(area.height - head - listHeight, 0) / 2.2).round();
+    if (hasLogo)
+    {
+        val logoSize = editor.ui.of(60);
+        val logo = shapes.Area { x = middle - logoSize / 2, y = top, width = logoSize, height = logoSize };
+        editor.ui.screen.drawIcon(.LogoBar, logo, logoSize, colors.accent);
+        editor.ui.screen.drawIcon(.LogoAnvil, logo, logoSize, colors.text);
+    }
+    top += editor.ui.of(if (hasLogo) 76 else 16);
     val large = editor.ui.look.large;
     val title = "Welcome to Tempra";
     val width = editor.ui.screen.widthOf(title, large);
@@ -68,14 +75,17 @@ void showKnownProjects(this var app.App editor, shapes.Area area)
     var ?usize opened = null;
     var ?usize forgotten = null;
     val count = editor.settings.projects.length;
-    for (i in 0..count)
+    // The bar has its room beside the rows, so that they stay below the cards.
+    rest.width += editor.ui.of(12);
+    val list = editor.ui.startList(widgets.numberOf("knownScroll"), var editor.startRows, rest, editor.ui.of(40), count);
+    for (i in editor.startRows.first..editor.startRows.end)
     {
         val index = count - 1 - i;
-        val place = rest.takeTop(editor.ui.of(40));
+        val place = editor.startRows.areaOf(i);
         var row = place;
         val close = widgets.inMiddle(row.takeRight(editor.ui.of(32)), editor.ui.of(24));
-        val touch = editor.ui.touchable(widgets.numberOf("known", index), row);
-        val isOver = editor.ui.isOver(place);
+        val touch = editor.ui.touchable(widgets.numberOf("known", index), row.common(list));
+        val isOver = editor.ui.isOver(place.common(list));
         if (isOver)
         {
             editor.ui.screen.fillRound(place, editor.ui.of(6), colors.raised);
@@ -92,11 +102,12 @@ void showKnownProjects(this var app.App editor, shapes.Area area)
             names.append(paths.fileName(folder));
         }
         val folder = together.folders[0].clone();
-        editor.ui.name(names, row);
+        editor.ui.name(names, row.common(list));
         _ = row.takeTop(editor.ui.of(3));
         editor.ui.write(row.takeTop(editor.ui.of(18)), names, colors.text);
         editor.ui.writeSmall(row.takeTop(editor.ui.of(16)), folder, colors.faint);
     }
+    editor.ui.endList();
     if (forgotten != null)
     {
         _ = editor.settings.projects.removeAt(forgotten);

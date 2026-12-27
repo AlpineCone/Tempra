@@ -154,10 +154,11 @@ Project project = Project
 ```
 tempra add sdl                                      Copy it into the project and list it
 tempra add https://github.com/somebody/lines        The same from any Git repository
+tempra add sdl --sources                            Compile it with the program
 tempra update                                       Fetch newer versions
 ```
 
-A package brings along the packages that it needs, and a static library contains them. Nothing is ever downloaded during a build.
+These libraries are compiled already, for every system. A package brings along the packages that it needs, and a static library contains them. Nothing is ever downloaded during a build.
 
 `tempra debug` builds a program and runs it in GDB or LLDB, whichever the system has, and shows them how to print lists, maps, texts and enums. `tempra debug-adapter` does the same for editors that know the Debug Adapter Protocol.
 
