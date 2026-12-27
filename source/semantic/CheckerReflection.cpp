@@ -1,4 +1,5 @@
 #include "semantic/Checker.h"
+#include "semantic/Floats.h"
 
 #include <algorithm>
 #include <format>
@@ -104,7 +105,8 @@ Expr* Checker::describeType(const Type* type, SourceRange range)
             structExpr(coreType("TypeInfo"),
                 {kind, textExpr(toString(type), types.text, {}), numberExpr(layout.size, types.usize),
                     numberExpr(layout.alignment, types.usize), numberExpr(type->bits, types.find("uint32")), listExpr(fieldType, fields),
-                    listExpr(variantType, variants), booleanExpr(isCopyable(type), {})}));
+                    listExpr(variantType, variants), booleanExpr(isCopyable(type), {}),
+                    numberExpr(type->is(TypeKind::Float) ? fractionBitsOf(type) : 0, types.find("uint32"))}));
     }
     Expr* expr = make(ExprKind::Global, known->type, range);
     expr->global = known;
