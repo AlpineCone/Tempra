@@ -46,6 +46,29 @@ namespace tempra
 namespace
 {
 
+/// What a linker gets to take all object files of a library, and not only those that somebody asks for. Some only
+/// have functions that run at the start of the program. What nobody uses goes away later.
+std::vector<std::string> wholeLibraries(const LinkOptions& options, const llvm::Triple& triple)
+{
+    std::vector<std::string> arguments;
+    for (const std::string& path : options.wholeLibraries)
+    {
+        if (triple.isWindowsMSVCEnvironment())
+        {
+            arguments.push_back("-wholearchive:" + path);
+        }
+        else if (triple.isOSDarwin())
+        {
+            arguments.insert(arguments.end(), {"-force_load", path});
+        }
+        else
+        {
+            arguments.insert(arguments.end(), {"--whole-archive", path, "--no-whole-archive"});
+        }
+    }
+    return arguments;
+}
+
 /// Links a program that runs without an operating system.
 bool linkBare(const LinkOptions& options, llvm::raw_ostream& stream)
 {
@@ -110,6 +133,8 @@ bool linkLinux(const LinkOptions& options, const llvm::Triple& triple, std::stri
     }
     command.push_back(folder + "/start.o");
     command.insert(command.end(), options.objects.begin(), options.objects.end());
+    const std::vector<std::string> whole = wholeLibraries(options, triple);
+    command.insert(command.end(), whole.begin(), whole.end());
     for (const std::string& name : options.libraries)
     {
         // These are parts of the library itself.
@@ -158,6 +183,8 @@ bool linkGlibc(const LinkOptions& options, const llvm::Triple& triple, std::stri
         command.emplace_back("-s");
     }
     command.insert(command.end(), options.objects.begin(), options.objects.end());
+    const std::vector<std::string> whole = wholeLibraries(options, triple);
+    command.insert(command.end(), whole.begin(), whole.end());
     for (const std::string& name : options.libraries)
     {
         if (!isPartOfGlibc(name))
@@ -195,6 +222,8 @@ bool linkAndroid(const LinkOptions& options, const llvm::Triple& triple, std::st
         command.emplace_back("-s");
     }
     command.insert(command.end(), options.objects.begin(), options.objects.end());
+    const std::vector<std::string> whole = wholeLibraries(options, triple);
+    command.insert(command.end(), whole.begin(), whole.end());
     for (const std::string& name : options.libraries)
     {
         const std::string own = folder + "/lib" + name + ".so";
@@ -236,6 +265,8 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     }
     command.push_back(folder + (options.isShared ? "/startLibrary.o" : "/start.o"));
     command.insert(command.end(), options.objects.begin(), options.objects.end());
+    const std::vector<std::string> whole = wholeLibraries(options, triple);
+    command.insert(command.end(), whole.begin(), whole.end());
     if (options.usesCpp && !addCpp(triple, folder, command, problem))
     {
         return false;
@@ -327,6 +358,8 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
         command.emplace_back("-s");
     }
     std::vector<std::pair<std::string, std::unique_ptr<llvm::MemoryBuffer>>> scripts;
+    const std::vector<std::string> whole = wholeLibraries(options, triple);
+    command.insert(command.end(), whole.begin(), whole.end());
     for (const std::string& object : options.objects)
     {
         if (llvm::sys::path::extension(object) != ".js")
@@ -427,6 +460,8 @@ bool linkMacos(const LinkOptions& options, const llvm::Triple& triple, std::stri
         command.insert(command.end(), {"-dylib", "-install_name", "@rpath/" + llvm::sys::path::filename(options.output).str()});
     }
     command.insert(command.end(), options.objects.begin(), options.objects.end());
+    const std::vector<std::string> whole = wholeLibraries(options, triple);
+    command.insert(command.end(), whole.begin(), whole.end());
     for (const std::string& name : options.libraries)
     {
         if (!llvm::is_contained({"m", "c", "pthread", "dl", "util", "System"}, name))
@@ -584,6 +619,10 @@ bool link(const LinkOptions& given, const llvm::Triple& triple, std::string& pro
         arguments.insert(arguments.end(), {"-Xlinker", "-T", "-Xlinker", options.script});
     }
     arguments.insert(arguments.end(), options.objects.begin(), options.objects.end());
+    for (const std::string& argument : wholeLibraries(options, triple))
+    {
+        arguments.insert(arguments.end(), {"-Xlinker", argument});
+    }
     for (const std::string& library : options.libraries)
     {
         if (!triple.isOSWindows() || !isPartOfGlibc(library))

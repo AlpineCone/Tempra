@@ -438,7 +438,8 @@ def test_prebuilt(folder, expect, change, problems) -> None:
     header = "#ifdef TINY_NO_TEN\nenum { ten = 0 };\n#else\nenum { ten = 10 };\n#endif\nint tiny(void);\n"
     write_project(packages / "tiny", 'Project project = Project\n{\n    name = "tiny",\n    includeFolders = ["include"],\n'
         '    parts = [Part { files = ["c/*.c"], includeFolders = ["c"] }],\n};\n',
-        include__tiny_h=header, c__secret_h="#define SECRET 1\n", c__tiny_c='#include <tiny.h>\n#include "secret.h"\nint tiny(void) { return ten + SECRET; }\n',
+        include__tiny_h=header, c__secret_h="#define SECRET 1\n", c__start_c='#include <stdio.h>\n__attribute__((constructor)) static void start(void) { puts("started"); }\n',
+        c__tiny_c='#include <tiny.h>\n#include "secret.h"\nint tiny(void) { return ten + SECRET; }\n',
         LICENSE_txt="Free\n", tests__notes_txt="Not for programs\n")
     # This one has C++ and Tempra in it too.
     write_project(packages / "large", 'Project project = Project\n{\n    name = "large",\n    includeFolders = ["."],\n    files = ["large.cpp"],\n'
@@ -487,6 +488,8 @@ def test_prebuilt(folder, expect, change, problems) -> None:
         problems.append(f"packages with libraries have {sorted(there)}")
     for level in ("-O0", "-O2"):
         written = expect(app, ["run", level], "13")
+        if "started" not in written:
+            problems.append("a file that nobody asks for is missing in the program")
         if ".c" in written:
             problems.append(f"a package with a library was compiled:\n{written}")
     expect(app, ["check"], "")

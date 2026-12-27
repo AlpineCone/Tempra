@@ -157,7 +157,7 @@ bool finish(
     std::string problem;
     LinkOptions linking;
     linking.objects = pieces;
-    const bool hasC = !options.cSources.empty() || !options.objects.empty();
+    const bool hasC = !options.cSources.empty() || !options.objects.empty() || !options.wholeLibraries.empty();
     if (!compileRuntime(cOptions(options), options.target, !pieces.empty(), hasC, linking.objects, problem))
     {
         return fail("the runtime could not be compiled\n" + problem);
@@ -167,6 +167,7 @@ bool finish(
     linking.objects.insert(linking.objects.end(), options.objects.begin(), options.objects.end());
     if (options.target.kind == OutputKind::StaticLibrary)
     {
+        linking.objects.insert(linking.objects.end(), options.wholeLibraries.begin(), options.wholeLibraries.end());
         const std::string ending = triple.isOSWindows() ? ".obj" : ".o";
         const size_t made = 1 + runtimeCount; // Libraries are compiled in one piece.
         std::vector<std::pair<std::string, std::string>> members;
@@ -180,6 +181,7 @@ bool finish(
         }
         return makeArchive(members, options.output, triple, problem) || fail("cannot write '" + options.output + "': " + problem);
     }
+    linking.wholeLibraries = options.wholeLibraries;
     linking.usesCpp = options.usesCpp || std::ranges::any_of(options.cSources, isCppSource);
     linking.isSelfContained = options.isSelfContained;
     linking.isShared = options.target.kind == OutputKind::SharedLibrary;
@@ -489,6 +491,7 @@ bool compileChanges(const Options& options)
     }
     std::vector<std::string> files = watch.files();
     files.insert(files.end(), options.objects.begin(), options.objects.end());
+    files.insert(files.end(), options.wholeLibraries.begin(), options.wholeLibraries.end());
     if (!options.linkerScript.empty())
     {
         files.push_back(options.linkerScript);

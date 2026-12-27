@@ -54,8 +54,9 @@ struct Options
     std::vector<std::string> cSources;
     std::set<std::string> quietSources; ///< Those of `cSources` whose warnings nobody here can fix.
     std::vector<SourceGroup> groups; ///< Their files stand in `cSources` too.
-    std::vector<Prebuilt> prebuilts; ///< `usePrebuilts` puts them among the objects.
+    std::vector<Prebuilt> prebuilts; ///< `usePrebuilts` finds their libraries.
     std::vector<std::string> objects; ///< Also libraries that have a path.
+    std::vector<std::string> wholeLibraries; ///< Those of the packages, from which every object file is taken.
     std::vector<std::string> libraries; ///< Names, as in `-lm`.
     std::vector<std::string> frameworks;
     std::vector<std::string> includePaths;

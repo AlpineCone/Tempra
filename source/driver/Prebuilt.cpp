@@ -246,7 +246,7 @@ bool usePrebuilts(Options& options)
                 std::format(
                     "'tempra update --missing{}' gets the right one", options.targetName.empty() ? "" : " --target " + options.targetName));
         }
-        options.objects.push_back(path);
+        options.wholeLibraries.push_back(path);
     }
     return true;
 }
