@@ -406,43 +406,59 @@ private:
         const Place& place = operand.place;
         const Variable* variable = place.variable != None ? &graph->variables[place.variable] : nullptr;
         const std::string name = quotedName(*graph, place);
-        const std::string copyHint = "write '&' for a pointer to it, or make a copy";
+        const std::string copy = copyOf(*graph, place, operand.type);
+        const std::string copyHint = copy.empty() ? "write '&' before it for a pointer to it, or make a copy"
+                                                  : std::format("write {} for a copy, or '&' before it for a pointer to it", copy);
+        const char* const rule = "a value that is moved gets a new owner, and only its current owner can move it";
         switch (why)
         {
         case Fixed::No: break;
         case Fixed::Lent:
             if (isCapture(*graph, place))
             {
-                report(
-                    *graph, range, std::format("{} cannot be given away here, because this short function may run again", name), copyHint);
+                report(*graph, range, std::format("{} cannot be moved here, because this short function may run again", name), copyHint)
+                    .explain("moved-value");
             }
             else if (variable->isAddress && variable->isParameter && place.steps.size() == 1)
             {
-                report(*graph, range, std::format("{} belongs to the caller and cannot be given away", name),
-                    variable->local != nullptr && variable->local->isThis ? "a method that ends with 'own' takes over its object"
-                                                                          : "write 'own' before the parameter to take it over");
+                report(*graph, range, std::format("{} is borrowed from the caller and cannot be moved", name),
+                    variable->local != nullptr && variable->local->isThis
+                        ? "write 'own' after the parameters of the method, which then takes over its object"
+                        : std::format("write 'own' before the type of the parameter to take it over{}",
+                              copy.empty() ? "" : std::format(", or {} for a copy", copy)))
+                    .note("{}", rule)
+                    .at(variable->range,
+                        variable->local != nullptr && variable->local->isThis ? "" : std::format("{} is declared here without 'own'", name))
+                    .explain("moved-value");
             }
             else
             {
                 const bool isOfCase = variable->local != nullptr && variable->local->isOfCase &&
                     (place.steps.size() == 1 || (place.steps.size() == 2 && place.steps[1].kind == StepKind::Some));
-                report(*graph, range, std::format("{} is only borrowed here and cannot be given away", name),
-                    isOfCase ? "write 'switch (own ...)' to take everything out of the value" : copyHint);
+                report(*graph, range, std::format("{} is only borrowed here and cannot be moved", name),
+                    isOfCase ? "write 'switch (own ...)' to move everything out of the value" : copyHint)
+                    .note("{}", rule)
+                    .explain("moved-value");
             }
             break;
         case Fixed::Element:
-            report(*graph, range, "an element cannot be taken out of its list like this", "swap it with another value, or make a copy");
+            report(*graph, range, "an element cannot be moved out of its list, because that would leave a gap",
+                copy.empty() ? "take it out with a method such as 'remove', use '&' before it for a pointer to it, or make a copy"
+                             : std::format("write {} for a copy, or take it out with a method such as 'remove'", copy))
+                .explain("moved-value");
             break;
         case Fixed::Global:
-            report(*graph, range, std::format("{} belongs to the whole program and cannot be given away", name), copyHint);
+            report(*graph, range, std::format("{} is a global variable and cannot be moved", name), copyHint).explain("moved-value");
             break;
         case Fixed::Destructor:
-            report(*graph, range, std::format("{} cannot be taken out, because the destructor needs it", name),
-                "a method that ends with 'own' can leave out the destructor with 'discard this;'");
+            report(*graph, range, std::format("{} cannot be moved, because the destructor of its object needs it", name),
+                "write 'discard this;' after it in a method that ends with 'own', which leaves out the destructor")
+                .explain("destructor");
             break;
         case Fixed::Optional:
-            report(*graph, range, std::format("{} cannot be taken out of a value that may be null", name),
-                "give the whole value to a new variable first");
+            report(*graph, range, std::format("{} cannot be moved out of a value that may be null", name),
+                "move the whole value into a new variable first")
+                .explain("moved-value");
             break;
         }
     }
@@ -516,22 +532,40 @@ private:
         const std::string name = quotedName(*graph, missing.place);
         if (const std::optional<SourceRange> moved = findMove(reportBlock, reportAction, part))
         {
+            const std::string copy = copyOf(*graph, missing.place, missing.type);
+            const char* const rule = "a value has one owner; to assign it, to return it or to pass it to an 'own' parameter moves it";
             if (moved->begin == range.begin && moved->end == range.end)
             {
-                report(*graph, range, std::format("{} is given away here again and again", name), "a loop can give a value away only once");
+                report(*graph, range, std::format("{} is moved in an earlier pass of this loop", name),
+                    copy.empty() ? "move it after the loop, or make a copy in every pass" : std::format("write {} to pass on a copy", copy))
+                    .note("{}", rule)
+                    .explain("moved-value");
                 return;
             }
             const uint32_t line = lineOf(*graph, *moved);
             const bool isSame = line == lineOf(*graph, range);
-            report(*graph, range, std::format("{} was given away {}", name, isSame ? "before this" : std::format("in line {}", line)),
-                "make a copy there, or borrow it with '&'");
+            report(*graph, range, std::format("{} was moved {}", name, isSame ? "before this" : std::format("in line {}", line)),
+                copy.empty() ? "make a copy there, or borrow it with '&'" : std::format("write {} there to pass on a copy", copy))
+                .at(*moved, std::format("{} is moved here", name))
+                .note("{}", rule)
+                .explain("moved-value");
             return;
         }
-        const bool isThis = graph->variables[missing.place.variable].isPlaceOfCaller;
-        report(*graph, range,
-            isThis ? std::format("{} is used before the constructor has set it", missing.place.steps.empty() ? "'this'" : name)
-                   : std::format("{} may have no value here", name),
-            isThis ? "" : "set it on every way that leads here");
+        const Variable& variable = graph->variables[missing.place.variable];
+        if (variable.isPlaceOfCaller)
+        {
+            const bool isAll = missing.place.steps.empty();
+            report(*graph, range,
+                std::format(
+                    "{} is used before the constructor has given {} a value", isAll ? "'this'" : name, isAll ? "every field" : "it"),
+                isAll ? "give every field a value first" : std::format("write '{} = ...;' before this", nameOf(*graph, missing.place)))
+                .explain("constructor");
+            return;
+        }
+        report(*graph, range, std::format("{} may have no value here", name),
+            "give it a value where it is declared, or on every way that leads here")
+            .at(variable.range, variable.isLate ? std::format("{} is declared here without a value", name) : "")
+            .explain("uninitialized");
     }
 
     /// Something needs the value in a place, or only the way to it.
@@ -636,8 +670,10 @@ private:
         const Variable& variable = graph->variables[place.variable];
         if (isReporting && place.steps.empty() && variable.isLate && !variable.isMutable && known.maybeThere[found.part])
         {
-            report(*graph, range, std::format("'{}' may have a value already, and cannot change", variable.name),
-                std::format("write 'var' in its declaration in line {}", lineOf(*graph, variable.range)));
+            report(*graph, range, std::format("'{}' may have a value already and is immutable", variable.name),
+                std::format("declare '{}' with 'var'", variable.name))
+                .at(variable.range, std::format("'{}' is declared here without 'var'", variable.name))
+                .explain("immutable");
         }
         set(known, found.part, true);
     }
@@ -668,8 +704,9 @@ private:
                 if (const uint32_t gone = firstGone(known, found.part); gone != None)
                 {
                     report(*graph, action.range,
-                        std::format("the constructor does not always set {}", quotedName(*graph, parts[gone].place)),
-                        "every field needs a value, here or in its declaration");
+                        std::format("the constructor does not always give {} a value", quotedName(*graph, parts[gone].place)),
+                        "set it on every way through the constructor, or give it a value where it is declared")
+                        .explain("constructor");
                 }
             }
             break;

@@ -130,6 +130,19 @@ std::string libraryModuleWith(std::string_view method, std::string_view type)
     return {};
 }
 
+std::string libraryModuleNamed(std::string_view name)
+{
+    for (const LibraryModule* each = LibraryModules; each->name != nullptr; ++each)
+    {
+        const std::string_view full = each->name;
+        if (full.ends_with(name) && full.size() > name.size() && full[full.size() - name.size() - 1] == '.')
+        {
+            return each->name;
+        }
+    }
+    return {};
+}
+
 std::string debuggerScript()
 {
     return folderOfLibrary() + "/debugger.py";

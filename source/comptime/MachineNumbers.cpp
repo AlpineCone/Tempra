@@ -266,7 +266,7 @@ void Machine::convertNumber(uint8_t* to, const uint8_t* from, const Type* target
         const APSInt number = loadNumber(from, source);
         const bool isKnown =
             std::ranges::any_of(info.variants, [&](const Variant& each) { return APSInt::compareValues(*each.value, number) == 0; });
-        require(isKnown, std::format("no value of {} has this number", info.name));
+        require(isKnown, std::format("no value of '{}' has this number", info.name));
         storeNumber(to, number.extOrTrunc(bitsOf(target)), target);
         return;
     }

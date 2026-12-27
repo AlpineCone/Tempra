@@ -896,14 +896,14 @@ const clang::FunctionDecl* CppReader::prepared(const clang::NamedDecl& declarati
             sema().DeduceTemplateArguments(const_cast<clang::FunctionTemplateDecl*>(generic), nullptr, QualType(), found, info, false) !=
                 clang::TemplateDeductionResult::Success)
         {
-            return fail("it is a template, and nothing tells its arguments");
+            return fail("it is a template, and its arguments cannot be found out from the call");
         }
         function = found;
     }
     auto* const known = const_cast<clang::FunctionDecl*>(function);
     if (known == nullptr || known->isInvalidDecl())
     {
-        return fail("the header has an error there");
+        return fail("the header has an error in its declaration");
     }
     std::string reason;
     if (known->isDeleted() || known->getAvailability(&reason) == clang::AR_Unavailable)
@@ -913,7 +913,7 @@ const clang::FunctionDecl* CppReader::prepared(const clang::NamedDecl& declarati
     if (known->getType()->castAs<clang::FunctionType>()->getCallConv() != clang::CC_C && !llvm::isa<clang::CXXMethodDecl>(known) &&
         !known->isExternC())
     {
-        return fail("it has a calling convention that is not supported yet");
+        return fail("its calling convention is not supported yet");
     }
     const llvm::StringRef name = known->getIdentifier() != nullptr ? known->getName() : "";
     if (known->hasAttr<clang::ReturnsTwiceAttr>() || name == "setjmp" || name == "_setjmp" || name == "sigsetjmp" || name == "alloca")
@@ -926,7 +926,7 @@ const clang::FunctionDecl* CppReader::prepared(const clang::NamedDecl& declarati
         const clang::Sema::SFINAETrap trap(sema());
         if (sema().CheckFunctionConstraints(known, satisfaction, end()) || !satisfaction.IsSatisfied)
         {
-            return fail("the type does not have what it requires");
+            return fail("the type does not meet the requirements that it has in C++");
         }
     }
     if (known->getReturnType()->isUndeducedType())
@@ -934,7 +934,7 @@ const clang::FunctionDecl* CppReader::prepared(const clang::NamedDecl& declarati
         const clang::Sema::SFINAETrap trap(sema());
         if (sema().DeduceReturnType(known, end(), false) || known->getReturnType()->isUndeducedType())
         {
-            return fail("its result is known only inside of it");
+            return fail("its result type is known only inside of it");
         }
     }
     if (known->isVariadic() && !known->isExternC())
@@ -1049,7 +1049,7 @@ std::optional<CppReader::Passed> CppReader::pass(QualType type, const std::strin
     const auto moved = [&](const std::string& value) { return std::format("static_cast<{}&&>({})", spell(plain), value); };
     if (target.isVolatileQualified() || (type->isReferenceType() && (target->isArrayType() || target->isFunctionType())))
     {
-        return fail("nothing here is passed like this");
+        return fail("Tempra has no way to pass this");
     }
     if (!hasName(spell(plain)))
     {
@@ -1120,7 +1120,7 @@ std::optional<CppReader::Result> CppReader::give(QualType type, const StructInfo
     }
     if (type->isReferenceType() && (target->isArrayType() || target->isFunctionType()))
     {
-        return fail("there is no such value here");
+        return fail("Tempra has no such value");
     }
     const std::string spelled = spell(plain);
     if (!hasName(spelled))

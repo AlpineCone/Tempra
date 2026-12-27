@@ -47,9 +47,11 @@ $ tempra run bill.tempra
 bill.tempra:5:48: error: expected ';', found '}'
   5 |     console.printLine("Let us split the bill.")
     |                                                ^
+    = help: end the statement with ';'
+1 error
 ```
 
-The compiler tells you the file, the line, and the place in the line. It did not run anything. A program with an error never starts, so nothing can go half wrong. Put the `;` back.
+The compiler tells you the file, the line, and the place in the line. Below, `help` says what to do. It did not run anything. A program with an error never starts, so nothing can go half wrong. Put the `;` back.
 
 ## Give names to values
 
@@ -85,10 +87,11 @@ Two things are not nice yet. Nobody pays 23.2375. And the 4 is there twice, so i
 ```
 ```console
 $ tempra run bill.tempra
-bill.tempra:10:51: error: 'float64' and 'int32' do not mix
+bill.tempra:10:51: error: 'float64' and 'int32' cannot be combined [mixed-types]
   10 |     console.printLine("Each of the {people} pays {total / people}.");
      |                                                   ^^^^^^^^^^^^^^
-     = help: use 'cast' on one of them
+     = help: convert one of them, as in 'cast<float64>(people)'
+1 error; 'tempra explain mixed-types' says more
 ```
 
 Every value has a *type*, which says what kind of thing it is. `84.50` has a fraction and is a `float64`. `4` is a whole number, an `int32`. Tempra does not mix the two by itself, because the difference matters: `7 / 2` is 3 for whole numbers, and 3.5 for those with a fraction. You say what you want with a `cast`, which turns a value into another type:

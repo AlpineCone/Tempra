@@ -87,7 +87,7 @@ bool Checker::requireAligned(const Expr* place)
         return true;
     }
     errorWithHint(place->range,
-        std::format("a pointer to {} must be aligned, and this place in a packed struct is not", quoted(place->type)),
+        std::format("a pointer to {} must be aligned, and this place in a packed struct may not be", quoted(place->type)),
         "copy it into a variable first");
     return false;
 }
@@ -98,7 +98,9 @@ bool Checker::checkBits(const Field& field, const Expr* value)
     {
         return true;
     }
-    error(value->range, "{} does not fit in the {} bits of '{}'", llvm::toString(*value->integer, 10), field.bitCount, field.name);
+    error(value->range, "{} does not fit in the {} bits of '{}'", llvm::toString(*value->integer, 10), field.bitCount, field.name)
+        .help("use a smaller number, or give the field more bits")
+        .explain("number-range");
     return false;
 }
 
@@ -146,10 +148,10 @@ std::string Checker::whyImmutable(const Expr* place)
         {
             const Expr* owner = ownerBehind(place->a);
             return owner != nullptr         ? whyImmutable(owner)
-                : type->is(TypeKind::Slice) ? "this slice is read-only"
-                                            : "this pointer is read-only";
+                : type->is(TypeKind::Slice) ? "this slice can only be read"
+                                            : "this pointer can only read";
         }
-        return isExclusive(place->a) ? "" : "this pointer is behind another one that is read-only";
+        return isExclusive(place->a) ? "" : "it is reached through a pointer that can only read";
     }
     case ExprKind::Field:
     case ExprKind::Element: return whyImmutable(place->a);
@@ -159,7 +161,7 @@ std::string Checker::whyImmutable(const Expr* place)
             return whyImmutable(place->a);
         }
         [[fallthrough]];
-    default: return "this is a temporary value";
+    default: return "it is a temporary value";
     }
 }
 
@@ -255,31 +257,59 @@ bool Checker::requireMutable(Expr* place, std::string_view action)
         return true;
     }
     std::string hint;
+    SourceRange declared;
+    std::string about;
+    const Global* global = nullptr;
     if (root->kind == ExprKind::Local)
     {
         const Local& local = *root->local;
-        hint = local.isThis      ? "write 'var' after its parameters"
-            : local.isAlias      ? std::format("write 'var {}' where it gets its name", local.name)
-            : !local.isParameter ? "declare it with 'var'"
-            : local.mode == PassMode::Take
-            ? "move it to a 'var' first"
-            : std::format("write 'var' before the type of '{}', and the caller will see the change", local.name);
+        const std::string name(local.name);
+        const auto before = std::ranges::lower_bound(
+            module->tree.source.tokens, local.range.begin, {}, [](const Token& token) { return token.range.begin; });
+        const bool isVal = before != module->tree.source.tokens.begin() && std::prev(before)->kind == TokenKind::Val;
+        hint = local.isThis                ? "write 'var' after the parameters of the method, which allows it to change its object"
+            : local.isAlias                ? std::format("write 'var {}' where it gets its name", name)
+            : !local.isParameter           ? (isVal ? std::format("declare '{}' with 'var' instead of 'val'", name)
+                                                    : std::format("declare '{}' with 'var', as in 'var {} {}'", name, toString(local.type), name))
+            : local.mode == PassMode::Take ? std::format("move it into a variable that can change, as in 'var changed = {};'", name)
+                                           : std::format("write 'var' before the type of '{}'; the caller then sees the change", name);
+        declared = local.range;
+        about = local.isThis ? "" : std::format("'{}' is declared here without 'var'", name);
     }
     else if (root->kind == ExprKind::Global)
     {
-        hint = "declare it with 'var'";
+        global = root->global;
+        hint = std::format("declare '{}' with 'var'", global->name);
     }
     else if (root->kind == ExprKind::Dereference || root->kind == ExprKind::SliceElement)
     {
         const Type* type = root->a->type;
         if (!type->isMutable)
         {
-            hint = std::format("it would need the type '{}'",
+            hint = std::format("its type would have to be '{}'",
                 toString(type->is(TypeKind::Slice) ? types.slice(type->element, true, type->ownership)
                                                    : types.pointer(type->element, true, type->ownership)));
         }
     }
-    errorWithHint(place->range, std::format("cannot {} this: {}", action, reason), hint);
+    const std::string code = shown(place->range);
+    const std::string what = code == "..." ? "this" : code == "this" ? "the object" : std::format("'{}'", code);
+    // "cannot change 'count', because it is immutable" does not say the name twice.
+    Report report = errorWithHint(place->range,
+        std::format("cannot {} {}, because {}", action, what, reason == what + " is immutable" ? "it is immutable" : reason), hint);
+    report.explain(reason.contains("temporary") ? "mutable-argument" : "immutable");
+    if (!about.empty())
+    {
+        pointTo(report, module, declared, about);
+    }
+    else if (root->kind == ExprKind::Local && root->local->isThis && body.function != nullptr)
+    {
+        pointTo(report, *body.function, "this method has no 'var' after its parameters");
+    }
+    else if (global != nullptr && global->declaration != nullptr)
+    {
+        pointTo(report, global->module, global->module->tree.source.tokens[global->declaration->name.token].range,
+            std::format("'{}' is declared here without 'var'", global->name));
+    }
     return false;
 }
 

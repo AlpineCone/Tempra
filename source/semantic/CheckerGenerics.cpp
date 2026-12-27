@@ -163,7 +163,9 @@ bool Checker::isDeep(const GenericArguments& arguments, SourceRange range, std::
     {
         return false;
     }
-    error(range, "'{}' needs itself with ever larger arguments", name);
+    error(range, "'{}' needs itself with ever larger type arguments", name)
+        .help("end the recursion, or use the same arguments again")
+        .explain("generic-arguments");
     return true;
 }
 
@@ -212,14 +214,20 @@ const Type* Checker::instantiate(Template& generic, List<Node*> nodes, SourceRan
     if (nodes.empty())
     {
         errorWithHint(range, std::format("'{}' needs type arguments", name),
-            std::format("write them, as in '{}<{}>'", name, parameterNames(generic.parameters)));
+            std::format("write them, as in '{}<{}>'", name, parameterNames(generic.parameters)))
+            .explain("generic-arguments");
         return types.error;
     }
     if (!resolveArguments(generic.parameters, nodes, generic.module, nullptr, name, range, arguments) || isDeep(arguments, range, name))
     {
         return types.error;
     }
-    return instantiate(generic, arguments, false);
+    const Type* const made = instantiate(generic, arguments, false);
+    if (!made->isError())
+    {
+        noteUse(made, range);
+    }
+    return made;
 }
 
 const Type* Checker::instantiate(Template& generic, const GenericArguments& arguments, bool isIdentity)
@@ -263,8 +271,9 @@ bool Checker::resolveArguments(List<GenericParameter> parameters, List<Node*> no
 {
     if (nodes.size() != parameters.size())
     {
-        error(range, "'{}' takes {} type argument{}, and {} are given", name, parameters.size(), parameters.size() == 1 ? "" : "s",
-            nodes.size());
+        error(range, "'{}' takes {} type argument{}, but {} are given", name, parameters.size(), parameters.size() == 1 ? "" : "s",
+            nodes.size())
+            .explain("generic-arguments");
         return false;
     }
     for (size_t i = 0; i < parameters.size(); ++i)
@@ -320,7 +329,8 @@ const Type* Checker::valueParameterType(const GenericParameter& parameter, Modul
     {
         return type;
     }
-    error(rangeOf(parameter.type), "a generic parameter can be an integer, a bool or a character, not {}", quoted(type));
+    error(rangeOf(parameter.type), "a generic parameter must be a type, an integer, a bool or a character, found {}", quoted(type))
+        .explain("generic-arguments");
     return types.error;
 }
 
@@ -364,12 +374,21 @@ bool Checker::checkBounds(
             }
             if (interface != nullptr && !implements(arguments[i].type, *interface->info))
             {
-                errorWithHint(range,
-                    std::format("'{}' must be a type with '{}', and '{}' does not have it", parameters[i].name.text, interface->name,
-                        toString(arguments[i].type)),
-                    arguments[i].type->is(TypeKind::Parameter) ? std::format("write '{} : {}'", arguments[i].type->name, interface->name)
-                        : isCore(*interface->info, "Owned")    ? "it points to something that can change or end, so make a copy of that"
-                                                               : "");
+                const Type* const given = arguments[i].type;
+                const std::string name = toString(given);
+                const bool isOwn = infoOf(given) != nullptr && infoOf(given)->module != nullptr && !isOfLibrary(*infoOf(given)->module);
+                errorWithHint(range, std::format("'{}' does not implement '{}'", name, interface->name),
+                    given->is(TypeKind::Optional) ? "check first that it is not null, or give a value for null with '\?\?'"
+                        : given->is(TypeKind::Result)
+                        ? "write 'try' before it to pass the error on, or 'catch (e) ...' after it to handle the error"
+                        : given->is(TypeKind::Parameter)
+                        ? std::format("write '{} : {}' where the parameter is declared", name, interface->name)
+                        : isCore(*interface->info, "Owned") ? "use a type that owns its value, such as 'string' instead of 'str'; this one "
+                                                              "points to something that can change or end"
+                        : isOwn ? std::format("declare it, as in 'struct {} : {}', and add its methods", name, interface->name)
+                                : "")
+                    .note("the type parameter '{}' stands only for types with '{}'", parameters[i].name.text, interface->name)
+                    .explain("missing-interface");
                 return false;
             }
         }
@@ -386,7 +405,9 @@ const Type* Checker::resolveBound(const Node* node)
     }
     if (!type->isError())
     {
-        error(rangeOf(node), "{} is not an interface", quoted(type));
+        error(rangeOf(node), "{} is not an interface", quoted(type))
+            .help("write the name of an interface behind ':'")
+            .explain("missing-interface");
     }
     return nullptr;
 }
@@ -399,17 +420,21 @@ GenericArguments Checker::abstractArguments(List<GenericParameter> parameters, T
         std::string_view name = parameter.name.text;
         if (types.find(name) != nullptr || isBuiltinFunction(name) || name == "Self" || name == "_")
         {
-            error(rangeOf(parameter.name), "'{}' is a built-in name", name);
+            error(rangeOf(parameter.name), "'{}' is a built-in name", name).help("choose another name, such as 'T'");
             name = {}; // The name keeps its other meaning.
         }
         else if (symbols().contains(name))
         {
-            error(rangeOf(parameter.name), "'{}' is already the name of something in this module", name);
+            error(rangeOf(parameter.name), "'{}' is already declared in this module", name)
+                .help("choose another name, such as 'T'")
+                .explain("duplicate-name");
         }
         else if (std::ranges::contains(arguments, name, &GenericArgument::name) ||
             (owner != nullptr && std::ranges::contains(owner->arguments, name, &GenericArgument::name)))
         {
-            error(rangeOf(parameter.name), "there are two generic parameters named '{}'", name);
+            error(rangeOf(parameter.name), "there are two generic parameters named '{}'", name)
+                .help("rename one of them")
+                .explain("duplicate-name");
         }
         GenericArgument argument{.name = name, .isAbstract = true};
         if (parameter.type == nullptr)
@@ -502,12 +527,15 @@ Function* Checker::withArguments(Function& function, List<Node*> nodes, SourceRa
     if (nodes.empty())
     {
         errorWithHint(range, std::format("'{}' needs type arguments here", function.name),
-            std::format("write them, as in '{}<{}>'", function.name, parameterNames(parameters)));
+            std::format("write them, as in '{}<{}>'", function.name, parameterNames(parameters)))
+            .explain("generic-arguments");
         return nullptr;
     }
     if (parameters.empty())
     {
-        error(range, "'{}' takes no type arguments", function.name);
+        error(range, "'{}' is not generic, so it takes no type arguments", function.name)
+            .help("remove the types between '<' and '>'")
+            .explain("generic-arguments");
         return nullptr;
     }
     GenericArguments arguments;
@@ -516,7 +544,9 @@ Function* Checker::withArguments(Function& function, List<Node*> nodes, SourceRa
     {
         return nullptr;
     }
-    return instantiate(function, arguments);
+    Function* const made = instantiate(function, arguments);
+    noteUse(made, range);
+    return made;
 }
 
 Function* Checker::inferArguments(Function& generic, const CallExpr& node, List<Node*> written, const Type* wanted, Arguments& given)
@@ -558,8 +588,10 @@ Function* Checker::inferArguments(Function& generic, const CallExpr& node, List<
             {
                 return nullptr; // Reported already.
             }
-            errorWithHint(range, std::format("cannot tell what '{}' of '{}' is", arguments[i].name, generic.name),
-                std::format("write it, as in '{}<{}>(...)'", generic.name, parameterNames(parameters)));
+            errorWithHint(range,
+                std::format("the type argument '{}' of '{}' cannot be inferred from the call", arguments[i].name, generic.name),
+                std::format("write it, as in '{}<{}>(...)'", generic.name, parameterNames(parameters)))
+                .explain("generic-arguments");
             return nullptr;
         }
     }
@@ -567,7 +599,9 @@ Function* Checker::inferArguments(Function& generic, const CallExpr& node, List<
     {
         return nullptr;
     }
-    return instantiate(generic, arguments);
+    Function* const made = instantiate(generic, arguments);
+    noteUse(made, range);
+    return made;
 }
 
 void Checker::learnFromArguments(

@@ -90,7 +90,7 @@ void Machine::step(uint64_t count)
     steps += count;
     if (steps > stepLimit)
     {
-        fail("it takes too many steps");
+        fail("it takes too many steps; write '@stepLimit(...)' before the function to allow more");
     }
 }
 
@@ -103,14 +103,16 @@ uint8_t* Machine::at(Address address, uint64_t size, bool isWritten)
     switch (memory.problem)
     {
     case Memory::Problem::Null: fail("the pointer is null");
-    case Memory::Problem::Gone: fail("the pointer leads to a value that is gone");
+    case Memory::Problem::Gone: fail("the pointer leads to a value that no longer exists");
     case Memory::Problem::PastEnd: fail("the pointer leads past the end of its memory");
     case Memory::Problem::ReadOnly: fail("this memory cannot be changed");
     case Memory::Problem::Changing:
     {
         uint64_t offset = 0;
         const Global& global = *memory.find(address, offset)->global;
-        fail(std::format("'{}' {}", global.name, global.isExtern ? "belongs to C" : "can change while the program runs"));
+        fail(std::format("'{}' {}", global.name,
+            global.isExtern ? "belongs to C, whose values are not known while compiling"
+                            : "can change while the program runs; declare it without 'var'"));
     }
     default: fail("the pointer leads to nothing that is known while compiling");
     }
@@ -237,7 +239,7 @@ void Machine::enter(const Code& code, const std::vector<Argument>& arguments, co
     frame.released = released;
     if (frames.size() > MostFrames || !memory.reserve(frame.base + code.size))
     {
-        fail("the calls are nested too deeply");
+        fail("the calls are nested too deeply; check that the recursion ends");
     }
     memory.setStackTop(frame.base + code.size);
     const Graph& graph = *code.graph;
@@ -280,7 +282,7 @@ void Machine::call(const Function& function, std::vector<Argument> arguments, co
     }
     if (program.stackStart - stackAddress() > program.stackSize)
     {
-        fail("the calls are nested too deeply");
+        fail("the calls are nested too deeply; check that the recursion ends");
     }
     if (!setup.prepare(const_cast<Function&>(function)))
     {

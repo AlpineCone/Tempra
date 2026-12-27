@@ -79,7 +79,7 @@ public struct Random
     {
         if (highest < lowest)
         {
-            panic("the lowest number is above the highest one");
+            panic("the lowest number is greater than the highest one");
         }
         val distance = truncate<uint64>(cast<int128>(highest) - cast<int128>(lowest));
         return cast<I>(cast<int128>(lowest) + cast<int128>(below(distance)));

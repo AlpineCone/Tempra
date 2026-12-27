@@ -28,6 +28,8 @@ class Sample:
         self.code = "".join(line.removeprefix(margin) for line in found["code"].splitlines(keepends=True))
         self.extra = found["extra"] or ""
         self.output = found["output"]
+        # The errors on this page have the name of their section.
+        self.topic = re.findall(r"^### (.*)$", text[:found.start()], re.MULTILINE)[-1] if page.name == "errors.md" else ""
 
 
 def run(command: list, folder: pathlib.Path) -> subprocess.CompletedProcess:
@@ -40,6 +42,8 @@ def check(compiler: str, sample: Sample) -> str:
     code = sample.code
     imports = "".join(line for line in code.splitlines(keepends=True) if line.startswith("import "))
     rest = "".join("\n" if line.startswith("import ") else line for line in code.splitlines(keepends=True))
+    if "import " in code and "// Error: " in imports:
+        imports, rest = "", code  # The import itself is wrong.
     for name in re.findall(r"^import std\.(\w+);", sample.extra, re.MULTILINE):
         if f"import std.{name};" in imports:
             sample.extra = sample.extra.replace(f"import std.{name};\n", "")
@@ -67,6 +71,9 @@ def check(compiler: str, sample: Sample) -> str:
             found = {}
             for line, message in re.findall(r"^sample\.tempra:(\d+):\d+: error: (.*)$", done.stderr, re.MULTILINE):
                 found.setdefault(int(line) - shift, message)
+            if sample.topic and wanted and not any(message.endswith(f"[{sample.topic}]") for message in found.values()):
+                messages.append(done.stderr)
+                continue
             if found.keys() == wanted.keys() and all(wanted[line] in found[line] for line in wanted) and (wanted or done.returncode == 0):
                 break
             messages.append(done.stderr + done.stdout)
@@ -116,6 +123,7 @@ def main() -> int:
                 problems.append(f"{page.relative_to(ROOT)}: there is no {target}")
             elif place and other.suffix == ".md" and place not in headings(other):
                 problems.append(f"{page.relative_to(ROOT)}: there is no heading {target}")
+    problems += checkTopics()
     samples = [sample for sample in samples if not words or any(word in sample.name for word in words)]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for sample, problem in zip(samples, pool.map(lambda each: check(compiler, each), samples)):
@@ -130,6 +138,18 @@ def main() -> int:
                 problems.append("docs/library is not up to date: run tempra docs library -o docs/library")
     print("\n".join(problems + [f"docs: {len(samples)} samples, {len(problems)} problems"]))
     return 1 if problems else 0
+
+
+def checkTopics() -> list[str]:
+    """Compares the names that errors have in the compiler with the sections about them."""
+    used = set()
+    for path in (ROOT / "source").rglob("*.cpp"):
+        for call in re.findall(r"\bexplain\(([^;]*?)\)[;.\n]|\btopic = ([^;]*);", path.read_text(encoding="utf-8")):
+            used |= set(re.findall(r'(?:^|[?:] )"([a-z-]+)"', "".join(call).replace("\n", " ")))
+    text = re.sub(r"```.*?```", "", (ROOT / "docs" / "errors.md").read_text(encoding="utf-8"), flags=re.DOTALL)
+    described = set(re.findall(r"^### (.*)$", text, re.MULTILINE))
+    return [f"docs/errors.md: there is no section '{name}'" for name in sorted(used - described)] + [
+        f"docs/errors.md: no error has the name '{name}'" for name in sorted(described - used)]
 
 
 def headings(page: pathlib.Path) -> set:

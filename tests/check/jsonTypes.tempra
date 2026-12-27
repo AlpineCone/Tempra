@@ -21,8 +21,8 @@ struct Holder
 !void main()
 {
     val shape = Shape.Circle(1);
-    console.printLine(json.write(shape)); //! JSON has nothing for the type 'Shape'
-    val secret = try json.read<Secret>("{{}}"); //! 'Secret' cannot be read from JSON, because its field 'hidden' is neither public nor has a default
+    console.printLine(json.write(shape)); //! 'Shape' cannot be written as JSON; use numbers, texts, 'bool', enums without data, lists, maps, and structs of these
+    val secret = try json.read<Secret>("{{}}"); //! 'Secret' cannot be read from JSON, because its field 'hidden' is private; make it public, or give it a default value
     val holder = try json.read<Holder>("{{}}"); //! 'Shape' cannot be read from JSON
     console.printLine("{secret.known} {5:0} {"a":05}"); //! a width must follow this '0'
 }

@@ -40,5 +40,6 @@ Each step here is run by a program whenever Tempra changes, just as you would do
 ## Next to the tutorials
 
 - [Learn Tempra](../guide.md) explains the language chapter by chapter, and shows what is different from C++. Read it when you want to know more about something that a tutorial has only used.
+- [Errors explained](../errors.md) helps when the compiler refuses something: each kind of error, with an example and how to do it right.
 - The [reference](../reference.md) has every rule in one place.
 - The [standard library](../library/README.md) lists all types and functions.

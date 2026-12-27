@@ -57,9 +57,10 @@ struct ModuleSet
 
     bool hasErrors() const;
     bool hasSyntaxErrors() const;
+    size_t countErrors() const;
     size_t countWarnings() const;
     /// The errors and warnings of all files.
-    std::string render() const;
+    std::string render(bool hasColors = false) const;
 };
 
 /// Which modules bring along the code in their documentation, as modules of their own.

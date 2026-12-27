@@ -53,11 +53,15 @@ struct Options
     bool hasConsole = true;
     std::optional<WarningLevel> warnings; ///< Without one, the project decides.
     bool warningsAreErrors = false;
+    bool showsProgress = true; ///< Whether each file is named when it is compiled.
     bool isForEditor = false; ///< Whether someone wants to read the comments of C headers.
 };
 
-/// Prints an error. Always returns false.
-bool fail(const std::string& message);
+/// Prints an error, and what helps on a line of its own. Always returns false.
+bool fail(const std::string& message, const std::string& help = {});
+
+/// Whether messages for people can have colors: on a terminal, unless the user does not want them.
+bool showsColors();
 
 /// While this lives, the errors of this thread are kept in it, and not printed.
 class KeptErrors
