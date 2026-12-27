@@ -13,8 +13,11 @@
 - `tempra add sdl` gets a library that is compiled already, and the first build no longer takes minutes. All packages in [TempraPackages](https://github.com/AlpineCone/TempraPackages) have [compiled libraries](reference.md#compiled-libraries) for Linux, Windows, macOS, Android and the web. `--sources` gets the source files, as before.
 - `tempra update sdl --prebuilt` changes a project that has the source files, and `--sources` changes back.
 - `tempra pack` compiles a package for others, for one target after the other.
+
 **Compiler**
 
+- clangd is a part of the compiler. `tempra clangd` runs it, for every editor that wants to help with C and C++.
+- `tempra compile-commands` writes `build/compile_commands.json`, which tells clangd and other tools how the C and C++ files of a project are compiled.
 - Numbers of unusual sizes, such as `float33`, can be written as text and turn into wider types. The compiler stopped with a message about invalid code before.
 - `bfloat16` works in programs for every system, where calculating with it did not link before. The same goes for a `cast` from `int128` to `float16`.
 - A variable with a value like `call() catch (error) { ... }` is no longer called unused when the statement right after it is the only one with it.
@@ -25,6 +28,7 @@
 
 **Editor**
 
+- C and C++ get the same help as Tempra: suggestions, explanations, parameters, problems and what mends them, colors by meaning, hints, going to declarations, all uses, callers, and renaming. Projects of Tempra need no settings for that. Files without a project get it too, with the headers that the compiler brings along.
 - *File > Packages…* fits into every window. What the project uses and what can be added are in one list that scrolls, and the field above it searches both.
 - `Delete` moves the chosen file or folder in the list on the left to the trash, after a question that Enter confirms. `Shift+Delete` deletes it for good, and `F2` renames it. The arrow keys go through the list, open and close folders, and Enter opens a file. All of this also works in the window that opens a folder. Letters typed after a click on a file still go to the code.
 - The arrow keys and Enter work in every menu, and Left and Right go to the next one.

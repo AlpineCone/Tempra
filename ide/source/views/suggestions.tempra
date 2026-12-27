@@ -26,6 +26,7 @@ struct Page
 public struct Suggestions
 {
     public List<messages.Suggestion> items = [];
+    public bool isIncomplete = false; // Whether more letters lead to others that are not here.
     List<usize> visible = [];
     string letters = ""; // What was typed.
     public rows.Rows rows = rows.Rows {};

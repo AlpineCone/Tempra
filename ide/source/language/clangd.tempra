@@ -1,0 +1,414 @@
+// clangd, which knows C and C++ as the compiler knows Tempra: how it starts, how the files of a project
+// are compiled, and its answers in the shape that this editor uses.
+import language.messages;
+import std.files;
+import std.json;
+import std.paths;
+import std.processes;
+import std.threads;
+import window;
+
+/// The command that starts clangd, which is a part of the compiler. 'CLANGD' can name another one.
+/// Empty without a compiler.
+public List<string> commandToStart(str compiler)
+{
+    val named = processes.environment("CLANGD") ?? string("");
+    var command = List<string>();
+    if (named != "")
+    {
+        command.add(named.clone());
+    }
+    else if (compiler != "")
+    {
+        command.add(string(compiler));
+        command.add(string("clangd"));
+    }
+    else
+    {
+        return command;
+    }
+    // Code without a style of its own is formatted like Tempra: braces in their own lines, and four spaces.
+    for (option in ["--log=error", "--background-index", "--use-dirty-headers", "--fallback-style=Microsoft"])
+    {
+        command.add(string(option));
+    }
+    return command;
+}
+
+// ------------------------------------------------------------------ projects
+
+/// What the compiler has said about the files in C and C++.
+public struct Prepared
+{
+    public bool hasChanged; // Whether a project compiles them in another way than before.
+    /// The commands for a file that belongs to no project, up to its name.
+    public List<string> forC;
+    public List<string> forCpp;
+}
+
+public threads.Queue<Prepared> prepared = threads.Queue<Prepared>();
+
+/// Lets the compiler write down how the files of the projects are compiled, on a thread of its own.
+public void prepare(str compiler, []string folders)
+{
+    val ownCompiler = string(compiler);
+    var ownFolders = List<string>();
+    for (folder in folders)
+    {
+        if (files.isFile(paths.join(folder, "project.tempra")))
+        {
+            ownFolders.add(folder.clone());
+        }
+    }
+    val thread = threads.start(own () =>
+    {
+        var bool hasChanged = false;
+        for (folder in ownFolders)
+        {
+            val path = paths.join(folder, "build/compile_commands.json");
+            val before = files.readText(path) catch (_) string("");
+            _ = outputOf([ownCompiler, "compile-commands"], folder);
+            val after = files.readText(path) catch (_) string("");
+            hasChanged = hasChanged || before != after;
+        }
+        val written = if (ownCompiler == "") string("") else outputOf([ownCompiler, "compile-commands", "file.c", "file.cpp"], "");
+        val commands = json.read<List<FileCommand>>(written) catch (_) List<FileCommand>();
+        prepared.add(Prepared { hasChanged = hasChanged, forC = startOf(commands, 0), forCpp = startOf(commands, 1) });
+        window.wake();
+    }) catch (_) return;
+    thread.detach();
+}
+
+struct FileCommand
+{
+    public List<string> arguments = [];
+}
+
+/// A command without the name of the file, which is at its end.
+List<string> startOf([]FileCommand commands, usize index)
+{
+    var start = List<string>();
+    if (index < commands.length)
+    {
+        val all = &commands[index].arguments;
+        for (i in 0..max(all.length, 1) - 1)
+        {
+            start.add(all[i].clone());
+        }
+    }
+    return start;
+}
+
+/// What a program writes, without its errors. Those of a project are shown when it is built.
+string outputOf([]str command, str folder)
+{
+    var started = processes.start(command, processes.StartOptions { folder = string(folder), connectsOutput = true }) catch (_) return string("");
+    var output = exchange(var started.output, null) ?? return string("");
+    val text = output.readText() catch (_) string("");
+    _ = started.wait() catch (_) 0;
+    return text;
+}
+
+/// Files that say how what is around them is built.
+[]str buildFiles = [
+    "compile_commands.json", "build/compile_commands.json", "compile_flags.txt", ".clangd", "CMakeLists.txt", "Makefile", "makefile", "GNUmakefile",
+    "meson.build",
+];
+
+/// Whether clangd has to be told how a file is compiled, because nothing around it says so.
+public bool isLoose(str path)
+{
+    var folder = paths.folder(path);
+    while (folder != "")
+    {
+        for (name in buildFiles)
+        {
+            if (files.isFile(paths.join(folder, name)))
+            {
+                return false;
+            }
+        }
+        val outer = paths.folder(folder);
+        folder = if (outer.length < folder.length) outer else "";
+    }
+    return true;
+}
+
+/// Whether a file is C and not C++. A header is what the file with the same name is.
+public bool isC(str path)
+{
+    return path.endsWith(".c") || path.endsWith(".h") && files.isFile("{path[..path.length - 2]}.c");
+}
+
+/// The whole command for a file that belongs to no project. Empty if the compiler has not said any.
+public List<string> commandOf(str path, Prepared known)
+{
+    var command = List<string>();
+    val start = if (isC(path)) &known.forC else &known.forCpp;
+    if (start.isEmpty)
+    {
+        return command;
+    }
+    for (each in *start)
+    {
+        command.add(each.clone());
+    }
+    val name = paths.fileName(path);
+    val isHeader = !name.contains(".") || [".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"].any((ending) => name.endsWith(ending));
+    if (isHeader)
+    {
+        command.add(string("-x"));
+        command.add(string(if (isC(path)) "c-header" else "c++-header"));
+    }
+    command.add(string(path));
+    return command;
+}
+
+/// Whether the people who write a file have chosen how it is formatted.
+public bool hasStyle(str path)
+{
+    var folder = paths.folder(path);
+    while (folder != "")
+    {
+        if (files.isFile(paths.join(folder, ".clang-format")) || files.isFile(paths.join(folder, "_clang-format")))
+        {
+            return true;
+        }
+        val outer = paths.folder(folder);
+        folder = if (outer.length < folder.length) outer else "";
+    }
+    return false;
+}
+
+// ------------------------------------------------------- what the editor says
+
+public struct Settings
+{
+    public Changes settings;
+}
+
+public struct Changes
+{
+    public Map<string, Command> compilationDatabaseChanges = Map<string, Command>();
+}
+
+public struct Command
+{
+    public string workingDirectory;
+    public List<string> compilationCommand;
+}
+
+/// What this editor can do. Columns are counted in bytes, and texts come in Markdown.
+/// 'editsNearCursor' is a word of clangd: it may turn the dot after a pointer into an arrow.
+str abilities = """
+    {{
+        "processId": null,
+        "capabilities": {{
+            "general": {{ "positionEncodings": ["utf-8"] }},
+            "workspace": {{ "applyEdit": true }},
+            "textDocument": {{
+                "completion": {{ "editsNearCursor": true, "completionItem": {{ "snippetSupport": true, "documentationFormat": ["markdown"] }} }},
+                "hover": {{ "contentFormat": ["markdown"] }},
+                "signatureHelp": {{ "signatureInformation": {{ "documentationFormat": ["markdown"], "parameterInformation": {{ "labelOffsetSupport": true }} }} }},
+                "documentSymbol": {{ "hierarchicalDocumentSymbolSupport": true }},
+                "codeAction": {{ "codeActionLiteralSupport": {{ "codeActionKind": {{ "valueSet": ["quickfix", "refactor", "info"] }} }} }}
+            }}
+        }}
+    }}
+    """;
+
+/// The first question to clangd.
+public json.Value start()
+{
+    return json.read<json.Value>(abilities) catch (_) json.Value.Null;
+}
+
+test "what the editor can do"
+{
+    expect(start().get("capabilities") != null);
+}
+
+// ------------------------------------------------------- what clangd answers
+
+struct Legend
+{
+    public List<string> tokenTypes = [];
+}
+
+struct TokenAbility
+{
+    public Legend legend = Legend {};
+}
+
+struct ServerAbilities
+{
+    public TokenAbility semanticTokensProvider = TokenAbility {};
+}
+
+public struct Started
+{
+    public ServerAbilities capabilities = ServerAbilities {};
+}
+
+/// The numbers that the server of Tempra has for the kinds of names, in the order in which clangd counts.
+public List<usize> kindsOf(Started started)
+{
+    var kinds = List<usize>();
+    for (name in started.capabilities.semanticTokensProvider.legend.tokenTypes)
+    {
+        kinds.add(switch (name.view())
+        {
+            "namespace" => 0,
+            "class", "interface", "enum", "type", "typeParameter", "concept", "struct" => 1,
+            "function", "method" => 3,
+            "variable" => 5,
+            "parameter" => 6,
+            "property" => 7,
+            "enumMember" => 8,
+            "modifier" => 9,
+            "comment" => 12,
+            "macro" => 13,
+            else => otherKind,
+        });
+    }
+    return kinds;
+}
+
+/// More than there are, so that nothing gets a color from it.
+usize otherKind = 1000;
+
+/// Changes the numbers of the kinds, which are the fourth of each five.
+public List<usize> translated(own List<usize> data, []usize kinds)
+{
+    var result = data;
+    var usize place = 3;
+    while (place < result.length)
+    {
+        result[place] = if (result[place] < kinds.length) kinds[result[place]] else otherKind;
+        place += 5;
+    }
+    return result;
+}
+
+test "kinds of names"
+{
+    var started = Started {};
+    started.capabilities.semanticTokensProvider.legend.tokenTypes = [string("variable"), string("class"), string("bracket")];
+    val kinds = kindsOf(started);
+    val data = translated([0, 1, 2, 1, 0, 0, 1, 2, 2, 0, 0, 1, 2, 9, 0], kinds);
+    expect(data.length == 15 && data[2] == 2 && data[3] == 1 && data[8] == otherKind && data[13] == otherKind);
+}
+
+public struct Suggestion
+{
+    public string label;
+    public int32 kind = 1;
+    public string detail = "";
+    public string sortText = "";
+    public string filterText = "";
+    public ?string insertText = null;
+    public int32 insertTextFormat = 1;
+    public List<messages.TextEdit> additionalTextEdits = [];
+    public ?messages.Markup documentation = null;
+}
+
+public struct SuggestionList
+{
+    public bool isIncomplete = false;
+    public List<Suggestion> items = [];
+}
+
+/// The label of clangd is a sign, the name and the parameters. Here, they are apart.
+public messages.SuggestionList suggestionsFrom(own SuggestionList list)
+{
+    var from = list;
+    var items = List<messages.Suggestion>();
+    for (var item in from.items)
+    {
+        val name = if (item.filterText == "") string(item.label.trim()) else item.filterText.clone();
+        val found = item.label.find(name);
+        // Behind the name are its parameters. In front of it is what it needs, such as 'std::'.
+        val behind = if (found != null) item.label[found + name.length..] else "";
+        val signature = if (item.detail == "") "{name}{behind}" else "{item.detail} {name}{behind}";
+        var about = string("");
+        if (signature != name)
+        {
+            about.append("```cpp\n{signature}\n```\n");
+        }
+        if (item.documentation != null)
+        {
+            about.append(item.documentation.value);
+        }
+        items.add(messages.Suggestion
+        {
+            kind = item.kind,
+            detail = if (signature != name) signature.clone() else string(""),
+            label = name,
+            sortText = exchange(var item.sortText, string("")),
+            insertText = exchange(var item.insertText, null),
+            insertTextFormat = item.insertTextFormat,
+            additionalTextEdits = exchange(var item.additionalTextEdits, []),
+            documentation = messages.Markup { value = about },
+        });
+    }
+    return messages.SuggestionList { isIncomplete = from.isIncomplete, items = items };
+}
+
+test "suggestions"
+{
+    val text = "{{\"isIncomplete\":true,\"items\":[{{\"label\":\" push_back(int &&x)\",\"detail\":\"void\",\"filterText\":\"push_back\",\"insertText\":\"push_back(${{1:int &&x}})\",\"insertTextFormat\":2,\"kind\":2}}]}}";
+    val read = suggestionsFrom(json.read<SuggestionList>(text) catch (_) SuggestionList {});
+    expect(read.isIncomplete && read.items.length == 1);
+    expect(read.items[0].label == "push_back" && read.items[0].detail == "void push_back(int &&x)");
+}
+
+/// What can be done at a place, with a capital letter at the start as in the rest of the editor.
+public List<messages.Action> actionsFrom(own List<messages.Action> actions)
+{
+    var result = actions;
+    for (var action in result)
+    {
+        if (action.title != "")
+        {
+            action.title = "{action.title[0].toUpper()}{action.title[1..]}";
+        }
+    }
+    return result;
+}
+
+test "actions"
+{
+    var actions = List<messages.Action>();
+    actions.add(messages.Action { title = string("change '.' to '->'") });
+    expect(actionsFrom(actions)[0].title == "Change '.' to '->'");
+}
+
+public struct HintPart
+{
+    public string value = "";
+}
+
+public struct Hint
+{
+    public messages.Position position;
+    public List<HintPart> label = [];
+}
+
+public List<messages.Hint> hintsFrom([]Hint hints)
+{
+    var result = List<messages.Hint>();
+    for (hint in hints)
+    {
+        var label = string("");
+        for (part in hint.label)
+        {
+            label.append(part.value);
+        }
+        // The numbers of the values in a list, such as '[0]=', only make the line longer.
+        if (!label.startsWith("["))
+        {
+            result.add(messages.Hint { position = hint.position, label = label });
+        }
+    }
+    return result;
+}

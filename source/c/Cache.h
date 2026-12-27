@@ -41,7 +41,7 @@ void noteInput(const std::string& path);
 /// Keeps a file from being removed because nobody used it for a long time.
 void markAsUsed(const std::string& path);
 
-/// Removes the files that nobody used for a long time.
+/// Removes the files and folders that nobody used for a long time.
 void removeUnused(const std::string& folder);
 
 } // namespace tempra

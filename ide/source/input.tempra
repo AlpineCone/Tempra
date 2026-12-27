@@ -8,6 +8,7 @@ import pages.filesPage;
 import pages.outputPage;
 import pages.popups;
 import std.files;
+import text.coloring;
 import text.editing;
 import text.places;
 import views.widgets;
@@ -344,6 +345,7 @@ void typeText(this var app.App editor, own string typed)
     val head = shown.file.mainCaret.head;
     val opensTypes = typed == "<" && shown.file.language == .Tempra && editing.hasTypeArguments(shown.file.document.lineAt(head.line)[..max(head.column, 1) - 1]);
     val isOverride = shown.file.language == .Tempra && shown.file.document.lineAt(head.line)[..head.column].endsWith("override ");
+    val startsNameInC = shown.file.language == .C && coloring.startsNameInC(shown.file.document.lineAt(head.line)[..head.column]);
     editor.closeHover();
     editor.textChanged();
     editor.followCaret();
@@ -353,7 +355,7 @@ void typeText(this var app.App editor, own string typed)
         editor.askSignature();
     }
     val suggests = editor.settings.options.suggests;
-    if (last == '.' || last == '@' || opensTypes)
+    if (last == '.' || last == '@' || opensTypes || startsNameInC)
     {
         editor.closeSuggestions();
         if (suggests)
@@ -364,7 +366,7 @@ void typeText(this var app.App editor, own string typed)
     else if (last.isLetter() || last.isDigit() || last == '_')
     {
         // A digit belongs to a name as in 'i32', but it does not start one.
-        if (!editor.suggestions.isOpen && suggests && !isNumber)
+        if ((!editor.suggestions.isOpen || editor.suggestions.isIncomplete) && suggests && !isNumber)
         {
             editor.askSuggestions();
         }
@@ -428,11 +430,11 @@ internal void takeSuggestion(this var app.App editor)
     val head = file.mainCaret.head;
     var start = editor.suggestions.start;
     val written = if (chosen.insertText != null) chosen.insertText.view() else chosen.label.view();
-    // A dot that is there already belongs to the suggestion.
-    val line = file.document.lineAt(start.line);
-    if (written.startsWith(".") && start.column > 0 && line[start.column - 1] == '.')
+    // A dot or an arrow that is there already belongs to the suggestion. clangd turns one into the other.
+    if (written.startsWith(".") || written.startsWith("->"))
     {
-        start.column -= 1;
+        val before = file.document.lineAt(start.line)[..start.column];
+        start.column -= if (before.endsWith(".")) 1 else if (before.endsWith("->")) 2 else 0;
     }
     editor.putIn(places.Span { start = start, end = head }, chosen);
 }

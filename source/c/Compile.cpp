@@ -22,6 +22,8 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 
+#include <cstring>
+
 namespace tempra
 {
 
@@ -95,14 +97,9 @@ public:
     }
 };
 
-/// Compiles `source`, which may be one of `extraFiles` in the virtual folder.
-/// `readFiles` gets the paths of all files that were read for that, and `usesTime` whether the result depends on the time.
-bool compileFile(const std::string& source, const COptions& given, const std::vector<std::string>& flags, const std::string& output,
-    std::string& messages, const std::vector<std::pair<std::string, std::string>>& extraFiles = {},
-    std::vector<std::string>* readFiles = nullptr, bool* usesTime = nullptr)
+/// What Clang is told about a file, without what it should make of it. `options` fit to its language.
+std::vector<std::string> argumentsFor(const std::string& source, const COptions& options, const std::vector<std::string>& flags)
 {
-    COptions options = given;
-    options.isCpp = isCppSource(source);
     std::vector<std::string> arguments = clangCommand(options);
     arguments.insert(arguments.end(), flags.begin(), flags.end());
     if (options.isCpp && !options.isLibraryItself)
@@ -114,6 +111,18 @@ bool compileFile(const std::string& source, const COptions& given, const std::ve
     {
         arguments.push_back("-fobjc-arc"); // Xcode does the same for new projects.
     }
+    return arguments;
+}
+
+/// Compiles `source`, which may be one of `extraFiles` in the virtual folder.
+/// `readFiles` gets the paths of all files that were read for that, and `usesTime` whether the result depends on the time.
+bool compileFile(const std::string& source, const COptions& given, const std::vector<std::string>& flags, const std::string& output,
+    std::string& messages, const std::vector<std::pair<std::string, std::string>>& extraFiles = {},
+    std::vector<std::string>* readFiles = nullptr, bool* usesTime = nullptr)
+{
+    COptions options = given;
+    options.isCpp = isCppSource(source);
+    std::vector<std::string> arguments = argumentsFor(source, options, flags);
     if (isAssembly(source))
     {
         arguments.insert(arguments.end(), {"-E", "-P", "-x", "assembler-with-cpp", source});
@@ -254,7 +263,51 @@ std::vector<std::string> flagsFor(const TargetOptions& target)
     return flags;
 }
 
+std::vector<std::string> flagsForWarnings(const COptions& options, bool isQuiet)
+{
+    if (isQuiet || options.warnings == WarningLevel::None)
+    {
+        return {"-w"};
+    }
+    std::vector<std::string> flags;
+    if (options.warnings == WarningLevel::All)
+    {
+        flags.insert(flags.end(), {"-Wall", "-Wextra"});
+    }
+    if (options.warningsAreErrors)
+    {
+        flags.push_back("-Werror");
+    }
+    return flags;
+}
+
 } // namespace
+
+std::vector<std::string> commandForOthers(const std::string& source, const COptions& given, const TargetOptions& target)
+{
+    COptions options = given;
+    options.isCpp = isCppSource(source);
+    const std::string folder = writeOwnFiles(options);
+    if (folder.empty())
+    {
+        return {};
+    }
+    std::vector<std::string> flags = flagsFor(target);
+    const std::vector<std::string> warnings = flagsForWarnings(options, false);
+    flags.insert(flags.end(), warnings.begin(), warnings.end());
+    std::vector<std::string> command = argumentsFor(source, options, flags);
+    // Another version of Clang has other headers of its own, and finds them by itself.
+    std::erase_if(command, [](const std::string& argument) { return argument.starts_with("-resource-dir="); });
+    for (std::string& argument : command)
+    {
+        if (argument.starts_with(VirtualFolder))
+        {
+            argument.replace(0, std::strlen(VirtualFolder), folder);
+        }
+    }
+    command.insert(command.end(), {"-c", source});
+    return command;
+}
 
 std::vector<std::string> commandForC(const COptions& options, const TargetOptions& target)
 {
@@ -269,21 +322,8 @@ bool compileC(const std::string& source, bool isQuiet, const COptions& options, 
     std::string& messages, std::vector<std::string>& readFiles, bool& usesTime)
 {
     std::vector<std::string> flags = flagsFor(target);
-    if (isQuiet || options.warnings == WarningLevel::None)
-    {
-        flags.push_back("-w");
-    }
-    else
-    {
-        if (options.warnings == WarningLevel::All)
-        {
-            flags.insert(flags.end(), {"-Wall", "-Wextra"});
-        }
-        if (options.warningsAreErrors)
-        {
-            flags.push_back("-Werror");
-        }
-    }
+    const std::vector<std::string> warnings = flagsForWarnings(options, isQuiet);
+    flags.insert(flags.end(), warnings.begin(), warnings.end());
     return compileFile(source, options, flags, output, messages, {}, &readFiles, &usesTime);
 }
 

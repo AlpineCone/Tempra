@@ -1,5 +1,7 @@
 #include "c/Progress.h"
 #include "driver/Build.h"
+#include "driver/Clangd.h"
+#include "driver/CompileCommands.h"
 #include "driver/Debug.h"
 #include "driver/Docs.h"
 #include "driver/Explain.h"
@@ -52,6 +54,9 @@ Other commands:
            --sources and --prebuilt change between source files and libraries
   packages List what the project uses, also through other packages
   outputs  List the programs and libraries that the project builds
+  compile-commands
+           Write build/compile_commands.json, which tells clangd and others how the C and C++ files
+           of the project are compiled. With files, print the same for those
   remove   Take a package out of the project: tempra remove <name>
   pack     Compile the C and C++ files of this package into a library that others can use:
            tempra pack [--target <target>] [-o <folder>] [--setting <macro that would change it>]
@@ -59,6 +64,7 @@ Other commands:
            Without a name, it lists all of them
   language-server
            Help an editor to understand Tempra, with the Language Server Protocol
+  clangd   Help an editor to understand C and C++. This is the clangd of LLVM, with all of its options
   debug-adapter
            Help an editor to debug, with the Debug Adapter Protocol
   version  Say which version of Tempra and LLVM this is
@@ -100,7 +106,7 @@ int showGraph(const Options& options, std::string_view name)
 }
 
 constexpr std::string_view Commands[] = {"build", "run", "debug", "test", "check", "format", "docs", "new", "add", "update", "packages",
-    "outputs", "remove", "pack", "vendor", "explain", "language-server", "debug-adapter", "version", "upgrade", "graph", "help"};
+    "outputs", "compile-commands", "remove", "pack", "vendor", "explain", "language-server", "clangd", "debug-adapter", "version", "upgrade", "graph", "help"};
 
 /// A short answer to a command that does not exist, because the whole help would hide the mistake.
 int explainUnknown(const std::string& command)
@@ -154,6 +160,10 @@ int main(int count, char** values)
     {
         return serveEditor(); // Editors may add options such as `--stdio`.
     }
+    if (command == "clangd")
+    {
+        return runClangd(values[0], arguments);
+    }
     if (command == "debug-adapter")
     {
         return runDebugAdapter(arguments);
@@ -181,6 +191,10 @@ int main(int count, char** values)
     if (command == "outputs")
     {
         return listOutputs() ? 0 : 1;
+    }
+    if (command == "compile-commands")
+    {
+        return writeCompileCommands(arguments);
     }
     if (command == "remove")
     {

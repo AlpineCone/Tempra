@@ -3202,6 +3202,8 @@ Good things to test are the ends: nothing, one, exactly full, one too many. And 
 | `tempra version` | Says which version of Tempra and LLVM this is, and where it stands |
 | `tempra upgrade` | Replaces this compiler with the newest release, and also the editor if that is next to it. `--check` only looks for one |
 | `tempra language-server`, `tempra debug-adapter` | Help editors |
+| `tempra clangd` | Helps editors with C and C++. It is the clangd of LLVM, a part of the compiler, and takes the same options |
+| `tempra compile-commands` | Writes `build/compile_commands.json`, which tells clangd and other tools how the C and C++ files of the project are compiled. For files that are named, it prints the same |
 
 | Option | Meaning |
 |---|---|

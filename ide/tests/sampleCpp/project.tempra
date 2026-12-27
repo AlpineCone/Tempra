@@ -1,0 +1,7 @@
+Project project = Project
+{
+    name = "shapes",
+    outputs = [Output { name = "shapes", source = "source/main.cpp", files = ["source/shapes.cpp"] }],
+    includeFolders = ["include"],
+    definitions = ["SCALE=2"],
+};

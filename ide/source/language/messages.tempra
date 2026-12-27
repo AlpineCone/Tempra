@@ -1,5 +1,6 @@
 // What an editor and a language server tell each other. The names and shapes are those of the
 // Language Server Protocol. It is agreed on that columns count bytes.
+import std.json;
 import text.documents;
 import text.places;
 
@@ -66,6 +67,12 @@ public struct CallItem
     public Range selectionRange;
 }
 
+/// The same for a server that has to say itself what is at a place.
+public struct AboutFoundCalls
+{
+    public json.Value item;
+}
+
 public struct Markup
 {
     public string value = "";
@@ -128,6 +135,7 @@ public struct Suggestion
 
 public struct SuggestionList
 {
+    public bool isIncomplete = false; // Whether there are more once more letters are known.
     public List<Suggestion> items = [];
 }
 
@@ -208,6 +216,13 @@ public struct Action
 {
     public string title;
     public ?WorkspaceEdit edit = null;
+    public ?ServerCommand command = null; // What the server does itself, if there is no edit.
+}
+
+public struct ServerCommand
+{
+    public string command;
+    public List<json.Value> arguments = [];
 }
 
 // ------------------------------------------------------------- what is asked

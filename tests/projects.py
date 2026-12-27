@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Builds, runs and tests projects with the compiler."""
 
+import json
 import os
 import pathlib
 import shutil
@@ -117,6 +118,7 @@ def main() -> int:
         expect(folder / "app", ["run"], "Hello, world\n")
         test_parts(folder, expect, change, problems)
         test_packages(folder, expect, change, problems)
+        test_clangd(folder, expect, change, problems)
         test_prebuilt(folder / "ready", expect, change, problems)
 
         # What is kept of C++ headers must follow them when they change.
@@ -217,6 +219,33 @@ def test_parts(folder, expect, change, problems) -> None:
     expect(app, ["run"], "11 26")
     change(package / "project.tempra", "-std=c++17", "-fplugin=other.so")
     expect(app, ["run"], "a part cannot have the option '-fplugin=other.so'", 1)
+
+
+def test_clangd(folder, expect, change, problems) -> None:
+    """What editors learn about C and C++, and that clangd in the compiler can work with it."""
+    app = write_project(folder / "clangd", 'Project project = Project\n{\n    name = "sums",\n    outputs = [Output { name = "sums", source = "source/main.cpp", files = ["source/sums.c"] }],\n'
+        '    includeFolders = ["include"],\n    definitions = ["START=1"],\n};\n',
+        include__sums_h="#ifdef __cplusplus\nextern \"C\"\n#endif\nint sum(int a, int b);\n",
+        source__sums_c='#include "sums.h"\n#include <stddef.h>\nint sum(int a, int b) { size_t all = a + b; return (int)all; }\n',
+        source__main_cpp='#include "sums.h"\n#include <print>\n#include <vector>\n\nint main()\n{\n'
+        '    std::vector<int> numbers = {START, 2};\n    std::println("{}", sum(numbers[0], numbers[1]));\n}\n')
+    expect(app, ["run"], "3\n")
+    expect(app, ["compile-commands"], "")
+    path = app / "build" / "compile_commands.json"
+    commands = json.loads(path.read_text(encoding="utf-8"))
+    names = sorted(pathlib.Path(command["file"]).name for command in commands)
+    if names != ["main.cpp", "sums.c"] or not all("-DSTART=1" in command["arguments"] for command in commands):
+        problems.append(f"'tempra compile-commands' wrote {commands}")
+    written = path.stat().st_mtime_ns
+    expect(app, ["compile-commands"], "")
+    if path.stat().st_mtime_ns != written:
+        problems.append("'tempra compile-commands' wrote the same file again")
+    expect(app, ["compile-commands", "other.cpp"], "-std=c++23")
+
+    for name in ("source/main.cpp", "source/sums.c"):
+        expect(app, ["clangd", f"--check={name}", "--compile-commands-dir=build", "--log=error"], "")
+    change(app / "source" / "main.cpp", "numbers[1]", "numbers.last()")
+    expect(app, ["clangd", "--check=source/main.cpp", "--compile-commands-dir=build", "--log=error"], "no member named 'last'", 3)
 
 
 def test_changes(folder, expect, change, problems) -> None:

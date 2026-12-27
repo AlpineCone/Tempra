@@ -6,6 +6,7 @@ import drawing.canvas;
 import drawing.shapes;
 import jobs;
 import language.addresses;
+import language.clangd;
 import language.client;
 import language.messages;
 import packages;
@@ -20,6 +21,7 @@ import remembered.starts;
 import remembered.unsaved;
 import std.files;
 import std.paths;
+import text.coloring;
 import text.documents;
 import text.editing;
 import text.merging;
@@ -47,6 +49,7 @@ internal struct Question
     internal string path;
     internal int32 version;
     internal places.Place caret = places.Place { line = 0, column = 0 }; // Where it was.
+    internal bool isFromClangd = false; // Only for names that are looked for everywhere.
 }
 
 /// An explanation next to something in the text.
@@ -179,6 +182,12 @@ public struct App
     internal string compiler = ""; // Its path, or an empty text if nobody knows it.
     internal ?client.Client server = null;
     internal uint64 serverStartedAt = 0;
+    /// clangd, which starts with the first file in C or C++.
+    internal ?client.Client cServer = null;
+    internal uint64 cServerStartedAt = 0;
+    internal ?clangd.Prepared prepared = null; // How such files are compiled, as far as the compiler has said it.
+    internal bool isPreparing = false;
+    internal bool mustPrepareAgain = false; // Something has changed while the compiler was looking.
     internal Map<int64, Question> questions = Map<int64, Question>();
 
     /// The open projects, and which one of them is built and runs.
@@ -224,6 +233,9 @@ public struct App
     internal suggestions.Suggestions suggestions = suggestions.Suggestions {};
     internal ?places.Place suggestionsAt = null; // Where the word starts that suggestions were asked for.
     internal int64 suggestionsSince = 0; // The first question about that word.
+    internal int64 suggestionsLast = 0; // The last question.
+    internal int64 suggestionsBeforeProblems = 0; // What the last one was when the problems of the file came.
+    internal bool hasNoSuggestions = false; // The answer about that word was empty.
     internal places.Place suggestionsFrom = places.Place { line = 0, column = 0 }; // Where the caret was when the shown ones were asked for.
     internal ?Signature signature = null;
     internal ?Hover hover = null;
@@ -240,6 +252,8 @@ public struct App
     internal ?shapes.Point restsAt = null; // Where the pointer is on the text.
     internal ?RenameInput renaming = null;
     internal List<messages.Action> fixes = [];
+    /// The names that each server has found for the list of names.
+    internal Map<string, List<messages.FoundSymbol>> foundSymbols = Map<string, List<messages.FoundSymbol>>();
 
     internal ?session.Session session = null; // A program in the debugger.
     internal variables.Variables variables = variables.Variables {};
@@ -310,7 +324,7 @@ public struct App
             return;
         }
         serverStartedAt = window.now();
-        server = client.Client(compiler) catch (_) null;
+        server = client.Client([compiler, "language-server"]) catch (_) null;
         if (server == null)
         {
             say("'{compiler}' did not start, so there is no help with the code");
@@ -331,6 +345,121 @@ public struct App
             }
         }
         refreshAt = window.now();
+    }
+
+    /// Finds out how the files in C and C++ are compiled. 'takePrepared' goes on from there.
+    internal void prepareC() var
+    {
+        if (!views.any((each) => each.file.language == .C))
+        {
+            return;
+        }
+        if (isPreparing)
+        {
+            mustPrepareAgain = true;
+            return;
+        }
+        isPreparing = true;
+        clangd.prepare(compiler, folders);
+    }
+
+    /// Starts clangd when the compiler has said how the files are compiled, or again after that has changed.
+    internal void takePrepared() var
+    {
+        val news = clangd.prepared.tryTake() ?? return;
+        isPreparing = false;
+        val hasChanged = news.hasChanged;
+        prepared = news;
+        if (exchange(var mustPrepareAgain, false))
+        {
+            prepareC();
+        }
+        if (cServer == null || hasChanged)
+        {
+            startClangd();
+        }
+    }
+
+    internal void startClangd() var
+    {
+        cServer = null;
+        if (!views.any((each) => each.file.language == .C))
+        {
+            return;
+        }
+        val command = clangd.commandToStart(compiler);
+        if (command.isEmpty)
+        {
+            return; // The editor has said already that there is no compiler.
+        }
+        cServerStartedAt = window.now();
+        var words = List<str>();
+        for (word in command)
+        {
+            words.add(word);
+        }
+        cServer = client.Client(words, true) catch (_) null;
+        if (cServer == null)
+        {
+            say("'{command[0]}' did not start, so there is no help with C and C++");
+            return;
+        }
+        for (index in 0..views.length)
+        {
+            if (views[index].file.language == .C)
+            {
+                tellOpened(index);
+            }
+        }
+        refreshAt = window.now();
+        // Nobody could answer what the pointer rests on until now.
+        if (askedAt != null && current < views.length && views[current].file.language == .C)
+        {
+            askHover(askedAt);
+        }
+    }
+
+    /// The server that knows a language, if there is one.
+    internal ?*var client.Client serverFor(coloring.Language language) var
+    {
+        return switch (language)
+        {
+            .Tempra => if (server != null) &var server else null,
+            .C => if (cServer != null) &var cServer else null,
+            .None => null,
+        };
+    }
+
+    internal bool hasServerFor(coloring.Language language)
+    {
+        return language == .Tempra && server != null || language == .C && cServer != null;
+    }
+
+    /// The server that knows the visible file, if there is one.
+    internal ?*var client.Client serverHere() var
+    {
+        val language = if (current < views.length) views[current].file.language else coloring.Language.None;
+        return serverFor(language);
+    }
+
+    /// Tells the server about a file that is open now.
+    internal void tellOpened(usize index) var
+    {
+        val path = views[index].path.clone();
+        val language = views[index].file.language;
+        val command = if (language == .C && prepared != null && clangd.isLoose(path)) clangd.commandOf(path, prepared) else List<string>();
+        if (language == .C && cServer != null)
+        {
+            if (!command.isEmpty)
+            {
+                cServer.setCommand(path, command);
+            }
+            cServer.open(path, views[index].file.document);
+        }
+        else if (language == .Tempra && server != null)
+        {
+            server.open(path, views[index].file.document);
+        }
     }
 
     /// Works with another compiler from now on.
@@ -409,14 +538,16 @@ public struct App
             return false;
         }
         var opened = textView.TextView(string(path), content);
-        if (server != null && opened.file.language == .Tempra)
-        {
-            server.open(path, opened.file.document);
-        }
+        val isC = opened.file.language == .C;
         setMarks(var opened);
         opened.file.breakpoints = closedBreakpoints.remove(path) ?? [];
         opened.isReadOnly = isLibraryFile(path);
         views.add(opened);
+        tellOpened(views.length - 1);
+        if (isC)
+        {
+            prepareC(); // The file can be new in its project.
+        }
         show(views.length - 1);
         val left = unsaved.find(settingsFolder, path);
         if (left != null && !views[current].isReadOnly)
@@ -480,7 +611,7 @@ public struct App
     /// A file outside of all projects, such as one of the standard library, is only for reading.
     bool isLibraryFile(str path)
     {
-        return !folders.isEmpty && path.endsWith(".tempra") && projectFiles.ownerOf(path, folders) == null;
+        return !folders.isEmpty && coloring.languageOf(path) != .None && projectFiles.ownerOf(path, folders) == null;
     }
 
     internal void setTitle() var
@@ -530,7 +661,7 @@ public struct App
     /// The same if the server knows the file.
     ?panel.Goal questionPlace()
     {
-        val isKnown = current < views.length && views[current].file.language == .Tempra && server != null;
+        val isKnown = current < views.length && hasServerFor(views[current].file.language);
         return if (isKnown) here() else null;
     }
 
@@ -585,9 +716,10 @@ public struct App
         {
             closedBreakpoints.set(gone.path.clone(), exchange(var gone.file.breakpoints, []));
         }
-        if (server != null && gone.file.language == .Tempra)
+        val known = serverFor(gone.file.language);
+        if (known != null)
         {
-            server.close(gone.path);
+            known.close(gone.path);
         }
         show(if (current > index || current == views.length && current > 0) current - 1 else current);
     }
@@ -609,10 +741,14 @@ public struct App
     void save() var
     {
         val place = questionPlace();
-        if (settings.options.formatsOnSave && place != null && server != null)
+        // Code in C and C++ has many styles, so it is only formatted if its people have chosen one.
+        val isFormatted = settings.options.formatsOnSave && place != null && (views[current].file.language == .Tempra || clangd.hasStyle(place.path));
+        val known = if (isFormatted) serverHere() else null;
+        if (known != null && place != null)
         {
-            formatThenSave = server.askFormat(place.path);
-            remember(formatThenSave);
+            val question = known.askFormat(place.path);
+            formatThenSave = question;
+            remember(question);
         }
         else if (current < views.length)
         {
@@ -648,9 +784,16 @@ public struct App
         {
             unsaved.forget(settingsFolder, shown.path);
         }
-        if (server != null && shown.file.language == .Tempra)
+        val path = shown.path.clone();
+        val language = shown.file.language;
+        val known = serverFor(language);
+        if (known != null)
         {
-            server.save(shown.path);
+            known.save(path);
+        }
+        if (paths.fileName(path) == "project.tempra")
+        {
+            prepareC();
         }
         needsPicture = true;
         return true;
@@ -743,6 +886,7 @@ public struct App
         {
             server.forgetFiles();
         }
+        prepareC();
         tree.refresh();
         needsPicture = true;
     }
@@ -819,42 +963,38 @@ public struct App
             .ListReferences =>
             {
                 val place = questionPlace() ?? return;
-                if (server != null)
-                {
-                    remember(server.askReferences(place.path, place.span.start));
-                }
+                val known = serverHere() ?? return;
+                val question = known.askReferences(place.path, place.span.start);
+                remember(question);
             }
             .ListCallers =>
             {
                 val place = questionPlace() ?? return;
-                if (server != null)
-                {
-                    remember(server.askCallers(place.path, place.span.start));
-                }
+                val known = serverHere() ?? return;
+                val question = known.askCallers(place.path, place.span.start);
+                remember(question);
             }
             .Rename =>
             {
                 val place = questionPlace() ?? return;
-                if (server != null)
-                {
-                    remember(server.askRenameStart(place.path, place.span.start));
-                }
+                val known = serverHere() ?? return;
+                val question = known.askRenameStart(place.path, place.span.start);
+                remember(question);
             }
             .Fix =>
             {
                 val place = questionPlace() ?? return;
-                if (server != null)
-                {
-                    remember(server.askActions(place.path, place.span));
-                }
+                val reported = problemsOf(place.path);
+                val known = serverHere() ?? return;
+                val question = known.askActions(place.path, place.span, reported.view());
+                remember(question);
             }
             .Format =>
             {
                 val place = questionPlace() ?? return;
-                if (server != null)
-                {
-                    remember(server.askFormat(place.path));
-                }
+                val known = serverHere() ?? return;
+                val question = known.askFormat(place.path);
+                remember(question);
             }
             .NextProblem => goToNextProblem(),
             .Build => this.start("build", "Building"),
@@ -942,7 +1082,7 @@ public struct App
         }
         val hasFile = current < views.length;
         val isWritable = hasFile && !views[current].isReadOnly;
-        val isTempra = hasFile && views[current].file.language == .Tempra && server != null;
+        val hasHelp = hasFile && hasServerFor(views[current].file.language);
         val hasProject = !folders.isEmpty;
         val isStopped = session != null && session.isStopped;
         return switch (command)
@@ -957,8 +1097,8 @@ public struct App
             .CloseOthers => views.length > 1,
             .TogglePage => hasFile && views[current].isMarkdown,
             .NextProblem => hasFile && !views[current].file.marks.isEmpty,
-            .GoToDefinition, .ListReferences, .ListCallers, .Suggest, .ShowParameters, .ShowInformation, .ListSymbols => isTempra,
-            .Rename, .Fix, .Format => isTempra && isWritable,
+            .GoToDefinition, .ListReferences, .ListCallers, .Suggest, .ShowParameters, .ShowInformation, .ListSymbols => hasHelp,
+            .Rename, .Fix, .Format => hasHelp && isWritable,
             .GoBack => !past.isEmpty,
             .GoForward => !future.isEmpty,
             .NewFile, .NewFolder, .CloseProject, .GoTo, .FindInFiles => hasProject,
@@ -1068,10 +1208,7 @@ public struct App
             .Fix(index) =>
             {
                 val fix = fixes.removeAt(index);
-                if (fix.edit != null)
-                {
-                    applyEverywhere(fix.edit);
-                }
+                applyFix(fix);
             }
         }
     }
@@ -1286,6 +1423,18 @@ public struct App
         }
     }
 
+    /// Copies of what is wrong in a file, as the server has said it.
+    internal List<messages.Problem> problemsOf(str path)
+    {
+        var result = List<messages.Problem>();
+        val known = problems.get(path) ?? return result;
+        for (problem in *known)
+        {
+            result.add(messages.Problem { range = problem.range, message = problem.message.clone(), severity = problem.severity });
+        }
+        return result;
+    }
+
     internal void takeProblems(own messages.ProblemList list) var
     {
         val path = addresses.pathOf(list.uri);
@@ -1307,6 +1456,11 @@ public struct App
             if (place != null && !hoverArea.contains(ui.pointer) && !suggestions.isOpen && problemsAt(place) != before)
             {
                 askHover(place);
+            }
+            if (index == current)
+            {
+                suggestionsBeforeProblems = suggestionsLast;
+                askSuggestionsAgain();
             }
         }
     }
@@ -1455,8 +1609,27 @@ public struct App
                 server.change(each.path, each.file.document.version, news);
                 refreshAt = window.now() + 120;
             }
+            else if (!news.isEmpty && cServer != null && each.file.language == .C)
+            {
+                cServer.change(each.path, each.file.document.version, news);
+                refreshAt = window.now() + 120;
+            }
         }
         caretMoved();
+    }
+
+    /// Does what mends a problem, or lets the server do it.
+    internal void applyFix(own messages.Action fix) var
+    {
+        if (fix.edit != null)
+        {
+            applyEverywhere(fix.edit);
+        }
+        else if (fix.command != null)
+        {
+            val known = serverHere() ?? return;
+            known.runCommand(fix.command);
+        }
     }
 
     /// Changes several files. Those that are not open yet get opened.
@@ -1538,20 +1711,18 @@ public struct App
     internal void askSuggestions() var
     {
         val place = questionPlace() ?? return;
-        if (server != null)
-        {
-            rememberSuggestions(server.askSuggestions(place.path, place.span.end));
-        }
+        val known = serverHere() ?? return;
+        val question = known.askSuggestions(place.path, place.span.end);
+        rememberSuggestions(question);
     }
 
     /// The same after a letter that seldom needs an answer.
     internal void askSuggestionsAfter(str letter) var
     {
         val place = questionPlace() ?? return;
-        if (server != null)
-        {
-            rememberSuggestions(server.askSuggestionsAfter(letter, place.path, place.span.end));
-        }
+        val known = serverHere() ?? return;
+        val question = known.askSuggestionsAfter(letter, place.path, place.span.end);
+        rememberSuggestions(question);
     }
 
     /// Remembers which answers are about the word that is being written. All of them have the same
@@ -1564,7 +1735,20 @@ public struct App
             suggestionsAt = start;
             suggestionsSince = id;
         }
+        suggestionsLast = id;
+        hasNoSuggestions = false;
         remember(id);
+    }
+
+    /// Asks once more if nothing was found. Right after a change of the includes, clangd answers with what
+    /// it knew before them. The problems of a file come when it has read them.
+    internal void askSuggestionsAgain() var
+    {
+        val file = &views[current].file;
+        if (hasNoSuggestions && !suggestions.isOpen && file.language == .C && suggestionsAt != null && suggestionsAt == file.startOfTyped())
+        {
+            askSuggestions();
+        }
     }
 
     internal void closeSuggestions() var
@@ -1576,10 +1760,9 @@ public struct App
     internal void askSignature() var
     {
         val place = questionPlace() ?? return;
-        if (server != null)
-        {
-            remember(server.askSignature(place.path, place.span.end));
-        }
+        val known = serverHere() ?? return;
+        val question = known.askSignature(place.path, place.span.end);
+        remember(question);
     }
 
     /// What is wrong at a place in the visible file.
@@ -1616,36 +1799,43 @@ public struct App
             hoverStart.append("```tempra\n{name} = {*value}\n```\n");
         }
         val shown = questionPlace() ?? return;
-        if (server != null)
-        {
-            remember(server.askHover(shown.path, place));
-        }
+        val known = serverHere() ?? return;
+        val question = known.askHover(shown.path, place);
+        remember(question);
     }
 
     internal void askDefinition(places.Place place) var
     {
         val shown = questionPlace() ?? return;
-        if (server != null)
-        {
-            remember(server.askDefinition(shown.path, place));
-        }
+        val known = serverHere() ?? return;
+        val question = known.askDefinition(shown.path, place);
+        remember(question);
     }
 
     void askNames() var
     {
         val shown = questionPlace() ?? return;
         picker = picker.Picker(.NamesHere, []);
-        if (server != null)
-        {
-            remember(server.askSymbols(shown.path));
-        }
+        val known = serverHere() ?? return;
+        val question = known.askSymbols(shown.path);
+        remember(question);
     }
 
     internal void searchNames() var
     {
-        if (picker != null && server != null)
+        if (picker == null)
         {
-            questions.set(server.askEverywhere(picker.input.content), Question { path = string(""), version = 0 });
+            return;
+        }
+        val wanted = picker.input.content.clone();
+        foundSymbols.clear();
+        if (server != null)
+        {
+            questions.set(server.askEverywhere(wanted), Question { path = string(""), version = 0 });
+        }
+        if (cServer != null)
+        {
+            questions.set(cServer.askEverywhere(wanted), Question { path = string(""), version = 0, isFromClangd = true });
         }
     }
 
@@ -1657,14 +1847,17 @@ public struct App
         if (refreshAt != 0 && time >= refreshAt)
         {
             refreshAt = 0;
-            if (shown != null && server != null)
+            val showsHints = settings.options.showsHints;
+            if (shown != null)
             {
                 val all = places.Span { start = places.Place { line = 0, column = 0 }, end = views[current].file.document.lastPlace };
-                val tokens = server.askTokens(shown.path);
+                val known = serverHere() ?? return;
+                val tokens = known.askTokens(shown.path);
+                val hints = if (showsHints) known.askHints(shown.path, all) else 0;
                 remember(tokens);
-                if (settings.options.showsHints && server != null)
+                if (hints != 0)
                 {
-                    remember(server.askHints(shown.path, all));
+                    remember(hints);
                 }
             }
         }
@@ -1676,16 +1869,24 @@ public struct App
                 views[current].file.highlights.clear();
                 needsPicture = true;
             }
-            if (shown != null && server != null)
+            if (shown != null)
             {
-                remember(server.askHighlights(shown.path, shown.span.end));
+                val known = serverHere() ?? return;
+                val question = known.askHighlights(shown.path, shown.span.end);
+                remember(question);
             }
         }
         if (explainAt != 0 && time >= explainAt)
         {
             explainAt = 0;
             val item = suggestions.chosen();
-            if (item != null && suggestions.needsAbout && server != null)
+            if (item != null && suggestions.needsAbout && item.documentation != null)
+            {
+                val about = item.documentation.value.clone(); // clangd says everything at once.
+                suggestions.askedAbout();
+                suggestions.setAbout(about, Map<string, int64>());
+            }
+            else if (item != null && suggestions.needsAbout && server != null)
             {
                 remember(server.askExplanation(*item));
                 suggestions.askedAbout();
