@@ -104,6 +104,8 @@ struct Walker
 
     void below(const IfExpr& node) { all(node.condition, node.thenValue, node.elseValue); }
 
+    void below(const IsExpr& node) { all(node.subject, node.pattern); }
+
     void below(const SwitchExpr& node) { all(node.subject, node.arms); }
 
     void below(const ArrayLiteral& node) { all(node.elements); }

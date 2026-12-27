@@ -324,6 +324,12 @@ private:
         {
             markBrace(find(TokenKind::LeftBrace, literal->type->endToken, node->endToken), BraceOwner::Expression, node->firstToken);
         }
+        else if (const auto* question = as<IsExpr>(node))
+        {
+            roles[question->pattern.variant.token - 1] = Role::Start;
+            roles[question->pattern.variant.token + 1] =
+                question->pattern.bindings.empty() ? roles[question->pattern.variant.token + 1] : Role::Tight;
+        }
         else if (const auto* choice = as<SwitchExpr>(node))
         {
             markBrace(find(TokenKind::LeftBrace, choice->subject->endToken, node->endToken), BraceOwner::Expression, node->firstToken);

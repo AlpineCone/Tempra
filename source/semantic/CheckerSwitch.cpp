@@ -7,6 +7,89 @@
 namespace tempra
 {
 
+Expr* Checker::checkSubject(const Node* node, bool isTaken, bool pointsIntoIt)
+{
+    Expr* subject = settle(pointsIntoIt ? checkPlace(node) : checkValue(node, nullptr));
+    if (!isTaken || subject->type->isError())
+    {
+        return subject;
+    }
+    if (!isPlace(subject))
+    {
+        errorWithHint(subject->range, "'own' is not needed, because this value already belongs to nobody else", "remove 'own'");
+    }
+    return temporary(subject);
+}
+
+void Checker::allowNames(const Node* condition)
+{
+    // A loop, so a long chain does not use up the stack.
+    namingConditions.insert(condition);
+    for (const auto* both = as<BinaryExpr>(condition); both != nullptr && both->op == BinaryOperator::And; both = as<BinaryExpr>(both->left))
+    {
+        namingConditions.insert(both->right);
+        namingConditions.insert(both->left);
+        if (const auto* inner = as<BinaryExpr>(both->right); inner != nullptr && inner->op == BinaryOperator::And)
+        {
+            allowNames(inner); // In parentheses.
+        }
+    }
+}
+
+Expr* Checker::checkIs(const IsExpr& node)
+{
+    const SourceRange range = rangeOf(&node);
+    const bool pointsIntoIt =
+        !node.isTaken && std::ranges::any_of(node.pattern.bindings, [](const Binding& binding) { return binding.kind != BindingKind::Value; });
+    Expr* subject = checkSubject(node.subject, node.isTaken, pointsIntoIt);
+    SwitchState state{subject->type, {}, {}, {}};
+    state.isTaken = node.isTaken;
+    if (subject->type->is(TypeKind::Enum))
+    {
+        resolveEnum(*subject->type->enumeration);
+        state.variants.resize(subject->type->enumeration->variants.size());
+        if (pointsIntoIt && !isPlace(subject))
+        {
+            error(subject->range, "this is a temporary value, so nothing can point into it").help("store it in a variable first");
+            state.type = types.error;
+        }
+    }
+    else if (!subject->type->isError())
+    {
+        errorWithHint(subject->range, std::format("'is' asks for a value of an enum, but this is {}", quoted(subject->type)),
+            subject->type->is(TypeKind::Optional)      ? std::format("write '{0} != null && {0} is ...'", shown(subject->range))
+                : subject->type->is(TypeKind::Pointer) ? std::format("write '*{} is ...'", shown(subject->range))
+                                                       : "compare it with '=='");
+        state.type = types.error;
+    }
+    const bool hasNames = std::ranges::any_of(node.pattern.bindings, [](const Binding& binding) { return binding.name.text != "_"; });
+    if (hasNames && !namingConditions.contains(&node))
+    {
+        error(rangeOf(node.pattern.variant), "the names behind '.{}' could stand for nothing here", node.pattern.variant.text)
+            .help("use this as the condition of an 'if' or a 'while', alone or with '&&'")
+            .note("data has a name only where it is certain that it is there")
+            .explain("missing-case");
+        state.type = types.error;
+    }
+    const size_t errorCount = errorsFound;
+    SwitchArm arm;
+    arm.body = const_cast<IsExpr*>(&node); // Where an error is shown that belongs to no pattern.
+    std::vector<SwitchCase> cases;
+    std::vector<SwitchBinding> bindings;
+    checkPattern(node.pattern, arm, state, subject, cases, bindings);
+    if (state.type->isError() || cases.empty() || errorsFound != errorCount)
+    {
+        return errorExpr(range);
+    }
+    SwitchBranch branch;
+    branch.cases = program.arena.copy(cases);
+    branch.bindings = program.arena.copy(bindings);
+    Expr* expr = make(ExprKind::Is, types.boolean, range, subject);
+    expr->branches = program.arena.copy(std::vector{branch});
+    expr->byAddress = isPlace(subject);
+    return expr;
+}
+
 Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isStatement)
 {
     const SourceRange range = rangeOf(&node);
@@ -18,15 +101,7 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
                     return std::ranges::any_of(pattern.bindings, [](const Binding& binding) { return binding.kind != BindingKind::Value; });
                 });
         });
-    Expr* subject = settle(pointsIntoIt ? checkPlace(node.subject) : checkValue(node.subject, nullptr));
-    if (node.isTaken && !subject->type->isError())
-    {
-        if (!isPlace(subject))
-        {
-            errorWithHint(subject->range, "'own' is not needed, because this value already belongs to nobody else", "remove 'own'");
-        }
-        subject = temporary(subject);
-    }
+    Expr* subject = checkSubject(node.subject, node.isTaken, pointsIntoIt);
     if (subject->type == coreType("string"))
     {
         subject = coerce(subject, types.text);

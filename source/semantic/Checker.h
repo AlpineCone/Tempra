@@ -1025,6 +1025,15 @@ private:
     };
 
     Expr* checkSwitch(const SwitchExpr& node, const Type* wanted, bool isStatement);
+    /// The value that a `switch` or an `is` looks at.
+    Expr* checkSubject(const Node* node, bool isTaken, bool pointsIntoIt);
+
+    /// `shape is .Circle(radius)`
+    Expr* checkIs(const IsExpr& node);
+    /// Lets the names count that `is` declares in a condition: in what follows after `&&`, and until
+    /// the caller ends their scope.
+    void allowNames(const Node* condition);
+    std::set<const Node*> namingConditions; ///< Where names may be declared.
 
     static APSInt literal(uint64_t value) { return APSInt(APInt(LiteralBits, value), false); }
 

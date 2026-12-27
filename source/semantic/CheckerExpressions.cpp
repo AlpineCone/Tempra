@@ -77,6 +77,7 @@ Expr* Checker::checkExpr(const Node* node, const Type* wanted)
     }
     case NodeKind::VariantExpr: return checkVariant(as<VariantExpr>(node)->name, wanted, nullptr, range);
     case NodeKind::CatchExpr: return checkCatch(*as<CatchExpr>(node), wanted);
+    case NodeKind::IsExpr: return checkIs(*as<IsExpr>(node));
     case NodeKind::SwitchExpr: return checkSwitch(*as<SwitchExpr>(node), wanted, false);
     case NodeKind::LambdaExpr: return checkLambda(*as<LambdaExpr>(node), wanted);
     default: unsupported(node, "this is"); break;

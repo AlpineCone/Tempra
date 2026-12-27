@@ -1152,12 +1152,15 @@ Stmt* Checker::checkIf(const IfStmt& first)
     while (const auto* branch = as<IfStmt>(node))
     {
         Stmt* stmt = makeStmt(StmtKind::If, rangeOf(branch));
+        const size_t scope = body.locals.size();
+        allowNames(branch->condition);
         stmt->value = checkCondition(branch->condition);
         const ConditionFacts facts = factsOf(stmt->value);
         const Facts before = body.present;
         const bool reachable = body.isReachable;
         body.present = unite(before, facts.whenTrue);
         stmt->body = checkBlock(*branch->thenBody);
+        body.locals.resize(scope);
         branches.push_back({body.isReachable, body.present});
         body.isReachable = reachable;
         body.present = unite(before, facts.whenFalse);
@@ -1194,6 +1197,8 @@ Stmt* Checker::checkWhile(const WhileStmt& node)
     checkLabel(node.label);
     Stmt* stmt = makeStmt(StmtKind::While, rangeOf(&node));
     forgetChanged(&node); // It may be another round.
+    const size_t scope = body.locals.size();
+    allowNames(node.condition);
     stmt->value = checkCondition(node.condition);
     const ConditionFacts facts = factsOf(stmt->value);
     const Facts before = body.present;
@@ -1202,6 +1207,7 @@ Stmt* Checker::checkWhile(const WhileStmt& node)
     body.loops.push_back({stmt, node.label.text, false, {}});
     body.present = unite(before, facts.whenTrue);
     stmt->body = checkBlock(*node.body);
+    body.locals.resize(scope);
     const Loop loop = std::move(body.loops.back());
     body.loops.pop_back();
     body.present = unite(before, facts.whenFalse);

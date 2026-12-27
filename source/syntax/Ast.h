@@ -23,7 +23,7 @@ namespace tempra
     /* expressions */                                                                              \
     X(NameExpr) X(ThisExpr) X(BaseExpr) X(LiteralExpr) X(VariantExpr) X(MemberExpr) X(IndexExpr)   \
     X(SliceExpr) X(CallExpr) X(VarArgument) X(NewExpr) X(UnaryExpr) X(BinaryExpr) X(CatchExpr)     \
-    X(IfExpr) X(SwitchExpr) X(ArrayLiteral) X(ArrayFill) X(StructLiteral) X(LambdaExpr)            \
+    X(IfExpr) X(IsExpr) X(SwitchExpr) X(ArrayLiteral) X(ArrayFill) X(StructLiteral) X(LambdaExpr)            \
     X(StructExpr) X(JumpExpr)                                                                      \
     /* statements */                                                                               \
     X(Block) X(LocalStmt) X(AssignStmt) X(CallStmt) X(IfStmt) X(WhileStmt) X(ForStmt)              \
@@ -333,6 +333,14 @@ struct SwitchExpr : NodeOf<NodeKind::SwitchExpr>
     Node* subject = nullptr;
     bool isTaken = false; ///< `switch (own value)`: the cases get what is in it.
     List<SwitchArm> arms;
+};
+
+/// `shape is .Circle(radius)`
+struct IsExpr : NodeOf<NodeKind::IsExpr>
+{
+    Node* subject = nullptr;
+    bool isTaken = false; ///< `own shape is .Circle(radius)`: the names get what is in it.
+    Pattern pattern; ///< Always a Variant.
 };
 
 struct ArrayLiteral : NodeOf<NodeKind::ArrayLiteral>

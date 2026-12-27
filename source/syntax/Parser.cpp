@@ -1195,13 +1195,53 @@ private:
 
     bool atShiftRightAssign() const { return at(TokenKind::Greater) && adjacent(position) && peek() == TokenKind::GreaterEqual; }
 
+    /// Whether the `is` of `shape is .Circle(radius)` is here, which is a name elsewhere.
+    bool atIs() const
+    {
+        return at(TokenKind::Name) && text(position) == "is" && (peek() == TokenKind::Dot || peek() == TokenKind::Name);
+    }
+
+    Node* parseIs(Node* subject, uint32_t first, bool isTaken)
+    {
+        advance();
+        auto* node = make<IsExpr>();
+        node->subject = subject;
+        node->isTaken = isTaken;
+        if (!at(TokenKind::Dot))
+        {
+            errorHere("'is' asks for a value of an enum", std::format("write 'is .{}'", text(position))).explain("missing-case");
+            panicking = false;
+        }
+        accept(TokenKind::Dot);
+        node->pattern = parseVariantPattern();
+        return finish(node, first);
+    }
+
     Node* parseBinary(int minimum)
     {
         const uint32_t first = position;
+        const bool isTaken = at(TokenKind::Own) && minimum <= compareLevel;
+        position += isTaken ? 1 : 0;
         Node* left = parseUnary();
         bool compared = false;
+        if (isTaken && !atIs())
+        {
+            error(tokens[first].range, "expected an expression, found 'own'", "remove 'own'");
+            return left;
+        }
         while (true)
         {
+            if (atIs() && minimum <= compareLevel)
+            {
+                if (compared)
+                {
+                    errorHere("comparisons cannot be chained", "write '&&' between them");
+                    return left;
+                }
+                compared = true;
+                left = parseIs(left, first, isTaken);
+                continue;
+            }
             const auto next = currentOperator();
             if (!next || next->level < minimum)
             {
@@ -1686,6 +1726,25 @@ private:
         return false;
     }
 
+    /// The rest of `.Circle(radius)`, behind the '.'.
+    Pattern parseVariantPattern()
+    {
+        Pattern pattern;
+        pattern.kind = Pattern::Kind::Variant;
+        pattern.variant = parseName("the name of an enum value");
+        if (accept(TokenKind::LeftParen))
+        {
+            std::vector<Binding> bindings;
+            do
+            {
+                bindings.push_back(parseBinding());
+            } while (accept(TokenKind::Comma));
+            expect(TokenKind::RightParen);
+            pattern.bindings = arena.copy(bindings);
+        }
+        return pattern;
+    }
+
     List<Pattern> parsePatterns()
     {
         std::vector<Pattern> patterns;
@@ -1699,18 +1758,7 @@ private:
             Pattern pattern;
             if (accept(TokenKind::Dot))
             {
-                pattern.kind = Pattern::Kind::Variant;
-                pattern.variant = parseName("the name of an enum value");
-                if (accept(TokenKind::LeftParen))
-                {
-                    std::vector<Binding> bindings;
-                    do
-                    {
-                        bindings.push_back(parseBinding());
-                    } while (accept(TokenKind::Comma));
-                    expect(TokenKind::RightParen);
-                    pattern.bindings = arena.copy(bindings);
-                }
+                pattern = parseVariantPattern();
             }
             else
             {

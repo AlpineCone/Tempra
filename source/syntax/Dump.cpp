@@ -395,6 +395,14 @@ private:
         close();
     }
 
+    void visit(const IsExpr& n)
+    {
+        open(n.isTaken ? "is own" : "is");
+        node(n.subject);
+        visit(n.pattern);
+        close();
+    }
+
     void visit(const SwitchExpr& n)
     {
         open(n.isTaken ? "switch own" : "switch");
