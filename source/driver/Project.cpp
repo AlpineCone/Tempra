@@ -3,6 +3,7 @@
 #include "c/Compile.h"
 #include "driver/Build.h"
 #include "driver/Packages.h"
+#include "driver/Prebuilt.h"
 
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/FileSystem.h>
@@ -145,6 +146,10 @@ private:
         {
             project.packages.back().hash = value;
         }
+        else if (name == "prebuilt")
+        {
+            project.packages.back().prebuilt = value;
+        }
         else if (name == "version")
         {
             project.version = value;
@@ -239,13 +244,18 @@ private:
     {
         const fs::path whole(inFolder(path));
         const std::string pattern = whole.filename().string();
+        // Most of them are in the library, and not here.
+        const bool isPrebuilt = !project.prebuilts.empty();
         if (whole.parent_path().generic_string().contains('*'))
         {
             return wrong("only the last part of '" + path + "' can have a '*'", "write one pattern for each folder, as in 'source/*.c'");
         }
         if (!pattern.contains('*'))
         {
-            files.push_back(whole.generic_string());
+            if (!isPrebuilt || !isInPrebuilt(path))
+            {
+                files.push_back(whole.generic_string());
+            }
             return true;
         }
         llvm::Expected<llvm::GlobPattern> glob = llvm::GlobPattern::create(pattern);
@@ -260,12 +270,12 @@ private:
             // Headers are only read by the others, and macOS would refuse them.
             const std::string ending = at->path().extension().string();
             const bool isHeader = ending == ".h" || ending == ".hh" || ending == ".hpp";
-            if (!isHeader && at->is_regular_file(failure) && glob->match(at->path().filename().string()))
+            if (!isHeader && !(isPrebuilt && isInPrebuilt(at->path().generic_string())) && at->is_regular_file(failure) && glob->match(at->path().filename().string()))
             {
                 found.push_back(at->path().generic_string());
             }
         }
-        if (found.empty())
+        if (found.empty() && !isPrebuilt)
         {
             return wrong("there are no files '" + path + "'", "check the path, which starts at the folder of 'project.tempra'");
         }
@@ -408,29 +418,7 @@ private:
     static bool hasFiles(const Project& project)
     {
         const ProjectOutput* const library = libraryOf(project);
-        return !project.files.empty() || (library != nullptr && !library->files.empty());
-    }
-
-    /// The output that has everything others can import. Null if it is not clear which one that is.
-    static const ProjectOutput* libraryOf(const Project& project)
-    {
-        const ProjectOutput* found = nullptr;
-        for (const ProjectOutput& output : project.outputs)
-        {
-            if (output.kind == OutputKind::StaticLibrary || output.kind == OutputKind::SharedLibrary)
-            {
-                if (output.name == project.name)
-                {
-                    return &output;
-                }
-                if (found != nullptr)
-                {
-                    return nullptr;
-                }
-                found = &output;
-            }
-        }
-        return found;
+        return !project.prebuilts.empty() || !project.files.empty() || (library != nullptr && !library->files.empty());
     }
 
     void addParts(const Project& package)
@@ -455,6 +443,7 @@ private:
             project.groups.push_back(group);
             project.packageFiles.insert(group.files.begin(), group.files.end());
         }
+        project.prebuilts.insert(project.prebuilts.end(), package.prebuilts.begin(), package.prebuilts.end());
         project.loadsLibraries |= package.loadsLibraries;
     }
 };
@@ -467,6 +456,27 @@ bool writeFile(const fs::path& path, std::string_view text)
 }
 
 } // namespace
+
+const ProjectOutput* libraryOf(const Project& project)
+{
+    const ProjectOutput* found = nullptr;
+    for (const ProjectOutput& output : project.outputs)
+    {
+        if (output.kind == OutputKind::StaticLibrary || output.kind == OutputKind::SharedLibrary)
+        {
+            if (output.name == project.name)
+            {
+                return &output;
+            }
+            if (found != nullptr)
+            {
+                return nullptr;
+            }
+            found = &output;
+        }
+    }
+    return found;
+}
 
 bool isImportName(std::string_view name)
 {
@@ -499,6 +509,10 @@ bool readProject(const fs::path& folder, const TargetOptions& target, Project& p
     options.source = (folder / "project.tempra").generic_string();
     options.target = target;
     options.warnings = isOwn ? WarningLevel::Usual : WarningLevel::None;
+    if (Prebuilt prebuilt; readPrebuilt(folder, prebuilt))
+    {
+        project.prebuilts.push_back(std::move(prebuilt));
+    }
     Analysis analysis;
     return analyze(options, analysis) && ProjectReader(folder, project).read(analysis.program.project);
 }
@@ -565,6 +579,9 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
             }
             append(made.cSources, own.files);
         }
+        made.prebuilts = project.prebuilts;
+        // They are made for the C library of the system where the program runs.
+        made.isDynamic |= !made.prebuilts.empty() && llvm::Triple(tripleOf(made)).isOSLinux();
     }
     addSystemParts(made);
     chooseLibrary(made);

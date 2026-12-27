@@ -202,7 +202,7 @@ $ tempra add sdl
 added 'sdl' … to 'libraries/sdl'
 ```
 
-The command has copied the source code of SDL into `libraries/sdl`, and has written into `project.tempra` that you use it, and which version. There is nothing to install, neither for you nor for the players.
+The command has copied SDL into `libraries/sdl`, compiled for your computer, and has written into `project.tempra` that you use it, and which version. There is nothing to install, neither for you nor for the players.
 
 SDL is written in C. You import its header, and all its functions are there. But C has rules that are only in its documentation: call `SDL_Init` first, destroy the renderer before the window, call `SDL_Quit` at the end, and look at each result. We put all of that into one type, and then nobody has to think about it again. This is `source/window.tempra`:
 
@@ -565,7 +565,7 @@ $ tempra check
 $ tempra run
 ```
 
-The first build compiles all of SDL and takes a while. After that, only your own code is compiled again. Press space, and use the arrow keys.
+SDL is compiled already, so the build only takes a moment. Press space, and use the arrow keys.
 
 Each round of the loop does four things: read the keys, let time go by, draw, show. `window.show()` waits for the screen, so there are as many rounds as the screen has pictures in a second.
 

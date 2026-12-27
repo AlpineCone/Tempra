@@ -103,7 +103,8 @@ std::string PackageList::textOf(const ProjectPackage& package)
     std::string made = "Package\n{\n";
     for (const auto& [name, value] : {std::pair("name", &package.name), std::pair("path", &package.path),
              std::pair("address", &package.address), std::pair("version", &package.version), std::pair("folder", &package.folder),
-             std::pair("commit", &package.commit), std::pair("hash", &package.hash)})
+             std::pair("commit", &package.commit), std::pair("hash", &package.hash),
+             std::pair("prebuilt", &package.prebuilt)})
     {
         if (!value->empty())
         {
@@ -187,7 +188,32 @@ bool PackageList::set(const std::string& name, const std::string& field, const s
     }
     const uint32_t closing = package->endToken - 1;
     const uint32_t end = file.endOf(closing - 1);
-    replace(end, end, std::format("{} {} = {}", file.hasComma(closing) ? "" : ",", field, quoted(value)));
+    const char* const comma = file.hasComma(closing) ? "" : ",";
+    // Where the brace has a line of its own, the field gets one too.
+    const size_t line = text.rfind('\n', file.beginOf(closing)) + 1;
+    const std::string before = text.substr(line, file.beginOf(closing) - line);
+    const bool hasLine = before.find_first_not_of(" \t") == std::string::npos;
+    replace(end, end,
+        hasLine ? std::format("{}\n{}    {} = {},", comma, before, field, quoted(value)) : std::format("{} {} = {}", comma, field, quoted(value)));
+    return true;
+}
+
+bool PackageList::clear(const std::string& name, const std::string& field)
+{
+    const ProjectFile file(text);
+    const StructLiteral* const package = file.packageOf(name);
+    if (package == nullptr)
+    {
+        return false;
+    }
+    if (const Node* const old = ProjectFile::valueOf(*package, field); old != nullptr)
+    {
+        const bool hasComma = file.tree.source.tokens[old->endToken].kind == TokenKind::Comma;
+        const uint32_t begin = file.beginOf(old->firstToken - 2); // In front of it are the name and '='.
+        // The space in front goes too, but not a comment.
+        const size_t start = text.find_last_not_of(" \t\r\n", begin - 1) + 1;
+        replace(start, file.endOf(old->endToken - (hasComma ? 0 : 1)), "");
+    }
     return true;
 }
 

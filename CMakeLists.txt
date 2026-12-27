@@ -127,7 +127,9 @@ if(LLVMClangStatic_FOUND)
     source/driver/Options.cpp
     source/driver/PackageList.cpp
     source/driver/Packages.cpp
+    source/driver/Prebuilt.cpp
     source/driver/Project.cpp
+    source/driver/Tools.cpp
     source/driver/Unchanged.cpp
   source/driver/Upgrade.cpp
     source/server/Answers.cpp

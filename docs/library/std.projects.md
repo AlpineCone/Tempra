@@ -169,6 +169,12 @@ this, and `tempra update` changes it.
 
   If this is given, the compiler makes sure that nobody changed the files.
 
+- `string prebuilt = ""`
+
+  If this is given, the C and C++ files of the package were compiled by its authors, and libraries are here in
+  place of them. It is the number that Git has for the folder with the source files. `tempra update <name>
+  --sources` gets those.
+
 ### Project
 
 ```tempra declaration

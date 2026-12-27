@@ -2,12 +2,12 @@
 
 #include "Version.h"
 #include "driver/Options.h"
+#include "driver/Tools.h"
 
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
-#include <llvm/Support/Program.h>
 #include <llvm/Support/VersionTuple.h>
 #include <llvm/TargetParser/Host.h>
 
@@ -41,34 +41,10 @@ std::string ownPath()
     return llvm::sys::fs::getMainExecutable(nullptr, &anchor);
 }
 
-/// Runs a program that has to be there. Returns whether it ended well.
-bool runTool(const char* name, const std::vector<std::string>& arguments, bool isSilent = false)
-{
-    llvm::ErrorOr<std::string> path = llvm::sys::findProgramByName(name);
-    if (const char* windows = std::getenv("SystemRoot"); windows != nullptr && llvm::Triple(llvm::sys::getProcessTriple()).isOSWindows())
-    {
-        // The one of Git in 'PATH' may be another one.
-        if (llvm::ErrorOr<std::string> own = llvm::sys::findProgramByName(name, {std::string(windows) + "\\System32"}))
-        {
-            path = own;
-        }
-    }
-    if (!path)
-    {
-        return fail(std::format("the program '{}' was not found", name), "install it and try again");
-    }
-    std::vector<llvm::StringRef> command = {name};
-    command.insert(command.end(), arguments.begin(), arguments.end());
-    const std::optional<llvm::StringRef> nowhere[] = {std::nullopt, "", std::nullopt};
-    return llvm::sys::ExecuteAndWait(*path, command, std::nullopt, isSilent ? llvm::ArrayRef(nowhere) : llvm::ArrayRef<std::optional<llvm::StringRef>>()) ==
-        0;
-}
-
-bool download(const std::string& name, const fs::path& to, bool showsProgress)
+bool downloadRelease(const std::string& name, const fs::path& to, bool showsProgress)
 {
     const char* const other = std::getenv("TEMPRA_RELEASES");
-    const std::string address = std::string(other != nullptr ? other : Releases) + "/" + name;
-    return runTool("curl", {showsProgress ? "-#fL" : "-sfL", "--retry", "3", "-o", to.string(), address});
+    return download(std::string(other != nullptr ? other : Releases) + "/" + name, to, showsProgress);
 }
 
 /// Puts a new program in the place of one that may be running.
@@ -132,7 +108,7 @@ int upgrade(const std::vector<std::string>& arguments)
             fs::remove_all(folder, ignored);
         });
     std::string text;
-    if (!download("version.txt", folder / "version.txt", false) || !readFile((folder / "version.txt").string(), text))
+    if (!downloadRelease("version.txt", folder / "version.txt", false) || !readFile((folder / "version.txt").string(), text))
     {
         fail("cannot find out which version is the newest", "check the connection to the internet and try again");
         return 1;
@@ -159,7 +135,7 @@ int upgrade(const std::vector<std::string>& arguments)
     const bool isWindows = compiler.extension() == ".exe";
     const std::string name = "tempra-" + ownSystem();
     const fs::path archive = folder / (name + (isWindows ? ".zip" : ".tar.gz"));
-    if (!download(archive.filename().string(), archive, true) || !runTool("tar", {"-xf", archive.string(), "-C", folder.string()}))
+    if (!downloadRelease(archive.filename().string(), archive, true) || !unpackArchive(archive, folder))
     {
         fail("the new version could not be downloaded, so nothing was changed", "check the connection to the internet and try again");
         return 1;

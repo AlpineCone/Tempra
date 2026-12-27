@@ -8,6 +8,12 @@
 
 - `.{ x = 1 }` and `.(1)` make a value of the type that is wanted, without its name: `List<Point> path = [.{ x = 1 }, .{ x = 5 }];`. `new .(1)` does the same for a pointer. The name can still be written.
 
+**Packages**
+
+- `tempra add sdl` gets a library that is compiled already, and the first build no longer takes minutes. All packages in [TempraPackages](https://github.com/AlpineCone/TempraPackages) have [compiled libraries](reference.md#compiled-libraries) for Linux, Windows, macOS, Android and the web. `--sources` gets the source files, as before.
+- `tempra update sdl --prebuilt` changes a project that has the source files, and `--sources` changes back.
+- `tempra pack` compiles a package for others, for one target after the other.
+
 ## 0.1.1
 
 Clearer error messages, shorter syntax, ten tutorials, and faster threads, texts and builds. `tempra upgrade` gets this version.
