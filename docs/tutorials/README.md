@@ -1,3 +1,5 @@
+<p><a href="../../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../logo/logo-dark.svg"><img src="../logo/logo.svg" alt="Tempra" height="40"></picture></a></p>
+
 # Tutorials
 
 These ten tutorials take you from your first program to a game with a window. In each of them you build one thing that is useful in real life, step by step, and at the end you have a program that is yours to change.

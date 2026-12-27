@@ -1,3 +1,5 @@
+<p><a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="logo/logo-dark.svg"><img src="logo/logo.svg" alt="Tempra" height="40"></picture></a></p>
+
 # Learn Tempra
 
 This guide teaches Tempra from the start. You do not need to know another language, but it helps if you have written a little code before. If you come from C++, look for the parts that begin with **C++**: they show what is the same, what is different, and why. The last chapter puts [both languages side by side](#from-c-to-tempra).
