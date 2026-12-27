@@ -742,9 +742,11 @@ NumberError!R parseReal<R : Number>(str text)
     {
         return cast<R>(infinity - infinity);
     }
-    int32 mantissaDigits = if (sizeOf<R>() == 2) 11 else if (sizeOf<R>() == 4) 24 else 53;
-    int32 lowestExponent = if (sizeOf<R>() == 2) -24 else if (sizeOf<R>() == 4) -149 else -1074;
-    int32 highestExponent = if (sizeOf<R>() == 2) 5 else if (sizeOf<R>() == 4) 104 else 971;
+    comptime val fractionBits = cast<int32>(typeInfo<R>().fractionBits);
+    comptime val largestPower = (1 << (cast<int32>(typeInfo<R>().bits) - fractionBits - 2)) - 1;
+    int32 mantissaDigits = fractionBits + 1;
+    int32 lowestExponent = 1 - largestPower - fractionBits;
+    int32 highestExponent = largestPower - fractionBits;
     val size = readShortReal(text[start..], mantissaDigits, lowestExponent, highestExponent)
         ?? nearestReal(try readDecimal(text, start), mantissaDigits, lowestExponent, highestExponent);
     if (size == infinity)

@@ -49,7 +49,6 @@ TypeTable::TypeTable()
 
 void TypeTable::adaptToWeb()
 {
-    const_cast<Type*>(find("bfloat16"))->isMissing = true;
     for (const Type* type : {usize, isize})
     {
         const_cast<Type*>(type)->bits = 32;

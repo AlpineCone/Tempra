@@ -44,14 +44,24 @@ std::span<const Token>::iterator afterValue(std::span<const Token> tokens, std::
         return token;
     }
     int depth = 0;
+    bool endsWithBlock = false;
     for (; token != tokens.end() && depth >= 0 && (depth > 0 || token->kind != TokenKind::Semicolon); ++token)
     {
         switch (token->kind)
         {
         case TokenKind::LeftBrace:
+            // No ';' follows the block in `val name = call() catch (error) { ... }`.
+            endsWithBlock |= depth == 0 && (token - 4)->kind == TokenKind::Catch;
+            ++depth;
+            break;
         case TokenKind::LeftParen:
         case TokenKind::LeftBracket: ++depth; break;
         case TokenKind::RightBrace:
+            if (--depth == 0 && endsWithBlock)
+            {
+                return token + 1;
+            }
+            break;
         case TokenKind::RightParen:
         case TokenKind::RightBracket: --depth; break;
         default: break;
