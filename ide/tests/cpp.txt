@@ -86,6 +86,7 @@ key ctrl+a
 type Ring
 key enter
 expect new Ring(3)
+wait 1500
 expectProblems 0
 
 # Where a function is called.

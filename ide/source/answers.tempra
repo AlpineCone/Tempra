@@ -339,6 +339,7 @@ void showSuggestions(this var app.App editor, own messages.SuggestionList list, 
     val typed = file.document.textOf(places.Span { start = start, end = head });
     editor.suggestions.show(list.items, start, typed);
     editor.suggestions.isIncomplete = list.isIncomplete;
+    editor.hasNoSuggestions = !editor.suggestions.isOpen;
     if (editor.suggestions.isOpen)
     {
         // Only one thing at a time explains something here.

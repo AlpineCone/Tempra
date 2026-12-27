@@ -226,6 +226,7 @@ public struct App
     internal suggestions.Suggestions suggestions = suggestions.Suggestions {};
     internal ?places.Place suggestionsAt = null; // Where the word starts that suggestions were asked for.
     internal int64 suggestionsSince = 0; // The first question about that word.
+    internal bool hasNoSuggestions = false; // The answer about that word was empty.
     internal places.Place suggestionsFrom = places.Place { line = 0, column = 0 }; // Where the caret was when the shown ones were asked for.
     internal ?Signature signature = null;
     internal ?Hover hover = null;
@@ -1438,6 +1439,10 @@ public struct App
             {
                 askHover(place);
             }
+            if (index == current)
+            {
+                askSuggestionsAgain();
+            }
         }
     }
 
@@ -1711,7 +1716,19 @@ public struct App
             suggestionsAt = start;
             suggestionsSince = id;
         }
+        hasNoSuggestions = false;
         remember(id);
+    }
+
+    /// Asks once more if nothing was found. Right after a change of the includes, clangd answers with what
+    /// it knew before them. The problems of a file come when it has read them.
+    void askSuggestionsAgain() var
+    {
+        val file = &views[current].file;
+        if (hasNoSuggestions && !suggestions.isOpen && file.language == .C && suggestionsAt != null && suggestionsAt == file.startOfTyped())
+        {
+            askSuggestions();
+        }
     }
 
     internal void closeSuggestions() var
