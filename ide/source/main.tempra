@@ -145,16 +145,23 @@ string projectOf(str path)
 {
     var folder = paths.folder(path);
     var ?string other = null;
+    var builder = tools.Builder.Tempra;
     while (!folder.isEmpty)
     {
         if (files.isFile(paths.join(folder, "project.tempra")))
         {
             return string(folder);
         }
-        if (tools.builderOf(folder) != .Tempra)
+        val found = tools.builderOf(folder);
+        if (found == .CMake && tools.isWholeProject(folder) && builder != .Make)
+        {
+            return string(folder);
+        }
+        if (found != .Tempra && (other == null || found == builder))
         {
             // Folders inside of a project can have such files as well, so the outer one counts.
             other = string(folder);
+            builder = found;
         }
         if (files.exists(paths.join(folder, ".git")))
         {

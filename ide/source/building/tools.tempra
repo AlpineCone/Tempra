@@ -28,6 +28,21 @@ public Builder builderOf(str folder)
     return if (makefileIn(folder) != null) .Make else .Tempra;
 }
 
+/// Whether CMake can start in a folder. Only the outer file of a project has to say which version it
+/// needs, and those of its parts seldom do.
+public bool isWholeProject(str folder)
+{
+    val text = files.readText(paths.join(folder, "CMakeLists.txt")) catch (_) return false;
+    for (line in text.lines())
+    {
+        if (line.trim().toLower().startsWith("cmake_minimum_required"))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 public ?string makefileIn(str folder)
 {
     for (name in makefiles)

@@ -108,6 +108,11 @@ public struct Player
                         console.printErrorLine("problem: {path}:{problem.range.start.line + 1}: {problem.message}");
                     }
                 }
+                val count = editor.panel.outputCount;
+                for (index in count - min(count, 30)..count)
+                {
+                    console.printErrorLine("output: {editor.panel.outputLine(index)}");
+                }
                 if (editor.current < editor.views.length)
                 {
                     console.printErrorLine(editor.views[editor.current].file.document.fileText());
