@@ -229,6 +229,7 @@ public enum Menu
     InMargin, // Next to the numbers of the lines.
     InTab,
     InFiles,
+    InOutput,
     InProject,
     InSpace, // Below the last project.
 
@@ -267,6 +268,7 @@ public []?Command commandsOf(Menu menu)
         .InMargin => atMargin,
         .InTab => atTab,
         .InFiles => atFile,
+        .InOutput => [.Copy, .SelectAll],
         .InProject => atProject,
         .InSpace => atSpace,
     };

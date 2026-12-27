@@ -4,6 +4,8 @@ import app;
 import commands;
 import language.addresses;
 import pages.bars;
+import pages.filesPage;
+import pages.outputPage;
 import pages.popups;
 import std.files;
 import text.editing;
@@ -52,7 +54,12 @@ internal bool handle(this var app.App editor, own window.Event event)
             }
             return true;
         }
-        .Move(place) => editor.ui.pointer = place,
+        .Move(place) =>
+        {
+            editor.ui.pointer = place;
+            editor.popupChosen = null; // The mouse chooses again.
+            editor.isMenuByKeys = false;
+        }
         .Wheel(place, x, y, modifiers) =>
         {
             editor.ui.pointer = place;
@@ -105,12 +112,28 @@ void press(this var app.App editor, window.Key key, window.Modifiers modifiers)
 {
     editor.caretMovedAt = window.now();
     editor.ui.modifiers = modifiers;
-    if (editor.hasKeysAbove() || editor.popup != .Nothing && key == .Escape)
+    if (editor.hasKeysAbove() || editor.popup != .Nothing && isForMenus(key))
     {
         editor.ui.inputs.add(.Key(key, modifiers));
         return;
     }
     editor.popup = .Nothing;
+    if (editor.ui.focused == filesPage.filesFocus)
+    {
+        if (key == .Other || editor.pressInFiles(key, modifiers))
+        {
+            return;
+        }
+        editor.ui.focused = 0; // Everything else is for the code, as if nobody had clicked on a file.
+    }
+    if (editor.ui.focused == outputPage.outputFocus)
+    {
+        if (key == .Other || editor.pressInOutput(key, modifiers))
+        {
+            return;
+        }
+        editor.leaveOutput();
+    }
     if (editor.suggestions.isOpen && editor.pressInSuggestions(key, modifiers))
     {
         return;
@@ -135,6 +158,16 @@ void press(this var app.App editor, window.Key key, window.Modifiers modifiers)
         return;
     }
     editor.pressInText(key, modifiers);
+}
+
+/// Whether the key does something in an open menu. All others close it.
+bool isForMenus(window.Key key)
+{
+    return switch (key)
+    {
+        .Escape, .Up, .Down, .PageUp, .PageDown, .Left, .Right, .Enter => true,
+        else => false,
+    };
 }
 
 /// Whether a field for one line does this itself.
@@ -287,6 +320,14 @@ void escape(this var app.App editor)
 void typeText(this var app.App editor, own string typed)
 {
     editor.caretMovedAt = window.now();
+    if (editor.ui.focused == filesPage.filesFocus)
+    {
+        editor.ui.focused = 0;
+    }
+    else if (editor.ui.focused == outputPage.outputFocus)
+    {
+        editor.leaveOutput();
+    }
     if (editor.hasKeysAbove() || editor.ui.focused != 0)
     {
         editor.ui.inputs.add(.Text(typed));

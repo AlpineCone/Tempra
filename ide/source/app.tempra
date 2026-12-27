@@ -10,6 +10,7 @@ import language.client;
 import language.messages;
 import packages;
 import pages.dialogs;
+import pages.outputPage;
 import pages.popups;
 import pages.settingsPage;
 import programs;
@@ -198,11 +199,17 @@ public struct App
     internal bool needsReveal = false; // Whether the file that is visible has to be visible in the tree.
     internal panel.Panel panel = panel.Panel {};
     internal bool showsPanel = false;
+    internal outputPage.State outputState = outputPage.State {};
     internal Map<string, List<messages.Problem>> problems = Map<string, List<messages.Problem>>();
 
     internal Popup popup = .Nothing;
     internal bool isPopupNew = false; // The click that opened it does not close it.
     internal float32 popupScroll = 0; // If the window is too small for all of it.
+    internal ?usize popupChosen = null; // The row that the arrow keys have reached.
+    internal bool isMenuByKeys = false; // The mouse rests, and does not open the menu below it.
+    internal float32 tabScroll = 0; // If there are more tabs than room.
+    internal usize tabInView = 0; // The one that was shown last, to notice another one.
+    internal rows.Rows startRows = rows.Rows {}; // The projects on the start page.
     internal shapes.Point popupPlace = shapes.Point { x = 0, y = 0 };
     internal dialogs.Dialog dialog = .Nothing;
     internal dialogs.State asked = dialogs.State {};
@@ -746,7 +753,7 @@ public struct App
     {
         needsPicture = true;
         hover = null;
-        if (!canDo(command))
+        if (!canDo(command) || this.hasOutputFocus() && this.runInOutput(command))
         {
             return;
         }
@@ -929,6 +936,10 @@ public struct App
     /// Whether a command does something now. The others are pale in the menus.
     internal bool canDo(commands.Command command)
     {
+        if (this.hasOutputFocus() && (command == .Copy || command == .SelectAll))
+        {
+            return command == .SelectAll || !panel.selection.isEmpty;
+        }
         val hasFile = current < views.length;
         val isWritable = hasFile && !views[current].isReadOnly;
         val isTempra = hasFile && views[current].file.language == .Tempra && server != null;

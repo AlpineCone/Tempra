@@ -1,6 +1,7 @@
 // What the pages under the text have in them: problems, what a search found, and what programs write.
 import language.addresses;
 import std.paths;
+import text.documents;
 import text.places;
 import views.field;
 import views.rows;
@@ -110,6 +111,10 @@ public struct Panel
     public field.Field watched = field.Field {};
     /// What a program wrote after its last whole line.
     public string started = "";
+    /// What is selected in the output lies between these two places.
+    public places.Place anchor = places.Place { line = 0, column = 0 };
+    places.Place head = places.Place { line = 0, column = 0 };
+    public bool isSelecting = false; // The mouse is held, so the text must not move away.
     /// How many C and C++ files the compiler has come to, such as '3/57', or empty.
     public string progress = "";
 
@@ -118,6 +123,74 @@ public struct Panel
         output = PageContent {};
         started = string("");
         progress = string("");
+        val start = places.Place { line = 0, column = 0 };
+        select(start, start);
+    }
+
+    // What was written after the last whole line, such as a question, is a line as well.
+    public usize outputCount => output.items.length + (if (started.isEmpty) cast<usize>(0) else 1);
+
+    public str outputLine(usize index)
+    {
+        return if (index < output.items.length) output.items[index].content.view() else if (index == output.items.length) started.view() else "";
+    }
+
+    public places.Place outputEnd()
+    {
+        val last = max(outputCount, 1) - 1;
+        return places.Place { line = last, column = outputLine(last).length };
+    }
+
+    public void select(places.Place newAnchor, places.Place newHead) var
+    {
+        anchor = newAnchor;
+        head = newHead;
+    }
+
+    public places.Span selection => places.between(existing(anchor), existing(head));
+
+    /// A line can lose the spaces at its end when it is finished.
+    places.Place existing(places.Place place)
+    {
+        val end = outputEnd();
+        return if (place > end) end else places.Place { line = place.line, column = min(place.column, outputLine(place.line).length) };
+    }
+
+    public string selectedOutput()
+    {
+        val span = selection;
+        var result = string("");
+        for (index in span.start.line..=span.end.line)
+        {
+            val line = outputLine(index);
+            val from = if (index == span.start.line) span.start.column else 0;
+            val to = if (index == span.end.line) span.end.column else line.length;
+            result.append(line[from..to]);
+            result.append(if (index == span.end.line) "" else "\n");
+        }
+        return result;
+    }
+
+    public places.Span wordInOutput(places.Place place)
+    {
+        val line = outputLine(place.line);
+        var start = place.column;
+        var end = place.column;
+        while (start > 0 && documents.isWordLetter(line[start - 1]))
+        {
+            start -= 1;
+        }
+        while (end < line.length && documents.isWordLetter(line[end]))
+        {
+            end += 1;
+        }
+        return places.Span { start = places.Place { line = place.line, column = start }, end = places.Place { line = place.line, column = end } };
+    }
+
+    /// Keeps the end visible, unless somebody reads or selects something further up.
+    void followEnd() var
+    {
+        output.rows.scroll = if (output.rows.isAtEnd && !isSelecting) 1e9 else output.rows.scroll;
     }
 
     /// Adds what a program wrote. 'folder' is where it runs.
@@ -130,7 +203,7 @@ public struct Panel
             addLine(string(started[..end].trimEnd()), folder);
             started = string(started[end + 1..]);
         }
-        output.rows.scroll = 1e9; // The end stays visible.
+        followEnd();
     }
 
     public void finishOutput(str folder) var
@@ -146,7 +219,7 @@ public struct Panel
     public void addEnd(str message, bool isGood) var
     {
         output.items.add(Row { content = string(message), kind = if (isGood) .Good else .Bad });
-        output.rows.scroll = 1e9;
+        followEnd();
     }
 
     void addLine(own string line, str folder) var
@@ -219,6 +292,24 @@ test "files that are compiled"
     expect(shown.progress == "2/2" && shown.output.items.length == 2 && shown.output.items[0].kind == .Step);
     shown.finishOutput("/a");
     expect(shown.progress.isEmpty);
+}
+
+test "selecting in the output"
+{
+    var shown = Panel {};
+    shown.addOutput("one two\nthree\nname? ", "/a");
+    expect(shown.outputCount == 3 && shown.outputLine(2) == "name? ");
+    val two = places.Place { line = 0, column = 5 };
+    val word = shown.wordInOutput(two);
+    shown.select(word.end, word.start);
+    expect(shown.selectedOutput() == "two");
+    shown.select(shown.outputEnd(), word.start);
+    expect(shown.selectedOutput() == "two\nthree\nname? ");
+    // The line loses its last space, and the one after it is not selected.
+    shown.addOutput("\nmore\n", "/a");
+    expect(shown.selectedOutput() == "two\nthree\nname?");
+    shown.clearOutput();
+    expect(shown.selection.isEmpty && shown.selectedOutput() == "");
 }
 
 test "what was found, by file"

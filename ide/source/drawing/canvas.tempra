@@ -285,7 +285,8 @@ public struct Canvas
     public float32 writeIn(shapes.Area area, str text, Style style, shapes.Color color) var
     {
         val line = lineIn(area, style);
-        if (widthOf(text, style) <= area.width)
+        // Distances are whole pixels, so what was measured before can miss one of them.
+        if (widthOf(text, style) <= area.width + 1)
         {
             return write(text, area.x, line, style, color);
         }

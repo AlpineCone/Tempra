@@ -49,6 +49,21 @@ press The project for Run, Debug, Test and Build
 press tools
 press Run all tests
 expectOutput 0 failed
+
+# What the mouse selects there can be copied, and the keys after that are for the code again.
+# On Wayland, this needs a real mouse or keyboard, which the screen of the tests has not.
+selectOutput 0 failed
+key ctrl+c
+key ctrl+v
+expect 0 failed
+key ctrl+z
+selectOutput 0 failed
+key ctrl+a
+key ctrl+c
+key escape
+key ctrl+v
+expect 0 failed\n
+key ctrl+z
 picture projects.png
 menu tools
 press Close this project

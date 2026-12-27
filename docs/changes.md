@@ -23,6 +23,16 @@
 
 - `float24`, `bfloat16` and other unusual sizes are written with only as many digits as they need, such as `0.333334`, and `parse` rounds to them once and says when a number is too large.
 
+**Editor**
+
+- *File > Packages…* fits into every window. What the project uses and what can be added are in one list that scrolls, and the field above it searches both.
+- `Delete` moves the chosen file or folder in the list on the left to the trash, after a question that Enter confirms. `Shift+Delete` deletes it for good, and `F2` renames it. The arrow keys go through the list, open and close folders, and Enter opens a file. All of this also works in the window that opens a folder. Letters typed after a click on a file still go to the code.
+- The arrow keys and Enter work in every menu, and Left and Right go to the next one.
+- Tabs that do not fit scroll with the wheel and with two arrows, and the chosen one is always visible. The projects on the start page scroll too, and the bar of the suggestions can be dragged.
+- The mouse selects text in *Output*: a double click takes a word, a third one the line, and `Shift` with a click makes it longer. `Ctrl+C` or the right mouse button copies it, and `Ctrl+A` selects everything. If you have scrolled up or are selecting something, new lines no longer move the text away.
+- Buttons are as wide as their text in every size and font. In some sizes, those of the lower part ended in `…`, as in `Out…`.
+- In a small window, the buttons at the top, the bar that finds text, the search in all files and the settings take less room, so that nothing is cut off.
+
 ## 0.1.1
 
 Clearer error messages, shorter syntax, ten tutorials, and faster threads, texts and builds. `tempra upgrade` gets this version.
