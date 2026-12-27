@@ -103,8 +103,7 @@ std::string PackageList::textOf(const ProjectPackage& package)
     std::string made = "Package\n{\n";
     for (const auto& [name, value] : {std::pair("name", &package.name), std::pair("path", &package.path),
              std::pair("address", &package.address), std::pair("version", &package.version), std::pair("folder", &package.folder),
-             std::pair("commit", &package.commit), std::pair("hash", &package.hash),
-             std::pair("prebuilt", &package.prebuilt)})
+             std::pair("commit", &package.commit), std::pair("hash", &package.hash), std::pair("prebuilt", &package.prebuilt)})
     {
         if (!value->empty())
         {
@@ -194,7 +193,8 @@ bool PackageList::set(const std::string& name, const std::string& field, const s
     const std::string before = text.substr(line, file.beginOf(closing) - line);
     const bool hasLine = before.find_first_not_of(" \t") == std::string::npos;
     replace(end, end,
-        hasLine ? std::format("{}\n{}    {} = {},", comma, before, field, quoted(value)) : std::format("{} {} = {}", comma, field, quoted(value)));
+        hasLine ? std::format("{}\n{}    {} = {},", comma, before, field, quoted(value))
+                : std::format("{} {} = {}", comma, field, quoted(value)));
     return true;
 }
 

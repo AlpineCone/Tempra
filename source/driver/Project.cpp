@@ -270,7 +270,8 @@ private:
             // Headers are only read by the others, and macOS would refuse them.
             const std::string ending = at->path().extension().string();
             const bool isHeader = ending == ".h" || ending == ".hh" || ending == ".hpp";
-            if (!isHeader && !(isPrebuilt && isInPrebuilt(at->path().generic_string())) && at->is_regular_file(failure) && glob->match(at->path().filename().string()))
+            if (!isHeader && !(isPrebuilt && isInPrebuilt(at->path().generic_string())) && at->is_regular_file(failure) &&
+                glob->match(at->path().filename().string()))
             {
                 found.push_back(at->path().generic_string());
             }

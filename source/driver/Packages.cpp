@@ -435,7 +435,8 @@ std::vector<std::string> targetsOf(const Project& project, const std::string& mo
 bool getLibraries(const ProjectPackage& package, const fs::path& folder, const std::vector<std::string>& targets, size_t& count)
 {
     const std::string name = fs::path(package.folder).filename().string();
-    return package.prebuilt.empty() || tempra::getLibraries(prebuiltAddress(package.address, name, package.prebuilt), folder, targets, count);
+    return package.prebuilt.empty() ||
+        tempra::getLibraries(prebuiltAddress(package.address, name, package.prebuilt), folder, targets, count);
 }
 
 /// What to say about a package with source files, for somebody who would rather have libraries.
@@ -571,7 +572,8 @@ int addCopy(const Project& project, ProjectPackage wanted, bool wantsPrebuilt, c
     }
     if (const std::string setting = settingAmong(project, parts); !setting.empty())
     {
-        std::cout << std::format("the project defines '{}', which changes the package, so this gets source files and no libraries\n", setting);
+        std::cout << std::format(
+            "the project defines '{}', which changes the package, so this gets source files and no libraries\n", setting);
         wantsPrebuilt = false;
         parts.clear();
         checkout.reset();
@@ -631,7 +633,8 @@ int addCopy(const Project& project, ProjectPackage wanted, bool wantsPrebuilt, c
 }
 
 /// Adds what an address leads to.
-int addFrom(const std::string& address, const std::string& version, const std::string& folder, bool wantsPrebuilt = true, const std::string& target = {})
+int addFrom(const std::string& address, const std::string& version, const std::string& folder, bool wantsPrebuilt = true,
+    const std::string& target = {})
 {
     const std::string inside = folder.empty() ? "" : fs::path(folder).lexically_normal().generic_string();
     if (!folder.empty() && (!fs::path(inside).is_relative() || inside.starts_with("..") || inside == "." || inside.ends_with("/")))
@@ -662,7 +665,8 @@ int addFrom(const std::string& address, const std::string& version, const std::s
     {
         return addFolder(*project, address, name);
     }
-    return addCopy(*project, {.name = name, .path = "libraries/" + name, .address = address, .version = version, .folder = inside}, wantsPrebuilt, target);
+    return addCopy(*project, {.name = name, .path = "libraries/" + name, .address = address, .version = version, .folder = inside},
+        wantsPrebuilt, target);
 }
 
 /// Prints what can be added by its name alone.
@@ -806,7 +810,8 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
             return fail(std::format("cannot get the libraries of {}", shown),
                 std::format("check the connection to the internet; 'tempra update {} --sources' gets its source files", package.name));
         }
-        std::cout << std::format("there is a newer '{0}', but nobody has made its libraries yet, so this one stays; 'tempra update {0} --sources' gets its source files\n",
+        std::cout << std::format("there is a newer '{0}', but nobody has made its libraries yet, so this one stays; 'tempra update {0} "
+                                 "--sources' gets its source files\n",
             package.name);
         return getLibraries(package, package.path, wanted.targets, count);
     }
@@ -894,19 +899,19 @@ std::string fileHash(const fs::path& path)
         return {};
     }
     const fs::file_time_type time = fs::last_write_time(path, failure);
-    const std::string stamp =
-        std::format("{} {} {}\n", fs::absolute(path, failure).generic_string(), fs::file_size(path, failure), time.time_since_epoch().count());
+    const std::string stamp = std::format(
+        "{} {} {}\n", fs::absolute(path, failure).generic_string(), fs::file_size(path, failure), time.time_since_epoch().count());
     return remembered(stamp, time,
-                              [&](llvm::SHA256& hash)
-                              {
-                                  std::ifstream file(path, std::ios::binary);
-                                  std::vector<char> part(size_t{1} << 20);
-                                  while (file.read(part.data(), static_cast<std::streamsize>(part.size())) || file.gcount() != 0)
-                                  {
-                                      hash.update(llvm::StringRef(part.data(), static_cast<size_t>(file.gcount())));
-                                  }
-                                  return file.eof();
-                              });
+        [&](llvm::SHA256& hash)
+        {
+            std::ifstream file(path, std::ios::binary);
+            std::vector<char> part(size_t{1} << 20);
+            while (file.read(part.data(), static_cast<std::streamsize>(part.size())) || file.gcount() != 0)
+            {
+                hash.update(llvm::StringRef(part.data(), static_cast<size_t>(file.gcount())));
+            }
+            return file.eof();
+        });
 }
 
 std::string contentHash(const fs::path& folder)
@@ -1003,7 +1008,8 @@ int updatePackages(const std::vector<std::string>& given)
     {
         return 2;
     }
-    if ((wantsSources && wantsPrebuilt) || (isMissing && (wantsSources || wantsPrebuilt)) || arguments.size() > 2 || hasOptions(arguments) || (isMissing && !arguments.empty()))
+    if ((wantsSources && wantsPrebuilt) || (isMissing && (wantsSources || wantsPrebuilt)) || arguments.size() > 2 ||
+        hasOptions(arguments) || (isMissing && !arguments.empty()))
     {
         fail("these arguments do not fit 'tempra update'",
             "write 'tempra update' for all packages, 'tempra update <name> [tag, branch or commit]' for one, or 'tempra update --missing' "
@@ -1017,7 +1023,8 @@ int updatePackages(const std::vector<std::string>& given)
         return 1;
     }
     const std::vector<std::string> targets = targetsOf(*project, target);
-    const auto isPrebuiltWanted = [&](const ProjectPackage& package) { return wantsPrebuilt || (!wantsSources && !package.prebuilt.empty()); };
+    const auto isPrebuiltWanted = [&](const ProjectPackage& package)
+    { return wantsPrebuilt || (!wantsSources && !package.prebuilt.empty()); };
     std::vector<Update> updates;
     bool isComplete = true;
     if (!arguments.empty())
@@ -1031,7 +1038,8 @@ int updatePackages(const std::vector<std::string>& given)
                                    : "take it out with 'tempra remove', and add it again with 'tempra add'");
             return 1;
         }
-        updates.push_back({.package = package, .version = arguments.size() == 2 ? arguments[1] : "",
+        updates.push_back({.package = package,
+            .version = arguments.size() == 2 ? arguments[1] : "",
             .wantsPrebuilt = isPrebuiltWanted(*package),
             .targets = targets});
     }
@@ -1056,7 +1064,11 @@ int updatePackages(const std::vector<std::string>& given)
             }
             else if (!package.address.empty())
             {
-                updates.push_back({.package = &package, .version = {}, .isExact = isMissing, .wantsPrebuilt = isPrebuiltWanted(package), .targets = targets});
+                updates.push_back({.package = &package,
+                    .version = {},
+                    .isExact = isMissing,
+                    .wantsPrebuilt = isPrebuiltWanted(package),
+                    .targets = targets});
             }
         }
         if (updates.empty() && isMissing)
