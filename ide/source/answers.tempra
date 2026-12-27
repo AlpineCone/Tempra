@@ -347,6 +347,11 @@ void showSuggestions(this var app.App editor, own messages.SuggestionList list, 
         editor.hoverAt = 0;
     }
     editor.explainAt = window.now() + 60;
+    // The question can be older than what clangd knows by now.
+    if (id == editor.suggestionsLast && id <= editor.suggestionsBeforeProblems)
+    {
+        editor.askSuggestionsAgain();
+    }
 }
 
 void showReferences(this var app.App editor, []messages.Location found)
