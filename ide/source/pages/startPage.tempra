@@ -15,7 +15,12 @@ internal void showStart(this var app.App editor, shapes.Area area)
     val count = editor.settings.projects.length;
     val listHeight = editor.ui.of(if (count == 0) 0 else 44 + cast<float32>(count) * 40);
     val middle = (area.x + area.width / 2).round();
-    var top = (area.y + max(area.height - editor.ui.of(216) - listHeight, 0) / 2.2).round();
+    var top = (area.y + max(area.height - editor.ui.of(292) - listHeight, 0) / 2.2).round();
+    val logoSize = editor.ui.of(60);
+    val logo = shapes.Area { x = middle - logoSize / 2, y = top, width = logoSize, height = logoSize };
+    editor.ui.screen.drawIcon(.LogoBar, logo, logoSize, colors.accent);
+    editor.ui.screen.drawIcon(.LogoAnvil, logo, logoSize, colors.text);
+    top += editor.ui.of(76);
     val large = editor.ui.look.large;
     val title = "Welcome to Tempra";
     val width = editor.ui.screen.widthOf(title, large);

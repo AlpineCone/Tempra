@@ -145,6 +145,7 @@ public struct Window
         val largest = largestScreen() ?? [width, height];
         window = sdl.SDL_CreateWindow(name.pointer, min(width, largest[0]), min(height, largest[1]), flags) ?? fail lastError();
         _ = sdl.SDL_StartTextInput(window);
+        setIcon();
     }
 
     ~this()
@@ -155,6 +156,16 @@ public struct Window
         }
         sdl.SDL_DestroyWindow(window);
         sdl.SDL_Quit();
+    }
+
+    /// Shows the logo where the system lists the windows, if it takes an icon from a program.
+    void setIcon()
+    {
+        val file = embed("icon.png");
+        val stream = sdl.SDL_IOFromConstMem(file.pointer, file.length) ?? return;
+        val icon = sdl.SDL_LoadPNG_IO(stream, true) ?? return;
+        defer sdl.SDL_DestroySurface(icon);
+        _ = sdl.SDL_SetWindowIcon(window, icon);
     }
 
     /// Makes what a 'Canvas' draws with.
