@@ -311,7 +311,7 @@ private:
             }
         }
         std::string suffix;
-        for (size_t i = 0; isNamePart(peek(i)); ++i)
+        for (uint32_t i = 0; isNamePart(peek(i)); ++i)
         {
             suffix += peek(i);
         }
