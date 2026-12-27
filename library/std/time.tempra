@@ -127,12 +127,11 @@ public struct Duration : Ordered, Formattable
 string shortened(float64 value, FormatOptions options)
 {
     var string text = "";
-    comptime val digits = 53;
     if (options.precision < 0 && value == cast<float64>(cast<int64>(value)))
     {
         return "{cast<int64>(value)}";
     }
-    FormatPart.Real(value, digits, options).writeTo(&var text);
+    FormatPart.Real(value, 53, -1074, options).writeTo(&var text);
     return text;
 }
 

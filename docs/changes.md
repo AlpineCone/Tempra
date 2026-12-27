@@ -13,6 +13,15 @@
 - `tempra add sdl` gets a library that is compiled already, and the first build no longer takes minutes. All packages in [TempraPackages](https://github.com/AlpineCone/TempraPackages) have [compiled libraries](reference.md#compiled-libraries) for Linux, Windows, macOS, Android and the web. `--sources` gets the source files, as before.
 - `tempra update sdl --prebuilt` changes a project that has the source files, and `--sources` changes back.
 - `tempra pack` compiles a package for others, for one target after the other.
+**Compiler**
+
+- Numbers of unusual sizes, such as `float33`, can be written as text and turn into wider types. The compiler stopped with a message about invalid code before.
+- `bfloat16` works in programs for every system, where calculating with it did not link before. The same goes for a `cast` from `int128` to `float16`.
+- A variable with a value like `call() catch (error) { ... }` is no longer called unused when the statement right after it is the only one with it.
+
+**Library**
+
+- `float24`, `bfloat16` and other unusual sizes are written with only as many digits as they need, such as `0.333334`, and `parse` rounds to them once and says when a number is too large.
 
 ## 0.1.1
 

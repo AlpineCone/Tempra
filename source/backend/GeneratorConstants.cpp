@@ -106,7 +106,8 @@ llvm::Constant* Generator::storedConstant(llvm::Constant* value, const Type* typ
     {
         if (lane->is(TypeKind::Float) && !hasFormat(lane))
         {
-            return llvm::ConstantInt::get(context, packedBits(llvm::cast<llvm::ConstantFP>(each)->getValueAPF(), lane));
+            return llvm::ConstantInt::get(
+                context, packedBits(llvm::cast<llvm::ConstantFP>(each)->getValueAPF(), lane).zext(static_cast<unsigned>(sizeOf(lane) * 8)));
         }
         if (const auto* number = llvm::dyn_cast<llvm::ConstantInt>(each))
         {

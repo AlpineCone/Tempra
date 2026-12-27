@@ -303,6 +303,7 @@ public ref struct TypeInfo
     public []FieldInfo fields; // Of a struct or union.
     public []VariantInfo variants; // Of an enum.
     public bool isCopyable; // Whether a plain copy of its bytes is a second value.
+    uint32 fractionBits; // Of a number with a fraction.
 }
 
 /// A field of a struct. In a `comptime for`, `field.Type` is its type,
@@ -704,7 +705,8 @@ public enum FormatPart
     Word(str text, FormatOptions options),
     Signed(int128 value, FormatOptions options),
     Unsigned(uint128 value, FormatOptions options),
-    Real(float64 value, int32 mantissaDigits, FormatOptions options), // How many binary digits its type has.
+    /// With how many binary digits its type has, and the power of 2 that is its smallest number.
+    Real(float64 value, int32 mantissaDigits, int32 lowestExponent, FormatOptions options),
     Character(char32 value, FormatOptions options),
     Byte(char8 value, FormatOptions options),
     Value(*Formattable value, FormatOptions options),
@@ -732,9 +734,9 @@ public enum FormatPart
             {
                 writeInteger(writer, false, value, options);
             }
-            .Real(value, mantissaDigits, options) =>
+            .Real(value, mantissaDigits, lowestExponent, options) =>
             {
-                writeReal(writer, value, mantissaDigits, options);
+                writeReal(writer, value, mantissaDigits, lowestExponent, options);
             }
             .Character(value, options) =>
             {
@@ -1182,14 +1184,14 @@ struct DecimalNumber
     }
 }
 
-/// A real number as mantissa * 2^exponent. `mantissaDigits` is what its type has.
+/// A real number as mantissa * 2^exponent. `mantissaDigits` and `lowestExponent` are what its type has.
 struct BinaryNumber
 {
     uint64 mantissa;
     int32 exponent;
     bool isSmallerNeighbourCloser; // Whether the next smaller number is only half as far away.
 
-    static BinaryNumber fromReal(float64 value, int32 mantissaDigits)
+    static BinaryNumber fromReal(float64 value, int32 mantissaDigits, int32 lowestExponent)
     {
         val bits = unsafe bitCast<uint64>(value);
         val storedExponent = cast<int32>(bits >> 52 & 0x7FF);
@@ -1202,25 +1204,18 @@ struct BinaryNumber
         uint32 unused = if (storedExponent == 0) 0 else cast<uint32>(53 - mantissaDigits);
         var digits = (if (storedExponent == 0) fraction else fraction | 1 << 52) >> unused;
         var power = (if (storedExponent == 0) -1074 else storedExponent - 1075) + cast<int32>(unused);
-        // The smallest step of the type.
-        int32 smallest = switch (mantissaDigits)
-        {
-            24 => -149,
-            11 => -24,
-            else => -1074,
-        };
         uint64 limit = cast<uint64>(1) << mantissaDigits;
-        while (digits >= limit || power < smallest)
+        while (digits >= limit || power < lowestExponent)
         {
             digits >>= 1;
             power += 1;
         }
-        while (digits < limit >> 1 && power > smallest)
+        while (digits < limit >> 1 && power > lowestExponent)
         {
             digits <<= 1;
             power -= 1;
         }
-        val isCloser = digits == limit >> 1 && power > smallest;
+        val isCloser = digits == limit >> 1 && power > lowestExponent;
         return BinaryNumber { mantissa = digits, exponent = power, isSmallerNeighbourCloser = isCloser };
     }
 
@@ -1302,7 +1297,7 @@ DecimalNumber toDecimal(BinaryNumber number, Rounding rounding)
     return result;
 }
 
-void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, FormatOptions options)
+void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, int32 lowestExponent, FormatOptions options)
 {
     var numberText = NumberText {};
     val bits = unsafe bitCast<uint64>(value);
@@ -1317,7 +1312,7 @@ void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, Form
     {
         numberText.addLetter('-');
     }
-    val number = BinaryNumber.fromReal(value, mantissaDigits);
+    val number = BinaryNumber.fromReal(value, mantissaDigits, lowestExponent);
     if (options.notation == .Scientific)
     {
         val decimal = if (options.precision < 0) shortestDecimal(number) else toDecimal(number, .SignificantDigits(options.precision + 1));
