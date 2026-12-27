@@ -14,8 +14,8 @@ then
     play "$1" "$2" savingAgain --settings settings
 elif [ "$script" = lists ]
 then
-    # In a window that is too small for most things.
-    mkdir settings && echo '{"windowWidth": 640, "windowHeight": 460}' > settings/settings.json
+    # In a window that is too small for most things. Without a blinking caret, nothing is drawn again by accident.
+    mkdir settings && echo '{"windowWidth": 640, "windowHeight": 460, "options": {"blinks": false}}' > settings/settings.json
     play "$1" "$2" lists --settings settings sample/source/main.tempra
 else
     play "$1" "$2" "$script" sample/source/main.tempra

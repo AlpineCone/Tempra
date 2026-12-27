@@ -69,6 +69,7 @@ public struct Interface
     public uint32 clicks = 0;
     /// What was typed for the field that is focused, or for a dialog.
     public List<Input> inputs = [];
+    bool hadInputs = false; // When this picture began.
     /// The field that gets what is typed, or 0 for the code.
     public uint64 focused = 0;
     /// What the mouse was pressed on, until it is released.
@@ -109,15 +110,16 @@ public struct Interface
         named.clear();
         typingArea = null;
         isAbove = false;
+        hadInputs = !inputs.isEmpty;
     }
 
     /// Forgets what happened, because all of it was used.
     public void finish() var
     {
         drawHint();
-        if (wasPressed || wasReleased || wasRightPressed || wasMiddlePressed || !inputs.isEmpty)
+        if (wasPressed || wasReleased || wasRightPressed || wasMiddlePressed || hadInputs)
         {
-            // What was drawn before the click was noticed can be out of date.
+            // What was drawn before the click or the key was noticed can be out of date.
             drawAgainAt(now);
         }
         wheelX = 0;
