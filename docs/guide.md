@@ -731,6 +731,27 @@ void main()
 Point { x = 8, y = 3 }
 ```
 
+If it is clear which type is needed, a dot can take the place of its name. `.{ ... }` is for fields and `.( ... )` for a [constructor](#constructors):
+
+```tempra
+struct Point : Formattable
+{
+    int32 x;
+    int32 y;
+}
+
+void main()
+{
+    List<Point> path = [.{ x = 0, y = 0 }, .{ x = 5, y = 3 }];
+    console.printLine("{path[1]}");
+}
+```
+```text
+Point { x = 5, y = 3 }
+```
+
+Both ways mean the same. Write the name where it helps the reader.
+
 ### Methods
 
 Functions in a struct belong to it. They use the fields by their names:

@@ -78,7 +78,7 @@ Expr* Checker::checkExpr(const Node* node, const Type* wanted)
     case NodeKind::IfExpr: return checkIfExpr(*as<IfExpr>(node), wanted);
     case NodeKind::ArrayLiteral: return checkArray(*as<ArrayLiteral>(node), wanted);
     case NodeKind::ArrayFill: return checkFill(*as<ArrayFill>(node), wanted);
-    case NodeKind::StructLiteral: return checkStruct(*as<StructLiteral>(node));
+    case NodeKind::StructLiteral: return checkStruct(*as<StructLiteral>(node), wanted);
     case NodeKind::JumpExpr:
     {
         Expr* expr = make(ExprKind::Jump, types.never, range);

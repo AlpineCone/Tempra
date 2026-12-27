@@ -850,7 +850,7 @@ From those that bind most to those that bind least:
 
 | Operators | Meaning |
 |---|---|
-| `a.b` `a(b)` `a[b]` `a[b..c]` `a { b = c }` | Members, calls, items, parts, new values |
+| `a.b` `a(b)` `a[b]` `a[b..c]` `a { b = c }` `.{ b = c }` `.(b)` | Members, calls, items, parts, new values |
 | `-a` `!a` `~a` `*a` `&a` `&var a` `try a` `comptime a` `unsafe a` | One value |
 | `*` `/` `%` `*%` | Products |
 | `+` `-` `+%` `-%` | Sums |
@@ -989,6 +989,7 @@ Without the `own`, `adder` would be an error: `amount` ends with the function, a
 |---|---|
 | `new Node(1, 2)` | `own *Node`, with a constructor |
 | `new Node { value = 1 }` | `own *Node`, with fields |
+| `new .(1, 2)`, `new .{ value = 1 }` | The same for [a type that is known](#types-that-are-known) |
 | `new int32(5)` | `own *int32` |
 | `new [1, 2, 3]` | `own []int32` with these items |
 | `new [0; count]` | `own []int32` with this many. The number can come from a calculation |
@@ -1626,6 +1627,57 @@ A struct is a good start for everything that belongs together. Take a [class](#c
 | Can move and be copied | Yes, copied only if all of its parts can be | No |
 | Can have a base class | No | Yes |
 | Can have interfaces | Yes | Yes |
+
+### Types that are known
+
+Where the surroundings say which type is needed, a `.` can stand for its name, as with the values of an [enum](#enums). `.{ ... }` gives the fields, and `.( ... )` calls a constructor:
+
+```tempra
+import std.console;
+
+struct Point : Formattable
+{
+    int32 x = 0;
+    int32 y = 0;
+}
+
+struct Size
+{
+    int32 width;
+    int32 height;
+
+    this(int32 width, int32 height) { this.width = width; this.height = height; }
+}
+
+Point middleOf(Size size)
+{
+    return .{ x = size.width / 2, y = size.height / 2 };
+}
+
+void main()
+{
+    List<Point> path = [.{ x = 1 }, .{ x = 5, y = 5 }, middleOf(.(40, 30))];
+    for (point in path)
+    {
+        console.printLine("{point}");
+    }
+    own *Size kept = new .(3, 4);
+    console.printLine("{kept.width} {path[0] == .{ x = 1 }}");
+}
+```
+```text
+Point { x = 1, y = 0 }
+Point { x = 5, y = 5 }
+Point { x = 20, y = 15 }
+3 true
+```
+
+- The type is known from a variable or a field whose type is written, a parameter, the result of the function, the items of a list or map, the data of an enum, and the other side of a comparison or calculation.
+- Behind `val`, nothing says what it is: `val point = .{ x = 1 };` is an error.
+- `new .(...)` makes exactly the type that is written. For an `own *Animal` that is an `Animal`, and never something built on it. For an abstract class or an interface, write the name.
+- If a function has several overloads that could take it, write the name as well.
+
+`Point { x = 1 }` means the same, and stays the better choice where a reader would have to look up what the `.` stands for.
 
 ### Fields
 

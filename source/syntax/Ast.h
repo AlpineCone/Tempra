@@ -21,7 +21,7 @@ namespace tempra
     X(NamedType) X(PointerType) X(SliceType) X(ArrayType) X(OptionalType) X(ResultType)            \
     X(FunctionType)                                                                                \
     /* expressions */                                                                              \
-    X(NameExpr) X(ThisExpr) X(BaseExpr) X(LiteralExpr) X(VariantExpr) X(MemberExpr) X(IndexExpr)   \
+    X(NameExpr) X(ThisExpr) X(BaseExpr) X(LiteralExpr) X(VariantExpr) X(ImpliedType) X(MemberExpr) X(IndexExpr)   \
     X(SliceExpr) X(CallExpr) X(VarArgument) X(NamedArgument) X(OmittedArgument) X(NewExpr)         \
     X(UnaryExpr) X(BinaryExpr) X(CatchExpr) X(IfExpr) X(IsExpr) X(SwitchExpr) X(ArrayLiteral)      \
     X(ArrayFill) X(StructLiteral) X(LambdaExpr) X(StructExpr) X(JumpExpr)                          \
@@ -178,6 +178,12 @@ struct LiteralExpr : NodeOf<NodeKind::LiteralExpr>
 struct VariantExpr : NodeOf<NodeKind::VariantExpr>
 {
     Name name;
+};
+
+/// The dot in `.{ x = 1 }`, `.(1)` and `new .(1)`, which stands for the type that is wanted there.
+/// It is the type of a StructLiteral or NewExpr, or what a CallExpr calls.
+struct ImpliedType : NodeOf<NodeKind::ImpliedType>
+{
 };
 
 struct MemberExpr : NodeOf<NodeKind::MemberExpr>

@@ -171,7 +171,8 @@ constant: ["-"] INT | CHAR | STRING | TRUE | FALSE | NULL | path
         | postfix "[" expr "]" -> index
         | postfix "[" [or_expr] RANGE [or_expr] "]" -> slice_of
         | postfix "." WORD "<" generic_arg ("," generic_arg)* GENERIC_CLOSE -> member_generic
-call: postfix "(" [arguments] ")"
+// Without a name, the dot stands for the type that is wanted.
+call: postfix "(" [arguments] ")" | "." "(" [arguments] ")" -> implied_call
 arguments: argument ("," argument)* [","]
 // The compiler wants those with a name behind the others.
 ?argument: expr | VAR unary -> var_argument | NAME "=" (expr | VAR unary) -> named_argument
@@ -184,11 +185,12 @@ lambda_param: [parameter_type] NAME
         | "[" pair ("," pair)* [","] "]" -> map_literal
         | "[" expr ";" expr "]" -> array_fill
         | named "{" [field_init ("," field_init)* [","]] "}" -> struct_literal
+        | "." "{" [field_init ("," field_init)* [","]] "}" -> implied_literal
 // A name alone takes the variable with the same name.
 field_init: WORD "=" expr | NAME -> short_field
 pair: expr ":" expr
-new: _NEW [CHECKED] ["(" expr ")"] named "(" [arguments] ")"
-   | _NEW [CHECKED] ["(" expr ")"] named "{" [field_init ("," field_init)* [","]] "}" -> new_literal
+new: _NEW [CHECKED] ["(" expr ")"] (named | ".") "(" [arguments] ")"
+   | _NEW [CHECKED] ["(" expr ")"] (named | ".") "{" [field_init ("," field_init)* [","]] "}" -> new_literal
    | _NEW [CHECKED] ["(" expr ")"] "[" expr ";" expr "]"  -> new_filled
    | _NEW [CHECKED] ["(" expr ")"] "[" [expr ("," expr)* [","]] "]"  -> new_list
 

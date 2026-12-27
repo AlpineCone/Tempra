@@ -280,7 +280,7 @@ private:
         {
             roles[find(TokenKind::RightBracket, array->length->endToken, node->endToken)] = Role::Prefix;
         }
-        else if (as<VariantExpr>(node) != nullptr)
+        else if (as<VariantExpr>(node) != nullptr || as<ImpliedType>(node) != nullptr)
         {
             roles[node->firstToken] = Role::Start;
         }
@@ -329,7 +329,8 @@ private:
         }
         else if (const auto* literal = as<StructLiteral>(node))
         {
-            markBrace(find(TokenKind::LeftBrace, literal->type->endToken, node->endToken), BraceOwner::Expression, node->firstToken);
+            const uint32_t brace = find(TokenKind::LeftBrace, literal->type->endToken, node->endToken);
+            markBrace(brace, BraceOwner::Expression, node->firstToken);
         }
         else if (const auto* question = as<IsExpr>(node))
         {
@@ -526,6 +527,10 @@ private:
         if (kind == TokenKind::Comma || kind == TokenKind::Semicolon)
         {
             return 0;
+        }
+        if (kind == TokenKind::LeftBrace && piece.token > 0 && roles[piece.token - 1] == Role::Start)
+        {
+            return 0; // `.{` stays together.
         }
         if (kind == TokenKind::LeftBrace && braces[piece.token].isKnown && !startsItem[piece.token])
         {

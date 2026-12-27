@@ -1,0 +1,48 @@
+// `.{ x = 1 }`, `.(1)` and `new .(1)` where the type is known.
+import std.console;
+struct Point : Formattable { int32 x = 0; int32 y = 0; }
+struct Size { int32 w; public this(int32 w, int32 h = 2) { this.w = w * h; } }
+struct Line : Formattable { Point from; ?Point to; }
+enum Shape { At(Point where, Size size), None }
+class Node { public int32 id; public ?own *Node next; public this(int32 id, ?own *Node next = null) { this.id = id; this.next = next; } }
+struct Vec { int32 a; public Vec operator +(Vec o) { return .{ a = a + o.a }; } }
+Point middle() { val x = 3; val y = 4; return .{ x, y }; }
+void draw(Point a, Point b = .{ x = 7 }) { console.printLine("{a} {b}"); }
+void show(Point p) { console.printLine("point {p}"); }
+void show(Size s) { console.printLine("size {s.w}"); }
+void show(int32 n) { console.printLine("number {n}"); }
+void main()
+{
+    Point p = .{ x = 1, y = 2 };
+    Size s = .(3);
+    own *Node n = new .(5, new .(6));
+    own *Point q = new .{ x = 8 };
+    Line l = .{ from = .{}, to = .{ y = 1 } };
+    draw(.{ x = 1 }, .{ y = 5 });
+    draw(a = p, b = .{ y = 5 });
+    show(.{ y = 1 });
+    show(.(4, h = 5));
+    List<Point> points = [.{ x = 1 }, .{ x = 2 }];
+    Map<string, Point> names = ["a": .{ x = 1 }];
+    Shape shape = .At(.{ x = 1 }, .(1));
+    var ?Point maybe = null;
+    maybe = .{ x = 4 };
+    val v = Vec { a = 1 } + .{ a = 2 };
+    Point c = if (v.a == 4) p else .{ x = 5 };
+    console.printLine("{s.w} {n.id} {(n.next ?? return).id} {*q} {l} {points.length} {names.length} {p == .{ x = 1, y = 2 }} {maybe ?? .{}} {v.a} {c} {middle()}");
+    if (shape is .At(where, size)) { console.printLine("{where} {size.w}"); }
+    List<int32> none = .();
+    console.printLine("{none.length}");
+    val lambda = (int32 a) => a;
+    Point(int32) make = (a) => .{ x = a };
+    console.printLine("{make(lambda(3))}");
+}
+// prints:
+// Point { x = 1, y = 0 } Point { x = 0, y = 5 }
+// Point { x = 1, y = 2 } Point { x = 0, y = 5 }
+// point Point { x = 0, y = 1 }
+// size 20
+// 6 5 6 Point { x = 8, y = 0 } Line { from = Point { x = 0, y = 0 }, to = Point { x = 0, y = 1 } } 2 1 true Point { x = 4, y = 0 } 3 Point { x = 5, y = 0 } Point { x = 3, y = 4 }
+// Point { x = 1, y = 0 } 2
+// 0
+// Point { x = 3, y = 0 }

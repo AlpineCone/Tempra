@@ -1012,6 +1012,42 @@ void main()
     expect("the server ends", editor.close() == 0)
 
 
+def test_dots(folder):
+    editor = Editor()
+    path = folder / "dots.tempra"
+    text = '''/// A place.
+struct Point { int32 x; int32 y; }
+class Node { public int32 id; public this(int32 id, int32 more = 0) { this.id = id + more; } }
+void main()
+{
+    <1>Point a = <2>.{ x = 1, y = 2 };
+    own *Node b = new <3>.(<4>1);
+    _ = a.x + b.id;
+}
+'''
+    places = editor.open(path, text)
+    expect("types behind a dot have no problems", editor.problems_of(path) == [], editor.diagnostics)
+    for place, wanted in (("2", "Point"), ("3", "Node")):
+        shown = editor.at("hover", path, places[place])
+        expect(f"hover over the dot for {wanted}", shown and wanted in shown["contents"]["value"], shown)
+        found = editor.at("definition", path, places[place])
+        expect(f"definition of the dot for {wanted}", found and editor.text_in(found) == wanted, found)
+    found = editor.at("signatureHelp", path, places["4"])
+    expect("parameters behind a dot", found and "int32 id" in found["signatures"][0]["label"], found)
+    found = editor.ask("textDocument/rename", {"textDocument": {"uri": address(path)}, "position": places["1"], "newName": "Place"})
+    changed = applied(editor.texts[path], found["changes"][address(path)], editor)
+    expect("rename a type with a dot", "Place a = .{ x = 1, y = 2 };" in changed and "struct Place" in changed, changed)
+    found = suggestions(editor, path, text.replace("<1>", "").replace("x = 1, y = 2", "x = 1, <1>"))
+    expect("fields behind a dot", "y" in found and "main" not in found, sorted(found))
+    broken = "struct Point { int32 x; int32 y; }\nvoid main()\n{\n    Point a = .{ x = 1 };\n}\n"
+    editor.open(path, broken)
+    actions = editor.ask("textDocument/codeAction", {"textDocument": {"uri": address(path)}, "range": {"start": {"line": 3, "character": 15}, "end": {"line": 3, "character": 15}}, "context": {"diagnostics": []}})
+    fix = next((each for each in actions if each["title"] == "Add the missing field"), None)
+    changed = fix and applied(broken, fix["edit"]["changes"][address(path)], editor)
+    expect("add the fields behind a dot", changed and ".{ x = 1, y = 0 }" in changed, changed or actions)
+    expect("the server ends", editor.close() == 0)
+
+
 def test_project(folder):
     project = folder / "a project"
     (project / "source" / "shapes").mkdir(parents=True)
@@ -1185,7 +1221,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(2**31)
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name).resolve()
-        for test in (test_names, test_suggestions, test_problems, test_fixes, test_overrides, test_casts, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_short, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
+        for test in (test_names, test_suggestions, test_problems, test_fixes, test_overrides, test_casts, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_short, test_dots, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
             try:
                 test(folder)
             except (Failure, queue.Empty) as problem:

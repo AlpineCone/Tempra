@@ -1,0 +1,34 @@
+// Mistakes with `.{ x = 1 }`, `.(1)` and `new .(1)`.
+struct Point { int32 x; int32 y = 0; }
+struct Other { int32 x; }
+struct Third { int32 z; }
+interface Drawn { void draw(); }
+abstract class Animal { public abstract void eat(); }
+class Dog { public this(int32 a) {} }
+void take(Point p) {}
+void take(Other p) {}
+void take(Third p) {}
+T same<T : Copyable>(T a) { return a; }
+void main()
+{
+    val a = .{ x = 1 }; //! the type that this '.' stands for is not known here
+    val b = .(1); //! is not known here
+    val c = new .(1); //! is not known here
+    Point d = .(1); //! 'Point' has no constructor
+    Point e = .{ q = 1 }; //! no field named 'q'
+    int32 f = .(3); //! 'int32' is a type
+    int32 g = .{ x = 1 }; //! 'int32' is not a struct
+    own *Drawn h = new .(); //! can point to more than one type
+    own *Animal i = new .(); //! 'Animal' is abstract
+    own *Dog j = .(1); //! makes a value and no pointer | write 'new' in front
+    own *Dog k = new .{};  //! 'Dog' is a class | write 'new .(...)'
+    *Point l = .{ x = 1 }; //! makes a value and no pointer
+    Point m = new .{ x = 1 }; //! 'new' gives an owned pointer | remove 'new'
+    take(.{ x = 1 }); //! is ambiguous | instead of the '.'
+    take(.{ z = 1 });
+    take(.{ w = 1 }); //! no 'take' takes
+    _ = same(.{ x = 1 }); //! cannot be inferred
+    .(3); //! is not known here
+    Dog o = .(3); //! through a pointer
+    List<own *Drawn> p = [new .{ x = 1 }]; //! more than one type
+}

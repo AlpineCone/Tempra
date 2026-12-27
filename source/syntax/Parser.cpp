@@ -1498,6 +1498,14 @@ private:
         }
         case TokenKind::Dot:
         {
+            if (peek() == TokenKind::LeftBrace)
+            {
+                return parseStructLiteral();
+            }
+            if (peek() == TokenKind::LeftParen)
+            {
+                return parseImpliedType(); // The call follows.
+            }
             advance();
             auto* node = make<VariantExpr>();
             node->name = parseName("the name of an enum value");
@@ -1556,6 +1564,14 @@ private:
         return errorNode();
     }
 
+    /// The dot in `.{ x = 1 }` and `.(1)`.
+    Node* parseImpliedType()
+    {
+        const uint32_t first = position;
+        advance();
+        return finish(make<ImpliedType>(), first);
+    }
+
     Node* parseNew()
     {
         const uint32_t first = position;
@@ -1573,7 +1589,7 @@ private:
             return finish(node, first);
         }
         const uint32_t start = position;
-        node->type = parseNamedType();
+        node->type = at(TokenKind::Dot) ? parseImpliedType() : parseNamedType();
         if (at(TokenKind::LeftBrace))
         {
             position = start;
@@ -1628,7 +1644,7 @@ private:
     {
         const uint32_t first = position;
         auto* node = make<StructLiteral>();
-        node->type = parseNamedType();
+        node->type = at(TokenKind::Dot) ? parseImpliedType() : parseNamedType();
         expect(TokenKind::LeftBrace);
         std::vector<FieldValue> fields;
         while (!at(TokenKind::RightBrace))

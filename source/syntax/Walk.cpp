@@ -84,6 +84,8 @@ struct Walker
 
     void below(const VariantExpr&) {}
 
+    void below(const ImpliedType&) {}
+
     void below(const MemberExpr& node) { all(node.base, node.arguments); }
 
     void below(const IndexExpr& node) { all(node.base, node.index); }

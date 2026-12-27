@@ -78,3 +78,19 @@ void shorts(Shape s)
         "Cleo": 9,
     ];
 }
+void dots()
+{
+    Point p = .{ x = 1 };
+    f(.(1), .{ x = 2 });
+    own *A n = new .(1);
+    return .{};
+    Point q = .{
+        x = 1, y = .{},
+    };
+    outputs = [.{
+        name = "a",
+    }, .{ name = "b" }];
+    return new .{
+        x = 1,
+    };
+}
