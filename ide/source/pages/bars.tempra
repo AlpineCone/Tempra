@@ -1,9 +1,11 @@
 // The bar at the top with the menus and buttons, what they open, and the bar at the bottom.
 import app;
+import building.tools;
 import commands;
 import drawing.icons;
 import drawing.shapes;
 import pages.dialogs;
+import programs;
 import std.math;
 import std.paths;
 import views.widgets;
@@ -164,7 +166,23 @@ void showProgramButtons(this var app.App editor, var shapes.Area bar)
     }
     editor.showButton(var bar, hasNames, .Test, widgets.ButtonLook { isSolid = true, hint = "Run all tests of the project" });
     val mode = editor.mode;
-    if (editor.showChoice(var bar, if (hasNames) "Build: {mode.title()}" else string(mode.title()), "How the program is built", editor.popup == .Modes, .Modes))
+    if (!editor.folders.isEmpty && tools.builderOf(editor.folder()) == .Make)
+    {
+        val wanted = editor.targetOf(editor.folder());
+        val name = if (wanted.isEmpty) string("usual target") else wanted;
+        val title = if (hasNames) "Build: {name}" else name.clone();
+        val width = min(editor.ui.buttonWidth(title, true), editor.ui.of(190));
+        val place = widgets.inMiddle(bar.takeRight(width), editor.ui.of(28));
+        _ = bar.takeRight(editor.ui.of(6));
+        val hint = "What Make builds";
+        editor.ui.name(hint, place);
+        if (editor.ui.button(widgets.numberOf(hint), place, .Down, title, widgets.ButtonLook { isSolid = true, iconSize = 13, hint = hint }))
+        {
+            editor.showTargets();
+            return;
+        }
+    }
+    else if (editor.showChoice(var bar, if (hasNames) "Build: {mode.title()}" else string(mode.title()), "How the program is built", editor.popup == .Modes, .Modes))
     {
         return;
     }
@@ -456,10 +474,11 @@ void showModes(this var app.App editor, shapes.Area whole)
 {
     var titles = List<string>();
     var abouts = List<string>();
+    val isCMake = !editor.folders.isEmpty && tools.builderOf(editor.folder()) == .CMake;
     for (mode in app.modes)
     {
         titles.add(string(mode.title()));
-        abouts.add(string(mode.about()));
+        abouts.add(if (isCMake) "CMake calls this {mode.nameInCMake()}" else string(mode.about()));
     }
     val current = app.modes.find(editor.mode);
     val chosen = editor.showChoices(whole, "mode", titles, abouts, current);

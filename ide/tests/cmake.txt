@@ -1,0 +1,48 @@
+# A project that CMake builds. Run it with tests/editor.sh.
+expect int main()
+expectGone Packages…
+
+# The first build lets CMake read the project. After that, clangd knows where the headers are.
+press Run
+expectSeen area
+expectSeen check
+type area
+key enter
+expectOutput The area is 24
+expectProblems 0
+expectHint radius:
+rest areaOf
+expectHover How large a circle is
+picture cmake.png
+hold 5 5
+key escape
+
+press Run all tests
+expectOutput 100% tests passed
+
+# A mistake leads to its line.
+press shapes
+press shapes.cpp
+click return 3
+type oops 
+press Run
+expectOutput Building: ended with
+press Problems
+expectProblems 1
+press Output
+picture cmakeError.png
+key ctrl+z
+key ctrl+z
+expect     return 3
+key ctrl+s
+
+# Another way to build has a folder of its own.
+press How the program is built
+expectSeen Fastest
+picture cmakeModes.png
+press Fastest
+press Run
+expectSeen check
+key enter
+expectOutput The area is 24
+close

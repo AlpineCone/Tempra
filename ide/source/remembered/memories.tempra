@@ -29,6 +29,7 @@ public struct Memory
     public List<string> watched = [];
     public List<string> openFolders = [];
     public string mode = "";
+    public string target = ""; // Of a makefile.
     public starts.Start start = starts.Start {};
 }
 

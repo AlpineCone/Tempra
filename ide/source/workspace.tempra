@@ -83,6 +83,10 @@ void addProject(this var app.App editor, str folder)
         editor.variables.watch(each);
     }
     editor.prepareC();
+    if (!memory.target.isEmpty)
+    {
+        editor.targets.set(string(folder), memory.target.clone());
+    }
     editor.starts.set(string(folder), memory.start.clone());
     if (editor.folders.length == 1)
     {
@@ -110,7 +114,7 @@ void addProject(this var app.App editor, str folder)
     }
     // Without a memory, it starts with the program itself, or with the library.
     val title = paths.fileName(folder);
-    for (name in ["source/main.tempra", "source/{title}.tempra", "main.tempra", "source/main.cpp", "source/main.c", "source/{title}.cpp", "source/{title}.c"])
+    for (name in ["source/main.tempra", "source/{title}.tempra", "main.tempra", "source/main.cpp", "source/main.c", "source/{title}.cpp", "source/{title}.c", "src/main.cpp", "src/main.c", "main.cpp", "main.c", "CMakeLists.txt"])
     {
         val path = paths.join(folder, name);
         if (shown == null && files.isFile(path) && editor.open(path))
@@ -292,7 +296,7 @@ internal void rememberProjects(this app.App editor)
     }
     for (index, folder in editor.folders)
     {
-        var memory = memories.Memory { folder = folder.clone(), mode = string(editor.mode.title()), start = editor.startOf(folder) };
+        var memory = memories.Memory { folder = folder.clone(), mode = string(editor.mode.title()), start = editor.startOf(folder), target = editor.targetOf(folder) };
         for (i, view in editor.views)
         {
             // What belongs to none, such as the standard library, goes with the chosen one.

@@ -1,4 +1,5 @@
 // The editor as a whole: what is open, and what each command does.
+import building.tools;
 import commands;
 import compilers;
 import debugging.session;
@@ -130,6 +131,18 @@ internal enum Mode
             .Fast => "For people who use the program (-O2)",
             .Fastest => "Takes more time and space to be faster (-O3)",
             .Smallest => "As few bytes as possible (-Oz)",
+        };
+    }
+
+    /// What CMake calls it.
+    internal str nameInCMake()
+    {
+        return switch (this)
+        {
+            .Debug => "Debug",
+            .Fast => "RelWithDebInfo",
+            .Fastest => "Release",
+            .Smallest => "MinSizeRel",
         };
     }
 
@@ -267,6 +280,10 @@ public struct App
     internal rows.Rows breakpointRows = rows.Rows {};
     internal field.Field newValue = field.Field {};
     internal AfterBuild afterBuild = .Nothing;
+    internal List<List<string>> nextSteps = []; // The commands that a build with CMake still needs.
+    internal List<string> builtFolders = []; // The projects that were built with CMake or Make.
+    internal List<string> lastPrograms = []; // The one that ran last in each project.
+    internal Map<string, string> targets = Map<string, string>(); // Of makefiles, by the folder of the project.
     internal bool startsForDebugger = false; // The program that is chosen in a list.
     /// How the programs of the projects are started, by the folders of the projects.
     internal Map<string, starts.Start> starts = Map<string, starts.Start>();
@@ -365,7 +382,12 @@ public struct App
             return;
         }
         isPreparing = true;
-        clangd.prepare(compiler, folders);
+        var made = List<clangd.Built>();
+        for (each in builtFolders)
+        {
+            made.add(clangd.Built { folder = each.clone(), target = this.targetOf(each) });
+        }
+        clangd.prepare(compiler, folders, made);
     }
 
     /// Starts clangd when the compiler has said how the files are compiled, or again after that has changed.
@@ -796,7 +818,7 @@ public struct App
         {
             known.save(path);
         }
-        if (paths.fileName(path) == "project.tempra")
+        if (paths.fileName(path) == "project.tempra" || paths.fileName(path) == "CMakeLists.txt")
         {
             prepareC();
         }
@@ -1127,7 +1149,8 @@ public struct App
             .RunToLine => hasFile && hasProject && (isStopped || job == null && session == null),
             .Watch => hasFile,
             .RemoveBreakpoints => !closedBreakpoints.isEmpty || views.any((each) => !each.file.breakpoints.isEmpty),
-            .Packages, .StartOptions => hasProject,
+            .Packages => hasProject && tools.builderOf(folder()) == .Tempra,
+            .StartOptions => hasProject,
             else => true,
         };
     }
@@ -1221,6 +1244,7 @@ public struct App
         {
             .Command(command) => run(command),
             .Program(path) => this.startBuilt(path),
+            .Target(name) => targets.set(string(folder()), name.clone()),
             .File(path) => goTo(path, places.Span { start = places.Place { line = 0, column = 0 }, end = places.Place { line = 0, column = 0 } }),
             .Place(path, span) => goTo(path, span),
             .Fix(index) =>

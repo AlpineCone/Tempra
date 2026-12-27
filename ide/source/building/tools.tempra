@@ -1,0 +1,106 @@
+// What builds a project that is not one of Tempra, and which programs come out of that.
+import std.files;
+import std.paths;
+import std.processes;
+
+/// Who knows how a project is built.
+public enum Builder
+{
+    Tempra,
+    CMake,
+    Make,
+}
+
+/// The names that a makefile can have, in the order in which Make looks for them.
+public []str makefiles = ["GNUmakefile", "makefile", "Makefile"];
+
+/// What builds the project in a folder. If there is more than one, that is Tempra.
+public Builder builderOf(str folder)
+{
+    if (files.isFile(paths.join(folder, "project.tempra")))
+    {
+        return .Tempra;
+    }
+    if (files.isFile(paths.join(folder, "CMakeLists.txt")))
+    {
+        return .CMake;
+    }
+    return if (makefileIn(folder) != null) .Make else .Tempra;
+}
+
+public ?string makefileIn(str folder)
+{
+    for (name in makefiles)
+    {
+        val path = paths.join(folder, name);
+        if (files.isFile(path))
+        {
+            return path;
+        }
+    }
+    return null;
+}
+
+/// Where programs often are that are not in 'PATH', because a desktop starts the editor without what a
+/// shell would add to it.
+[]str usualFolders = if (target.system == .Windows) ["C:/Program Files/CMake/bin", "C:/msys64/ucrt64/bin", "C:/msys64/usr/bin"]
+    else ["/usr/local/bin", "/opt/homebrew/bin", "/Applications/CMake.app/Contents/bin", "/usr/bin"];
+
+/// The path of the first of some programs that is there.
+public ?string findTool([]str names)
+{
+    val ending = if (target.system == .Windows) ".exe" else "";
+    val known = (processes.environment("PATH") ?? string("")).replace("\\", "/");
+    for (name in names)
+    {
+        for (folder in known.split(if (target.system == .Windows) ";" else ":"))
+        {
+            val path = paths.join(folder, "{name}{ending}");
+            if (folder != "" && files.isFile(path))
+            {
+                return path;
+            }
+        }
+        for (folder in usualFolders)
+        {
+            val path = paths.join(folder, "{name}{ending}");
+            if (files.isFile(path))
+            {
+                return path;
+            }
+        }
+    }
+    return null;
+}
+
+/// How one file is compiled, as in 'compile_commands.json'.
+public struct FileCommand
+{
+    public string directory = "";
+    public string file = "";
+    public List<string> arguments = [];
+}
+
+/// Writes a text to 'build/compile_commands.json' of a project, where clangd looks for it.
+public void writeCommands(str folder, str text)
+{
+    val build = paths.join(folder, "build");
+    val path = paths.join(build, "compile_commands.json");
+    // If the person builds in this folder without the editor, the file there is theirs.
+    val isTheirs = files.isFile(paths.join(build, "CMakeCache.txt")) && files.isFile(path);
+    if (isTheirs || (files.readText(path) catch (_) string("")) == text)
+    {
+        return;
+    }
+    if (!files.isFolder(build))
+    {
+        // Nobody wants a folder in their repository that only the editor has made.
+        files.createFolders(build) catch (_) return;
+        files.writeText(paths.join(build, ".gitignore"), "*\n") catch (_)
+        {
+        }
+    }
+    files.writeText(path, text) catch (_)
+    {
+    }
+}

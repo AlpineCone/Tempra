@@ -1,0 +1,325 @@
+// Projects with a 'CMakeLists.txt'. CMake writes down what it knows about them in its file API, which is
+// the way that it has for editors.
+import building.tools;
+import std.files;
+import std.json;
+import std.paths;
+import std.threads;
+
+/// The folder in which CMake builds a project in one way, such as 'Debug'. The person's own folders for
+/// that stay as they are.
+public string buildFolder(str project, str kind)
+{
+    return paths.join(project, "build/editor/{kind}");
+}
+
+/// The commands that build a project, and run its tests if 'tests' is true.
+public List<List<string>> commandsFor(str cmake, str project, str kind, bool tests)
+{
+    val folder = buildFolder(project, kind);
+    var all = List<List<string>>();
+    if (!files.isFile(paths.join(folder, "CMakeCache.txt")) || newestReply(folder) == null)
+    {
+        askForModel(folder);
+        var List<string> first = [string(cmake), string("-S"), string(project), string("-B"), folder.clone()];
+        first.add("-DCMAKE_BUILD_TYPE={kind}");
+        first.add(string("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"));
+        val ninja = tools.findTool(["ninja"]);
+        // Visual Studio has its own way to build, and CMake finds it. Ninja needs a compiler in 'PATH'.
+        val hasCompiler = target.system != .Windows || tools.findTool(["cl", "clang-cl", "clang", "gcc"]) != null;
+        if (ninja != null && hasCompiler)
+        {
+            first.add(string("-GNinja"));
+            first.add("-DCMAKE_MAKE_PROGRAM={ninja}");
+        }
+        all.add(first);
+    }
+    val count = "{threads.processorCount()}";
+    all.add([string(cmake), string("--build"), folder.clone(), string("--config"), string(kind), string("--parallel"), count.clone()]);
+    if (tests)
+    {
+        // It is always next to CMake.
+        val ctest = paths.join(paths.folder(cmake), if (target.system == .Windows) "ctest.exe" else "ctest");
+        all.add([ctest, string("--test-dir"), folder.clone(), string("-C"), string(kind), string("--output-on-failure"), string("--no-tests=error"), string("-j"), count.clone()]);
+    }
+    return all;
+}
+
+/// Lets CMake write down what it builds, whenever it reads the files of the project.
+void askForModel(str folder)
+{
+    val queries = paths.join(folder, ".cmake/api/v1/query/client-tempra");
+    files.createFolders(queries) catch (_) return;
+    files.writeText(paths.join(queries, "codemodel-v2"), "") catch (_)
+    {
+    }
+}
+
+struct Model
+{
+    public List<Configuration> configurations = [];
+}
+
+struct Configuration
+{
+    public string name = "";
+    public List<Reference> targets = [];
+}
+
+struct Reference
+{
+    public string jsonFile = "";
+}
+
+struct Target
+{
+    public string name = "";
+    public string type_ = "";
+    public List<Artifact> artifacts = [];
+    public List<Source> sources = [];
+    public List<Group> compileGroups = [];
+}
+
+struct Artifact
+{
+    public string path = "";
+}
+
+struct Source
+{
+    public string path = "";
+    public ?usize compileGroupIndex = null;
+}
+
+/// Files that are compiled in the same way.
+struct Group
+{
+    public string language = "";
+    public List<Fragment> compileCommandFragments = [];
+    public List<Include> includes = [];
+    public List<Definition> defines = [];
+}
+
+struct Fragment
+{
+    public string fragment = "";
+}
+
+struct Include
+{
+    public string path = "";
+}
+
+struct Definition
+{
+    public string define = "";
+}
+
+/// The file with the newest answer of CMake in a build folder.
+?string newestReply(str folder)
+{
+    val replies = paths.join(folder, ".cmake/api/v1/reply");
+    val entries = files.entries(replies) catch (_) return null;
+    var ?string newest = null;
+    for (entry in entries)
+    {
+        // Names with other numbers belong to other versions of the model. Several are only there for a moment.
+        if (entry.name.startsWith("codemodel-v2-") && entry.name.endsWith(".json"))
+        {
+            val path = paths.join(replies, entry.name);
+            newest = if (newest == null || isNewer(path, newest)) path else newest;
+        }
+    }
+    return newest;
+}
+
+/// Whether a file was changed after another one.
+bool isNewer(str path, str other)
+{
+    val mine = files.information(path) catch (_) return false;
+    val others = files.information(other) catch (_) return true;
+    return mine.changedAt > others.changedAt;
+}
+
+/// What CMake builds in a folder.
+List<Target> targetsIn(str folder, str kind)
+{
+    var found = List<Target>();
+    val reply = newestReply(folder) ?? return found;
+    val model = json.read<Model>(files.readText(reply) catch (_) return found) catch (_) return found;
+    for (configuration in model.configurations)
+    {
+        // Those with only one kind can leave its name out.
+        if (configuration.name != kind && model.configurations.length > 1)
+        {
+            continue;
+        }
+        for (each in configuration.targets)
+        {
+            val text = files.readText(paths.join(paths.folder(reply), each.jsonFile)) catch (_) continue;
+            found.add(json.read<Target>(text) catch (_) continue);
+        }
+    }
+    return found;
+}
+
+/// The programs that CMake has built.
+public List<string> programsOf(str project, str kind)
+{
+    val folder = buildFolder(project, kind);
+    var programs = List<string>();
+    for (each in targetsIn(folder, kind))
+    {
+        if (each.type_ != "EXECUTABLE")
+        {
+            continue;
+        }
+        for (artifact in each.artifacts)
+        {
+            // Windows has a file for the debugger next to the program.
+            val path = paths.join(folder, artifact.path);
+            if (!path.endsWith(".pdb") && files.isFile(path))
+            {
+                programs.add(path);
+                break;
+            }
+        }
+    }
+    return programs;
+}
+
+/// Gives clangd the commands of the build that is the newest one.
+public void updateCommands(str project)
+{
+    val entries = files.entries(paths.join(project, "build/editor")) catch (_) return;
+    var ?string kind = null;
+    var ?string newest = null;
+    for (entry in entries)
+    {
+        val reply = newestReply(buildFolder(project, entry.name)) ?? continue;
+        if (newest == null || isNewer(reply, newest))
+        {
+            newest = reply;
+            kind = entry.name.clone();
+        }
+    }
+    if (kind == null)
+    {
+        return;
+    }
+    val folder = buildFolder(project, kind);
+    val text = files.readText(paths.join(folder, "compile_commands.json")) catch (_) json.write(commandsFrom(targetsIn(folder, kind), project, folder), 2);
+    tools.writeCommands(project, text);
+}
+
+/// How the files are compiled, for ways to build that do not write that down, such as Visual Studio.
+List<tools.FileCommand> commandsFrom([]Target targets, str project, str folder)
+{
+    var commands = List<tools.FileCommand>();
+    for (each in targets)
+    {
+        for (source in each.sources)
+        {
+            val index = source.compileGroupIndex ?? continue;
+            if (index >= each.compileGroups.length)
+            {
+                continue;
+            }
+            val group = &each.compileGroups[index];
+            val isCpp = group.language == "CXX";
+            val path = paths.join(project, source.path);
+            var List<string> arguments = [string(if (target.system == .Windows) "clang-cl.exe" else if (isCpp) "clang++" else "clang")];
+            for (fragment in group.compileCommandFragments)
+            {
+                for (word in splitCommand(fragment.fragment))
+                {
+                    arguments.add(word.clone());
+                }
+            }
+            for (definition in group.defines)
+            {
+                arguments.add("-D{definition.define}");
+            }
+            for (include in group.includes)
+            {
+                arguments.add("-I{include.path}");
+            }
+            arguments.add(string("-c"));
+            arguments.add(path.clone());
+            commands.add(tools.FileCommand { directory = string(folder), file = path, arguments = arguments });
+        }
+    }
+    return commands;
+}
+
+/// Takes a command apart as a shell does: at its spaces, but not at those in quotes or behind '\'.
+public List<string> splitCommand(str line)
+{
+    var words = List<string>();
+    var string word = "";
+    var bool hasWord = false;
+    var char8 quote = '\0'; // The one that has begun.
+    var usize index = 0;
+    while (index < line.length)
+    {
+        val letter = line[index];
+        index += 1;
+        // On Windows, it is a part of paths.
+        val escapes = letter == '\\' && quote != '\'' && index < line.length && (target.system != .Windows || line[index] == '"');
+        if (escapes)
+        {
+            word.append(line[index..index + 1]);
+            index += 1;
+            hasWord = true;
+        }
+        else if (letter == quote)
+        {
+            quote = '\0';
+        }
+        else if (quote == '\0' && (letter == '"' || letter == '\''))
+        {
+            quote = letter;
+            hasWord = true;
+        }
+        else if (quote == '\0' && letter.isSpace())
+        {
+            if (hasWord)
+            {
+                words.add(exchange(var word, string("")));
+            }
+            hasWord = false;
+        }
+        else
+        {
+            word.append(line[index - 1..index]);
+            hasWord = true;
+        }
+    }
+    if (hasWord)
+    {
+        words.add(word);
+    }
+    return words;
+}
+
+test "words of a command"
+{
+    val words = splitCommand("g++ -DNAME=\"two words\" 'it is' -I/a/b  ''");
+    expect(words.length == 5 && words[1] == "-DNAME=two words" && words[2] == "it is" && words[3] == "-I/a/b" && words[4] == "");
+}
+
+test "commands from what CMake says"
+{
+    val text = """
+        {{ "name": "app", "type": "EXECUTABLE", "artifacts": [{{ "path": "app" }}],
+          "sources": [{{ "path": "main.cpp", "compileGroupIndex": 0 }}, {{ "path": "main.h" }}],
+          "compileGroups": [{{ "language": "CXX", "compileCommandFragments": [{{ "fragment": "-g -std=gnu++20" }}],
+            "includes": [{{ "path": "/p/include" }}], "defines": [{{ "define": "A=1" }}] }}] }}
+        """;
+    val target = json.read<Target>(text) catch (_) return expect(false);
+    expect(target.type_ == "EXECUTABLE");
+    List<Target> targets = [target];
+    val commands = commandsFrom(targets, "/p", "/p/build");
+    expect(commands.length == 1 && commands[0].file == "/p/main.cpp" && commands[0].arguments.contains("-std=gnu++20"));
+    expect(commands[0].arguments.contains("-DA=1") && commands[0].arguments.contains("-I/p/include"));
+}

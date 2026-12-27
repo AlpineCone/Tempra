@@ -5,7 +5,11 @@ set -e
 folder=$(cd "$(dirname "$0")" && pwd)
 script=${3:-editor}
 sample=sample
-if [ "$script" = cpp ]; then sample=sampleCpp; fi
+case "$script" in
+    cpp) sample=sampleCpp ;;
+    cmake) sample=sampleCMake ;;
+    make) sample=sampleMake ;;
+esac
 rm -rf sample settings && cp -r "$folder/$sample" sample
 if [ "$(uname)" = Linux ] && [ -z "$DISPLAY$WAYLAND_DISPLAY" ]; then run="xvfb-run -a"; fi
 play() { TEMPRA=$1 $run "$2" --play "$folder/$3.txt" "${@:4}"; }
@@ -20,5 +24,5 @@ then
     mkdir settings && echo '{"windowWidth": 640, "windowHeight": 460, "options": {"blinks": false}}' > settings/settings.json
     play "$1" "$2" lists --settings settings sample/source/main.tempra
 else
-    play "$1" "$2" "$script" "$(ls sample/source/main.*)"
+    play "$1" "$2" "$script" "$(find sample -name "main.*")"
 fi

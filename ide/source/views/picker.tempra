@@ -16,6 +16,7 @@ public enum Choice
     Place(string path, places.Span span),
     Fix(usize index),
     Program(string path),
+    Target(string name),
 }
 
 public struct Item
@@ -35,6 +36,7 @@ public enum Purpose
     Line,
     Fixes,
     Programs,
+    Targets, // Of a makefile.
 }
 
 /// What was chosen, or typed if the list has no rows.
@@ -251,5 +253,6 @@ str invitationOf(Purpose purpose)
         .Line => "Number of a line",
         .Fixes => "What should be changed?",
         .Programs => "Program to start",
+        .Targets => "Target to build",
     };
 }

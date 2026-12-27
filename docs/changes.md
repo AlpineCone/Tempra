@@ -39,6 +39,7 @@
 - The mouse selects text in *Output*: a double click takes a word, a third one the line, and `Shift` with a click makes it longer. `Ctrl+C` or the right mouse button copies it, and `Ctrl+A` selects everything. If you have scrolled up or are selecting something, new lines no longer move the text away.
 - Buttons are as wide as their text in every size and font. In some sizes, those of the lower part ended in `…`, as in `Out…`.
 - In a small window, the buttons at the top, the bar that finds text, the search in all files and the settings take less room, so that nothing is cut off.
+- Projects with CMake and with makefiles can be opened, built, run, tested and debugged, with the same buttons as those in Tempra. clangd learns from them how the files are compiled.
 - *New project…* also makes programs and libraries in C++ and C.
 - A terminal: *View > Terminal*, or `` Ctrl+` ``, opens a shell in the folder of the project. Programs with colors and those that need the whole screen work in it, and a click with `Ctrl` on a path in it opens the file.
 

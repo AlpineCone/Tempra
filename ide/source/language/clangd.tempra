@@ -1,5 +1,8 @@
 // clangd, which knows C and C++ as the compiler knows Tempra: how it starts, how the files of a project
 // are compiled, and its answers in the shape that this editor uses.
+import building.cmake;
+import building.make;
+import building.tools;
 import language.messages;
 import std.files;
 import std.json;
@@ -48,17 +51,21 @@ public struct Prepared
 
 public threads.Queue<Prepared> prepared = threads.Queue<Prepared>();
 
+/// A project that was built with CMake or Make.
+public struct Built
+{
+    public string folder;
+    public string target; // Of a makefile.
+}
+
 /// Lets the compiler write down how the files of the projects are compiled, on a thread of its own.
-public void prepare(str compiler, []string folders)
+public void prepare(str compiler, []string folders, own List<Built> built)
 {
     val ownCompiler = string(compiler);
     var ownFolders = List<string>();
     for (folder in folders)
     {
-        if (files.isFile(paths.join(folder, "project.tempra")))
-        {
-            ownFolders.add(folder.clone());
-        }
+        ownFolders.add(folder.clone());
     }
     val thread = threads.start(own () =>
     {
@@ -67,7 +74,26 @@ public void prepare(str compiler, []string folders)
         {
             val path = paths.join(folder, "build/compile_commands.json");
             val before = files.readText(path) catch (_) string("");
-            _ = outputOf([ownCompiler, "compile-commands"], folder);
+            switch (tools.builderOf(folder))
+            {
+                .Tempra =>
+                {
+                    if (files.isFile(paths.join(folder, "project.tempra")))
+                    {
+                        _ = outputOf([ownCompiler, "compile-commands"], folder);
+                    }
+                }
+                .CMake => cmake.updateCommands(folder),
+                .Make =>
+                {
+                    val index = built.findWhere((each) => each.folder == folder);
+                    val program = tools.findTool(make.names);
+                    if (index != null && program != null)
+                    {
+                        make.updateCommands(program, folder, built[index].target);
+                    }
+                }
+            }
             val after = files.readText(path) catch (_) string("");
             hasChanged = hasChanged || before != after;
         }
@@ -110,10 +136,7 @@ string outputOf([]str command, str folder)
 }
 
 /// Files that say how what is around them is built.
-[]str buildFiles = [
-    "compile_commands.json", "build/compile_commands.json", "compile_flags.txt", ".clangd", "CMakeLists.txt", "Makefile", "makefile", "GNUmakefile",
-    "meson.build",
-];
+[]str buildFiles = ["compile_commands.json", "build/compile_commands.json", "compile_flags.txt", ".clangd"];
 
 /// Whether clangd has to be told how a file is compiled, because nothing around it says so.
 public bool isLoose(str path)

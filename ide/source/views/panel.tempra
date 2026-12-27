@@ -234,7 +234,8 @@ public struct Panel
             output.items.add(Row { content = line, kind = .Step });
             return;
         }
-        val severity = if (line.contains(": error: ")) 1 else if (line.contains(": warning: ")) 2 else null;
+        // Visual Studio writes 'main.cpp(3,5): error C2065: ...'.
+        val severity = if (line.contains(": error") || line.contains(": fatal error")) 1 else if (line.contains(": warning")) 2 else null;
         val goal = goalIn(line, folder);
         output.longest = max(output.longest, line.length);
         output.items.add(Row { content = line, severity = severity, goal = goal });
@@ -252,7 +253,13 @@ public ?str progressIn(str line)
         return null;
     }
     val end = step.find("] ") ?? return null;
-    val count = step[1..end];
+    val count = step[1..end].trim();
+    if (count.endsWith("%"))
+    {
+        // CMake writes '[ 50%] Building ...' if it uses Make.
+        _ = count[..count.length - 1].parse<usize>() catch (_) return null;
+        return count;
+    }
     val slash = count.find("/") ?? return null;
     _ = count[..slash].parse<usize>() catch (_) return null;
     _ = count[slash + 1..].parse<usize>() catch (_) return null;
@@ -266,15 +273,27 @@ public ?Goal goalIn(str line, str folder)
     val start = line.length - line.trimStart().length;
     val skipped = if (line.length > start + 2 && line[start + 1] == ':') start + 2 else start;
     val colon = skipped + (line[skipped..].find(":") ?? return null);
+    if (line[..colon].endsWith(")"))
+    {
+        val open = line[..colon].findLast("(") ?? return null;
+        val numbers = line[open + 1..colon - 1];
+        val parts = numbers.cut(",");
+        return goalFrom(line[start..open], if (parts != null) parts.before else numbers, if (parts != null) parts.after else "1", folder);
+    }
     var parts = line[colon + 1..].split(":");
-    val number = (parts.next() ?? return null).parse<usize>() catch (_) return null;
-    val column = (parts.next() ?? "1").parse<usize>() catch (_) 1;
+    val row = parts.next() ?? return null;
+    return goalFrom(line[start..colon], row, parts.next() ?? "1", folder);
+}
+
+?Goal goalFrom(str path, str row, str column, str folder)
+{
+    val number = row.parse<usize>() catch (_) return null;
     if (number == 0)
     {
         return null;
     }
-    val place = places.Place { line = number - 1, column = max(column, 1) - 1 };
-    return Goal { path = addresses.unified(paths.join(folder, line[start..colon])), span = places.Span { start = place, end = place } };
+    val place = places.Place { line = number - 1, column = max(column.parse<usize>() catch (_) 1, 1) - 1 };
+    return Goal { path = addresses.unified(paths.join(folder, path)), span = places.Span { start = place, end = place } };
 }
 
 test "places in messages"
@@ -282,11 +301,14 @@ test "places in messages"
     val goal = goalIn("source/main.tempra:3:5: error: no", "/a") ?? return expect(false);
     expect(goal.path == "/a/source/main.tempra" && goal.span.start.line == 2 && goal.span.start.column == 4);
     expect(goalIn("note: nothing", "/a") == null);
+    val other = goalIn("/b/main.cpp(12,7): error C2065: 'x'", "/a") ?? return expect(false);
+    expect(other.path == "/b/main.cpp" && other.span.start.line == 11 && other.span.start.column == 6 && goalIn("a (b): c", "/a") == null);
 }
 
 test "files that are compiled"
 {
     expect((progressIn("[3/57] source/shapes.c") ?? "") == "3/57" && (progressIn("compiling [3/57] source/shapes.c") ?? "") == "3/57");
+    expect((progressIn("[ 50%] Building C object a.o") ?? "") == "50%");
     expect(progressIn("[a/b] c") == null && progressIn("[1, 2] ") == null);
     expect(progressIn("compiling the system library") == null && progressIn("built build/O0/shapes") == null);
     var shown = Panel {};

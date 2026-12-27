@@ -6,6 +6,7 @@
 // uses the editor, and '--settings' the folder in which it remembers something.
 import answers;
 import app;
+import building.tools;
 import packages;
 import input;
 import language.addresses;
@@ -143,11 +144,21 @@ string withoutEnd(str path)
 string projectOf(str path)
 {
     var folder = paths.folder(path);
+    var ?string other = null;
     while (!folder.isEmpty)
     {
         if (files.isFile(paths.join(folder, "project.tempra")))
         {
             return string(folder);
+        }
+        if (tools.builderOf(folder) != .Tempra)
+        {
+            // Folders inside of a project can have such files as well, so the outer one counts.
+            other = string(folder);
+        }
+        if (files.exists(paths.join(folder, ".git")))
+        {
+            break;
         }
         val outer = paths.folder(folder);
         if (outer.length == folder.length)
@@ -156,7 +167,7 @@ string projectOf(str path)
         }
         folder = outer;
     }
-    return string(paths.folder(path));
+    return other ?? string(paths.folder(path));
 }
 
 /// The compiler that the environment names, or the one beside the editor, or the one that the
