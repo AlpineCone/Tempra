@@ -40,9 +40,9 @@ std::string assemblyText(const Stmt& stmt, const std::vector<size_t>& numbers, b
         // ARM has several names for a register, one for each size.
         const bool isWhole = isX86 || type->is(TypeKind::Vector) || type->is(TypeKind::Pointer) || type->isNullable();
         const char natural = isWhole              ? '\0'
-            : type->is(TypeKind::Float)           ? (type->bits == 16          ? 'h'
-                                                            : type->bits == 32 ? 's'
-                                                                               : 'd')
+            : type->is(TypeKind::Float)           ? (type->bits == 16 && !type->isBrain         ? 'h'
+                                                            : type->bits == 32 || type->isBrain ? 's'
+                                                                                                : 'd')
             : type->bits <= 32 && type->bits != 0 ? 'w'
                                                   : '\0';
         const char modifier = found->modifier != 0 ? found->modifier : natural;

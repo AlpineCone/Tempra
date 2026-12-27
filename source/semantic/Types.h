@@ -54,7 +54,6 @@ struct Type
     bool isSigned = false; ///< Integer.
     bool isPointerSized = false; ///< usize and isize.
     bool isBrain = false; ///< bfloat16, which has the exponent of float32.
-    bool isMissing = false; ///< The processor does not know it, so it is a float32 while nobody stores it.
     bool isMutable = false; ///< Pointer, InterfacePointer and Slice: whether it can be written through.
     /// Pointer, InterfacePointer, Slice and Function. An owned one can always
     /// be written through. A raw function is an address of C, without variables.

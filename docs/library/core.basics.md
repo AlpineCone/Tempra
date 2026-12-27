@@ -722,7 +722,7 @@ enum FormatPart
     Word(str text, FormatOptions options),
     Signed(int128 value, FormatOptions options),
     Unsigned(uint128 value, FormatOptions options),
-    Real(float64 value, int32 mantissaDigits, FormatOptions options), // How many binary digits its type has.
+    Real(float64 value, int32 mantissaDigits, int32 lowestExponent, FormatOptions options), // With how many binary digits its type has, and the power of 2 that is its smallest number.
     Character(char32 value, FormatOptions options),
     Byte(char8 value, FormatOptions options),
     Value(*Formattable value, FormatOptions options),
