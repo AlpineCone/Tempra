@@ -245,7 +245,7 @@ ref struct Painter
             return if (cKeywords.contains(word)) .Keyword else if (letterAt(place) == '(') .Function else .Plain;
         }
         val isMember = first > 0 && line[first - 1] == '.' && !line[..first].endsWith("..");
-        if (!isMember && (keywords.contains(word) || isWordOfLoop(word, first)))
+        if (!isMember && (keywords.contains(word) || isWordOfLoop(word, first) || isTest(word)))
         {
             return .Keyword;
         }
@@ -262,6 +262,12 @@ ref struct Painter
             return if (isMember && !letterAt(first - 2).isLetter()) .EnumValue else .Type;
         }
         return if (isMember) .Property else .Plain;
+    }
+
+    /// Whether this is the 'is' in 'shape is .Circle(radius)'. It is a name elsewhere.
+    bool isTest(str word)
+    {
+        return word == "is" && line[place..].trimStart().startsWith(".");
     }
 
     /// Whether this is the 'by' or 'reversed' at the end of a loop. They are names elsewhere.

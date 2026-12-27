@@ -320,6 +320,13 @@ private:
         {
             roles[find(TokenKind::LeftBracket, slice->base->endToken, slice->endToken)] = Role::Tight;
         }
+        else if (const auto* list = as<ArrayLiteral>(node))
+        {
+            for (size_t i = 0; i < list->keys.size(); ++i)
+            {
+                roles[find(TokenKind::Colon, list->keys[i]->endToken, list->elements[i]->firstToken)] = Role::Suffix;
+            }
+        }
         else if (const auto* literal = as<StructLiteral>(node))
         {
             markBrace(find(TokenKind::LeftBrace, literal->type->endToken, node->endToken), BraceOwner::Expression, node->firstToken);

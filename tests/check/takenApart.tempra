@@ -1,0 +1,33 @@
+// What moves out of a struct that is taken apart, and out of an enum behind `is`.
+import std.console;
+
+struct Pair
+{
+    string name;
+    int32 count;
+}
+
+enum Shape
+{
+    Named(string name),
+    Empty,
+}
+
+void borrowed(Pair pair, Shape shape)
+{
+    val (name, _) = pair; //! 'pair.name' is only borrowed here
+    val (_, count) = pair;
+    console.printLine("{name} {count}");
+    if (own shape is .Named(text)) { console.printLine(text); } //! is borrowed from the caller
+}
+
+void moved()
+{
+    val pair = Pair { name = "a", count = 1 };
+    val (name, count) = pair;
+    console.printLine("{name} {count} {pair.count}");
+    console.printLine(pair.name); //! 'pair.name' was moved
+    Shape shape = .Named("b");
+    if (own shape is .Named(text)) { console.printLine(text); }
+    if (shape is .Empty) {} //! 'shape' was moved
+}

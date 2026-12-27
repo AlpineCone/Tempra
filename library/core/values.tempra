@@ -1,0 +1,162 @@
+// How a struct that only declares `Formattable` is written as text.
+
+/// Writes a struct like `Point { x = 1, y = 2 }`, and an enum like its name.
+void formatFields<T>(*var TextWriter writer, *T value, FormatOptions options)
+{
+    comptime val info = typeInfo<T>();
+    comptime if (info.kind == .Struct)
+    {
+        writer.writeText(info.name);
+        var isFirst = true;
+        comptime for (field in info.fields)
+        {
+            writer.writeText(if (isFirst) " {{ " else ", ");
+            isFirst = false;
+            writer.writeText(field.name);
+            writer.writeText(" = ");
+            formatValue(writer, field.of(value), options);
+        }
+        writer.writeText(if (isFirst) " {{}}" else " }}");
+    }
+    else
+    {
+        compileError("'{info.name}' needs the method 'void format(*var TextWriter writer, FormatOptions options)', because only structs get one by themselves");
+    }
+}
+
+/// Writes the value of a field, and of what is inside of it.
+void formatValue<T : Formattable>(*var TextWriter writer, *T value, FormatOptions options)
+{
+    comptime val kind = typeInfo<T>().kind;
+    comptime if (kind == .Integer)
+    {
+        value.format(writer, FormatOptions { notation = options.notation });
+    }
+    else if (kind == .Float)
+    {
+        value.format(writer, FormatOptions { notation = options.notation, precision = options.precision });
+    }
+    else if (kind == .Character)
+    {
+        writer.write("'{*value}'");
+    }
+    else if (kind == .Struct)
+    {
+        value.format(writer, options); // Its numbers may have the same precision.
+    }
+    else
+    {
+        value.format(writer, FormatOptions {});
+    }
+}
+
+void formatValue<T>(*var TextWriter writer, *T value, FormatOptions options)
+{
+    comptime val info = typeInfo<T>();
+    comptime if (info.kind == .Struct)
+    {
+        compileError("'{info.name}' cannot be written as text, but a field of a struct with 'Formattable' has this type; write ': Formattable' behind '{info.name}' where it is declared");
+    }
+    else
+    {
+        compileError("'{info.name}' cannot be written as text, but a field of a struct with 'Formattable' has this type; give that struct a method 'void format(*var TextWriter writer, FormatOptions options)' of its own");
+    }
+}
+
+void formatValue(*var TextWriter writer, *str value, FormatOptions options)
+{
+    writer.writeText("\"");
+    var usize start = 0;
+    for (i, letter in *value)
+    {
+        val replaced = switch (letter)
+        {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            else => "",
+        };
+        if (replaced != "")
+        {
+            writer.writeText((*value)[start..i]);
+            writer.writeText(replaced);
+            start = i + 1;
+        }
+    }
+    writer.writeText((*value)[start..]);
+    writer.writeText("\"");
+}
+
+void formatValue(*var TextWriter writer, *string value, FormatOptions options)
+{
+    val text = value.view();
+    formatValue(writer, &text, options);
+}
+
+void formatValue<T>(*var TextWriter writer, *?T value, FormatOptions options)
+{
+    formatOptional(writer, *value, options);
+}
+
+void formatOptional<T>(*var TextWriter writer, ?T value, FormatOptions options)
+{
+    if (value == null)
+    {
+        writer.writeText("null");
+    }
+    else
+    {
+        formatValue(writer, &value, options);
+    }
+}
+
+void formatValue<T>(*var TextWriter writer, *own *T value, FormatOptions options)
+{
+    formatValue(writer, &**value, options);
+}
+
+void formatItems<T>(*var TextWriter writer, []T items, FormatOptions options)
+{
+    writer.writeText("[");
+    for (i in 0..items.length)
+    {
+        writer.writeText(if (i == 0) "" else ", ");
+        formatValue(writer, &items[i], options);
+    }
+    writer.writeText("]");
+}
+
+void formatValue<T>(*var TextWriter writer, *[]T value, FormatOptions options)
+{
+    formatItems(writer, *value, options);
+}
+
+void formatValue<T, usize N>(*var TextWriter writer, *[N]T value, FormatOptions options)
+{
+    formatItems(writer, value[..], options);
+}
+
+void formatValue<T>(*var TextWriter writer, *List<T> value, FormatOptions options)
+{
+    formatItems(writer, value.view(), options);
+}
+
+void formatValue<T : Hashable>(*var TextWriter writer, *Set<T> value, FormatOptions options)
+{
+    formatItems(writer, value.view(), options);
+}
+
+void formatValue<K : Hashable, V>(*var TextWriter writer, *Map<K, V> value, FormatOptions options)
+{
+    writer.writeText("[");
+    for (i in 0..value.length)
+    {
+        writer.writeText(if (i == 0) "" else ", ");
+        formatValue(writer, &value.keys()[i], options);
+        writer.writeText(": ");
+        formatValue(writer, &value.values()[i], options);
+    }
+    writer.writeText("]");
+}

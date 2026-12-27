@@ -645,7 +645,16 @@ interface Formattable
 
 Values that can stand in braces in a text. The built-in types can, too.
 
+A struct that has no `format` of its own gets one that writes its fields:
+
+    struct Point : Formattable { int32 x; int32 y; }
+
+    val point = Point { x = 1, y = 2 };
+    string text = "{point}"; // Point { x = 1, y = 2 }
+
 - `void format(*var TextWriter writer, FormatOptions options)`
+
+  Writes the value. What stands behind the `:` in the braces is in `options`.
 
 ### Alignment
 

@@ -1,0 +1,41 @@
+// Structs with `Formattable` and without a `format` of their own.
+import std.console;
+enum Color { Red, Green }
+enum Shape { Circle(float64 r), None }
+struct Point : Formattable { int32 x; int32 y; }
+struct Vector : Formattable { float32 x; float32 y; }
+struct Empty : Formattable {}
+struct Box<T> : Formattable { T inner; }
+class Node : Formattable { int32 id = 3; public this() {} }
+struct All : Formattable
+{
+    string name;
+    int8 label;
+    Color color;
+    ?Point at;
+    ?int32 none;
+    List<Point> path;
+    [2]bool flags;
+    Map<string, int32> ages;
+    Set<int32> set;
+    own *Point owned;
+    char32 letter;
+    Box<int32> box;
+}
+void main()
+{
+    val p = Point { x = 1, y = -2 };
+    console.printLine("{p} {Vector { x = 1.234, y = 2 }:.1} {Empty {}} {p:x}");
+    val all = All
+    {
+        name = "A\"b\n", label = 1, color = .Green, at = p, none = null, path = [p, p], flags = [true, false],
+        ages = ["Ada": 36], set = [3, 4], owned = new Point { x = 5, y = 6 }, letter = 'c', box = Box<int32> { inner = 4 }
+    };
+    console.printLine("{all}");
+    val node = new Node();
+    console.printLine("{*node}");
+}
+// prints:
+// Point { x = 1, y = -2 } Vector { x = 1.2, y = 2.0 } Empty {} Point { x = 1, y = -2 }
+// All { name = "A\"b\n", label = 1, color = Green, at = Point { x = 1, y = -2 }, none = null, path = [Point { x = 1, y = -2 }, Point { x = 1, y = -2 }], flags = [true, false], ages = ["Ada": 36], set = [3, 4], owned = Point { x = 5, y = 6 }, letter = 'c', box = Box<int32> { inner = 4 } }
+// Node { id = 3 }

@@ -120,7 +120,7 @@ These words cannot be names:
 
 `abstract` `as` `asm` `async` `await` `base` `break` `catch` `class` `comptime` `continue` `defer` `discard` `else` `enum` `errdefer` `extern` `fail` `false` `for` `if` `import` `in` `interface` `internal` `new` `null` `operator` `override` `own` `private` `protected` `public` `raw` `ref` `return` `static` `struct` `switch` `this` `true` `try` `type` `union` `unsafe` `val` `var` `virtual` `while` `yield`
 
-`async`, `await` and `yield` have no meaning yet. The words `from`, `test`, `open`, `packed`, `throws`, `c` and `cpp` only mean something in certain places, and can be names.
+`async`, `await` and `yield` have no meaning yet. The words `from`, `is`, `test`, `open`, `packed`, `throws`, `c` and `cpp` only mean something in certain places, and can be names.
 
 If a header of C or a JSON text uses a keyword as a name, it works after a dot: `event.type`. For the fields of your own structs in JSON, add an `_`, as in `type_`.
 
@@ -198,7 +198,7 @@ void main()
 many, in {braces}
 ```
 
-What can stand there are numbers, characters, `bool`, texts, enums without data, optionals of these, which show `null` if there is nothing, and every type that has [`Formattable`](library/core.basics.md#formattable). A struct does not have it by itself. Texts are not put together with `+`. Use braces, [`append`](library/core.basics.md#string), or [`join`](library/core.texts.md#join).
+What can stand there are numbers, characters, `bool`, texts, enums without data, optionals of these, which show `null` if there is nothing, and every type that has [`Formattable`](library/core.basics.md#formattable). A struct has to ask for it, and is then [written with its fields](#structs-as-text). Texts are not put together with `+`. Use braces, [`append`](library/core.basics.md#string), or [`join`](library/core.texts.md#join).
 
 A text between `"""` can have several lines, and `\` and `"` mean nothing special there. It begins after the first line break and ends before the last one. All lines lose the spaces that stand in front of the closing quotes:
 
@@ -273,7 +273,32 @@ var List<int32> growing = [1, 2, 3];
 growing.add(4);
 ```
 
-An empty `[]` needs a type from somewhere, as in `List<string> names = [];`. A last comma may follow the last item, which is practical if each item has a line of its own. There is no literal for a map. `Map<string, int32>()` makes an empty one, and `set` fills it.
+An empty `[]` needs a type from somewhere, as in `List<string> names = [];`. A last comma may follow the last item, which is practical if each item has a line of its own. `new [1, 2, 3]` puts the items into memory of their own.
+
+A map has a key and a `:` in front of each value:
+
+```tempra
+import std.console;
+
+void main()
+{
+    Map<string, int32> ages = ["Ada": 36, "Bob": 41];
+    for (name, age in ages)
+    {
+        console.printLine("{name} is {age}");
+    }
+    var Map<string, int32> points = [];
+    points.set("Cleo", 3);
+    console.printLine("{points.length}");
+}
+```
+```text
+Ada is 36
+Bob is 41
+1
+```
+
+It works wherever a `Map` is wanted: for a variable or field with this type, as an argument, and as a result. `val ages = ["Ada": 36];` is an error, because it could not tell whether the keys are borrowed or owned. The keys keep their order. The same number or text twice is an error.
 
 ## Types
 
@@ -834,6 +859,7 @@ From those that bind most to those that bind least:
 | `^` | Bits that one has |
 | `\|` | Bits that one or both have |
 | `==` `!=` `<` `<=` `>` `>=` | Comparisons. They cannot follow each other: `a < b < c` is an error |
+| `a is .B(c)` | Whether an enum [has a value](#is) |
 | `&&` | Both. The right side only counts if the left one is true |
 | `\|\|` | One of them. The right side only counts if the left one is false |
 | `??` | What to take instead of `null` |
@@ -1054,6 +1080,52 @@ void check(int32 number)
 ```
 
 The condition is a `bool`. Numbers and pointers are none, so `if (count)` has to be `if (count != 0)`. After `if (a == null) { return; }`, the compiler knows that `a` is there. See [optionals](#optionals).
+
+### `is`
+
+`shape is .Circle` is true if an enum has this value. If data comes with it, the data can get names, which work where the condition is true:
+
+```tempra
+import std.console;
+
+enum Shape
+{
+    Circle(float64 radius),
+    Rectangle(float64 width, float64 height),
+}
+
+void show(Shape shape)
+{
+    if (shape is .Circle(radius))
+    {
+        console.printLine("a circle with the radius {radius}");
+    }
+    else if (shape is .Rectangle(width, height) && width == height)
+    {
+        console.printLine("a square of {width}");
+    }
+    else if (shape is .Rectangle)
+    {
+        console.printLine("a rectangle");
+    }
+}
+
+void main()
+{
+    show(.Circle(2.5));
+    show(.Rectangle(3, 3));
+    show(.Rectangle(3, 4));
+}
+```
+```text
+a circle with the radius 2.5
+a square of 3.0
+a rectangle
+```
+
+The names work as in a [`switch`](#switch): `_` for what is not needed, `var radius` to change the data in place, `*radius` for a pointer to it, and `own shape is .Named(name)` to take it out. They are possible in the condition of an `if` or a `while`, alone or joined with `&&`. Behind `||` or `!`, they could stand for nothing, and that is an error.
+
+If every value needs an answer, take a `switch`. It is an error there if you forget one.
 
 ### `while`
 
@@ -1327,7 +1399,37 @@ Which one to take? The plain one, as long as it works. `var` if the point of the
 
 `own` in front of `*`, `[]` or a function type belongs to the type, and such a parameter is always taken over: `own *Node node`.
 
-Parameters at the end can have a default. It is a constant. The call leaves out as many as it wants from the end. Arguments have no names at the call. If there are many, a struct with defaults is easier to read:
+Parameters at the end can have a default. It is a constant. The call leaves out as many as it wants from the end.
+
+An argument can have the name of its parameter. This says what a number or a `true` is for, and it can leave out defaults in the middle:
+
+```tempra
+import std.console;
+
+void openWindow(str title, int32 width = 640, int32 height = 480, bool isFullScreen = false)
+{
+    console.printLine("{title}: {width} x {height}, {isFullScreen}");
+}
+
+void main()
+{
+    openWindow("Bricks");
+    openWindow("Bricks", isFullScreen = true);
+    openWindow("Bricks", width = 800, height = 600);
+}
+```
+```text
+Bricks: 640 x 480, false
+Bricks: 640 x 480, true
+Bricks: 800 x 600, false
+```
+
+- Arguments with names come after those without.
+- They stay in the order of the parameters, so that every call of a function reads the same.
+- Functions, methods and constructors can be called this way. A function in a variable and a value of an enum cannot, because their types have no names.
+- Whoever renames a parameter changes these calls as well. Your editor does that for you.
+
+If many calls need the same settings, a struct with defaults keeps them together:
 
 ```tempra
 import std.console;
@@ -1476,6 +1578,43 @@ Ada 37, Tim 0
 ```
 
 `Person { ... }` works where all fields are visible. Every field without a default needs a value. The order does not matter.
+
+If a variable has the same name as the field, the name alone is enough. And a struct can be taken apart into variables:
+
+```tempra
+import std.console;
+
+struct Point
+{
+    int32 x;
+    int32 y;
+}
+
+Point middle(Point a, Point b)
+{
+    val x = (a.x + b.x) / 2;
+    val y = (a.y + b.y) / 2;
+    return Point { x, y };
+}
+
+void main()
+{
+    val (x, y) = middle(Point { x = 0, y = 4 }, Point { x = 10, y = 6 });
+    console.printLine("{x} {y}");
+    var (left, _) = Point { x = 3, y = 0 };
+    left += 1;
+    console.printLine("{left}");
+}
+```
+```text
+5 5
+4
+```
+
+- The names between the parentheses stand for the fields in the order in which these are declared. There is one for each field, and `_` for those that are not needed.
+- They can be any names, but the name of a field works only at its own place. `val (y, x) = point;` is an error, because it would swap them.
+- Fields that cannot be copied move out of a variable, as with `val name = person.name;`.
+- All fields have to be visible, and a struct with a destructor stays in one piece.
 
 A struct is a good start for everything that belongs together. Take a [class](#classes) only if several types share a base, or if an object must stay in one place.
 
@@ -1744,6 +1883,43 @@ void main()
 ```text
 Together 13.05 EUR
 ```
+
+### Structs as text
+
+A struct that declares `Formattable` and has no method `format` gets one, which writes the name and all fields. This is good for looking into a program while you work on it:
+
+```tempra
+import std.console;
+
+struct Point : Formattable
+{
+    float64 x;
+    float64 y;
+}
+
+struct Player : Formattable
+{
+    string name;
+    Point place;
+    List<int32> points = [];
+    ?int32 rank = null;
+}
+
+void main()
+{
+    val player = Player { name = "Ada", place = Point { x = 1, y = 2.345 }, points = [3, 5] };
+    console.printLine("{player}");
+    console.printLine("{player.place:.1}");
+}
+```
+```text
+Player { name = "Ada", place = Point { x = 1.0, y = 2.345 }, points = [3, 5], rank = null }
+Point { x = 1.0, y = 2.3 }
+```
+
+The fields can be numbers, characters, `bool`, texts, everything with `Formattable`, and optionals, arrays, slices, lists, sets, maps and `own` pointers of these. A precision, `x` and `b` are for the numbers in it. It writes private fields too, so do not ask for it if one of them is a secret. An enum with data needs a `format` of its own.
+
+### Comparing structs
 
 A struct whose fields all have `==` has it as well, without writing it, unless it has a destructor. The same is true for being a key in a map: a struct is `Hashable` if its fields are.
 
@@ -2020,6 +2196,8 @@ card ending in 7890
 from Ada within 14 days
 Do not forget the change.
 ```
+
+To look for one of the values only, `if (payment is .Card(number))` is shorter than a `switch`. See [`is`](#is).
 
 An enum takes as much space as its largest value, and a little to say which one it is. A value that contains another one of the same enum needs a pointer in between: `Sum(own *Expression left, own *Expression right)`. The [spreadsheet tutorial](tutorials/06-spreadsheet.md) builds a calculator that way.
 

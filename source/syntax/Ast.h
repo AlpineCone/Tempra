@@ -22,11 +22,11 @@ namespace tempra
     X(FunctionType)                                                                                \
     /* expressions */                                                                              \
     X(NameExpr) X(ThisExpr) X(BaseExpr) X(LiteralExpr) X(VariantExpr) X(MemberExpr) X(IndexExpr)   \
-    X(SliceExpr) X(CallExpr) X(VarArgument) X(NewExpr) X(UnaryExpr) X(BinaryExpr) X(CatchExpr)     \
-    X(IfExpr) X(IsExpr) X(SwitchExpr) X(ArrayLiteral) X(ArrayFill) X(StructLiteral) X(LambdaExpr)            \
-    X(StructExpr) X(JumpExpr)                                                                      \
+    X(SliceExpr) X(CallExpr) X(VarArgument) X(NamedArgument) X(OmittedArgument) X(NewExpr)         \
+    X(UnaryExpr) X(BinaryExpr) X(CatchExpr) X(IfExpr) X(IsExpr) X(SwitchExpr) X(ArrayLiteral)      \
+    X(ArrayFill) X(StructLiteral) X(LambdaExpr) X(StructExpr) X(JumpExpr)                          \
     /* statements */                                                                               \
-    X(Block) X(LocalStmt) X(AssignStmt) X(CallStmt) X(IfStmt) X(WhileStmt) X(ForStmt)              \
+    X(Block) X(LocalStmt) X(TakeApartStmt) X(AssignStmt) X(CallStmt) X(IfStmt) X(WhileStmt) X(ForStmt)              \
     X(DeferStmt) X(DiscardStmt) X(UnsafeStmt) X(ComptimeStmt) X(AsmStmt)                           \
     /* declarations */                                                                             \
     X(ImportDecl) X(HeaderImportDecl) X(FunctionDecl) X(StructDecl) X(EnumDecl)                    \
@@ -213,6 +213,18 @@ struct VarArgument : NodeOf<NodeKind::VarArgument>
     Node* value = nullptr;
 };
 
+/// `width = 800` as an argument, for the parameter with that name.
+struct NamedArgument : NodeOf<NodeKind::NamedArgument>
+{
+    Name name;
+    Node* value = nullptr;
+};
+
+/// Stands for an argument that is not written, before one that is. The checker makes it.
+struct OmittedArgument : NodeOf<NodeKind::OmittedArgument>
+{
+};
+
 /// `new Node(1)`, `new [1, 2]` and `new [0; 10]`
 struct NewExpr : NodeOf<NodeKind::NewExpr>
 {
@@ -346,6 +358,7 @@ struct IsExpr : NodeOf<NodeKind::IsExpr>
 struct ArrayLiteral : NodeOf<NodeKind::ArrayLiteral>
 {
     List<Node*> elements;
+    List<Node*> keys; ///< One for each element in `["Ada": 36]`. Else empty.
 };
 
 /// `[value; count]`
@@ -359,6 +372,7 @@ struct FieldValue
 {
     Name name;
     Node* value = nullptr;
+    bool isShort = false; ///< Only the name is written, and `value` is the variable with the same name.
 };
 
 struct StructLiteral : NodeOf<NodeKind::StructLiteral>
@@ -428,6 +442,14 @@ struct LocalStmt : NodeOf<NodeKind::LocalStmt>
     Node* type = nullptr; ///< Null when inferred.
     Name name;
     Node* value = nullptr; ///< Null if the value comes later.
+};
+
+/// `val (x, y) = point;`
+struct TakeApartStmt : NodeOf<NodeKind::TakeApartStmt>
+{
+    bool isMutable = false;
+    List<Name> names; ///< `_` for a field that is not needed.
+    Node* value = nullptr;
 };
 
 struct AssignStmt : NodeOf<NodeKind::AssignStmt>

@@ -1576,7 +1576,7 @@ void Builder::statement(const Stmt& stmt)
 {
     const SourceRange outer = std::exchange(here, stmt.range);
     const uint32_t outerEnd = partEnd;
-    if (stmt.kind != StmtKind::Local)
+    if (stmt.kind != StmtKind::Local && stmt.kind != StmtKind::Group)
     {
         partEnd = stmt.range.end;
     }
@@ -1592,6 +1592,12 @@ void Builder::statement(const Stmt& stmt)
                 }
                 here = {std::max(stmt.range.begin, stmt.range.end - 1), stmt.range.end}; // The closing brace.
             });
+        break;
+    case StmtKind::Group:
+        for (const Stmt* each : stmt.statements)
+        {
+            statement(*each);
+        }
         break;
     case StmtKind::Local: localStatement(stmt); break;
     case StmtKind::Assign: assignStatement(stmt); break;

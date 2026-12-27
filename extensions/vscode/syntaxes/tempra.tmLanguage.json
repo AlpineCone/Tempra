@@ -33,7 +33,7 @@
                     "match": "(?<!\\.)\\b(abstract|as|asm|comptime|extern|internal|new|operator|override|own|private|protected|public|raw|ref|static|unsafe|val|var|virtual)\\b"
                 },
                 { "name": "storage.modifier.tempra", "match": "\\b(open(?=\\s+class\\b)|packed(?=\\s+struct\\b)|test(?=\\s+\"))" },
-                { "name": "keyword.control.tempra", "match": "(?<=[\\w)\\]] )(by(?= \\w)|reversed(?=\\)))" },
+                { "name": "keyword.control.tempra", "match": "(?<=[\\w)\\]] )(by(?= \\w)|reversed(?=\\))|is(?= \\.))" },
                 {
                     "name": "storage.type.built-in.tempra",
                     "match": "\\b(u?int\\d+|b?float\\d+|usize|isize|char(8|16|32)|bool|void|never|string|str)\\b"

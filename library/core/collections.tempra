@@ -368,6 +368,27 @@ List<T> listOf<T>(own []T items)
     return List<T>(items);
 }
 
+/// A key and its value in `["Ada": 36]`.
+struct MapItem<K, V>
+{
+    K key;
+    V value;
+}
+
+/// What `["Ada": 36]` calls where a map is wanted.
+Map<K, V> mapOf<K : Hashable, V>(own []MapItem<K, V> items)
+{
+    var list = List<MapItem<K, V>>(items);
+    var result = Map<K, V>();
+    list.reverse();
+    while (true)
+    {
+        val (key, value) = list.removeLast() ?? break;
+        result.set(key, value);
+    }
+    return result;
+}
+
 /// Adds copies of all the items.
 public void addAll<T : Copyable>(this var List<T> list, []T items)
 {

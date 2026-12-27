@@ -205,3 +205,21 @@ public
 }
 internal {}
 extern "C" { internal { int32 f(); int32 errors; } void g(); }
+=== body whether an enum has a value, with names for what comes with it
+if (shape is .Circle(radius)) { f(radius); }
+while (own next(a) is .Some(var x, _) && x > 1) {}
+val b = c == d || e.f is .None && g + 1 is .Two(*h, *var i);
+val j = if (is is .Is(is)) is else k;
+=== body short fields, and a struct that is taken apart
+val a = Point { x, y };
+val b = new Line { from = Point { x, y = 1, }, to };
+val (x, _) = a;
+var (c, d) = f() catch (e) { return; }
+var (g) = h;
+var (T(U)) i = j;
+=== body arguments with names
+openWindow("a", width = 800, isFullScreen = b == c);
+val a = b.c(d = var e, f = (x) => x) + new Node(value = 1).value;
+=== body maps
+Map<string, int32> a = ["b": 1, c: d(e),];
+f([1: [2: 3]], [], [[4], [5]]);

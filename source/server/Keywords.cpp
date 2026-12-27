@@ -47,6 +47,7 @@ constexpr Keyword EveryKeyword[] = {
     {"abstract", {}, "every class made from this one must have it"},
     // Statements.
     {"if", "if (${1:condition})\n{\n    $0\n}", {}},
+    {"if is", "if (${1:value} is .${2:Name}(${3:data}))\n{\n    $0\n}", "names what comes with a value of an enum"},
     {"else", "else\n{\n    $0\n}", {}},
     {"else if", "else if (${1:condition})\n{\n    $0\n}", {}},
     {"while", "while (${1:condition})\n{\n    $0\n}", {}},
@@ -111,6 +112,7 @@ constexpr std::pair<std::string_view, std::string_view> Explanations[] = {
     {"in", "Stands in front of what a `for` goes through."},
     {"interface", "Methods that a type must have. A type that has them says so: `struct Circle : Shape`."},
     {"internal", "The whole project can use this, but nobody else. `internal { ... }` says it for all declarations in the braces."},
+    {"is", "Whether an enum has this value, with names for the data that comes with it.\n\n```tempra\nif (shape is .Circle(radius)) { }\n```"},
     {"new", "Makes a value in memory of its own, which is freed when its owner ends. `new?` gives `null` if there is no memory left."},
     {"null", "No value, for types that begin with `?`."},
     {"operator", "Says what an operator means for this type.\n\n```tempra\nPoint operator +(Point other) { }\n```"},
@@ -758,7 +760,7 @@ private:
     void startStatement()
     {
         result.wantsTypes = true;
-        add({"if", "for", "for range", "while", "switch", "return", "val", "var", "try", "defer", "errdefer", "fail", "unsafe",
+        add({"if", "if is", "for", "for range", "while", "switch", "return", "val", "var", "try", "defer", "errdefer", "fail", "unsafe",
             "unsafe block", "comptime", "asm"});
         addThis(true);
         for (const size_t brace : open)

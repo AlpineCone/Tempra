@@ -498,12 +498,16 @@ void main()
 {
     drawLine(8);
     drawLine(4, "=");
+    drawLine(length = 6, letter = "*");
 }
 ```
 ```text
 --------
 ====
+******
 ```
+
+The last call says what each argument is for. Write the name wherever a bare `6` or `true` would leave a reader guessing.
 
 ### Three ways to take something
 
@@ -628,6 +632,17 @@ console.printLine("{words.length} different words");
 4 different words
 ```
 
+If you know the values already, write them down. A map has a `:` between each key and its value:
+
+```tempra
+Map<string, int32> prices = ["tea": 3, "cake": 5];
+Set<int32> primes = [2, 3, 5, 7];
+console.printLine("{prices.length} {primes.contains(4)}");
+```
+```text
+2 false
+```
+
 If the number of values is fixed, an array needs no memory of its own. `[3]int32` is an array of three numbers:
 
 ```tempra
@@ -689,6 +704,32 @@ void main()
 ```
 
 Every field that has no default must get a value. The compiler tells you if you forget one.
+
+Two things save some typing. If a variable is called like the field, its name is enough, and `val (x, y) = ...` puts the fields into variables. With `: Formattable`, a struct can also stand in a text:
+
+```tempra
+struct Point : Formattable
+{
+    int32 x;
+    int32 y;
+}
+
+Point mirror(Point point)
+{
+    val (x, y) = point;
+    return Point { x = y, y = x };
+}
+
+void main()
+{
+    val x = 3;
+    val y = 8;
+    console.printLine("{mirror(Point { x, y })}");
+}
+```
+```text
+Point { x = 8, y = 3 }
+```
 
 ### Methods
 
@@ -887,6 +928,24 @@ void main()
 ```
 
 `switch` finds out which case it is, and gives names to the values in it. There is no way to ask a rectangle for its radius. If you add a `Triangle` later, the compiler shows you every `switch` that does not know it yet.
+
+If only one case is interesting, an `if` with `is` is shorter:
+
+```tempra
+enum Shape
+{
+    Circle(float64 radius),
+    Point,
+}
+
+void show(Shape shape)
+{
+    if (shape is .Circle(radius))
+    {
+        console.printLine("round, {radius} from the middle");
+    }
+}
+```
 
 > **C++:** This replaces `enum class`, `union` with a tag, and `std::variant` with `std::visit`.
 
@@ -1410,7 +1469,7 @@ An area of 3.1
 
 A method with a body in the interface is a default. A type that has none of its own gets it.
 
-The standard library has several interfaces that make your types fit in. With `Formattable`, a value can stand in a text:
+The standard library has several interfaces that make your types fit in. With `Formattable`, a value can stand in a text. A struct is written with its fields, unless you say how it should look:
 
 ```tempra
 struct Money : Formattable

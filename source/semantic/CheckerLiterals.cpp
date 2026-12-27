@@ -1,5 +1,7 @@
 #include "semantic/Checker.h"
 
+#include <llvm/ADT/StringExtras.h>
+
 #include <algorithm>
 #include <charconv>
 #include <format>
@@ -152,13 +154,17 @@ Expr* Checker::checkCollection(const ArrayLiteral& node, const Type* wanted)
 {
     const StructDecl* declaration =
         wanted != nullptr && wanted->is(TypeKind::Struct) && wanted->info == nullptr ? as<StructDecl>(wanted->structure->origin) : nullptr;
-    if (declaration == nullptr || wanted->structure->module != &set.core || wanted->structure->arguments.size() != 1)
+    if (declaration == nullptr || wanted->structure->module != &set.core)
     {
         return nullptr;
     }
     const std::string_view name = declaration->name.text;
+    if (name == "Map")
+    {
+        return checkMap(node, wanted);
+    }
     const std::string_view maker = name == "List" ? "listOf" : name == "Set" ? "setOf" : "";
-    if (maker.empty())
+    if (maker.empty() || !node.keys.empty())
     {
         return nullptr;
     }
@@ -176,12 +182,103 @@ Expr* Checker::checkCollection(const ArrayLiteral& node, const Type* wanted)
     return call;
 }
 
+Expr* Checker::checkMap(const ArrayLiteral& node, const Type* type)
+{
+    const SourceRange range = rangeOf(&node);
+    if (node.keys.empty() && !node.elements.empty())
+    {
+        errorWithHint(rangeOf(node.elements[0]), "a map needs a value for each key", "write a ':' and the value behind the key, as in '[\"Ada\": 36]'")
+            .explain("type-mismatch");
+        return errorExpr(range);
+    }
+    const Type* const keyType = type->structure->arguments[0].type;
+    const Type* const valueType = type->structure->arguments[1].type;
+    if (keyType->isError() || valueType->isError() || holdsBorrow(keyType) || holdsBorrow(valueType))
+    {
+        return errorExpr(range); // There is no such map, and that is reported where its type is written.
+    }
+    Function* function = instantiate(*coreFunction("mapOf"), {{.name = "K", .type = keyType}, {.name = "V", .type = valueType}});
+    resolveSignature(*function);
+    const Type* const item = function->parameters[0]->type->element;
+    resolveStruct(*item->structure);
+    std::vector<const Expr*> keys; // As they are written.
+    std::vector<Expr*> items;
+    bool isGood = true;
+    for (size_t i = 0; i < node.elements.size(); ++i)
+    {
+        Expr* key = checkValue(node.keys[i], keyType);
+        keys.push_back(program.arena.create<Expr>(*key));
+        key = coerce(key, keyType);
+        Expr* value = coerce(checkValue(node.elements[i], valueType), valueType);
+        isGood &= key->kind != ExprKind::Error && value->kind != ExprKind::Error;
+        items.push_back(structExpr(item, {key, value}));
+    }
+    if (!isGood || !checkKeys(keys))
+    {
+        return errorExpr(range);
+    }
+    Expr* array = make(ExprKind::Array, types.array(item, items.size()), range);
+    array->items = program.arena.copy(items);
+    Expr* call = make(ExprKind::Call, type, range, functionValue(*function, range, true));
+    Expr* list = make(ExprKind::New, types.slice(item, true, Ownership::Owned), range, array);
+    call->items = program.arena.copy(std::vector{list});
+    return call;
+}
+
+bool Checker::checkKeys(const std::vector<const Expr*>& keys)
+{
+    std::map<std::string, const Expr*> known;
+    bool isGood = true;
+    for (const Expr* key : keys)
+    {
+        std::string text;
+        if (key->kind == ExprKind::Integer)
+        {
+            text = llvm::toString(*key->integer, 10);
+        }
+        else if (key->kind == ExprKind::String)
+        {
+            text = key->text;
+        }
+        else
+        {
+            continue; // It is known only when the program runs, and then the last value counts.
+        }
+        if (const auto [first, isNew] = known.try_emplace(std::move(text), key); !isNew)
+        {
+            Report report = error(key->range, "this key is in the map twice").help("remove one of them");
+            pointTo(report.explain("duplicate-name"), module, first->second->range, "it is here first");
+            isGood = false;
+        }
+    }
+    return isGood;
+}
+
+Expr* Checker::refuseKeys(const ArrayLiteral& node, const Type* wanted)
+{
+    const SourceRange range = rangeOf(&node);
+    if (wanted == nullptr)
+    {
+        errorWithHint(range, "the type of this map cannot be inferred", "write the type of the variable, as in 'Map<string, int32> ages = ...'")
+            .explain("cannot-infer");
+    }
+    else if (!wanted->isError())
+    {
+        error(range, "expected {}, found a map", quoted(wanted)).help("remove the keys and the ':' behind each").explain("type-mismatch");
+    }
+    return errorExpr(range);
+}
+
 Expr* Checker::checkArray(const ArrayLiteral& node, const Type* wanted)
 {
     const SourceRange range = rangeOf(&node);
     if (Expr* collection = checkCollection(node, wanted))
     {
         return collection;
+    }
+    if (!node.keys.empty())
+    {
+        return refuseKeys(node, wanted);
     }
     const Type* element = wanted != nullptr && (wanted->isRow() || wanted->is(TypeKind::Slice)) ? wanted->element : nullptr;
     if (wanted != nullptr && wanted->isError() && node.elements.empty())
@@ -339,13 +436,26 @@ Expr* Checker::checkStruct(const StructLiteral& node)
                     .helpText(meantField(type, item.name.text))
                     .explain("unknown-member");
             }
-            checkValue(item.value, nullptr);
+            if (!item.isShort)
+            {
+                checkValue(item.value, nullptr);
+            }
             good = false;
             continue;
         }
         const auto index = static_cast<size_t>(found - fields.begin());
-        noteField(item.name, *found, *type->structure);
+        noteField(item.name, *found, *type->structure, item.isShort);
         checkAccess(found->access, *type->structure, item.name);
+        if (item.isShort && !isKnownName(item.name.text))
+        {
+            errorWithHint(rangeOf(item.name), std::format("there is no variable named '{}' for this field", item.name.text),
+                std::format("write '{} = ...' with its value", item.name.text))
+                .note("a field without '=' takes the value of the variable with the same name")
+                .explain("missing-field");
+            given[index] = errorExpr(rangeOf(item.name));
+            good = false;
+            continue;
+        }
         Expr* value = coerce(checkValue(item.value, found->type), found->type);
         if (given[index] != nullptr)
         {

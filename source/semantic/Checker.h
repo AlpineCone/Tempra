@@ -253,6 +253,8 @@ private:
     std::unordered_map<const Function*, UsePlace> usePlaces;
     /// Where code outside of the library needed the function that is checked now.
     const UsePlace* outerUse() const;
+    /// The name of a type where it is declared.
+    static SourceRange placeOfType(const TypeInfo& info);
 
     /// What surrounds a short function.
     struct LambdaContext
@@ -334,10 +336,12 @@ private:
     Definition definitionOf(const Function& method);
     void noteMethod(const Name& name, const Function& method);
     static Definition definitionOf(const Field& field, const TypeInfo& info);
-    void noteField(const Name& name, const Field& field, const TypeInfo& info);
+    void noteField(const Name& name, const Field& field, const TypeInfo& info, bool isShort = false);
     static Definition definitionOf(const Variant& variant);
     void noteVariant(const Name& name, const Variant& variant);
     void noteBuiltin(const Name& name, NameKind kind, const Type* type);
+    /// The name of an argument stands for the parameter.
+    void noteParameter(SourceRange range, const Function& function, size_t index);
     /// Whether this name is the one that the editor wants suggestions for, and
     /// has not got any.
     bool isSuggested(const Name& name) const;
@@ -831,6 +835,8 @@ private:
     /// does not exist on this system or for this type.
     Stmt* checkComptimeIf(const IfStmt& first);
     Stmt* checkLocal(const LocalStmt& node);
+    /// `val (x, y) = point;`
+    Stmt* checkTakeApart(const TakeApartStmt& node);
     Stmt* checkAssign(const AssignStmt& node);
     /// The text of a string token.
     std::string_view textOf(uint32_t token);
@@ -964,6 +970,8 @@ private:
     /// Whether a name without anything before it is a field or method of the
     /// type around the code.
     bool isMember(std::string_view name);
+    /// Whether a name alone means anything here.
+    bool isKnownName(std::string_view name);
     /// `this`, or a base class of it.
     Expr* thisValue(SourceRange range, bool isBase = false);
     /// `.Name` or `.Name(...)` as a value of an enum. `type` may be null.
@@ -1268,7 +1276,13 @@ private:
     Expr* callBest(Candidates candidates, const CallExpr& node, const Type* wanted);
     Expr* callFunction(Function& function, const Candidates& candidates, const CallExpr& node, Arguments& given);
     /// Picks one of several overloads, or reports why that is not possible.
-    Function* pickOverload(const Candidates& candidates, const CallExpr& node, const Type* wanted, Arguments& given);
+    /// Gives back the function, and the call with an argument for each of its parameters.
+    std::pair<Function*, const CallExpr*> pickOverload(
+        const Candidates& candidates, const CallExpr& node, const Type* wanted, Arguments& given);
+    /// Puts the arguments with names where the parameters of a function are, with an OmittedArgument
+    /// for each default in between. Null after an error, or if they do not fit and nothing is reported.
+    const CallExpr* arrange(const CallExpr& node, Function& function, Arguments& given, bool reports);
+    static bool hasNames(const CallExpr& node);
     /// Whether a short function fits these modes. Where it writes the type of a
     /// parameter, it has written `var` and `own` as well, or left them out for a reason.
     static bool hasModes(const LambdaExpr& lambda, std::span<const PassMode> modes);
@@ -1389,6 +1403,12 @@ private:
     // ---- compound values
     /// `List<int32> numbers = [1, 2, 3];` Null if another type is wanted.
     Expr* checkCollection(const ArrayLiteral& node, const Type* wanted);
+    /// `["Ada": 36, "Bob": 41]`, where the type of the map is known.
+    Expr* checkMap(const ArrayLiteral& node, const Type* type);
+    /// The error for keys where no map is wanted.
+    Expr* refuseKeys(const ArrayLiteral& node, const Type* wanted);
+    /// The error for a key that a map would get twice.
+    bool checkKeys(const std::vector<const Expr*>& keys);
     Expr* checkArray(const ArrayLiteral& node, const Type* wanted);
     Expr* checkFill(const ArrayFill& node, const Type* wanted);
     /// Whether zero bytes are a value of a type from C.

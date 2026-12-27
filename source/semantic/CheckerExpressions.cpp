@@ -58,6 +58,16 @@ Expr* Checker::checkExpr(const Node* node, const Type* wanted)
     case NodeKind::VarArgument:
         errorWithHint(range, "'var' is allowed only before an argument of a call", "remove 'var'");
         return errorExpr(range);
+    case NodeKind::NamedArgument:
+    {
+        const auto& named = *as<NamedArgument>(node);
+        errorWithHint(rangeOf(named.name), "this argument cannot have a name", std::format("remove '{} ='", named.name.text))
+            .note("only the parameters of functions, methods and constructors have names that a call can use")
+            .explain("wrong-arguments");
+        const auto* changed = as<VarArgument>(named.value);
+        checkValue(changed != nullptr ? changed->value : named.value, nullptr);
+        return errorExpr(range);
+    }
     case NodeKind::NewExpr: return checkNew(*as<NewExpr>(node), wanted);
     case NodeKind::MemberExpr: return checkMember(*as<MemberExpr>(node));
     case NodeKind::IndexExpr: return checkIndex(*as<IndexExpr>(node));
@@ -491,6 +501,12 @@ bool Checker::isUsable(Local* local, SourceRange range)
     return false;
 }
 
+bool Checker::isKnownName(std::string_view name)
+{
+    return findLocal(name) != nullptr || isMember(name) || findArgument(name) != nullptr || symbols().contains(name) ||
+        coreSymbol(name) != nullptr;
+}
+
 Expr* Checker::checkName(const NameExpr& node)
 {
     const SourceRange range = rangeOf(&node);
@@ -617,7 +633,10 @@ void Checker::markUsed(Function& function, SourceRange range)
     if (!function.isUsed)
     {
         function.isUsed = foundUse = true;
-        usePlaces[&function] = {module, range, body.function};
+        if (range.begin != range.end || !usePlaces.contains(&function))
+        {
+            usePlaces[&function] = {module, range, body.function};
+        }
     }
 }
 

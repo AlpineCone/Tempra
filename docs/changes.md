@@ -10,6 +10,12 @@
 **Language**
 
 - `public { ... }` and `internal { ... }` count for everything between the braces, so the word does not have to be in front of each declaration.
+- `if (shape is .Circle(radius))` asks for one value of an enum and names its data, without a whole `switch`.
+- `Point { x, y }` takes the variables `x` and `y` for the fields with these names.
+- `val (x, y) = point;` takes a struct apart.
+- Arguments can have names, as in `openWindow("Bricks", isFullScreen = true)`. This also leaves out defaults in the middle.
+- `["Ada": 36, "Bob": 41]` is a map.
+- A struct with `: Formattable` and no method `format` is written with its fields, such as `Point { x = 1, y = 2 }`.
 
 **Errors**
 

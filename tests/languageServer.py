@@ -966,6 +966,52 @@ def test_keywords(folder):
     expect("the server ends", editor.close() == 0)
 
 
+def test_short(folder):
+    editor = Editor()
+    path = folder / "short.tempra"
+    text = '''import std.console;
+struct Point { int32 x; int32 y; }
+enum Shape { Circle(float64 radius), Named(string name) }
+void open(int32 width = 1, int32 height = 2) {}
+void main()
+{
+    val <1>x = 3;
+    val y = 4;
+    val point = Point { x, <2>y };
+    val (a, _) = point;
+    open(<3>height = 5);
+    val shape = Shape.Circle(1);
+    if (shape <4>is .<5>Circle(radius)) { console.printLine("{radius} {a} {x}"); }
+}
+'''
+    places = editor.open(path, text)
+    expect("short forms have no problems", editor.problems_of(path) == [], editor.diagnostics)
+
+    def rename(place, name):
+        found = editor.ask("textDocument/rename", {"textDocument": {"uri": address(path)}, "position": places[place], "newName": name}, may_fail=True)
+        return found if isinstance(found, str) else applied(editor.texts[path], found["changes"][address(path)], editor)
+
+    changed = rename("1", "left")
+    expect("rename a variable that is a short field", "val left = 3;" in changed and "Point { x = left, y }" in changed and '{left}"' in changed and "int32 x;" in changed, changed)
+    changed = rename("3", "tall")
+    expect("rename a parameter with the name of an argument", "int32 tall = 2" in changed and "open(tall = 5);" in changed, changed)
+    field = editor.position(text.replace("<1>", "").replace("<2>", ""), text.index("y; }"))
+    found = editor.ask("textDocument/rename", {"textDocument": {"uri": address(path)}, "position": field, "newName": "top"})
+    changed = applied(editor.texts[path], found["changes"][address(path)], editor)
+    expect("rename a field that is a short one", "int32 top;" in changed and "Point { x, top = y }" in changed and "val y = 4;" in changed, changed)
+    hints = editor.ask("textDocument/inlayHint", {"textDocument": {"uri": address(path)}, "range": {"start": {"line": 9, "character": 0}, "end": {"line": 9, "character": 99}}})
+    expect("hints for a struct that is taken apart", [each["label"] for each in hints] == ["int32"], hints)
+    for place, wanted in (("3", "height"), ("5", "Circle"), ("4", "enum")):
+        shown = editor.at("hover", path, places[place])
+        expect(f"hover over {wanted} in a short form", shown and wanted in shown["contents"]["value"], shown)
+    found = suggestions(editor, path, text.replace("<1>", "").replace(".<5>Circle(radius)", ".<1>"))
+    expect("suggestions behind 'is'", {"Circle", "Named"} <= set(found) and "main" not in found, sorted(found))
+    places = editor.open(path, text.replace("height = 5", "height = <6>5"))
+    found = editor.at("signatureHelp", path, places["6"])
+    expect("the parameter of an argument with a name", found["activeParameter"] == 1, found)
+    expect("the server ends", editor.close() == 0)
+
+
 def test_project(folder):
     project = folder / "a project"
     (project / "source" / "shapes").mkdir(parents=True)
@@ -1139,7 +1185,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(2**31)
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name).resolve()
-        for test in (test_names, test_suggestions, test_problems, test_fixes, test_overrides, test_casts, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
+        for test in (test_names, test_suggestions, test_problems, test_fixes, test_overrides, test_casts, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_short, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
             try:
                 test(folder)
             except (Failure, queue.Empty) as problem:

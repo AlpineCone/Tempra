@@ -338,6 +338,7 @@ struct Expr
 enum class StmtKind : uint8_t
 {
     Block, ///< statements
+    Group, ///< statements, whose variables belong to the block around them
     Local, ///< `local` = value
     Assign, ///< target = value, or target `binary`= value when compound
     Expr, ///< value, with its result unused

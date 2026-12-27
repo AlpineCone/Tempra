@@ -1345,13 +1345,33 @@ private:
         return finish(node, first);
     }
 
+    Node* parseArgument() { return at(TokenKind::Var) ? parseVarArgument() : parseExpr(); }
+
+    /// `width = 800` in a call.
+    Node* parseNamedArgument()
+    {
+        const uint32_t first = position;
+        auto* node = make<NamedArgument>();
+        node->name = takeName();
+        advance();
+        node->value = parseArgument();
+        return finish(node, first);
+    }
+
     List<Node*> parseArguments()
     {
         std::vector<Node*> arguments;
         expect(TokenKind::LeftParen);
         while (!at(TokenKind::RightParen))
         {
-            arguments.push_back(at(TokenKind::Var) ? parseVarArgument() : parseExpr());
+            arguments.push_back(at(TokenKind::Name) && peek() == TokenKind::Assign ? parseNamedArgument() : parseArgument());
+            if (arguments.size() > 1 && arguments.back()->kind != NodeKind::NamedArgument &&
+                arguments[arguments.size() - 2]->kind == NodeKind::NamedArgument && !panicking)
+            {
+                error(tokens[arguments.back()->firstToken].range, "an argument without a name cannot follow one with a name",
+                    "write its name as well, or move it to the front")
+                    .explain("wrong-arguments");
+            }
             if (!accept(TokenKind::Comma))
             {
                 break;
@@ -1574,9 +1594,16 @@ private:
         const uint32_t first = position;
         advance();
         std::vector<Node*> elements;
+        std::vector<Node*> keys;
         while (!at(TokenKind::RightBracket))
         {
             elements.push_back(parseExpr());
+            if (elements.size() == 1 ? at(TokenKind::Colon) : !keys.empty())
+            {
+                keys.push_back(elements.back());
+                expect(TokenKind::Colon, "write a ':' and a value behind each key, as in '[\"Ada\": 36]'");
+                elements.back() = parseExpr();
+            }
             if (elements.size() == 1 && accept(TokenKind::Semicolon))
             {
                 auto* fill = make<ArrayFill>();
@@ -1593,6 +1620,7 @@ private:
         expect(TokenKind::RightBracket);
         auto* node = make<ArrayLiteral>();
         node->elements = arena.copy(elements);
+        node->keys = arena.copy(keys);
         return finish(node, first);
     }
 
@@ -1619,6 +1647,20 @@ private:
                     .explain("missing-field");
                 panicking = false;
                 advance();
+            }
+            else if (!isBare && tokens[position - 1].kind == TokenKind::Name && (at(TokenKind::Comma) || at(TokenKind::RightBrace)))
+            {
+                // `Point { x, y }` takes the variables with these names.
+                auto* value = make<NameExpr>();
+                value->name = field.name;
+                field.value = finish(value, field.name.token);
+                field.isShort = true;
+                fields.push_back(field);
+                if (!accept(TokenKind::Comma))
+                {
+                    break;
+                }
+                continue;
             }
             else
             {
@@ -1905,7 +1947,7 @@ private:
         {
         case TokenKind::LeftBrace: return parseBlock();
         case TokenKind::Val:
-        case TokenKind::Var: return withSemicolon(parseLocal(), first);
+        case TokenKind::Var: return withSemicolon(atTakeApart() ? parseTakeApart() : parseLocal(), first);
         case TokenKind::If: return parseIf();
         case TokenKind::Switch: return parseSwitch();
         case TokenKind::While:
@@ -2019,8 +2061,9 @@ private:
     bool endsWithBlock(const Node* node) const
     {
         const auto* local = as<LocalStmt>(node);
+        const auto* apart = as<TakeApartStmt>(node);
         const auto* assignment = as<AssignStmt>(node);
-        const Node* value = local != nullptr ? local->value : assignment != nullptr ? assignment->value : nullptr;
+        const Node* value = local != nullptr ? local->value : apart != nullptr ? apart->value : assignment != nullptr ? assignment->value : nullptr;
         const auto* caught = value != nullptr ? as<CatchExpr>(value) : nullptr;
         return !panicking && caught != nullptr && caught->fallback->kind == NodeKind::Block;
     }
@@ -2050,6 +2093,51 @@ private:
         if (inferred || !at(TokenKind::Semicolon))
         {
             parseInitializer(node->name, node->value, isVal);
+        }
+        return finish(node, first);
+    }
+
+    /// Whether `val (x, y) = ...` begins here, and not `var (*Node(int32)) find = ...`, whose type has parentheses.
+    bool atTakeApart() const
+    {
+        if (peek() != TokenKind::LeftParen)
+        {
+            return false;
+        }
+        const uint32_t end = closingOf(position + 1);
+        return at(TokenKind::Val) || end == None || kind(end + 1) != TokenKind::Name;
+    }
+
+    /// `val (x, y) = point`
+    Node* parseTakeApart()
+    {
+        const uint32_t first = position;
+        auto* node = make<TakeApartStmt>();
+        node->isMutable = at(TokenKind::Var);
+        advance();
+        advance();
+        std::vector<Name> names;
+        do
+        {
+            if (at(TokenKind::Name) && peek() == TokenKind::Name)
+            {
+                errorHere("the names between the parentheses have no types", "write only the names, as in 'val (x, y) = point;'")
+                    .note("each variable gets the type of its field")
+                    .explain("declaration");
+                panicking = false;
+                advance();
+            }
+            names.push_back(parseName("a variable name"));
+        } while (accept(TokenKind::Comma));
+        expect(TokenKind::RightParen);
+        node->names = arena.copy(names);
+        if (expect(TokenKind::Assign, "write the value to take apart, as in 'val (x, y) = point;'"))
+        {
+            node->value = parseExpr();
+        }
+        else
+        {
+            node->value = errorNode();
         }
         return finish(node, first);
     }

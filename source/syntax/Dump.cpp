@@ -328,6 +328,16 @@ private:
 
     void visit(const VarArgument& n) { wrap("var", n.value); }
 
+    void visit(const NamedArgument& n) 
+    {
+        open("named");
+        word(n.name.text);
+        node(n.value);
+        close();
+    }
+
+    void visit(const OmittedArgument&) { word("omitted"); }
+
     void visit(const NewExpr& n)
     {
         open(n.isChecked ? "new?" : "new");
@@ -445,8 +455,15 @@ private:
 
     void visit(const ArrayLiteral& n)
     {
-        open("elements");
-        nodes(n.elements);
+        open(n.keys.empty() ? "elements" : "pairs");
+        for (size_t i = 0; i < n.elements.size(); ++i)
+        {
+            if (!n.keys.empty())
+            {
+                node(n.keys[i]);
+            }
+            node(n.elements[i]);
+        }
         close();
     }
 
@@ -458,6 +475,11 @@ private:
         node(n.type);
         for (const FieldValue& field : n.fields)
         {
+            if (field.isShort)
+            {
+                word(field.name.text);
+                continue;
+            }
             wrap(field.name.text, field.value);
         }
         close();
@@ -495,6 +517,18 @@ private:
     }
 
     void visit(const LocalStmt& n) { variable("local", n); }
+
+    void visit(const TakeApartStmt& n)
+    {
+        open("apart");
+        flag(n.isMutable, "var");
+        for (const Name& name : n.names)
+        {
+            word(name.text);
+        }
+        node(n.value);
+        close();
+    }
 
     template <typename T>
     void variable(std::string_view kind, const T& n)

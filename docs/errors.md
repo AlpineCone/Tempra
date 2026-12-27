@@ -458,6 +458,8 @@ val greeting = string("Hello, {name}");
 
 A brace that belongs to the text is written twice, as in `"{{"`.
 
+A struct can stand in a text if it says so: `struct Point : Formattable`. It is written with all its fields, or as its own method `format` says.
+
 ### text-literal
 
 A text stands in double quotes, and a single character in single ones. A text over several lines stands in three quotes on each side.

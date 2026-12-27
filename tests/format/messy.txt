@@ -48,3 +48,14 @@ if(a<b||c>d){ f<int32>( x ,var y );}else if( ! done ) { return ; } else
 }
 void sort( raw int32( raw*void,raw*void ) compare ,own void( ) work2 ){ }
 test"adds"{ expect( 1+1==2 ); }
+void shorts(Shape s)
+{
+  if(s is . Circle( r )&&! ( own s is .None ) ){ use( r ) ; }
+  val ( x,_ )=point ; var(a , b)=f( ) catch(e){return;}
+  val p=Point{x , y } ; open( "a",width=800,isFullScreen= !b , last=var c ) ;
+  Map<string,int32> ages=[ "Ada" :36,f( x ):-41 ] ;
+  Map<string, int32> more = [
+"Bob": 41,
+"Cleo" :9,
+];
+}

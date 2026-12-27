@@ -300,6 +300,16 @@ std::vector<std::pair<const Module*, SourceRange>> Answers::usesOf(
             }
         }
     }
+    for (const auto& [module, names] : view.index.shortFields)
+    {
+        for (const auto& [offset, use] : names)
+        {
+            if (module->file != nullptr && std::ranges::contains(definitions, use.definition))
+            {
+                result.emplace_back(module, use.range);
+            }
+        }
+    }
     return result;
 }
 
@@ -454,8 +464,22 @@ json::Value Answers::rename(const std::string& path, EditorPosition position, co
         }
         const std::string file = pathOf(*module);
         std::string& text = texts.try_emplace(file, module->file->text()).first->second;
-        text.replace(range.begin, range.end - range.begin, name);
-        edits[file].push_back(json::Object{{"range", rangeOf(*module, range)}, {"newText", name}});
+        // `Point { x }` names a field and a variable, and only one of them gets the new name.
+        const auto fields = view->index.shortFields.find(module);
+        const bool isShort = fields != view->index.shortFields.end() && fields->second.contains(range.begin);
+        const auto isRenamed = [&](const NameUse* use)
+        {
+            const Definition* each = use != nullptr ? use->definition : nullptr;
+            return each != nullptr && each->module != nullptr && each->range.begin == place.definition->range.begin &&
+                each->module->file->path() == place.definition->module->file->path();
+        };
+        const bool isValue = !isShort || isRenamed(view->index.find(module, range.begin));
+        const bool isField = !isShort || isRenamed(&fields->second.at(range.begin));
+        const std::string written = isValue && isField ? name
+            : isField                                  ? std::format("{} = {}", name, old)
+                                                       : std::format("{} = {}", old, name);
+        text.replace(range.begin, range.end - range.begin, written);
+        edits[file].push_back(json::Object{{"range", rangeOf(*module, range)}, {"newText", written}});
     }
     // The new name may have another meaning somewhere, and then there are more errors.
     const auto errorsOf = [](const View& view)
@@ -514,6 +538,7 @@ json::Value Answers::signature(const std::string& path, EditorPosition position)
     }
     int depth = 0;
     uint32_t argument = 0;
+    size_t first = 0; // The first token of the argument.
     while (at-- > 0)
     {
         const TokenKind kind = tokens[at].kind;
@@ -523,6 +548,7 @@ json::Value Answers::signature(const std::string& path, EditorPosition position)
         }
         else if (kind == TokenKind::LeftParen && depth == 0)
         {
+            first = first == 0 ? at + 1 : first;
             break;
         }
         else if (kind == TokenKind::LeftParen || kind == TokenKind::LeftBracket || kind == TokenKind::LeftBrace)
@@ -538,6 +564,7 @@ json::Value Answers::signature(const std::string& path, EditorPosition position)
         }
         else if (kind == TokenKind::Comma && depth == 0)
         {
+            first = first == 0 ? at + 1 : first;
             ++argument;
         }
     }
@@ -563,9 +590,13 @@ json::Value Answers::signature(const std::string& path, EditorPosition position)
     const Definition* outer =
         at > 1 && tokens[at - 1].kind == TokenKind::Dot ? definitionAt(*view, module, tokens[at - 2].range.begin) : nullptr;
     const bool hasReceiver = at > 1 && tokens[at - 1].kind == TokenKind::Dot && (outer == nullptr || outer->kind != NameKind::Module);
+    // `width = 800` says itself which parameter it is for.
+    const bool isNamed = first + 1 < tokens.size() && tokens[first].kind == TokenKind::Name && tokens[first + 1].kind == TokenKind::Assign;
+    const std::string_view name = isNamed ? module->file->text(tokens[first].range) : std::string_view();
     json::Array signatures;
     size_t best = 0;
     size_t bestCount = 0;
+    std::vector<size_t> actives; // Which parameter the argument is for, in each signature.
     const auto add =
         [&](const std::string& result, const std::vector<std::string>& parameters, const std::string& documentation, bool isMeant)
     {
@@ -574,8 +605,11 @@ json::Value Answers::signature(const std::string& path, EditorPosition position)
         { return static_cast<int64_t>(workspace.countsInBytes ? text.size() : unitsOf(json::fixUTF8(text))); };
         std::string label = result + definition->name + "(";
         json::Array places;
+        size_t active = argument;
         for (size_t i = 0; i < parameters.size(); ++i)
         {
+            const std::string_view declared = std::string_view(parameters[i]).substr(0, parameters[i].find(" = "));
+            active = isNamed && declared.substr(declared.rfind(' ') + 1) == name ? i : active;
             label += i > 0 ? ", " : "";
             const int64_t begin = length(label);
             label += parameters[i];
@@ -590,7 +624,8 @@ json::Value Answers::signature(const std::string& path, EditorPosition position)
             best = signatures.size();
             bestCount = room;
         }
-        json::Object signature{{"label", json::fixUTF8(label)}, {"parameters", std::move(places)}};
+        json::Object signature{{"label", json::fixUTF8(label)}, {"parameters", std::move(places)}, {"activeParameter", active}};
+        actives.push_back(active);
         if (!documentation.empty())
         {
             signature["documentation"] = markdown(documentation);
@@ -690,7 +725,7 @@ json::Value Answers::signature(const std::string& path, EditorPosition position)
     {
         return nullptr;
     }
-    return json::Object{{"signatures", std::move(signatures)}, {"activeSignature", best}, {"activeParameter", argument}};
+    return json::Object{{"signatures", std::move(signatures)}, {"activeSignature", best}, {"activeParameter", actives[best]}};
 }
 
 // ------------------------------------------------------------ the shape of a file
@@ -1190,8 +1225,10 @@ json::Value Answers::colors(const std::string& path)
     std::vector<Piece> pieces;
     const std::string_view text = module->file->text();
     TokenKind previous = TokenKind::EndOfFile;
-    for (const Token& token : module->tree.source.tokens)
+    const auto& tokens = module->tree.source.tokens;
+    for (size_t i = 0; i < tokens.size(); ++i)
     {
+        const Token& token = tokens[i];
         const TokenKind last = std::exchange(previous, token.kind);
         if (token.kind == TokenKind::Name)
         {
@@ -1202,7 +1239,9 @@ json::Value Answers::colors(const std::string& path)
                 pieces.push_back({token.range, colorOf(known.kind), isValue && !known.isMutable});
             }
             else if (const std::string_view word = module->file->text(token.range);
-                last != TokenKind::Dot && (word == "by" || word == "reversed" || word == "packed" || word == "open"))
+                last != TokenKind::Dot &&
+                (word == "by" || word == "reversed" || word == "packed" || word == "open" ||
+                    (word == "is" && i + 1 < tokens.size() && tokens[i + 1].kind == TokenKind::Dot)))
             { // Words that are names in other places.
                 pieces.push_back({token.range, Color::Keyword, false});
             }
