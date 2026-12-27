@@ -34,6 +34,9 @@ bool check(const Options& options);
 /// Builds what the options ask for, or the project of this folder.
 bool build(Options& options);
 
+/// Puts the files in C and the objects into a static library, and nothing else.
+bool buildSources(const Options& options);
+
 /// Prints a line for each program and library of the project.
 bool listOutputs();
 

@@ -55,6 +55,7 @@ std::string describe(const Options& options)
         addAll(group.flags);
     }
     addAll(options.objects);
+    addAll(options.wholeLibraries);
     addAll(options.libraries);
     addAll(options.frameworks);
     addAll(options.includePaths);

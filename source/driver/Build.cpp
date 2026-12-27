@@ -8,6 +8,7 @@
 #include "c/ObjectFiles.h"
 #include "c/Progress.h"
 #include "driver/Debug.h"
+#include "driver/Prebuilt.h"
 #include "driver/Project.h"
 #include "driver/Unchanged.h"
 #include "semantic/Check.h"
@@ -156,7 +157,7 @@ bool finish(
     std::string problem;
     LinkOptions linking;
     linking.objects = pieces;
-    const bool hasC = !options.cSources.empty() || !options.objects.empty();
+    const bool hasC = !options.cSources.empty() || !options.objects.empty() || !options.wholeLibraries.empty();
     if (!compileRuntime(cOptions(options), options.target, !pieces.empty(), hasC, linking.objects, problem))
     {
         return fail("the runtime could not be compiled\n" + problem);
@@ -166,6 +167,7 @@ bool finish(
     linking.objects.insert(linking.objects.end(), options.objects.begin(), options.objects.end());
     if (options.target.kind == OutputKind::StaticLibrary)
     {
+        linking.objects.insert(linking.objects.end(), options.wholeLibraries.begin(), options.wholeLibraries.end());
         const std::string ending = triple.isOSWindows() ? ".obj" : ".o";
         const size_t made = 1 + runtimeCount; // Libraries are compiled in one piece.
         std::vector<std::pair<std::string, std::string>> members;
@@ -179,6 +181,7 @@ bool finish(
         }
         return makeArchive(members, options.output, triple, problem) || fail("cannot write '" + options.output + "': " + problem);
     }
+    linking.wholeLibraries = options.wholeLibraries;
     linking.usesCpp = options.usesCpp || std::ranges::any_of(options.cSources, isCppSource);
     linking.isSelfContained = options.isSelfContained;
     linking.isShared = options.target.kind == OutputKind::SharedLibrary;
@@ -389,7 +392,7 @@ bool writeOutputs(const Options& options, llvm::Module& module, const Homes& hom
 bool compileOnlyC(const Options& wanted)
 {
     Options options = wanted;
-    options.usesCpp = std::ranges::any_of(options.cSources, isCppSource);
+    options.usesCpp |= std::ranges::any_of(options.cSources, isCppSource);
     std::string problem;
     const std::unique_ptr<llvm::TargetMachine> target = createTarget(options.target, problem);
     if (target == nullptr)
@@ -488,6 +491,7 @@ bool compileChanges(const Options& options)
     }
     std::vector<std::string> files = watch.files();
     files.insert(files.end(), options.objects.begin(), options.objects.end());
+    files.insert(files.end(), options.wholeLibraries.begin(), options.wholeLibraries.end());
     if (!options.linkerScript.empty())
     {
         files.push_back(options.linkerScript);
@@ -561,6 +565,11 @@ std::optional<TestCount> runTests(Options& options, TestedModules& tested)
 {
     options.target.runsTests = true;
     options.target.kind = OutputKind::Executable;
+    chooseLibrary(options); // That of a library may be another one.
+    if (!usePrebuilts(options))
+    {
+        return std::nullopt;
+    }
     options.hasConsole = true;
     std::string progress;
     const llvm::scope_exit cleanup(
@@ -633,7 +642,7 @@ bool buildOutput(Options& made, const ProjectGraph& graph, const ProjectOutput& 
         return fail("cannot create the folder '" + folder.generic_string() + "': " + failure.message());
     }
     made.output = (folder / fileName(made, output.name, llvm::Triple(tripleOf(made)))).generic_string();
-    return checkOptions(made) && compileChanges(made);
+    return usePrebuilts(made) && checkOptions(made) && compileChanges(made);
 }
 
 bool buildProject(const Options& options)
@@ -778,6 +787,36 @@ bool build(Options& options)
         options.output = fileName(options, llvm::sys::path::stem(options.source).str(), llvm::Triple(tripleOf(options)));
     }
     return compileChanges(options);
+}
+
+bool buildSources(const Options& options)
+{
+    std::string problem;
+    if (createTarget(options.target, problem) == nullptr)
+    {
+        return fail(problem);
+    }
+    std::vector<std::string> objects;
+    std::string messages;
+    SourceCompiler sources = sourcesOf(options);
+    Progress progress(sources.missingCount());
+    const bool isGood = sources.compile(progress, objects, messages);
+    std::cerr << messages;
+    if (!isGood)
+    {
+        return false;
+    }
+    std::vector<std::pair<std::string, std::string>> members;
+    for (size_t i = 0; i < objects.size(); ++i)
+    {
+        members.emplace_back(llvm::sys::path::filename(options.cSources[i]).str() + ".o", objects[i]);
+    }
+    for (const std::string& path : options.objects)
+    {
+        members.emplace_back(llvm::sys::path::filename(path).str(), path);
+    }
+    return makeArchive(members, options.output, llvm::Triple(tripleOf(options)), problem) ||
+        fail("cannot write '" + options.output + "': " + problem);
 }
 
 bool listOutputs()

@@ -328,7 +328,8 @@ bool compileRuntime(const COptions& options, const TargetOptions& target, bool h
     bool hasCompiled = false;
     for (const Part& part : parts)
     {
-        std::string all = compilerId() + "\n" + options.triple + "\n" + part.text;
+        // With the library of the system, ARM64 gets other atomics.
+        std::string all = compilerId() + "\n" + options.triple + (options.isSelfContained ? "\nalone\n" : "\n") + part.text;
         for (const std::string& flag : part.flags)
         {
             all += "\n" + flag;

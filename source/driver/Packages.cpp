@@ -2,8 +2,10 @@
 
 #include "c/Cache.h"
 #include "driver/PackageList.h"
+#include "driver/Prebuilt.h"
 #include "driver/Project.h"
 
+#include <llvm/ADT/STLFunctionalExtras.h>
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/FileSystem.h>
@@ -167,7 +169,11 @@ bool isCommit(const std::string& version)
 class Checkout
 {
 public:
-    explicit Checkout(const fs::path& project) : place(project / "libraries" / ".unfinished") {}
+    /// With `wantsPrebuilt`, packages come with libraries in place of their files in C, where somebody has made those.
+    explicit Checkout(const fs::path& project, bool wantsPrebuilt = false)
+        : place(project / "libraries" / ".unfinished"), wantsPrebuilt(wantsPrebuilt)
+    {
+    }
 
     ~Checkout()
     {
@@ -184,6 +190,7 @@ public:
     bool get(const std::string& address, const std::string& version, const std::string& folder)
     {
         isPart = !folder.empty();
+        repository = address;
         removeFolder(place);
         std::error_code failure;
         fs::create_directories(place.parent_path(), failure);
@@ -225,10 +232,21 @@ public:
     bool addFolder(const std::string& folder)
     {
         std::error_code failure;
+        if (wantsPrebuilt && isPart && addPrebuilt(folder))
+        {
+            return true;
+        }
         return (!isPart || runGit({"-C", place.string(), "sparse-checkout", "add", folder})) && fs::is_directory(place / folder, failure);
     }
 
     const fs::path& folder() const { return place; }
+
+    /// The number that Git has for the content of a folder that came with libraries. Empty for all others.
+    std::string prebuiltOf(const std::string& folder) const
+    {
+        const auto found = prebuilts.find(folder);
+        return found == prebuilts.end() ? "" : found->second;
+    }
 
     /// The folders at the top.
     std::vector<std::string> names() const
@@ -252,7 +270,30 @@ public:
 
 private:
     fs::path place;
+    bool wantsPrebuilt;
     bool isPart = false;
+    std::string repository;
+    std::map<std::string, std::string> prebuilts;
+
+    bool addPrebuilt(const std::string& folder)
+    {
+        std::string text;
+        if (!runGit({"-C", place.string(), "rev-parse", "--quiet", "--verify", "HEAD:" + folder}, &text))
+        {
+            return false;
+        }
+        const std::string number = llvm::StringRef(text).trim().str();
+        const std::string address = prebuiltAddress(repository, fs::path(folder).filename().string(), number);
+        std::error_code failure;
+        fs::create_directories(place / folder, failure);
+        if (address.empty() || !getPrebuilt(address, place / folder))
+        {
+            removeFolder(place / folder);
+            return false;
+        }
+        prebuilts[folder] = number;
+        return true;
+    }
 
     bool hasFolder(const std::string& address, const std::string& version, const std::string& folder)
     {
@@ -327,6 +368,7 @@ bool collect(Checkout& checkout, const ProjectPackage& wanted, std::vector<Part>
     for (Part& part : parts)
     {
         part.listed.commit = commit;
+        part.listed.prebuilt = checkout.prebuiltOf(part.listed.folder);
         if (part.listed.folder.empty())
         {
             removeFolder(checkout.folder() / ".git"); // It is not a part of the package.
@@ -369,6 +411,39 @@ bool place(const Part& part, const fs::path& project)
         removeFolder(old);
     }
     return true;
+}
+
+/// The targets whose libraries a project needs: this computer, those that it lists, and maybe one more.
+std::vector<std::string> targetsOf(const Project& project, const std::string& more)
+{
+    std::vector<std::string> names = {""};
+    names.insert(names.end(), project.targets.begin(), project.targets.end());
+    names.push_back(more);
+    std::vector<std::string> targets;
+    for (const std::string& name : names)
+    {
+        const std::string target = prebuiltTarget(name);
+        if (!target.empty() && !std::ranges::contains(targets, target))
+        {
+            targets.push_back(target);
+        }
+    }
+    return targets;
+}
+
+/// Gets the libraries of a package that lies in this folder. Packages with source files need none.
+bool getLibraries(const ProjectPackage& package, const fs::path& folder, const std::vector<std::string>& targets, size_t& count)
+{
+    const std::string name = fs::path(package.folder).filename().string();
+    return package.prebuilt.empty() ||
+        tempra::getLibraries(prebuiltAddress(package.address, name, package.prebuilt), folder, targets, count);
+}
+
+/// What to say about a package with source files, for somebody who would rather have libraries.
+bool couldBePrebuilt(const Part& part)
+{
+    return part.listed.prebuilt.empty() && part.isProject && !part.listed.folder.empty() &&
+        !prebuiltAddress(part.listed.address, part.listed.name, "0").empty();
 }
 
 /// Adds packages to the project file, or shows what to add if that is not possible.
@@ -459,7 +534,25 @@ int addFolder(const Project& project, const fs::path& folder, const std::string&
     return 0;
 }
 
-int addCopy(const Project& project, ProjectPackage wanted)
+/// The first macro of the project that would have changed the library of one of these packages.
+std::string settingAmong(const Project& project, const std::vector<Part>& parts)
+{
+    for (const Part& part : parts)
+    {
+        Prebuilt prebuilt;
+        if (part.listed.prebuilt.empty() || packageOf(project, part.listed.name) != nullptr || !readPrebuilt(part.from, prebuilt))
+        {
+            continue;
+        }
+        if (const std::string setting = tempra::settingAmong(project.definitions, prebuilt); !setting.empty())
+        {
+            return setting;
+        }
+    }
+    return {};
+}
+
+int addCopy(const Project& project, ProjectPackage wanted, bool wantsPrebuilt, const std::string& target)
 {
     if (wanted.version.empty())
     {
@@ -470,12 +563,27 @@ int addCopy(const Project& project, ProjectPackage wanted)
         }
         wanted.version = versions.usual(wanted.name);
     }
-    Checkout checkout(project.folder);
     std::vector<Part> parts;
-    if (!checkout.get(wanted.address, wanted.version, wanted.folder) || !collect(checkout, wanted, parts))
+    std::optional<Checkout> checkout;
+    checkout.emplace(project.folder, wantsPrebuilt);
+    if (!checkout->get(wanted.address, wanted.version, wanted.folder) || !collect(*checkout, wanted, parts))
     {
         return 1;
     }
+    if (const std::string setting = settingAmong(project, parts); !setting.empty())
+    {
+        std::cout << std::format(
+            "the project defines '{}', which changes the package, so this gets source files and no libraries\n", setting);
+        wantsPrebuilt = false;
+        parts.clear();
+        checkout.reset();
+        checkout.emplace(project.folder);
+        if (!checkout->get(wanted.address, wanted.version, wanted.folder) || !collect(*checkout, wanted, parts))
+        {
+            return 1;
+        }
+    }
+    const std::vector<std::string> targets = targetsOf(project, target);
     std::vector<ProjectPackage> listed;
     std::vector<std::string> along;
     for (const Part& part : parts)
@@ -487,12 +595,14 @@ int addCopy(const Project& project, ProjectPackage wanted)
         }
         const fs::path goal = project.folder / part.listed.path;
         std::error_code failure;
+        size_t count = 0;
         if (fs::exists(goal, failure) && contentHash(goal) != part.listed.hash)
         {
             fail("'" + goal.generic_string() + "' already exists with other files", "move it away or delete it, and try again");
             return 1;
         }
-        if (!fs::exists(goal, failure) && !place(part, project.folder))
+        const bool isThere = fs::exists(goal, failure);
+        if (!getLibraries(part.listed, isThere ? goal : part.from, targets, count) || (!isThere && !place(part, project.folder)))
         {
             return 1;
         }
@@ -511,6 +621,10 @@ int addCopy(const Project& project, ProjectPackage wanted)
     }
     std::cout << std::format("added {} to '{}'", nameAndVersion(parts.front()), parts.front().listed.path);
     std::cout << (along.empty() ? "" : ", and what it needs: " + joined(along)) << "\n";
+    if (wantsPrebuilt && couldBePrebuilt(parts.front()))
+    {
+        std::cout << "there are no libraries of this version, so its source files are compiled with the program\n";
+    }
     if (!parts.front().isProject)
     {
         std::cout << "it has no 'project.tempra', so add its C files to 'files' and its headers to 'includeFolders' yourself\n";
@@ -519,7 +633,8 @@ int addCopy(const Project& project, ProjectPackage wanted)
 }
 
 /// Adds what an address leads to.
-int addFrom(const std::string& address, const std::string& version, const std::string& folder)
+int addFrom(const std::string& address, const std::string& version, const std::string& folder, bool wantsPrebuilt = true,
+    const std::string& target = {})
 {
     const std::string inside = folder.empty() ? "" : fs::path(folder).lexically_normal().generic_string();
     if (!folder.empty() && (!fs::path(inside).is_relative() || inside.starts_with("..") || inside == "." || inside.ends_with("/")))
@@ -550,7 +665,8 @@ int addFrom(const std::string& address, const std::string& version, const std::s
     {
         return addFolder(*project, address, name);
     }
-    return addCopy(*project, {.name = name, .path = "libraries/" + name, .address = address, .version = version, .folder = inside});
+    return addCopy(*project, {.name = name, .path = "libraries/" + name, .address = address, .version = version, .folder = inside},
+        wantsPrebuilt, target);
 }
 
 /// Prints what can be added by its name alone.
@@ -575,27 +691,39 @@ int listKnown()
     return 0;
 }
 
-/// Takes out `name` from the arguments, and what follows it.
-bool takeOption(std::vector<std::string>& arguments, std::string_view name, std::string& value)
-{
-    const auto found = std::ranges::find(arguments, name);
-    if (found == arguments.end())
-    {
-        return true;
-    }
-    if (found + 1 == arguments.end())
-    {
-        return fail(
-            "the option '" + std::string(name) + "' needs a value", "write it behind the option, as in '" + std::string(name) + " 1.2.0'");
-    }
-    value = found[1];
-    arguments.erase(found, found + 2);
-    return true;
-}
-
 bool hasOptions(const std::vector<std::string>& arguments)
 {
     return std::ranges::any_of(arguments, [](const std::string& text) { return text.starts_with("-"); });
+}
+
+/// The hash of files that `stamp` describes with their sizes and times. Reading everything takes a while for a large
+/// package, and each build asks for this, so it is kept. `add` returns false if the result is not worth that.
+std::string remembered(const std::string& stamp, fs::file_time_type newest, llvm::function_ref<bool(llvm::SHA256&)> add)
+{
+    const std::string kept = findCacheFolder("packages");
+    const std::string record = kept.empty() ? "" : kept + "/" + hashOf(llvm::StringRef(stamp)) + ".txt";
+    std::string known;
+    std::getline(std::ifstream(record, std::ios::binary), known);
+    if (known.size() == 64)
+    {
+        markAsUsed(record);
+        return known;
+    }
+    llvm::SHA256 hash;
+    const bool isGood = add(hash);
+    std::string result = llvm::toHex(hash.final(), true);
+    // Two changes right after each other can have the same time.
+    if (isGood && !record.empty() && newest + std::chrono::seconds(3) < fs::file_time_type::clock::now())
+    {
+        llvm::consumeError(llvm::writeToOutput(record,
+            [&](llvm::raw_ostream& stream)
+            {
+                stream << result << "\n";
+                return llvm::Error::success();
+            }));
+        removeUnused(kept);
+    }
+    return result;
 }
 
 /// What an update found for one package.
@@ -604,6 +732,8 @@ struct Update
     const ProjectPackage* package = nullptr;
     std::string version;
     bool isExact = false; ///< Gets the commit that the project lists.
+    bool wantsPrebuilt = false;
+    std::vector<std::string> targets{}; ///< Those whose libraries have to be there.
 };
 
 /// The version that an update leads to, which is the same one for a branch. Mentions versions
@@ -661,7 +791,7 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
     {
         before = old.version;
     }
-    Checkout checkout(project.folder);
+    Checkout checkout(project.folder, wanted.wantsPrebuilt);
     std::vector<Part> parts;
     ProjectPackage goal = package;
     goal.path = fs::path(package.path).lexically_relative(project.folder).generic_string();
@@ -672,25 +802,47 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
         return false;
     }
     const Part& made = parts.front();
+    size_t count = 0;
+    if (wanted.wantsPrebuilt && !package.prebuilt.empty() && made.listed.prebuilt.empty())
+    {
+        if (!isThere)
+        {
+            return fail(std::format("cannot get the libraries of {}", shown),
+                std::format("check the connection to the internet; 'tempra update {} --sources' gets its source files", package.name));
+        }
+        std::cout << std::format("there is a newer '{0}', but nobody has made its libraries yet, so this one stays; 'tempra update {0} "
+                                 "--sources' gets its source files\n",
+            package.name);
+        return getLibraries(package, package.path, wanted.targets, count);
+    }
     if (isThere && made.listed.hash == contentHash(package.path) && package.hash == made.listed.hash && wanted.version == package.version)
     {
+        if (!getLibraries(package, package.path, wanted.targets, count))
+        {
+            return false;
+        }
         std::cout << std::format("{} is up to date\n", nameAndVersion(made));
         return true;
     }
     PackageList file(project.folder);
     if (!file.set(package.name, "version", wanted.version) || !file.set(package.name, "commit", made.listed.commit) ||
-        !file.set(package.name, "hash", made.listed.hash))
+        !file.set(package.name, "hash", made.listed.hash) ||
+        !(made.listed.prebuilt.empty() ? file.clear(package.name, "prebuilt") : file.set(package.name, "prebuilt", made.listed.prebuilt)))
     {
         return fail(
             std::format("{} was not updated, because the list of packages in 'project.tempra' is not written as a plain list", shown),
             "change the version in the file yourself");
     }
-    if (!place(made, project.folder) || !file.save())
+    if (!getLibraries(made.listed, made.from, wanted.targets, count) || !place(made, project.folder) || !file.save())
     {
         return false;
     }
     const bool isOther = !before.empty() && before != made.version;
     std::cout << (isThere ? "updated " : "got ") << nameAndVersion(made) << (isOther ? ", which was " + before : "") << "\n";
+    if (wanted.wantsPrebuilt && couldBePrebuilt(made))
+    {
+        std::cout << "there are no libraries of this version, so its source files are compiled with the program\n";
+    }
     // A newer version may need more than before.
     for (size_t i = 1; i < parts.size(); ++i)
     {
@@ -700,6 +852,10 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
             continue;
         }
         const fs::path place = project.folder / parts[i].listed.path;
+        if (!getLibraries(parts[i].listed, fs::exists(place, failure) ? place : parts[i].from, wanted.targets, count))
+        {
+            return false;
+        }
         if (fs::exists(place, failure) ? contentHash(place) != parts[i].listed.hash &&
                     !fail("'" + place.generic_string() + "' already exists with other files", "move it away or delete it, and try again")
                                        : !tempra::place(parts[i], project.folder))
@@ -718,17 +874,60 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
 
 } // namespace
 
+bool takeOption(std::vector<std::string>& arguments, std::string_view name, std::string& value)
+{
+    const auto found = std::ranges::find(arguments, name);
+    if (found == arguments.end())
+    {
+        return true;
+    }
+    if (found + 1 == arguments.end())
+    {
+        return fail(
+            "the option '" + std::string(name) + "' needs a value", "write it behind the option, as in '" + std::string(name) + " 1.2.0'");
+    }
+    value = found[1];
+    arguments.erase(found, found + 2);
+    return true;
+}
+
+std::string fileHash(const fs::path& path)
+{
+    std::error_code failure;
+    if (!fs::is_regular_file(path, failure))
+    {
+        return {};
+    }
+    const fs::file_time_type time = fs::last_write_time(path, failure);
+    const std::string stamp = std::format(
+        "{} {} {}\n", fs::absolute(path, failure).generic_string(), fs::file_size(path, failure), time.time_since_epoch().count());
+    return remembered(stamp, time,
+        [&](llvm::SHA256& hash)
+        {
+            std::ifstream file(path, std::ios::binary);
+            std::vector<char> part(size_t{1} << 20);
+            while (file.read(part.data(), static_cast<std::streamsize>(part.size())) || file.gcount() != 0)
+            {
+                hash.update(llvm::StringRef(part.data(), static_cast<size_t>(file.gcount())));
+            }
+            return file.eof();
+        });
+}
+
 std::string contentHash(const fs::path& folder)
 {
     std::map<std::string, fs::path> files;
     std::string stamp = fs::absolute(folder).generic_string() + "\n"; ///< Is different after each usual change.
     fs::file_time_type newest = fs::file_time_type::min();
     std::error_code failure;
+    const bool isPrebuilt = fs::is_regular_file(folder / "prebuilt.txt", failure);
+    failure.clear();
     for (fs::recursive_directory_iterator at(folder, failure), end; !failure && at != end; at.increment(failure))
     {
-        if (at.depth() == 0 && at->path().filename() == "build")
+        const fs::path name = at->path().filename();
+        if (at.depth() == 0 && (name == "build" || (isPrebuilt && name == "prebuilt")))
         {
-            at.disable_recursion_pending(); // Somebody built the package here.
+            at.disable_recursion_pending(); // Somebody built the package here, or got a library for one more target.
         }
         else if (at->is_regular_file(failure))
         {
@@ -741,39 +940,20 @@ std::string contentHash(const fs::path& folder)
         stamp += std::format("{} {} {}\n", name, fs::file_size(path, failure), time.time_since_epoch().count());
         newest = std::max(newest, time);
     }
-    // Reading everything takes a while for a large package, and each build asks for this.
-    const std::string kept = findCacheFolder("packages");
-    const std::string record = kept.empty() ? "" : kept + "/" + hashOf(llvm::StringRef(stamp)) + ".txt";
-    std::string known;
-    std::getline(std::ifstream(record, std::ios::binary), known);
-    if (known.size() == 64)
-    {
-        markAsUsed(record);
-        return known;
-    }
-    llvm::SHA256 hash;
-    for (const auto& [name, path] : files)
-    {
-        std::ifstream file(path, std::ios::binary);
-        std::string text(std::istreambuf_iterator<char>(file), {});
-        // Git may write other ends of lines on Windows.
-        std::erase(text, '\r');
-        hash.update(std::format("{} {}\n", name, text.size()));
-        hash.update(text);
-    }
-    std::string result = llvm::toHex(hash.final(), true);
-    // Two changes right after each other can have the same time.
-    if (!failure && !record.empty() && newest + std::chrono::seconds(3) < fs::file_time_type::clock::now())
-    {
-        llvm::consumeError(llvm::writeToOutput(record,
-            [&](llvm::raw_ostream& stream)
+    return remembered(stamp, newest,
+        [&](llvm::SHA256& hash)
+        {
+            for (const auto& [name, path] : files)
             {
-                stream << result << "\n";
-                return llvm::Error::success();
-            }));
-        removeUnused(kept);
-    }
-    return result;
+                std::ifstream file(path, std::ios::binary);
+                std::string text(std::istreambuf_iterator<char>(file), {});
+                // Git may write other ends of lines on Windows.
+                std::erase(text, '\r');
+                hash.update(std::format("{} {}\n", name, text.size()));
+                hash.update(text);
+            }
+            return !failure;
+        });
 }
 
 int addPackage(const std::vector<std::string>& given)
@@ -784,7 +964,9 @@ int addPackage(const std::vector<std::string>& given)
     }
     std::vector<std::string> arguments = given;
     std::string version;
-    if (!takeOption(arguments, "--version", version))
+    std::string target;
+    const bool wantsPrebuilt = std::erase(arguments, "--sources") == 0;
+    if (!takeOption(arguments, "--version", version) || !takeOption(arguments, "--target", target))
     {
         return 2;
     }
@@ -793,12 +975,14 @@ int addPackage(const std::vector<std::string>& given)
         fail(arguments.empty() ? "'tempra add' needs the package to add" : "'tempra add' takes only one package",
             "write 'tempra add <name>', where 'tempra add --list' shows the names, 'tempra add <address of a Git repository> [folder in "
             "it]', "
-            "or 'tempra add <folder on this computer>'; '--version <tag, branch or commit>' asks for a certain version");
+            "or 'tempra add <folder on this computer>'; '--version <tag, branch or commit>' asks for a certain version, and '--sources' "
+            "for source files in place of libraries");
         return 2;
     }
     std::error_code failure;
     const bool isName = arguments.size() == 1 && isImportName(arguments[0]) && !fs::is_directory(arguments[0], failure);
-    return isName ? addFrom(KnownPackages, version, arguments[0]) : addFrom(arguments[0], version, arguments.size() == 2 ? arguments[1] : "");
+    return isName ? addFrom(KnownPackages, version, arguments[0], wantsPrebuilt, target)
+                  : addFrom(arguments[0], version, arguments.size() == 2 ? arguments[1] : "", wantsPrebuilt, target);
 }
 
 int vendor(const std::vector<std::string>& arguments)
@@ -817,12 +1001,20 @@ int updatePackages(const std::vector<std::string>& given)
     std::vector<std::string> arguments = given;
     const bool isForced = std::erase(arguments, "--force") != 0;
     const bool isMissing = std::erase(arguments, "--missing") != 0;
-    if (arguments.size() > 2 || hasOptions(arguments) || (isMissing && !arguments.empty()))
+    const bool wantsSources = std::erase(arguments, "--sources") != 0;
+    const bool wantsPrebuilt = std::erase(arguments, "--prebuilt") != 0;
+    std::string target;
+    if (!takeOption(arguments, "--target", target))
+    {
+        return 2;
+    }
+    if ((wantsSources && wantsPrebuilt) || (isMissing && (wantsSources || wantsPrebuilt)) || arguments.size() > 2 ||
+        hasOptions(arguments) || (isMissing && !arguments.empty()))
     {
         fail("these arguments do not fit 'tempra update'",
             "write 'tempra update' for all packages, 'tempra update <name> [tag, branch or commit]' for one, or 'tempra update --missing' "
             "for those "
-            "that are not in 'libraries'");
+            "that are not in 'libraries'; '--sources' changes to source files, and '--prebuilt' to libraries");
         return 2;
     }
     const std::optional<Project> project = openOwn();
@@ -830,7 +1022,11 @@ int updatePackages(const std::vector<std::string>& given)
     {
         return 1;
     }
+    const std::vector<std::string> targets = targetsOf(*project, target);
+    const auto isPrebuiltWanted = [&](const ProjectPackage& package)
+    { return wantsPrebuilt || (!wantsSources && !package.prebuilt.empty()); };
     std::vector<Update> updates;
+    bool isComplete = true;
     if (!arguments.empty())
     {
         const ProjectPackage* const package = packageOf(*project, arguments[0]);
@@ -842,21 +1038,42 @@ int updatePackages(const std::vector<std::string>& given)
                                    : "take it out with 'tempra remove', and add it again with 'tempra add'");
             return 1;
         }
-        updates.push_back({.package = package, .version = arguments.size() == 2 ? arguments[1] : ""});
+        updates.push_back({.package = package,
+            .version = arguments.size() == 2 ? arguments[1] : "",
+            .wantsPrebuilt = isPrebuiltWanted(*package),
+            .targets = targets});
     }
     else
     {
         for (const ProjectPackage& package : project->packages)
         {
             std::error_code failure;
-            if (!package.address.empty() && !(isMissing && fs::exists(package.path, failure)))
+            if (isMissing && fs::exists(package.path, failure))
             {
-                updates.push_back({.package = &package, .version = {}, .isExact = isMissing});
+                // Only its libraries can be missing.
+                size_t count = 0;
+                if (!getLibraries(package, package.path, targets, count))
+                {
+                    return 1;
+                }
+                if (count != 0)
+                {
+                    std::cout << std::format("got what was missing of '{}'\n", package.name);
+                    isComplete = false;
+                }
+            }
+            else if (!package.address.empty())
+            {
+                updates.push_back({.package = &package,
+                    .version = {},
+                    .isExact = isMissing,
+                    .wantsPrebuilt = isPrebuiltWanted(package),
+                    .targets = targets});
             }
         }
         if (updates.empty() && isMissing)
         {
-            std::cout << "nothing is missing\n";
+            std::cout << (isComplete ? "nothing is missing\n" : "");
             return 0;
         }
         if (updates.empty())

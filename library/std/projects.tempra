@@ -94,6 +94,10 @@ public struct Package
     public string commit = "";
     /// If this is given, the compiler makes sure that nobody changed the files.
     public string hash = "";
+    /// If this is given, the C and C++ files of the package were compiled by its authors, and libraries are here in
+    /// place of them. It is the number that Git has for the folder with the source files. `tempra update <name>
+    /// --sources` gets those.
+    public string prebuilt = "";
 }
 
 /// The file `project.tempra` has one value of this type, called `project`. All paths start at
@@ -167,6 +171,7 @@ internal string describe(Project project)
         describeText(var text, "packageFolder", package.folder);
         describeText(var text, "commit", package.commit);
         describeText(var text, "hash", package.hash);
+        describeText(var text, "prebuilt", package.prebuilt);
     }
     for (part in project.parts)
     {

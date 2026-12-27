@@ -8,6 +8,11 @@
 
 - `.{ x = 1 }` and `.(1)` make a value of the type that is wanted, without its name: `List<Point> path = [.{ x = 1 }, .{ x = 5 }];`. `new .(1)` does the same for a pointer. The name can still be written.
 
+**Packages**
+
+- `tempra add sdl` gets a library that is compiled already, and the first build no longer takes minutes. All packages in [TempraPackages](https://github.com/AlpineCone/TempraPackages) have [compiled libraries](reference.md#compiled-libraries) for Linux, Windows, macOS, Android and the web. `--sources` gets the source files, as before.
+- `tempra update sdl --prebuilt` changes a project that has the source files, and `--sources` changes back.
+- `tempra pack` compiles a package for others, for one target after the other.
 **Compiler**
 
 - Numbers of unusual sizes, such as `float33`, can be written as text and turn into wider types. The compiler stopped with a message about invalid code before.
