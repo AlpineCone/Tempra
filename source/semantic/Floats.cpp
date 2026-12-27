@@ -11,7 +11,8 @@ using llvm::APFloat;
 
 bool hasFormat(const Type* type)
 {
-    if (type->isMissing)
+    // Most processors cannot compute with a bfloat16, and LLVM would call functions that not every system has.
+    if (type->isBrain)
     {
         return false;
     }
@@ -20,19 +21,11 @@ bool hasFormat(const Type* type)
 
 const llvm::fltSemantics& semanticsOf(const Type* type)
 {
-    if (type->isBrain && type->isMissing)
-    {
-        return APFloat::IEEEsingle();
-    }
-    if (type->isBrain)
-    {
-        return APFloat::BFloat();
-    }
-    if (type->bits == 16)
+    if (type->bits == 16 && !type->isBrain)
     {
         return APFloat::IEEEhalf();
     }
-    if (type->bits == 32)
+    if (type->bits == 32 || type->isBrain)
     {
         return APFloat::IEEEsingle();
     }
@@ -44,6 +37,11 @@ const llvm::fltSemantics& semanticsOf(const Type* type)
 uint32_t fractionBitsOf(const Type* type)
 {
     return type->bits - 1u - exponentBitsOf(type);
+}
+
+int lowestPowerOf(const Type* type)
+{
+    return 2 - (1 << (exponentBitsOf(type) - 1)) - static_cast<int>(fractionBitsOf(type));
 }
 
 APFloat roundedTo(const Type* type, APFloat value)

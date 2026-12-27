@@ -1,4 +1,5 @@
 #include "semantic/Checker.h"
+#include "semantic/Floats.h"
 
 #include <algorithm>
 #include <format>
@@ -355,12 +356,8 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
             {coerceNumber(value, types.find(type->isSigned ? "int128" : "uint128")), options}, range);
     case TypeKind::Float:
         return partExpr("Real",
-            {coerce(value, types.float64),
-                numberExpr(type->bits == 16 ? 11
-                        : type->bits == 32  ? 24
-                                            : 53,
-                    types.int32),
-                options},
+            {coerce(value, types.float64), numberExpr(fractionBitsOf(type) + 1, types.int32),
+                typedInteger(APSInt::get(lowestPowerOf(type)), types.int32, range), options},
             range);
     case TypeKind::Character:
         return type == types.char8 ? partExpr("Byte", {value, options}, range)

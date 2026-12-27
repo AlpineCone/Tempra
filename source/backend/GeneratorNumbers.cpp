@@ -224,7 +224,9 @@ Code* Generator::widen(Code* value, const Type* from, const Type* to)
     llvm::Type* type = lower(to);
     if (laneOf(from)->is(TypeKind::Float))
     {
-        return builder.CreateFPExt(value, type);
+        // A type without a format of its own is computed in a larger one, which can be larger than
+        // the one of the wider type. The number fits exactly in any case.
+        return builder.CreateFPCast(value, type);
     }
     if (laneOf(to)->is(TypeKind::Float))
     {
@@ -245,10 +247,16 @@ Code* Generator::cast(Code* value, const Type* from, const Type* to)
     const Type* toLane = laneOf(to);
     if (toLane->is(TypeKind::Float))
     {
-        Code* result = fromLane->is(TypeKind::Float) ? builder.CreateFPCast(value, type)
-            : fromLane->isSigned                     ? builder.CreateSIToFP(value, type)
-                                                     : builder.CreateUIToFP(value, type);
-        return rounded(result, toLane);
+        if (fromLane->is(TypeKind::Float))
+        {
+            // Rounds only once, so this comes before the change to a smaller format.
+            const bool isSmaller = value->getType()->getScalarSizeInBits() > type->getScalarSizeInBits();
+            return isSmaller ? builder.CreateFPCast(rounded(value, toLane), type) : rounded(builder.CreateFPCast(value, type), toLane);
+        }
+        // There are no functions from 128 bits to a float16. What a float64 cannot hold exactly is infinite there.
+        llvm::Type* made = type->getScalarType()->isHalfTy() && fromLane->bits > 64 ? withLanes(builder.getDoubleTy(), value) : type;
+        Code* result = fromLane->isSigned ? builder.CreateSIToFP(value, made) : builder.CreateUIToFP(value, made);
+        return rounded(builder.CreateFPCast(result, type), toLane);
     }
     if (fromLane->is(TypeKind::Float))
     {
@@ -374,7 +382,7 @@ Code* Generator::realToInteger(Code* value, const Type* from, const Type* target
 namespace
 {
 
-/// The format of a float, and the one in which it is computed.
+/// The format of a float, and the one that a number has in LLVM.
 struct Formats
 {
     unsigned fraction;
@@ -383,9 +391,9 @@ struct Formats
     unsigned outerExponent;
     unsigned outerBits;
 
-    explicit Formats(const Type* type)
-        : fraction(fractionBitsOf(type)), exponent(exponentBitsOf(type)), outerFraction(APFloat::semanticsPrecision(semanticsOf(type)) - 1),
-          outerExponent(APFloat::semanticsSizeInBits(semanticsOf(type)) - 1 - outerFraction), outerBits(outerFraction + outerExponent + 1)
+    Formats(const Type* type, const llvm::fltSemantics& outer)
+        : fraction(fractionBitsOf(type)), exponent(exponentBitsOf(type)), outerFraction(APFloat::semanticsPrecision(outer) - 1),
+          outerExponent(APFloat::semanticsSizeInBits(outer) - 1 - outerFraction), outerBits(outerFraction + outerExponent + 1)
     {
     }
 
@@ -402,7 +410,7 @@ Code* Generator::rounded(Code* value, const Type* type)
     {
         return value;
     }
-    const Formats formats(type);
+    const Formats formats(type, value->getType()->getScalarType()->getFltSemantics());
     llvm::Type* whole = withLanes(builder.getIntNTy(formats.outerBits), value);
     const auto number = [&](const APInt& bits) { return llvm::ConstantInt::get(whole, bits); };
     const auto small = [&](int64_t each) { return number(APInt(formats.outerBits, static_cast<uint64_t>(each), true)); };
@@ -443,7 +451,7 @@ Code* Generator::rounded(Code* value, const Type* type)
 
 Code* Generator::packed(Code* value, const Type* type)
 {
-    const Formats formats(type);
+    const Formats formats(type, semanticsOf(type));
     llvm::Type* whole = withLanes(builder.getIntNTy(formats.outerBits), value);
     const auto small = [&](int64_t each)
     { return llvm::ConstantInt::get(whole, APInt(formats.outerBits, static_cast<uint64_t>(each), true)); };
@@ -483,7 +491,7 @@ Code* Generator::packed(Code* value, const Type* type)
 
 Code* Generator::unpacked(Code* packedValue, const Type* type)
 {
-    const Formats formats(type);
+    const Formats formats(type, semanticsOf(type));
     llvm::Type* whole = withLanes(builder.getIntNTy(formats.outerBits), packedValue);
     llvm::Type* real = withLanes(lower(type), packedValue);
     const auto number = [&](const APInt& bits) { return llvm::ConstantInt::get(whole, bits); };

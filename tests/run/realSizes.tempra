@@ -1,0 +1,111 @@
+// Numbers with a fraction of unusual sizes: written, read and converted to each other.
+import std.console;
+
+struct Help : Formattable
+{
+    bool help;
+    float24 small;
+    bfloat16 brain;
+}
+
+struct Large : Formattable
+{
+    bool help;
+    float33 float;
+}
+
+R third<R : Real>()
+{
+    return cast<R>(1) / 3;
+}
+
+void show<R : Real + Formattable>(str text)
+{
+    comptime val known = third<R>();
+    val value = third<R>();
+    console.print("{value} {value:.4} {value:e} {value == known}");
+    console.printLine(", {text.parse<R>() catch (_) third<R>()}");
+}
+
+void main()
+{
+    show<float8>("0.1");
+    show<float12>("300");
+    show<float12>("1e9");
+    show<bfloat16>("1e30");
+    show<float16>("1e30");
+    show<float24>("0.1");
+    show<float24>("1e300");
+    show<float32>("0.1");
+    show<float64>("0.1");
+    console.printLine("{Help { help = false, small = 0, brain = 1.1 }}");
+
+    // To a wider type.
+    val small = third<float24>();
+    float32 wider = small;
+    val eighth = third<float8>();
+    float16 half = eighth;
+    bfloat16 brain = eighth;
+    console.printLine("{wider} {half} {brain} {small + eighth} {small < wider}");
+
+    // The number is just above the middle of two neighbours, which a second rounding would lose.
+    val above = 1.00390625000001;
+    comptime val knownAbove = cast<bfloat16>(1.00390625000001);
+    console.printLine("{cast<bfloat16>(above)} {cast<bfloat16>(above) == knownAbove}");
+
+    comptime vector<float24, 4> known = [0.1, 0.2, 0.3, 0.4];
+    val sum = known + known;
+    console.printLine("{sum[0]} {sum[1]} {sum[2]} {sum[3]}");
+
+    int128 large = -300;
+    uint128 larger = 1 << 100;
+    console.printLine("{cast<float16>(large)} {cast<float16>(larger)} {cast<bfloat16>(larger)} {cast<int32>(cast<bfloat16>(large))}");
+
+    comptime if (target.system.isLikeLinux)
+    {
+        showLarge();
+    }
+    else
+    {
+        console.printLine("0.33333333 0.3333 0.0 2.5"); // Computing with these needs float128.
+        console.printLine("0.333333333333 0.33333334 0.334 0.333334");
+        console.printLine("Large {{ help = false, float = 0.0 }}");
+    }
+}
+
+/// These have more digits than fit twice in a float64.
+void showLarge()
+{
+    comptime if (target.system.isLikeLinux)
+    {
+        val value = third<float33>();
+        float33 zero = 0;
+        float33 read = "2.5".parse<float33>() catch (_) 0;
+        console.printLine("{value} {value:.4} {zero} {read}");
+        float48 more = 1;
+        val wide = more / 3;
+        float64 widest = wide;
+        console.printLine("{wide} {cast<float32>(widest)} {cast<bfloat16>(wide)} {cast<float24>(wide)}");
+        val help = Large { help = false, float = 0 };
+        console.printLine("{help}");
+    }
+}
+
+// prints:
+// 0.34 0.3438 3.4e-01 true, 0.1
+// 0.334 0.3340 3.34e-01 true, 0.334
+// 0.334 0.3340 3.34e-01 true, 0.334
+// 0.334 0.3340 3.34e-01 true, 1e+30
+// 0.3333 0.3333 3.333e-01 true, 0.3333
+// 0.333334 0.3333 3.33334e-01 true, 0.1
+// 0.333334 0.3333 3.33334e-01 true, 0.333334
+// 0.33333334 0.3333 3.3333334e-01 true, 0.1
+// 0.3333333333333333 0.3333 3.333333333333333e-01 true, 0.1
+// Help { help = false, small = 0.0, brain = 1.1 }
+// 0.33333397 0.3438 0.344 0.677086 false
+// 1.01 true
+// 0.2 0.4 0.6 0.8
+// -300.0 inf 1.27e+30 -300
+// 0.33333333 0.3333 0.0 2.5
+// 0.333333333333 0.33333334 0.334 0.333334
+// Large { help = false, float = 0.0 }

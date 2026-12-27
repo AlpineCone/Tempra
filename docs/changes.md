@@ -8,6 +8,16 @@
 
 - `.{ x = 1 }` and `.(1)` make a value of the type that is wanted, without its name: `List<Point> path = [.{ x = 1 }, .{ x = 5 }];`. `new .(1)` does the same for a pointer. The name can still be written.
 
+**Compiler**
+
+- Numbers of unusual sizes, such as `float33`, can be written as text and turn into wider types. The compiler stopped with a message about invalid code before.
+- `bfloat16` works in programs for every system, where calculating with it did not link before. The same goes for a `cast` from `int128` to `float16`.
+- A variable with a value like `call() catch (error) { ... }` is no longer called unused when the statement right after it is the only one with it.
+
+**Library**
+
+- `float24`, `bfloat16` and other unusual sizes are written with only as many digits as they need, such as `0.333334`, and `parse` rounds to them once and says when a number is too large.
+
 **Editor**
 
 - *File > Packages…* fits into every window. What the project uses and what can be added are in one list that scrolls, and the field above it searches both.
