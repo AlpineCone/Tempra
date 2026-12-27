@@ -1,3 +1,5 @@
+<p><a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="logo/logo-dark.svg"><img src="logo/logo.svg" alt="Tempra" height="40"></picture></a></p>
+
 # Tempra reference
 
 This page has every rule of the language, for looking things up. To learn Tempra, start with the [guide](guide.md) or with the [tutorials](tutorials/README.md), which build real programs. What comes with the language is in the [standard library](library/README.md).

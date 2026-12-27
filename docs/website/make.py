@@ -240,6 +240,8 @@ def sections_of(path: pathlib.Path, book: str) -> list[dict]:
     sections = []
     tokens = markdown.parse(path.read_text(encoding="utf-8"))
     for i, token in enumerate(tokens):
+        if not sections and token.type != "heading_open":
+            continue  # The logo above the title is only for GitHub, because the page has its own.
         if token.type == "heading_open":
             level = int(token.tag[1])
             title = "".join(part.content for part in tokens[i + 1].children)
@@ -274,6 +276,7 @@ def main() -> int:
     today = datetime.date.today()
     page = (HERE / "page.html").read_text(encoding="utf-8")
     for place, text in {
+        "@@ICON@@": "data:image/svg+xml;base64," + base64.b64encode((DOCS / "logo" / "icon.svg").read_bytes()).decode(),
         "@@HERO@@": color_tempra(SAMPLE),
         "@@DATE@@": f"{today.day} {today:%B %Y}",
         "@@CHAPTERS@@": str(sum(each["book"] == "guide" and not each["isTop"] for each in sections)),

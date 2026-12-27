@@ -1,4 +1,4 @@
-# Tempra
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo-dark.svg"><img src="docs/logo/logo.svg" alt="Tempra" height="80"></picture></h1>
 
 Tempra is a programming language with the look of C++ and C#, and the memory safety of Rust without lifetime names. Its compiler is one program that needs nothing else: it brings along LLVM, Clang for C and C++ code, and the linker.
 

@@ -50,6 +50,8 @@ public enum Icon
     Dot,
     Ring,
     Panel,
+    LogoBar, // The logo has two colors, so it is two icons.
+    LogoAnvil,
 }
 
 /// A picture as in SVG: 'M' goes to a point, 'L' draws a line, 'Q' a curve, and 'Z' goes back
@@ -74,7 +76,7 @@ Drawing drawingOf(Icon icon)
         .NewFolder => Drawing { path = "M2 13L2 3.5L6 3.5L7.5 5.5L14 5.5L14 8M2 13L8 13M11.5 9.5L11.5 14.5M9 12L14 12" },
         .File => Drawing { path = "M9 2L4 2L4 14L12 14L12 5ZM9 2L9 5L12 5" },
         .NewFile => Drawing { path = "M9 2L4 2L4 14L8 14M9 2L12 5L12 7M9 2L9 5L12 5M11.5 9.5L11.5 14.5M9 12L14 12" },
-        .Code => Drawing { path = "M8 1.8L13.6 5L13.6 11L8 14.2L2.4 11L2.4 5ZM5.4 5.6L10.6 5.6M8 5.6L8 11" },
+        .Code => Drawing { path = "M1 1.5L15 1.5L15 4.5L1 4.5ZM1 5.5L15 5.5L15 8L13.25 8Q10.5 8 10.5 10.75Q10.5 12.75 12.5 14.5L4.5 14.5Q6.5 12.75 6.5 10.75Q6.5 9.6 4.4 8.4Q1.85 6.95 1 5.5Z", isFilled = true },
         .Project => Drawing { path = "M2.5 2.5L7 2.5L7 7L2.5 7ZM9 9L13.5 9L13.5 13.5L9 13.5ZM9 2.5L13.5 2.5L13.5 7L9 7ZM2.5 9L7 9L7 13.5L2.5 13.5Z" },
         .Save => Drawing { path = "M2.5 2.5L11 2.5L13.5 5L13.5 13.5L2.5 13.5ZM5 2.5L5 6L10 6L10 2.5M4.5 13.5L4.5 9L11.5 9L11.5 13.5" },
         .Undo => Drawing { path = "M6 3L2.5 6.5L6 10M2.5 6.5L9.5 6.5Q13.5 6.5 13.5 10Q13.5 13 9.5 13L7 13" },
@@ -109,6 +111,8 @@ Drawing drawingOf(Icon icon)
         .Dot => Drawing { path = "M11.5 8Q11.5 11.5 8 11.5Q4.5 11.5 4.5 8Q4.5 4.5 8 4.5Q11.5 4.5 11.5 8Z", isFilled = true },
         .Ring => Drawing { path = "M11.5 8Q11.5 11.5 8 11.5Q4.5 11.5 4.5 8Q4.5 4.5 8 4.5Q11.5 4.5 11.5 8Z" },
         .Panel => Drawing { path = "M2 3L14 3L14 13L2 13ZM2 9L14 9" },
+        .LogoBar => Drawing { path = "M1 1.5L15 1.5L15 4.5L1 4.5Z", isFilled = true },
+        .LogoAnvil => Drawing { path = "M1 5.5L15 5.5L15 8L13.25 8Q10.5 8 10.5 10.75Q10.5 12.75 12.5 14.5L4.5 14.5Q6.5 12.75 6.5 10.75Q6.5 9.6 4.4 8.4Q1.85 6.95 1 5.5Z", isFilled = true },
     };
 }
 
@@ -231,7 +235,7 @@ struct Pen
 
 test "icons are not empty"
 {
-    for (icon in [Icon.Play, .Trash, .Search, .Hammer, .Ring])
+    for (icon in [Icon.Play, .Trash, .Search, .Hammer, .Ring, .Code])
     {
         val mask = draw(icon, 16);
         var usize covered = 0;

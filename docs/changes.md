@@ -1,3 +1,5 @@
+<p><a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="logo/logo-dark.svg"><img src="logo/logo.svg" alt="Tempra" height="40"></picture></a></p>
+
 # What is new
 
 ## Next
