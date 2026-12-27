@@ -104,7 +104,7 @@ int debugProgram(const std::string& program, const std::vector<std::string>& arg
     const std::string lldb = gdb.empty() ? findFirst({"lldb"}) : "";
     if (gdb.empty() && lldb.empty())
     {
-        fail("'tempra debug' needs GDB or LLDB, and neither was found");
+        fail("no debugger was found", "install GDB or LLDB, which 'tempra debug' uses");
         return 1;
     }
     std::vector<std::string> command = {"-q", "-x", debuggerScript(), "--args", program};
@@ -132,7 +132,7 @@ int runDebugAdapter(const std::vector<std::string>& arguments)
     }
     if (lldb.empty())
     {
-        fail("debugging in an editor needs GDB 14 or lldb-dap, and neither was found");
+        fail("no debugger for editors was found", "install GDB 14 or newer, or lldb-dap");
         return 1;
     }
     return run(lldb, {});

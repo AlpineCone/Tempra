@@ -55,7 +55,7 @@ bool runTool(const char* name, const std::vector<std::string>& arguments, bool i
     }
     if (!path)
     {
-        return fail(std::format("this needs the program '{}', which was not found", name));
+        return fail(std::format("the program '{}' was not found", name), "install it and try again");
     }
     std::vector<llvm::StringRef> command = {name};
     command.insert(command.end(), arguments.begin(), arguments.end());
@@ -110,7 +110,8 @@ int upgrade(const std::vector<std::string>& arguments)
     const bool onlyLooks = arguments == std::vector<std::string>{"--check"};
     if (!arguments.empty() && !onlyLooks)
     {
-        fail("write 'tempra upgrade', or 'tempra upgrade --check' to only look for a newer version");
+        fail("these arguments do not fit 'tempra upgrade'",
+            "write 'tempra upgrade', or 'tempra upgrade --check' to only look for a newer version");
         return 2;
     }
     const fs::path compiler(ownPath());
@@ -119,7 +120,8 @@ int upgrade(const std::vector<std::string>& arguments)
     const std::string pattern = (compiler.parent_path() / "tempra-upgrade").string();
     if (onlyLooks ? llvm::sys::fs::createUniqueDirectory("tempra-upgrade", made) : llvm::sys::fs::createUniqueDirectory(pattern, made))
     {
-        fail(std::format("nothing can be written to '{}'; this may need more rights", compiler.parent_path().string()));
+        fail(std::format("cannot write to '{}', where the compiler is", compiler.parent_path().string()),
+            "run the command with the rights to change this folder");
         return 1;
     }
     const fs::path folder(std::string(made.str()));
@@ -132,7 +134,7 @@ int upgrade(const std::vector<std::string>& arguments)
     std::string text;
     if (!download("version.txt", folder / "version.txt", false) || !readFile((folder / "version.txt").string(), text))
     {
-        fail("the newest version could not be found");
+        fail("cannot find out which version is the newest", "check the connection to the internet and try again");
         return 1;
     }
     const llvm::StringRef newest = llvm::StringRef(text).trim();
@@ -159,7 +161,7 @@ int upgrade(const std::vector<std::string>& arguments)
     const fs::path archive = folder / (name + (isWindows ? ".zip" : ".tar.gz"));
     if (!download(archive.filename().string(), archive, true) || !runTool("tar", {"-xf", archive.string(), "-C", folder.string()}))
     {
-        fail("the new version could not be downloaded, so nothing was changed");
+        fail("the new version could not be downloaded, so nothing was changed", "check the connection to the internet and try again");
         return 1;
     }
     const std::string ending = isWindows ? ".exe" : "";

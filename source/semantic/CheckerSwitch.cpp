@@ -23,7 +23,7 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
     {
         if (!isPlace(subject))
         {
-            errorWithHint(subject->range, "the cases get this value anyway, because nobody else has it", "leave out 'own'");
+            errorWithHint(subject->range, "'own' is not needed, because this value already belongs to nobody else", "remove 'own'");
         }
         subject = temporary(subject);
     }
@@ -45,7 +45,7 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
     else if (!isNumber && type != types.text && !type->isError())
     {
         errorWithHint(subject->range, std::format("a 'switch' does not work on {}", quoted(type)),
-            type->is(TypeKind::Optional) ? "it can be null; check it first, or use '\?\?'" : "");
+            type->is(TypeKind::Optional) ? "check first that it is not null, or give another value with '\?\?'" : "use 'if' and 'else if'");
         state.type = types.error;
     }
     if (type->is(TypeKind::Character) && type->bits == 32)
@@ -54,7 +54,7 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
     }
     if (pointsIntoIt && !type->isError() && !byAddress)
     {
-        error(subject->range, "this is a temporary value, so a case cannot point into it");
+        error(subject->range, "this is a temporary value, so a case cannot point into it").help("store it in a variable first");
         state.type = types.error;
     }
 
@@ -106,7 +106,9 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
     {
         if (state.hasElse)
         {
-            error(patternRange(pattern, arm), "this case can never match, because it comes after 'else'");
+            error(patternRange(pattern, arm), "this case can never match, because it comes after 'else'")
+                .help("move it above 'else'")
+                .explain("unreachable-case");
         }
         if (pattern.kind == Pattern::Kind::Else)
         {
@@ -116,7 +118,7 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
         const bool hasNames = std::ranges::any_of(pattern.bindings, [](const Binding& binding) { return binding.name.text != "_"; });
         if (hasNames && arm.patterns.size() > 1)
         {
-            error(rangeOf(pattern.variant), "a case with names for its data must be the only one of its arm");
+            error(rangeOf(pattern.variant), "a case that names its data must stand alone").help("write one case for each value");
         }
         checkPattern(pattern, arm, state, subject, cases, bindings);
     }
@@ -127,8 +129,8 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
         branch.body = checkBlock(*block);
         if (!isStatement && body.isReachable)
         {
-            errorWithHint(rangeOf(block), "this block must not reach its end, because a value is needed",
-                "leave it with 'return', 'fail', 'break' or 'continue'");
+            errorWithHint(rangeOf(block), "this block must provide a value or leave", "end it with 'return', 'fail', 'break' or 'continue'")
+                .note("the result of the 'switch' is used, and a block has no value");
         }
     }
     else if (arm.body->kind == NodeKind::AssignStmt)
@@ -136,7 +138,8 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
         branch.body = checkStatement(arm.body);
         if (!isStatement)
         {
-            errorWithHint(rangeOf(arm.body), "an assignment has no value, but this case needs one", "write '==' to compare");
+            errorWithHint(rangeOf(arm.body), "an assignment has no value, but this case needs one",
+                "write '==' to compare, or put the assignment in braces");
         }
     }
     else
@@ -146,8 +149,10 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
         if (isStatement && !type->isError() && !type->is(TypeKind::Void) && !type->is(TypeKind::Never))
         {
             errorWithHint(rangeOf(arm.body),
-                type->is(TypeKind::Result) ? "this can fail, and its error is not handled" : "this value is not used",
-                type->is(TypeKind::Result) ? "write 'try' before it" : "");
+                type->is(TypeKind::Result) ? "this call can fail, but its error is not handled" : "this value is not used",
+                type->is(TypeKind::Result) ? "write 'try' before it to pass the error on"
+                                           : "use the result of the 'switch', or put the call in braces")
+                .explain(type->is(TypeKind::Result) ? "unhandled-error" : "unused-result");
             branch.value = errorExpr(rangeOf(arm.body));
         }
     }
@@ -178,7 +183,7 @@ void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchS
         }
         else if (!type->isError() && pattern.variant)
         {
-            error(range, "'.{}' is a value of an enum, and this switches on {}", pattern.variant.text, withArticle(type));
+            error(range, "'.{}' is a value of an enum, but this switches on {}", pattern.variant.text, quoted(type));
         }
         if (index >= 0)
         {
@@ -199,11 +204,11 @@ void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchS
     {
         if (pattern.high != nullptr)
         {
-            error(range, "strings have no ranges");
+            error(range, "a text cannot be in a range").help("write each text, separated by ','");
         }
         else if (std::ranges::contains(state.texts, low->text))
         {
-            error(range, "this case can never match, because an earlier one does");
+            error(range, "this case can never match, because an earlier one already does").help("remove it").explain("unreachable-case");
         }
         state.texts.push_back(low->text);
         cases.push_back({nullptr, nullptr, low});
@@ -213,7 +218,7 @@ void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchS
     {
         if (pattern.high != nullptr)
         {
-            error(range, "enums have no ranges");
+            error(range, "the values of an enum have no ranges").help("write each value, separated by ','");
             return;
         }
         addVariant(static_cast<size_t>(low->index), range, state, cases);
@@ -221,12 +226,12 @@ void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchS
     }
     if (*low->integer > *high->integer)
     {
-        error(range, "this range is empty");
+        error(range, "this range is empty").help("write the smaller number first");
         return;
     }
     if (!state.coverage.add(widened(*low->integer), widened(*high->integer)))
     {
-        error(range, "this case can never match, because earlier ones do");
+        error(range, "this case can never match, because earlier ones already cover it").help("remove it").explain("unreachable-case");
     }
     cases.push_back({low->integer, high->integer, nullptr});
 }
@@ -235,7 +240,7 @@ void Checker::addVariant(size_t index, SourceRange range, SwitchState& state, st
 {
     if (state.variants[index])
     {
-        error(range, "this case can never match, because an earlier one does");
+        error(range, "this case can never match, because an earlier one already does").help("remove it").explain("unreachable-case");
     }
     state.variants[index] = true;
     const APSInt* value = state.type->enumeration->variants[index].value;
@@ -248,8 +253,10 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
         index >= 0 ? state.type->enumeration->variants[static_cast<size_t>(index)].payload : List<const Type*>();
     if (index >= 0 && !pattern.bindings.empty() && pattern.bindings.size() != payload.size())
     {
-        error(rangeOf(pattern.variant), "'{}' has {} value{} of data, and {} are named here", pattern.variant.text, payload.size(),
-            payload.size() == 1 ? "" : "s", pattern.bindings.size());
+        error(rangeOf(pattern.variant), "'{}' holds {} value{}, but {} are named here", pattern.variant.text, payload.size(),
+            payload.size() == 1 ? "" : "s", pattern.bindings.size())
+            .help("write one name for each value, or '_' for one that is not needed")
+            .explain("missing-case");
         index = -1;
     }
     for (size_t i = 0; i < pattern.bindings.size(); ++i)
@@ -269,7 +276,9 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
         }
         if (byPointer && state.isTaken)
         {
-            errorWithHint(rangeOf(binding.name), "a pointer into this value would outlive it", "leave out '*', because the case gets it");
+            errorWithHint(
+                rangeOf(binding.name), "a pointer into this value would outlive it", "remove '*', because the case already owns the data")
+                .explain("dangling-pointer");
         }
         if (isChange && index >= 0 && !state.isTaken && !requireMutable(subject, "change"))
         {
@@ -337,7 +346,7 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
         }
         if (count == 0 && state.hasElse && !state.variants.empty())
         {
-            error(word, "the 'else' can never match, because every value has a case");
+            error(word, "'else' can never match, because every value has a case").help("remove it").explain("unreachable-case");
         }
         else if (count > 0 && !state.hasElse)
         {
@@ -345,8 +354,9 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
             {
                 noted->missing[{module, word.begin}] = std::move(missing);
             }
-            errorWithHint(
-                word, std::format("this 'switch' has no case for {}{}", names, count > 3 ? " and more" : ""), "add the cases, or 'else'");
+            errorWithHint(word, std::format("this 'switch' has no case for {}{}", names, count > 3 ? " and more" : ""),
+                "add a case for each, or 'else => ...' for all others")
+                .explain("missing-case");
         }
         return;
     }
@@ -364,11 +374,13 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
     }
     if (isComplete && state.hasElse)
     {
-        error(word, "the 'else' can never match, because every value has a case");
+        error(word, "'else' can never match, because every value has a case").help("remove it").explain("unreachable-case");
     }
     else if (!isComplete && !state.hasElse)
     {
-        errorWithHint(word, std::format("this 'switch' does not cover every {}", toString(type)), "add 'else'");
+        errorWithHint(
+            word, std::format("this 'switch' does not cover every '{}'", toString(type)), "add 'else => ...' for all other values")
+            .explain("missing-case");
     }
 }
 
@@ -387,7 +399,8 @@ const Type* Checker::joinArms(List<SwitchBranch> branches, const Type* wanted, S
         }
         if (branch.value->type->is(TypeKind::Void))
         {
-            error(branch.value->range, "this gives no value, and one is needed");
+            error(branch.value->range, "this case gives no value, but the others do")
+                .help("write a value, or leave with 'return', 'fail', 'break' or 'continue'");
             return types.error;
         }
         values.push_back(&branch.value);
@@ -431,7 +444,9 @@ const Type* Checker::joinArms(List<SwitchBranch> branches, const Type* wanted, S
         }
         if (type == nullptr)
         {
-            error(range, "the type of 'null' is not known here");
+            error(range, "the type of 'null' cannot be inferred here")
+                .help("write the type of the variable, as in '?int32 name'")
+                .explain("cannot-infer");
             return types.error;
         }
         if (hasNull && !type->is(TypeKind::Optional))

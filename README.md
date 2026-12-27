@@ -2,7 +2,7 @@
 
 Tempra is a programming language with the look of C++ and C#, and the memory safety of Rust without lifetime names. Its compiler is one program that needs nothing else: it brings along LLVM, Clang for C and C++ code, and the linker.
 
-> Tempra is at its beginning, and things still change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64, and for the web. Headers of C and C++ can be imported directly, and a language server is built in. An editor written in Tempra is in [ide](ide), and an extension for Visual Studio Code in [extensions/vscode](extensions/vscode).
+> Tempra is still in the beginning stages, so expect things to change. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64, and for the web. Headers of C and C++ can be imported directly, and a language server is built in. An editor written in Tempra is in [ide](ide), and an extension for Visual Studio Code in [extensions/vscode](extensions/vscode).
 
 ```tempra
 import std.console;
@@ -54,6 +54,7 @@ public struct Inventory
 - The [tutorials](docs/tutorials/README.md) take beginners from the first program to a game, by building ten real ones.
 - [Learn Tempra](docs/guide.md) teaches the language from the start, and shows what is different from C++.
 - The [reference](docs/reference.md) has every rule of the language, with examples and what the messages of the compiler mean.
+- [Errors explained](docs/errors.md) has each kind of error with an example and how to do it right, as `tempra explain` shows it too.
 - [What is new](docs/changes.md) lists the changes of each version.
 - The [standard library](docs/library/README.md) lists every type and function.
 
@@ -160,7 +161,7 @@ A package brings along the packages that it needs, and a static library contains
 
 `tempra debug` builds a program and runs it in GDB or LLDB, whichever the system has, and shows them how to print lists, maps, texts and enums. `tempra debug-adapter` does the same for editors that know the Debug Adapter Protocol.
 
-`tempra help` lists the rest. `tempra docs` makes pages like those about the [standard library](docs/library/README.md) from the comments in your own code.
+`tempra explain moved-value` explains an error, with an example and how to do it right. `tempra help` lists the rest. `tempra docs` makes pages like those about the [standard library](docs/library/README.md) from the comments in your own code.
 
 A header of C needs no bindings:
 

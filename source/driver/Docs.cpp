@@ -452,7 +452,7 @@ int writeDocs(const std::vector<std::string>& arguments)
         }
         else if (arguments[i].starts_with("-"))
         {
-            fail("unknown option '" + arguments[i] + "'");
+            fail("unknown option '" + arguments[i] + "'", "write 'tempra docs [folder] [-o <folder>]'");
             return 2;
         }
         else
@@ -492,7 +492,7 @@ int writeDocs(const std::vector<std::string>& arguments)
             parse(page.file, diagnostics, page.tree, ParseMode::File);
             if (diagnostics.hasErrors())
             {
-                std::cerr << diagnostics.render(page.file);
+                std::cerr << diagnostics.render(page.file, showsColors());
                 return 1;
             }
             const bool isEmpty = std::ranges::none_of(page.tree.items, [](const Node* item) { return isPublic(item) && nameOf(item); });
@@ -504,7 +504,7 @@ int writeDocs(const std::vector<std::string>& arguments)
     }
     if (pages.empty())
     {
-        fail("nothing here is public");
+        fail("there is nothing to describe, because no declaration is public", "write 'public' before what others can use");
         return 1;
     }
     for (Page& page : pages)

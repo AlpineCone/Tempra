@@ -2,7 +2,6 @@
 
 #include "c/Cache.h"
 #include "c/Compile.h"
-#include "c/Progress.h"
 
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/SmallVector.h>
@@ -234,63 +233,98 @@ void onAllProcessors(size_t count, const std::function<void(size_t)>& work)
 
 } // namespace
 
-bool compileSources(const std::vector<CSource>& sources, const std::set<std::string>& quiet, const std::vector<COptions>& options,
-    const TargetOptions& target, std::vector<std::string>& objects, std::string& messages)
+struct SourceCompiler::State
 {
-    if (sources.empty())
+    std::vector<CSource> sources;
+    std::set<std::string> quiet;
+    std::vector<COptions> options;
+    TargetOptions target;
+    std::string folder;
+    Hashes hashes;
+    std::deque<Keeper> keepers;
+    std::vector<std::string> objects;
+    std::vector<std::string> said;
+    std::vector<size_t> missing;
+
+    bool isQuiet(size_t i) const { return quiet.contains(sources[i].path); }
+};
+
+SourceCompiler::SourceCompiler(
+    std::vector<CSource> sources, std::set<std::string> quiet, std::vector<COptions> options, const TargetOptions& target)
+    : state(std::make_unique<State>())
+{
+    State& all = *state;
+    all.sources = std::move(sources);
+    all.quiet = std::move(quiet);
+    all.options = std::move(options);
+    all.target = target;
+    if (all.sources.empty() || (all.folder = findCacheFolder("objects")).empty())
+    {
+        return;
+    }
+    const bool isFromAnywhere = llvm::all_of(all.sources, [](const CSource& source) { return llvm::sys::path::is_absolute(source.path); });
+    for (const COptions& each : all.options)
+    {
+        all.keepers.emplace_back(all.folder, each, all.target, isFromAnywhere, all.hashes);
+    }
+    all.objects.assign(all.sources.size(), "");
+    all.said.resize(all.sources.size());
+    std::vector<char> isThere(all.sources.size());
+    onAllProcessors(all.sources.size(), [&](size_t i)
+        { isThere[i] = all.keepers[all.sources[i].options].find(all.sources[i].path, all.isQuiet(i), all.objects[i], all.said[i]); });
+    for (size_t i = 0; i < all.sources.size(); ++i)
+    {
+        if (!isThere[i])
+        {
+            all.missing.push_back(i);
+        }
+    }
+}
+
+SourceCompiler::~SourceCompiler() = default;
+
+size_t SourceCompiler::missingCount() const
+{
+    return state->missing.size();
+}
+
+bool SourceCompiler::compile(Progress& progress, std::vector<std::string>& objects, std::string& messages)
+{
+    State& all = *state;
+    if (all.sources.empty())
     {
         return true;
     }
-    const std::string folder = findCacheFolder("objects");
-    if (folder.empty())
+    if (all.folder.empty())
     {
         messages = "there is no folder for object files\n";
         return false;
     }
-    Hashes hashes;
-    const bool isFromAnywhere = llvm::all_of(sources, [](const CSource& source) { return llvm::sys::path::is_absolute(source.path); });
-    std::deque<Keeper> keepers;
-    for (const COptions& each : options)
-    {
-        keepers.emplace_back(folder, each, target, isFromAnywhere, hashes);
-    }
-    objects.assign(sources.size(), "");
-    std::vector<std::string> said(sources.size());
-    // Those that are there already come first, so that the others can be counted.
-    std::vector<char> isThere(sources.size());
-    onAllProcessors(sources.size(), [&](size_t i) { isThere[i] = keepers[sources[i].options].find(sources[i].path, quiet.contains(sources[i].path), objects[i], said[i]); });
-    std::vector<size_t> missing;
-    for (size_t i = 0; i < sources.size(); ++i)
-    {
-        if (!isThere[i])
-        {
-            missing.push_back(i);
-        }
-    }
-    Progress progress(missing.size());
     std::atomic<bool> isGood = true;
-    onAllProcessors(missing.size(),
+    onAllProcessors(all.missing.size(),
         [&](size_t index)
         {
             if (!isGood)
             {
                 return;
             }
-            const size_t i = missing[index];
-            progress.start(sources[i].path);
-            if (!keepers[sources[i].options].compile(sources[i].path, quiet.contains(sources[i].path), objects[i], said[i]))
+            const size_t i = all.missing[index];
+            const std::string& path = all.sources[i].path;
+            progress.start(path);
+            if (!all.keepers[all.sources[i].options].compile(path, all.isQuiet(i), all.objects[i], all.said[i]))
             {
-                said[i] += "tempra: '" + sources[i].path + "' could not be compiled\n";
+                all.said[i] += "tempra: '" + path + "' could not be compiled\n";
                 isGood = false;
             }
         });
-    for (const std::string& text : said)
+    for (const std::string& text : all.said)
     {
         messages += text;
     }
-    if (!missing.empty())
+    objects = all.objects;
+    if (!all.missing.empty())
     {
-        removeUnused(folder); // What nobody used for a long time.
+        removeUnused(all.folder); // What nobody used for a long time.
     }
     return isGood;
 }

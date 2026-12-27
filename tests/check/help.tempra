@@ -1,0 +1,49 @@
+// What the compiler suggests, and the other places that it shows.
+import std.console;
+
+enum Color
+{
+    Red,
+    Green,
+}
+
+struct Point
+{
+    int32 x = 0;
+    int32 width = 0;
+
+    int32 sum() { return x + width; }
+}
+
+void show(int32 number)
+{
+    console.printLine("{number}");
+}
+
+void names(Point point, str text, List<int32> numbers)
+{
+    val length = 3;
+    show(lenght); //! there is nothing named 'lenght' here | did you mean 'length'?
+    show(point.wdith); //! 'Point' has no member named 'wdith' | did you mean 'width'?
+    show(point.sun()); //! 'Point' has no member named 'sun' | did you mean 'sum'?
+    show(cast<int32>(text.size)); //! 'str' has no member named 'size' | write 'length'
+    Color color = .Gren; //! 'Color' has no value named 'Gren' | did you mean 'Green'?
+    shwo(length); //! there is nothing named 'shwo' here | did you mean 'show'?
+    Pont other = point; //! there is no type named 'Pont' | did you mean 'Point'?
+    console.printline(text); //! has no 'printline' | did you mean 'printLine'?
+    ?int32 nothing = nullptr; //! there is nothing named 'nullptr' here | write 'null'
+    int number = 3; //! there is no type named 'int' | write 'int32'
+    numbers.push(3); //! 'List<int32>' has no member named 'push' | write 'add'
+    _ = zzzz; //! there is nothing named 'zzzz' here | check the spelling, or declare it first
+}
+
+void places()
+{
+    val count = 1;
+    count = 2; //! cannot assign to 'count', because it is immutable [immutable] | 'count' is declared here without 'var' | declare 'count' with 'var' instead of 'val'
+    show("3"); //! expected 'int32' | [type-mismatch]
+}
+
+void main()
+{
+}

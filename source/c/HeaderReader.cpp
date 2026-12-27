@@ -187,7 +187,7 @@ const Type* HeaderReader::map(QualType type, std::string& problem)
     }
     if (type->isArrayType())
     {
-        return fail("it is an array without a length");
+        return fail("it is an array of unknown length");
     }
     if (type->isAtomicType())
     {
@@ -208,9 +208,9 @@ const Type* HeaderReader::map(QualType type, std::string& problem)
                 return made;
             }
         }
-        return fail("there is no vector like it here");
+        return fail("Tempra has no vector type like it");
     }
-    return fail(std::format("there is no type like '{}'", type.getAsString()));
+    return fail(std::format("Tempra has no type like '{}'", type.getAsString()));
 }
 
 const Type* HeaderReader::sizeType(QualType type)
@@ -1285,7 +1285,7 @@ void HeaderReader::read(ModuleSet& set)
             report(header, std::format("there is no {} header '{}'", language, header->name),
                 llvm::Triple(options.triple).isOSDarwin() && findMacSdk().empty() && options.sysroot.empty()
                     ? "the headers of macOS come with Xcode; name the folder of its SDK with '--sysroot <folder>'"
-                    : "name the folder it is in with '-I <folder>'");
+                    : "check the name, or name the folder that it is in with '-I<folder>', or with 'includeFolders' in 'project.tempra'");
         }
     }
     if (!isDone && problems.empty())

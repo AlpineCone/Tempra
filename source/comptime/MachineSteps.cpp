@@ -287,7 +287,7 @@ void Machine::leave(const Exit& exit)
         break;
     }
     case ExitKind::Panic: fail(textIn(exit.operand));
-    case ExitKind::Unreachable: fail("it gets to code that cannot be reached");
+    case ExitKind::Unreachable: fail("it reaches code that should never run");
     default: break;
     }
     frame.block = exit.targets[target];

@@ -6,7 +6,7 @@ All examples here are real. Every one of them is compiled and run whenever Tempr
 
 If you would rather learn by building something, take the [tutorials](tutorials/README.md): ten real programs, from a calculator for a restaurant bill to a game. They start from zero as well, and lead back here where a chapter explains more.
 
-Two more pages help later. The [reference](reference.md) has every rule of the language in one place, and the [standard library](library/README.md) lists every type and function that comes with it.
+Three more pages help later. [Errors explained](errors.md) has each kind of error that the compiler finds, with an example and how to do it right. The [reference](reference.md) has every rule of the language in one place, and the [standard library](library/README.md) lists every type and function that comes with it.
 
 1. [First steps](#first-steps)
 2. [Values and variables](#values-and-variables)
@@ -72,6 +72,7 @@ These commands are enough for a long time:
 | `tempra build -O2 hello.tempra` | Builds a fast one |
 | `tempra check hello.tempra` | Only looks for errors |
 | `tempra format hello.tempra` | Puts the code into the usual style |
+| `tempra explain immutable` | Explains the kind of an error, with an example and how to do it right |
 | `tempra version` | Says which version of Tempra this is |
 | `tempra upgrade` | Gets the newest one |
 
@@ -117,10 +118,24 @@ If you try to change a `val`, the compiler says so before the program ever runs:
 
 ```tempra
 val count = 1;
-count = 5; // Error: cannot assign to this: 'count' is immutable
+count = 5; // Error: cannot assign to 'count', because it is immutable
 ```
 
 That is on purpose. Most values never change, and whoever reads the code later can see at once which ones do.
+
+A message of the compiler has more than that. It shows the code, points at other places that have to do with the error, and says what to write instead:
+
+```text
+hello.tempra:4:5: error: cannot assign to 'count', because it is immutable [immutable]
+  3 |     val count = 1;
+    |         ----- 'count' is declared here without 'var'
+  4 |     count = 5;
+    |     ^^^^^
+    = help: declare 'count' with 'var' instead of 'val'
+1 error; 'tempra explain immutable' says more
+```
+
+If that does not make it clear, `tempra explain immutable` tells the rule behind it, with an example. The word is the one in brackets.
 
 Instead of `val` and `var` you can write the type. Without `var` in front, it cannot change either:
 
@@ -178,7 +193,7 @@ If you forget it, the compiler does not guess:
 
 ```tempra
 int64 large = 7;
-int32 small = large; // Error: expected an int32, found an int64
+int32 small = large; // Error: expected 'int32', found 'int64'
 ```
 
 A `cast` checks the number. `cast<int8>(300)` would stop the program, because an `int8` ends at 127.
@@ -1010,7 +1025,7 @@ import std.files;
 
 void main()
 {
-    files.delete("old.txt"); // Error: this call can fail, and its error is not handled
+    files.delete("old.txt"); // Error: this call can fail, but its error is not handled
 }
 ```
 
@@ -1056,7 +1071,7 @@ If you give a value to another variable, it has a new owner. It *moves*:
 val first = string("Ada");
 val second = first;
 console.printLine(second);
-console.printLine(first); // Error: 'first' was given away
+console.printLine(first); // Error: 'first' was moved
 ```
 
 There was only ever one text, and now `second` has it. If you want two, say so:
@@ -1109,7 +1124,7 @@ The second rule says that nobody may change a value while somebody else looks at
 ```tempra
 var List<string> names = ["Ada", "Bob"];
 val first = &names[0];
-names.add("Cleo"); // Error: 'names' cannot be borrowed again here
+names.add("Cleo"); // Error: 'names' cannot be changed here, because it is borrowed
 console.printLine("{*first}");
 ```
 
@@ -1153,9 +1168,9 @@ These errors are new to most people. Nearly all of them go away in one of these 
 
 | The message says | What helps |
 |---|---|
-| it was given away | Use it before that line, or give away a copy: `clone()` for a text, `toList()` for a list of simple values |
-| it belongs to the caller and cannot be given away | Take the parameter with `own`, or copy it |
-| it cannot be borrowed again | Finish what you do with the first pointer, and then make the change |
+| it was moved | Use it before that line, or pass on a copy: `clone()` for a text, `toList()` for a list of simple values |
+| it is borrowed from the caller and cannot be moved | Take the parameter with `own`, or copy it |
+| it cannot be changed or used, because it is borrowed | Finish what you do with the pointer first, and then make the change |
 | the result would point to something that ends | Return a value of its own, such as `string(...)` |
 
 > **C++:** These are the rules that good C++ follows anyway: `std::unique_ptr` for owners, references for everybody else, and no reference that outlives its target. The difference is that they are checked. A move leaves nothing behind that you could use by mistake, and there is no `std::move` to write.
@@ -1730,7 +1745,7 @@ import std.threads;
 void main()
 {
     var total = 0;
-    threads.forEachIndex(100, (index) => { total += 1; }); // Error: several threads run this function at once, and it changes 'total'
+    threads.forEachIndex(100, (index) => { total += 1; }); // Error: several threads run this function at once, but it changes 'total'
 }
 ```
 

@@ -166,17 +166,22 @@ public struct Panel
     }
 }
 
-/// Finds '3/57' in 'compiling [3/57] source/shapes.c', which the compiler writes for each C and C++ file.
+/// Finds '3/57' in '[3/57] source/shapes.c', which the compiler writes for each file. Older versions begin
+/// the line with 'compiling'.
 public ?str progressIn(str line)
 {
-    val start = "compiling [";
-    if (!line.startsWith(start))
+    val old = "compiling ";
+    val step = if (line.startsWith(old)) line[old.length..] else line;
+    if (!step.startsWith("["))
     {
         return null;
     }
-    val rest = line[start.length..];
-    val end = rest.find("] ") ?? return null;
-    return rest[..end];
+    val end = step.find("] ") ?? return null;
+    val count = step[1..end];
+    val slash = count.find("/") ?? return null;
+    _ = count[..slash].parse<usize>() catch (_) return null;
+    _ = count[slash + 1..].parse<usize>() catch (_) return null;
+    return count;
 }
 
 /// Finds the place in a message such as 'main.tempra:3:5: error: ...'.
@@ -206,10 +211,11 @@ test "places in messages"
 
 test "files that are compiled"
 {
-    expect((progressIn("compiling [3/57] source/shapes.c") ?? "") == "3/57");
+    expect((progressIn("[3/57] source/shapes.c") ?? "") == "3/57" && (progressIn("compiling [3/57] source/shapes.c") ?? "") == "3/57");
+    expect(progressIn("[a/b] c") == null && progressIn("[1, 2] ") == null);
     expect(progressIn("compiling the system library") == null && progressIn("built build/O0/shapes") == null);
     var shown = Panel {};
-    shown.addOutput("compiling [1/2] a.c\ncompiling [2/2] b.c\n", "/a");
+    shown.addOutput("[1/2] a.c\n[2/2] b.c\n", "/a");
     expect(shown.progress == "2/2" && shown.output.items.length == 2 && shown.output.items[0].kind == .Step);
     shown.finishOutput("/a");
     expect(shown.progress.isEmpty);

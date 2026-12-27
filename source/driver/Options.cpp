@@ -8,9 +8,11 @@
 #include <llvm/ADT/StringSwitch.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
+#include <llvm/Support/Process.h>
 #include <llvm/TargetParser/Host.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -36,15 +38,35 @@ KeptErrors::~KeptErrors()
     keptErrors = outer;
 }
 
-bool fail(const std::string& message)
+bool fail(const std::string& message, const std::string& help)
 {
     if (keptErrors != nullptr)
     {
-        keptErrors->text += (keptErrors->text.empty() ? "" : "\n") + message;
+        keptErrors->text += (keptErrors->text.empty() ? "" : "\n") + message + (help.empty() ? "" : "; " + help);
         return false;
     }
-    std::cerr << "tempra: " << message << (message.ends_with('\n') ? "" : "\n");
+    std::cerr << (showsColors() ? "\x1b[1;31mtempra:\x1b[0m " : "tempra: ") << message << (message.ends_with('\n') ? "" : "\n");
+    if (!help.empty())
+    {
+        std::cerr << (showsColors() ? "  \x1b[36mhelp:\x1b[0m " : "  help: ") << help << "\n";
+    }
     return false;
+}
+
+bool showsColors()
+{
+    static const bool result = []
+    {
+        const char* const isUnwanted = std::getenv("NO_COLOR"); // See no-color.org.
+        if ((isUnwanted != nullptr && *isUnwanted != '\0') || !llvm::sys::Process::StandardErrIsDisplayed() ||
+            !llvm::sys::Process::StandardErrHasColors())
+        {
+            return false;
+        }
+        llvm::sys::Process::UseANSIEscapeCodes(true); // Old consoles of Windows need this.
+        return true;
+    }();
+    return result;
 }
 
 bool readFile(const std::string& path, std::string& text)
@@ -130,6 +152,41 @@ std::optional<Optimization> levelOf(const std::string& argument)
         .Case("-Os", Optimization::Small)
         .Case("-Oz", Optimization::Smallest)
         .Default(std::nullopt);
+}
+
+/// The options that have a value, each with one.
+constexpr std::pair<std::string_view, std::string_view> OptionsWithValue[] = {{"-o", "-o program"}, {"--emit", "--emit static-library"},
+    {"--target", "--target arm64-linux"}, {"--cpu", "--cpu native"}, {"--overflow", "--overflow wrap"}, {"--sysroot", "--sysroot folder"},
+    {"--linker-script", "--linker-script device.ld"}, {"--runner", "--runner qemu-aarch64"}, {"--framework", "--framework Cocoa"},
+    {"--warnings", "--warnings all"}};
+
+std::string exampleOf(std::string_view name)
+{
+    return std::string(std::ranges::find(OptionsWithValue, name, &std::pair<std::string_view, std::string_view>::first)->second);
+}
+
+/// What someone may have meant with an option that does not exist.
+std::string nearestOption(llvm::StringRef name)
+{
+    constexpr std::string_view others[] = {"-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-g", "--strip", "--dynamic", "--warnings-as-errors",
+        "--no-console", "--progress", "--no-progress"};
+    std::string_view nearest;
+    unsigned distance = name.size() < 5 ? 2 : 4;
+    const auto look = [&](std::string_view each)
+    {
+        if (const unsigned found = name.edit_distance(each, true, distance); found < distance)
+        {
+            nearest = each;
+            distance = found;
+        }
+    };
+    if (name == "--release" || name == "--optimize")
+    {
+        return "write '-O2' for a fast program";
+    }
+    std::ranges::for_each(others, look);
+    std::ranges::for_each(OptionsWithValue, look, &std::pair<std::string_view, std::string_view>::first);
+    return nearest.empty() ? "'tempra help' lists all options" : "did you mean '" + std::string(nearest) + "'?";
 }
 
 } // namespace
@@ -226,7 +283,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             }
             else if (!options.source.empty())
             {
-                return fail("a program starts with one Tempra file, which imports the others");
+                return fail("only one Tempra file can be given, but '" + options.source + "' and '" + argument + "' were",
+                    "name the file with 'main'; the others become part of the program when it imports them");
             }
             else if (runs)
             {
@@ -264,6 +322,11 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             options.warningsAreErrors = true;
             continue;
         }
+        if (argument == "--progress" || argument == "--no-progress")
+        {
+            options.showsProgress = argument == "--progress";
+            continue;
+        }
         if (argument == "--no-console")
         {
             options.hasConsole = false;
@@ -282,16 +345,19 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         // The other options have a value, as `--name value` or `--name=value`.
         const size_t equals = argument.find('=');
         const std::string name = argument.substr(0, equals);
-        constexpr std::string_view known[] = {
-            "-o", "--emit", "--target", "--cpu", "--overflow", "--sysroot", "--linker-script", "--runner", "--framework", "--warnings"};
-        if (std::ranges::find(known, name) == std::end(known) || (runs && (name == "-o" || name == "--emit")) ||
-            (!runs && name == "--runner"))
+        const bool isKnown = std::ranges::contains(OptionsWithValue, name, &std::pair<std::string_view, std::string_view>::first);
+        if (isKnown && ((runs && (name == "-o" || name == "--emit")) || (!runs && name == "--runner")))
         {
-            return fail("unknown option '" + argument + "'");
+            return fail("the option '" + name + "' cannot be used with this command",
+                runs ? "use it with 'tempra build'" : "use it with 'tempra run' or 'tempra test'");
+        }
+        if (!isKnown)
+        {
+            return fail("unknown option '" + argument + "'", nearestOption(name));
         }
         if (equals == std::string::npos && i + 1 == arguments.size())
         {
-            return fail("'" + name + "' needs a value");
+            return fail("the option '" + name + "' needs a value", "write it behind the option, as in '" + exampleOf(name) + "'");
         }
         const std::string value = equals != std::string::npos ? argument.substr(equals + 1) : arguments[++i];
         if (name == "-o")
@@ -303,7 +369,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             const auto kind = kindOf(value);
             if (!kind)
             {
-                return fail("'--emit' takes executable, static-library, shared-library, object, assembly or llvm, not '" + value + "'");
+                return fail(
+                    "'--emit' cannot make '" + value + "'", "use executable, static-library, shared-library, object, assembly or llvm");
             }
             options.target.kind = *kind;
         }
@@ -320,7 +387,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         {
             if (value != "stop" && value != "wrap")
             {
-                return fail("'--overflow' takes stop or wrap, not '" + value + "'");
+                return fail("'--overflow' does not know '" + value + "'",
+                    "use 'stop' to stop the program when a number gets too large, or 'wrap' to go on with the lowest bits");
             }
             checksOverflow = value == "stop";
         }
@@ -329,7 +397,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             options.warnings = warningLevelOf(value);
             if (!options.warnings)
             {
-                return fail("'--warnings' takes none, usual or all, not '" + value + "'");
+                return fail("'--warnings' does not know the level '" + value + "'", "use none, usual or all");
             }
         }
         else if (name == "--sysroot")
@@ -351,7 +419,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     }
     if (!options.source.empty() && !options.outputNames.empty())
     {
-        return fail("'" + options.outputNames[0] + "' is not a Tempra file; those end in '.tempra'");
+        return fail("'" + options.outputNames[0] + "' is not a file that the compiler knows",
+            "Tempra files end in '.tempra', and those of C and C++ in '.c' or '.cpp'");
     }
     if (options.source.empty() && options.outputNames.empty() && !options.cSources.empty())
     {
@@ -364,7 +433,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     {
         if (!options.output.empty() || options.target.kind != OutputKind::Executable)
         {
-            return fail("the outputs of a project are described in 'project.tempra', so '-o' and '--emit' need a file");
+            return fail("'-o' and '--emit' need a file",
+                "name a file, as in 'tempra build main.tempra -o main', or describe the outputs of the project in 'project.tempra'");
         }
         return true;
     }
@@ -385,22 +455,24 @@ bool checkOptions(const Options& options)
     {
         if (isObject && (kind != OutputKind::Object || options.cSources.size() != 1 || !options.objects.empty() || !options.libraries.empty()))
         {
-            return fail(kind == OutputKind::Object ? "an object file is made from one C file, without others and without libraries"
-                                                   : "C files can become an object, a library or a program");
+            return fail(kind == OutputKind::Object ? "an object file is made from exactly one C file, without libraries"
+                                                   : "C files cannot become assembly or LLVM code",
+                kind == OutputKind::Object ? "name only one file, or make a library with '--emit static-library'"
+                                           : "use '--emit object', or build a program or a library");
         }
     }
     else if (isObject && !(options.cSources.empty() && options.objects.empty() && options.libraries.empty()))
     {
-        return fail("C files and libraries cannot be part of one object file");
+        return fail("an object file cannot contain C files or libraries", "use '--emit static-library', or build them on their own");
     }
     if (kind == OutputKind::StaticLibrary &&
         std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".so", ".dylib"}); }))
     {
-        return fail("a static library cannot contain a shared one; name that where the program is linked");
+        return fail("a static library cannot contain a shared one", "name the shared library when you build the program that uses it");
     }
     if (kind == OutputKind::SharedLibrary && isWeb(llvm::Triple(tripleOf(options))))
     {
-        return fail("programs for the web cannot load libraries; use a static one");
+        return fail("programs for the web cannot load shared libraries", "use '--emit static-library'");
     }
     const bool hasScript = std::ranges::any_of(options.objects, [](const std::string& path) { return hasEnding(path, {".js"}); });
     if (hasScript && (kind != OutputKind::Executable || !isWeb(llvm::Triple(tripleOf(options)))))
@@ -409,7 +481,8 @@ bool checkOptions(const Options& options)
     }
     if (!options.linkerScript.empty() && !llvm::Triple(tripleOf(options)).isOSBinFormatELF())
     {
-        return fail("linker scripts are only for Linux and for programs without an operating system");
+        return fail("linker scripts are only for Linux and for programs without an operating system",
+            "leave out '--linker-script' for this target");
     }
     return true;
 }

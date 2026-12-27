@@ -231,10 +231,14 @@ You know all 4 cards now. It took 5 tries.
 ```
 ```console
 $ tempra check cards.tempra
-cards.tempra:49:34: error: 'card' was given away in line 48
+cards.tempra:49:34: error: 'card' was moved in line 48 [moved-value]
+  48 |             stack.add(card);
+     |             --------------- 'card' is moved here
   49 |             console.printLine("'{card.question}' comes again.");
      |                                  ^^^^^^^^^^^^^
+     = note: a value has one owner; to assign it, to return it or to pass it to an 'own' parameter moves it
      = help: make a copy there, or borrow it with '&'
+1 error; 'tempra explain moved-value' says more
 ```
 
 This is called *ownership*, and it is why Tempra programs neither leak memory nor use something that is gone. The solution here is to swap the two lines.

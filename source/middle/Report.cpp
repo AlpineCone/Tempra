@@ -8,13 +8,14 @@
 namespace tempra
 {
 
-void report(const Graph& graph, SourceRange range, std::string message, std::string hint)
+Report report(const Graph& graph, SourceRange range, std::string message, std::string hint)
 {
     Diagnostics& diagnostics = graph.function->module->diagnostics;
     if (!diagnostics.hasErrorAt(range))
     {
-        diagnostics.error(range, std::move(message), std::move(hint));
+        return diagnostics.error(range, std::move(message), std::move(hint));
     }
+    return Report();
 }
 
 uint32_t lineOf(const Graph& graph, SourceRange range)
@@ -79,6 +80,19 @@ std::string quotedName(const Graph& graph, const Place& place)
 {
     const std::string name = nameOf(graph, place);
     return name.empty() ? "this value" : std::format("'{}'", name);
+}
+
+std::string copyOf(const Graph& graph, const Place& place, const Type* type)
+{
+    const std::string name = nameOf(graph, place);
+    if (name.empty() || type == nullptr || !type->is(TypeKind::Struct))
+    {
+        return {};
+    }
+    const std::string_view kind = type->structure->name;
+    return kind == "string"         ? std::format("'{}.clone()'", name)
+        : kind.starts_with("List<") ? std::format("'{}.toList()'", name)
+                                    : std::string();
 }
 
 } // namespace tempra

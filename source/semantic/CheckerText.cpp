@@ -78,7 +78,7 @@ const Checker::TextPieces& Checker::piecesOf(const LiteralExpr& node)
             else
             {
                 fail({at + 1, static_cast<uint32_t>(next)}, "this line starts further left than the closing quotes",
-                    "move the closing '\"\"\"' to the left");
+                    "indent the line, or move the closing '\"\"\"' to the left; what stands in front of it is not part of the text");
             }
             continue;
         }
@@ -99,7 +99,7 @@ const Checker::TextPieces& Checker::piecesOf(const LiteralExpr& node)
         }
         if (c == '}')
         {
-            fail({at, at + 1}, "this '}' has no '{' before it", "write '}}' for a brace in the text");
+            fail({at, at + 1}, "this '}' has no matching '{'", "write '}}' for a brace in the text");
         }
         else if (c == '{')
         {
@@ -249,11 +249,11 @@ bool Checker::allowsOptions(const Expr* value, const TextPiece& piece)
     }
     else if (piece.alignment == 4 && !type->is(TypeKind::Integer) && !type->is(TypeKind::Float))
     {
-        problem = "only numbers are filled up with zeros";
+        problem = "only numbers can be filled up with zeros";
     }
     else if (piece.precision >= 0 && !type->is(TypeKind::Float))
     {
-        problem = "only a number with a fraction has a precision";
+        problem = "only numbers with a fraction can have a precision";
     }
     else if (piece.notation == 3 && !type->is(TypeKind::Float))
     {
@@ -265,7 +265,9 @@ bool Checker::allowsOptions(const Expr* value, const TextPiece& piece)
     }
     if (problem != nullptr)
     {
-        errorWithHint(piece.range, problem, std::format("this value has the type '{}'", toString(value->type)));
+        errorWithHint(piece.range, problem, "remove this option")
+            .note("the value has the type '{}'", toString(value->type))
+            .explain("text-format");
     }
     return problem == nullptr;
 }
@@ -304,28 +306,29 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
     }
     if (!isWritable(type))
     {
-        std::string hint = std::format("declare 'Formattable' on '{}', and give it a method 'format'", toString(type));
+        std::string hint = std::format(
+            "declare the interface 'Formattable' on '{}', and give it the method 'format', or write its fields one by one", toString(type));
         if (type->is(TypeKind::Pointer))
         {
-            hint = "write '*' before it for the value it points to";
+            hint = std::format("write '*{}' for the value that it points to", shown(range));
         }
         else if (type->is(TypeKind::Parameter))
         {
-            hint = std::format("write '{} : Formattable' where it is declared", toString(type));
+            hint = std::format("write '{} : Formattable' where the parameter is declared", toString(type));
         }
         else if (type->is(TypeKind::Result))
         {
-            hint = "it can be an error; write 'try' before it or 'catch' after it";
+            hint = "write 'try' before it to pass the error on, or 'catch (e) ...' after it to handle the error";
         }
         else if (type->is(TypeKind::Void) || type->is(TypeKind::Never))
         {
-            hint = "it gives no value";
+            hint = "use a function that returns something";
         }
         else if (infoOf(type) == nullptr)
         {
             hint = "";
         }
-        errorWithHint(range, std::format("{} cannot be written as text", quoted(type)), hint);
+        errorWithHint(range, std::format("{} cannot be written as text", quoted(type)), hint).explain("text-format");
         return nullptr;
     }
     switch (type->kind)
@@ -398,7 +401,7 @@ Expr* Checker::checkFormatCall(const CallExpr& node, Expr* base, const Type* typ
     const SourceRange range = rangeOf(&node);
     if (node.arguments.size() != 2)
     {
-        error(range, "'format' takes two arguments, a '*var TextWriter' and the 'FormatOptions'");
+        error(range, "'format' takes two arguments").help("write '(*var TextWriter writer, FormatOptions options)'").explain("text-format");
         return errorExpr(range);
     }
     const Type* writerType = types.interfacePointer(coreType("TextWriter"), true);

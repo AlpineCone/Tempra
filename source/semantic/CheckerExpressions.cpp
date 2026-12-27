@@ -53,10 +53,10 @@ Expr* Checker::checkExpr(const Node* node, const Type* wanted)
     case NodeKind::NameExpr: return checkName(*as<NameExpr>(node));
     case NodeKind::ThisExpr: return thisValue(range);
     case NodeKind::BaseExpr:
-        errorWithHint(range, "'base' cannot stand alone", "it calls a method of the base class, as in 'base.draw()'");
+        errorWithHint(range, "'base' cannot be used alone", "call a method of the base class, as in 'base.draw()'");
         return errorExpr(range);
     case NodeKind::VarArgument:
-        errorWithHint(range, "'var' stands only before an argument of a call", "leave it out");
+        errorWithHint(range, "'var' is allowed only before an argument of a call", "remove 'var'");
         return errorExpr(range);
     case NodeKind::NewExpr: return checkNew(*as<NewExpr>(node), wanted);
     case NodeKind::MemberExpr: return checkMember(*as<MemberExpr>(node));
@@ -110,7 +110,9 @@ Expr* Checker::checkLambda(const LambdaExpr& node, const Type* wanted)
     std::vector<const Type*> parameters;
     if (wanted != nullptr && !wanted->isError() && !wanted->is(TypeKind::Function))
     {
-        error(rangeOf(&node), "expected {}, found a function", withArticle(wanted));
+        error(rangeOf(&node), "expected {}, found a function", quoted(wanted))
+            .help("call the function with '(...)' if you want its result")
+            .explain("type-mismatch");
         return errorExpr(rangeOf(&node));
     }
     if (wanted == nullptr || wanted->isError())
@@ -119,8 +121,9 @@ Expr* Checker::checkLambda(const LambdaExpr& node, const Type* wanted)
     }
     if (wanted->parameters.size() != node.parameters.size())
     {
-        error(rangeOf(&node), "this function has {} parameter{}, and the one that is needed here has {}", node.parameters.size(),
-            node.parameters.size() == 1 ? "" : "s", wanted->parameters.size());
+        error(rangeOf(&node), "this function has {} parameter{}, but one with {} is needed here", node.parameters.size(),
+            node.parameters.size() == 1 ? "" : "s", wanted->parameters.size())
+            .explain("wrong-arguments");
         return errorExpr(rangeOf(&node));
     }
     parameters.assign(wanted->parameters.begin(), wanted->parameters.end());
@@ -207,8 +210,9 @@ bool Checker::declareLambda(Function& function, const LambdaExpr& node, const st
             const Type* known = i < parameters.size() ? parameters[i] : nullptr;
             if (known == nullptr)
             {
-                errorWithHint(rangeOf(parameter.name), std::format("the type of '{}' is not known here", parameter.name.text),
-                    std::format("write it, as in '(int32 {}) => ...'", parameter.name.text));
+                errorWithHint(rangeOf(parameter.name), std::format("the type of '{}' cannot be inferred here", parameter.name.text),
+                    std::format("write it, as in '(int32 {}) => ...'", parameter.name.text))
+                    .explain("cannot-infer");
                 return false;
             }
             Local* local = program.arena.create<Local>();
@@ -225,7 +229,9 @@ bool Checker::declareLambda(Function& function, const LambdaExpr& node, const st
         const Local* local = function.parameters.back();
         if (local->name != "_" && findLocal(local->name) != nullptr)
         {
-            error(local->range, "'{}' is already declared around this function", local->name);
+            error(local->range, "'{}' is already declared around this function", local->name)
+                .help("choose another name")
+                .explain("duplicate-name");
         }
     }
     return true;
@@ -236,8 +242,9 @@ Expr* Checker::thisValue(SourceRange range, bool isBase)
     Local* self = findLocal("this");
     if (self == nullptr)
     {
-        errorWithHint(range, "there is no object here that 'this' could mean",
-            body.function != nullptr && body.function->isStatic ? "a static method works without one" : "");
+        errorWithHint(range, "'this' has no meaning here, because there is no object",
+            body.function != nullptr && body.function->isStatic ? "remove 'static' from the method, or pass the object as a parameter"
+                                                                : "'this' can be used only in methods and constructors of a type");
         return errorExpr(range);
     }
     if (!isUsable(self, range))
@@ -250,7 +257,9 @@ Expr* Checker::thisValue(SourceRange range, bool isBase)
         const StructInfo* base = type->is(TypeKind::Struct) ? type->structure->base : nullptr;
         if (base == nullptr)
         {
-            error(range, "{} has no base class", quoted(type));
+            error(range, "{} has no base class", quoted(type))
+                .help("name one behind it, as in 'class Circle : Shape'")
+                .explain("base-class");
             return errorExpr(range);
         }
         type = base->type;
@@ -296,12 +305,13 @@ Expr* Checker::checkVariant(const Name& name, const Type* type, const CallExpr* 
     {
         if (type != nullptr)
         {
-            error(range, "expected {}, found the value '.{}' of an enum", withArticle(type), name.text);
+            error(range, "expected {}, found the value '.{}' of an enum", quoted(type), name.text).explain("type-mismatch");
         }
         else
         {
-            errorWithHint(range, std::format("the enum of '.{}' is not known here", name.text),
-                std::format("write its name, as in 'Color.{}'", name.text));
+            errorWithHint(range, std::format("the enum of '.{}' cannot be inferred here", name.text),
+                std::format("write its name in front, as in 'Color.{}'", name.text))
+                .explain("cannot-infer");
         }
         return checkData();
     }
@@ -317,12 +327,14 @@ Expr* Checker::checkVariant(const Name& name, const Type* type, const CallExpr* 
     {
         if (variant.payload.empty())
         {
-            errorWithHint(range, std::format("'{}' has no data", name.text), "leave out the parentheses");
+            errorWithHint(range, std::format("'{}' holds no data", name.text), "remove the parentheses");
         }
         else
         {
-            error(range, "'{}' has {} value{} of data, and {} are given", name.text, variant.payload.size(),
-                variant.payload.size() == 1 ? "" : "s", given);
+            error(range, "'{}' holds {} value{}, but {} are given", name.text, variant.payload.size(),
+                variant.payload.size() == 1 ? "" : "s", given)
+                .help("give one argument for each value")
+                .explain("wrong-arguments");
         }
         return checkData();
     }
@@ -355,14 +367,17 @@ int Checker::findVariant(const EnumInfo& info, const Name& name)
         }
         if (found >= 0)
         {
-            error(rangeOf(name), "'{}' is an error of more than one enum here", name.text);
+            error(rangeOf(name), "more than one enum here has an error named '{}'", name.text)
+                .help("write the name of the enum in front, as in 'LoadError.{}'", name.text);
             return -1;
         }
         found = static_cast<int>(i);
     }
     if (found < 0)
     {
-        error(rangeOf(name), "'{}' has no value '{}'", info.name, name.text);
+        error(rangeOf(name), "'{}' has no value named '{}'", info.name, name.text)
+            .helpText(meantVariant(info, name.text))
+            .explain("unknown-member");
     }
     else
     {
@@ -382,7 +397,7 @@ Expr* Checker::checkTry(const UnaryExpr& node, const Type* wanted)
     }
     if (!value->type->is(TypeKind::Result))
     {
-        errorWithHint(range, "this cannot fail", "leave out 'try'");
+        errorWithHint(range, "this cannot fail, so 'try' has no effect", "remove 'try'").explain("cannot-fail");
         return errorExpr(range);
     }
     if (!passError(value->type->failure, range))
@@ -400,7 +415,9 @@ Expr* Checker::checkCatch(const CatchExpr& node, const Type* wanted)
     const bool isResult = type->is(TypeKind::Result);
     if (!isResult && !type->isError())
     {
-        error(value->range, "this cannot fail, so there is nothing to catch");
+        error(value->range, "this cannot fail, so there is no error to catch")
+            .help("remove 'catch' and what follows it")
+            .explain("cannot-fail");
     }
     const Type* success = isResult ? type->element : types.error;
     Expr* result = make(ExprKind::Catch, success, range, value);
@@ -419,8 +436,10 @@ Expr* Checker::checkCatch(const CatchExpr& node, const Type* wanted)
             result->body = checkBlock(*block);
             if (body.isReachable && isResult && !success->is(TypeKind::Void) && !success->isError())
             {
-                errorWithHint(rangeOf(node.fallback), "this block must not reach its end, because a value is needed",
-                    "leave it with 'return', 'fail', 'break' or 'continue'");
+                errorWithHint(rangeOf(node.fallback), "this block must provide a value or leave",
+                    "end it with 'return', 'fail', 'break' or 'continue'")
+                    .note("a value is needed when the call fails, and a block has none")
+                    .explain("unhandled-error");
             }
         });
     body.locals.resize(scope);
@@ -465,8 +484,9 @@ bool Checker::isUsable(Local* local, SourceRange range)
         }
         return true;
     }
-    errorWithHint(range, std::format("'{}' is known only when the program runs", local->name),
-        "a constant can use what is declared with 'comptime val'");
+    errorWithHint(
+        range, std::format("'{}' is known only while the program runs", local->name), "declare it with 'comptime val' to use it here")
+        .explain("compile-time");
     return false;
 }
 
@@ -481,7 +501,7 @@ Expr* Checker::checkName(const NameExpr& node)
     }
     if (name == "_")
     {
-        error(range, "'_' has no value");
+        error(range, "'_' has no value").help("give it a name if you need the value");
         return errorExpr(range);
     }
     if (Local* local = findLocal(name))
@@ -505,7 +525,7 @@ Expr* Checker::checkName(const NameExpr& node)
     }
     if (isBuiltinFunction(name))
     {
-        error(range, "'{}' is built in and can only be called", name);
+        error(range, "'{}' is a built-in function and must be called", name).help("write '{}(...)'", name);
         return errorExpr(range);
     }
     if (const GenericArgument* argument = findArgument(name))
@@ -513,7 +533,7 @@ Expr* Checker::checkName(const NameExpr& node)
         noteArgument(node.name, *argument);
         if (argument->value == nullptr)
         {
-            error(range, "'{}' is a type, and a value is needed here", name);
+            error(range, "expected a value, found the type '{}'", name).explain("not-a-value");
             return errorExpr(range);
         }
         Expr* copy = program.arena.create<Expr>(*argument->value);
@@ -528,8 +548,11 @@ Expr* Checker::checkName(const NameExpr& node)
             noteSymbol(node.name, *common, coreModuleOf(name));
             return symbolValue(*common, node.name, &node, node.arguments);
         }
-        types.find(name) != nullptr ? error(range, "'{}' is a type, and a value is needed here", name)
-                                    : error(range, "there is no '{}' here", name);
+        types.find(name) != nullptr
+            ? error(range, "expected a value, found the type '{}'", name)
+                  .help("a type is no value; write 'typeName<{}>()' for its name, or 'cast<{}>(...)' to convert one", name, name)
+                  .explain("not-a-value")
+            : error(range, "there is nothing named '{}' here", name).helpText(meantName(name)).explain("unknown-name");
         return errorExpr(range);
     }
     noteSymbol(node.name, found->second, module);
@@ -541,8 +564,9 @@ Expr* Checker::symbolValue(Symbol& symbol, const Name& name, const Node* node, L
     const SourceRange range = rangeOf(node);
     if (symbol.functions.size() > 1)
     {
-        errorWithHint(range, std::format("there are {} functions named '{}'", symbol.functions.size(), name.text),
-            "write a short function that calls the right one");
+        errorWithHint(range, std::format("'{}' is ambiguous here, because {} functions have this name", name.text, symbol.functions.size()),
+            std::format("write a short function that calls the right one, as in '(x) => {}(x)'", name.text))
+            .explain("ambiguous-call");
         return errorExpr(range);
     }
     if (!symbol.functions.empty())
@@ -552,7 +576,9 @@ Expr* Checker::symbolValue(Symbol& symbol, const Name& name, const Node* node, L
     }
     if (!arguments.empty() && symbol.generic == nullptr)
     {
-        error(range, "'{}' takes no type arguments", name.text);
+        error(range, "'{}' is not generic, so it takes no type arguments", name.text)
+            .help("remove the types between '<' and '>'")
+            .explain("generic-arguments");
         return errorExpr(range);
     }
     if (symbol.global != nullptr)
@@ -575,11 +601,13 @@ Expr* Checker::symbolValue(Symbol& symbol, const Name& name, const Node* node, L
     {
         return errorExpr(range);
     }
-    error(range, "'{}' is a {}, and a value is needed here", name.text,
+    error(range, "expected a value, found the {} '{}'",
         symbol.import != nullptr                                ? "module"
             : symbol.scope != nullptr && symbol.type == nullptr ? "namespace"
             : symbol.genericInCpp != nullptr                    ? "template"
-                                                                : "type");
+                                                                : "type",
+        name.text)
+        .explain("not-a-value");
     return errorExpr(range);
 }
 
@@ -601,8 +629,9 @@ Expr* Checker::functionValue(Function& function, SourceRange range, bool isCalle
         // Its errors are known only after its body.
         if (function.check == State::Busy || bodyDepth > 200)
         {
-            errorWithHint(range, std::format("the errors of '{}' depend on this call", function.name),
-                "name its error type, as in 'ParseError!int32'");
+            errorWithHint(range, std::format("the errors of '{}' cannot be inferred, because it calls itself", function.name),
+                "name its error type, as in 'ParseError!int32'")
+                .explain("cannot-infer");
             return errorExpr(range);
         }
         checkBody(function);
@@ -618,28 +647,34 @@ Expr* Checker::functionValue(Function& function, SourceRange range, bool isCalle
     }
     if (!isCalled && function.isVariadic)
     {
-        error(range, "a function with '...' can only be called");
+        error(range, "a function with '...' can only be called").help("write a short function that calls it");
         return errorExpr(range);
     }
     if (!isCalled && std::ranges::any_of(function.parameters, [](const Local* each) { return each->isSent || each->isShared; }))
     {
-        error(range, "other threads use an argument of '{}', and its type does not show that, so it can only be called", function.name);
+        error(range, "'{}' can only be called", function.name)
+            .help("write a short function that calls it")
+            .note("other threads use one of its arguments, and the type of a function does not show that")
+            .explain("thread-safety");
         return errorExpr(range);
     }
     if (!isCalled && function.made != nullptr)
     {
-        errorWithHint(range, std::format("'{}' gives an object of C++, so it can only be called", function.name),
-            "write a short function that calls it");
+        errorWithHint(range, std::format("'{}' can only be called", function.name), "write a short function that calls it")
+            .note("it returns an object of C++");
         return errorExpr(range);
     }
     if (!isCalled && function.isUnsafe && !body.inUnsafe && !isVouchedFor(function))
     {
-        errorWithHint(range, std::format("'{}' is unsafe, and its type does not show that", function.name), "write 'unsafe' before it");
+        errorWithHint(
+            range, std::format("'{}' is unsafe, and the type of a function does not show that", function.name), "write 'unsafe' before it")
+            .explain("unsafe-code");
     }
     if (function.success->is(TypeKind::Type) && (!isCalled || !body.buildsType))
     {
-        errorWithHint(range, std::format("'{}' builds a type, and a type is no value here", function.name),
-            std::format("write 'type Name = comptime {}(...);' outside of all functions", function.name));
+        errorWithHint(range, std::format("'{}' builds a type, so it cannot be used as a value", function.name),
+            std::format("write 'type Name = comptime {}(...);' outside of all functions", function.name))
+            .explain("compile-time");
         return errorExpr(range);
     }
     Expr* value = make(ExprKind::Function, function.type, range);
@@ -652,7 +687,7 @@ Expr* Checker::globalValue(Global& global, SourceRange range)
     resolveGlobal(global);
     if (global.state != State::Done)
     {
-        error(range, "the value of '{}' depends on itself", global.name);
+        error(range, "the value of '{}' depends on itself", global.name).help("give it a value that does not use '{}'", global.name);
         return errorExpr(range);
     }
     if (global.type->isError() || (global.value != nullptr && global.value->kind == ExprKind::Error))
@@ -661,8 +696,9 @@ Expr* Checker::globalValue(Global& global, SourceRange range)
     }
     if (global.isMutable && !body.inUnsafe && !isSharedSafely(global.type) && !isVouchedFor(&global))
     {
-        errorWithHint(range, std::format("'{}' can be changed from everywhere, also by two threads at once", global.name),
-            "write 'unsafe' before this, or use a type such as 'Atomic' or 'Locked'");
+        errorWithHint(range, std::format("using '{}' is unsafe, because all threads can change it at once", global.name),
+            "use a type such as 'Atomic' or 'Locked', or write 'unsafe' before this")
+            .explain("thread-safety");
     }
     if (global.isExtern)
     {
@@ -705,9 +741,9 @@ Expr* Checker::followPointer(Expr* value)
         }
         if (value->type->isRaw() && !body.inUnsafe)
         {
-            errorWithHint(value->range,
-                "reading through a raw pointer is unsafe, because nobody knows whether it still points to something",
-                "write 'unsafe' before it");
+            errorWithHint(value->range, "reading through a raw pointer is unsafe", "write 'unsafe' before it")
+                .note("nobody checks whether it still points to a value")
+                .explain("unsafe-code");
         }
         value = make(ExprKind::Dereference, target, value->range, value);
     }
@@ -755,14 +791,18 @@ Expr* Checker::memberByName(const Name& name, List<Node*> arguments, bool isCall
         Function* function = methods.size() == 1 ? withArguments(*methods[0], arguments, range) : nullptr;
         if (methods.size() > 1)
         {
-            error(range, "there are {} methods named '{}'", methods.size(), name.text);
+            error(range, "'{}' is ambiguous here, because {} methods have this name", name.text, methods.size())
+                .help("call one of them with its arguments")
+                .explain("ambiguous-call");
         }
         return function != nullptr ? functionValue(*function, range, false) : errorExpr(range);
     }
     if (findLocal("this") == nullptr)
     {
         errorWithHint(range, std::format("'{}' belongs to an object, and there is none here", name.text),
-            body.function != nullptr && body.function->isStatic ? "a static method works without one" : "");
+            body.function != nullptr && body.function->isStatic ? "remove 'static' from the method, or pass the object as a parameter"
+                                                                : "'this' can be used only in methods and constructors of a type")
+            .explain("static-method");
         return errorExpr(range);
     }
     return memberOf(thisValue(range), name, arguments, range);
@@ -798,8 +838,8 @@ Expr* Checker::checkMember(const MemberExpr& node)
             if (methods.size() > 1 || (methods.size() == 1 && !methods[0]->isStatic))
             {
                 errorWithHint(rangeOf(node.name),
-                    methods.size() > 1 ? std::format("there are {} methods named '{}'", methods.size(), name)
-                                       : std::format("'{}' needs an object", name),
+                    methods.size() > 1 ? std::format("'{}' is ambiguous here, because {} methods have this name", name, methods.size())
+                                       : std::format("'{}' is a method and needs an object", name),
                     "write a short function that calls it");
                 return errorExpr(range);
             }
@@ -815,7 +855,9 @@ Expr* Checker::checkMember(const MemberExpr& node)
                 return checkVariant(node.name, type, nullptr, range);
             }
         }
-        error(rangeOf(node.name), "{} has no static method '{}'", quoted(type), name);
+        error(rangeOf(node.name), "{} has no static method '{}'", quoted(type), name)
+            .helpText(meantMember(type, name))
+            .explain("unknown-member");
         return errorExpr(range);
     }
     if (as<BaseExpr>(node.base) != nullptr)
@@ -889,27 +931,55 @@ Expr* Checker::memberOf(Expr* base, const Name& member, List<Node*> arguments, S
             call->endToken = member.token + 1;
             return callFunction(*methods[0], candidates, *call, nothing);
         }
-        errorWithHint(rangeOf(member), std::format("'{}' is a method and must be called", name), std::format("write '{}()'", name));
+        errorWithHint(rangeOf(member), std::format("'{}' is a method and must be called", name), std::format("write '{}()'", name))
+            .note("a method without '()' is not a value");
         return errorExpr(range);
     }
     std::string hint;
     if (isOpaque(type))
     {
-        hint = "C hides what is in it";
+        hint = "only C knows what is in it; pass a pointer to it on to a function of C";
     }
     if (type->is(TypeKind::Result))
     {
-        hint = "it can be an error; write 'try' before it or 'catch' after it";
+        hint = "write 'try' before it to pass the error on, or 'catch (e) ...' after it to handle the error";
     }
     if (type->is(TypeKind::Optional))
     {
-        hint = "it can be null; check it first, or use '\?\?'";
+        hint = std::format("check it first, as in 'if ({} != null)', or give another value with '\?\?'", shown(base->range));
     }
     if (const std::string source = hint.empty() ? libraryModuleWith(name, toString(type)) : ""; !source.empty())
     {
-        hint = std::format("write 'import {};' for the one of the library", source);
+        hint = std::format("write 'import {};' at the start of the file, which adds it", source);
     }
-    errorWithHint(rangeOf(member), std::format("{} has no '{}'", withArticle(type), name), hint);
+    hint = hint.empty() ? meantMember(type, name) : hint;
+    if (hint.empty() && type->is(TypeKind::Array))
+    {
+        constexpr std::string_view OfList[] = {
+            "add", "append", "push", "push_back", "insert", "remove", "removeAt", "removeLast", "pop", "clear"};
+        hint = std::ranges::contains(OfList, name)
+            ? std::format("use a 'List<{}>', which can grow and shrink; an array always has the same length", toString(type->element))
+            : "";
+    }
+    const bool isHidden = type->is(TypeKind::Optional) || type->is(TypeKind::Result);
+    Report report = errorWithHint(rangeOf(member),
+        isHidden ? std::format("{} has no member '{}', because it may be {}", quoted(type), name,
+                       type->is(TypeKind::Optional) ? "null" : "an error")
+                 : std::format("{} has no member named '{}'", quoted(type), name),
+        hint);
+    report.explain(type->is(TypeKind::Optional) ? "optional" : type->is(TypeKind::Result) ? "unhandled-error" : "unknown-member");
+    if (const TypeInfo* const info = infoOf(type); info != nullptr && info->origin != nullptr && !isHidden && info->module != nullptr)
+    {
+        const Node* const origin = info->origin;
+        const auto* const structure = as<StructDecl>(origin);
+        const auto* const enumeration = as<EnumDecl>(origin);
+        const Name* const place = structure != nullptr ? &structure->name : enumeration != nullptr ? &enumeration->name : nullptr;
+        if (place != nullptr && *place)
+        {
+            pointTo(report, info->module, info->module->tree.source.tokens[place->token].range,
+                std::format("'{}' is declared here", info->name));
+        }
+    }
     return errorExpr(range);
 }
 
@@ -930,8 +1000,9 @@ Expr* Checker::fieldOf(Expr* base, size_t index, const Name& name, SourceRange r
     checkAccess(field.access, *owner, name);
     if (field.isShared && !body.inUnsafe && (assignedNode == nullptr || rangeOf(assignedNode).end != range.end))
     {
-        errorWithHint(range, std::format("reading '{}' is unsafe, because it is in a union", name.text),
-            "it is right only if this field was written last; write 'unsafe' before it");
+        errorWithHint(range, std::format("reading '{}' is unsafe, because it is a field of a union", name.text), "write 'unsafe' before it")
+            .note("it has a meaning only if this field was the last one that was written")
+            .explain("union");
     }
     Expr* place = make(ExprKind::Field, field.type, range, base);
     place->index = index;
@@ -1028,6 +1099,18 @@ Expr* Checker::checkIndex(const IndexExpr& node)
     const SourceRange range = rangeOf(&node);
     Expr* base = followPointer(settle(checkValue(node.base, nullptr)));
     const bool isOwn = base->type->isError() || !methodsOf(base->type, "[").empty();
+    if (!isOwn && !base->type->isRow() && !base->type->is(TypeKind::Slice) && viewOf(base) == nullptr)
+    {
+        checkValue(node.index, nullptr);
+        const std::string code = shown(base->range);
+        error(base->range, "{} has no elements that an index could select", quoted(base->type))
+            .helpText(!methodsOf(base->type, "get").empty()
+                    ? std::format("write '{0}.get(key)' to read a value, or '{0}.set(key, value)' to store one", code)
+                    : base->type->is(TypeKind::Optional) ? std::format("check first that '{}' is not null", code)
+                                                         : "")
+            .explain("index-range");
+        return errorExpr(range);
+    }
     Expr* index = isOwn ? checkValue(node.index, nullptr) : checkIndexValue(node.index);
     if (base->type->isError() || index->kind == ExprKind::Error)
     {
@@ -1050,7 +1133,10 @@ Expr* Checker::checkIndex(const IndexExpr& node)
             (index->integer->isNegative() || index->integer->getActiveBits() > 64 || index->integer->getZExtValue() >= type->length))
         {
             error(index->range, "this index is outside the {}, which has {} elements", type->is(TypeKind::Array) ? "array" : "vector",
-                type->length);
+                type->length)
+                .help("use an index from 0 to {}", type->length == 0 ? 0 : type->length - 1)
+                .note("the first element has the index 0, so the last one is one less than the length")
+                .explain("index-range");
             return errorExpr(range);
         }
         return make(ExprKind::Element, type->element, range, base, index);
@@ -1059,7 +1145,7 @@ Expr* Checker::checkIndex(const IndexExpr& node)
     {
         return make(ExprKind::SliceElement, type->element, range, base, index);
     }
-    error(base->range, "{} has no elements", withArticle(type));
+    error(base->range, "{} has no elements that an index could select", quoted(type));
     return errorExpr(range);
 }
 
@@ -1073,7 +1159,9 @@ Expr* Checker::checkIndexValue(const Node* node)
     index = settle(index);
     if (!isIntegral(index->type) && !index->type->isError())
     {
-        error(index->range, "an index is an integer, not {}", quoted(index->type));
+        error(index->range, "an index must be an integer, found {}", quoted(index->type))
+            .help("convert it, as in 'cast<usize>(...)'")
+            .explain("index-range");
         return errorExpr(index->range);
     }
     return index;
@@ -1122,7 +1210,9 @@ Expr* Checker::checkSlice(const SliceExpr& node, bool isMutable)
                 (bound->integer->isNegative() || bound->integer->getActiveBits() > 64 || bound->integer->getZExtValue() > type->length))
             {
                 error(bound->range, "this is outside the {}, which has {} elements", type->is(TypeKind::Array) ? "array" : "vector",
-                    type->length);
+                    type->length)
+                    .note("the end of a slice is the first element that is not part of it")
+                    .explain("index-range");
                 return errorExpr(range);
             }
         }
@@ -1132,14 +1222,15 @@ Expr* Checker::checkSlice(const SliceExpr& node, bool isMutable)
     {
         if (isMutable && !type->isMutable)
         {
-            errorWithHint(base->range, "this slice is read-only",
-                std::format("it would need the type '{}'", toString(types.slice(type->element, true))));
+            errorWithHint(base->range, "this slice can only be read",
+                std::format("the type would have to be '{}'", toString(types.slice(type->element, true))))
+                .explain("immutable");
             return errorExpr(range);
         }
     }
     else
     {
-        error(base->range, "{} has no elements", withArticle(type));
+        error(base->range, "{} has no elements that a slice could cover", quoted(type));
         return errorExpr(range);
     }
     Expr* slice = make(ExprKind::SliceOf, types.slice(type->element, isMutable), range, base, low);

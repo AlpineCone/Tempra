@@ -826,8 +826,10 @@ void Builder::checkShared(const Function* target, List<Expr*> items)
             if (isChanged && !inner.captures[j]->isShared)
             {
                 report(*graph, items[i]->range,
-                    std::format("several threads run this function at once, and it changes '{}'", inner.captures[j]->name),
-                    "use 'Atomic' or 'Locked' for what all of them change");
+                    std::format("several threads run this function at once, but it changes '{}'", inner.captures[j]->name),
+                    std::format("declare '{}' as an 'Atomic' or a 'Locked', which several threads can change", inner.captures[j]->name))
+                    .note("two threads that change the same value at the same time would destroy it")
+                    .explain("thread-safety");
             }
         }
     }

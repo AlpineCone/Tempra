@@ -22,10 +22,10 @@ function ask(folder, ...given)
     return askAndWatch(folder, () => {}, ...given);
 }
 
-/// The lines that name the C and C++ files while they are compiled.
-const compiled = /^compiling (\[\d+\/\d+\] .*)\r?\n/gm;
+/// The lines that name the files while they are compiled. Older versions of the compiler begin them with a word.
+const compiled = /^(?:compiling )?(\[\d+\/\d+\] .*)\r?\n/gm;
 
-/// The same, and `show` gets the name of each C and C++ file when it is compiled.
+/// The same, and `show` gets the name of each file when it is compiled.
 function askAndWatch(folder, show, ...given)
 {
     return new Promise((resolve, reject) =>

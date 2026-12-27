@@ -122,6 +122,7 @@ if(LLVMClangStatic_FOUND)
     source/driver/Build.cpp
     source/driver/Debug.cpp
     source/driver/Docs.cpp
+    source/driver/Explain.cpp
     source/driver/Format.cpp
     source/driver/Options.cpp
     source/driver/PackageList.cpp
@@ -158,6 +159,7 @@ if(LLVMClangStatic_FOUND)
     source/semantic/CheckerInterfaces.cpp
     source/semantic/CheckerLayout.cpp
     source/semantic/CheckerLiterals.cpp
+    source/semantic/CheckerMessages.cpp
     source/semantic/CheckerOperators.cpp
     source/semantic/CheckerPlaces.cpp
     source/semantic/CheckerReflection.cpp

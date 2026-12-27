@@ -39,7 +39,7 @@ struct Outer
         _ = inner.numbers.length; // It is still there,
         _ = inner.limit + 1; //! '+' does not work on '?int32'
         reset();
-        _ = inner.numbers.length; //! has no 'numbers'
+        _ = inner.numbers.length; //! '?Inner' has no member 'numbers', because it may be null
         return sum;
     }
 
@@ -59,12 +59,12 @@ struct Outer
         for (i in 0..3)
         {
             _ = inner.numbers.length;
-            _ = far.numbers.length; //! has no 'numbers'
+            _ = far.numbers.length; //! '?own *Inner' has no member 'numbers', because it may be null
             far = null;
         }
         for (_ in 0..3)
         {
-            _ = inner.numbers.length; //! has no 'numbers'
+            _ = inner.numbers.length; //! '?Inner' has no member 'numbers', because it may be null
             reset();
         }
     }
@@ -86,9 +86,9 @@ void outside(var Outer outer, var ?Inner inner)
     _ = outer.inner.numbers.length + inner.numbers.length;
     change(var outer.inner);
     _ = inner.numbers.length;
-    _ = outer.inner.numbers.length; //! has no 'numbers'
+    _ = outer.inner.numbers.length; //! '?Inner' has no member 'numbers', because it may be null
     change(var inner);
-    _ = inner.numbers.length; //! has no 'numbers'
+    _ = inner.numbers.length; //! '?Inner' has no member 'numbers', because it may be null
 }
 
 void loopsOutside(var Outer outer, var ?Inner inner)
@@ -100,13 +100,13 @@ void loopsOutside(var Outer outer, var ?Inner inner)
     while (outer.count < 3)
     {
         _ = inner.numbers.length;
-        _ = outer.inner.numbers.length; //! has no 'numbers'
+        _ = outer.inner.numbers.length; //! '?Inner' has no member 'numbers', because it may be null
         outer.count += 1;
         change(var outer.inner);
     }
     while (outer.count < 5)
     {
-        _ = inner.numbers.length; //! has no 'numbers'
+        _ = inner.numbers.length; //! '?Inner' has no member 'numbers', because it may be null
         val place = &var inner;
         *place = null;
         outer.reset();
@@ -158,5 +158,5 @@ int32 argumentsComeFirst()
         return 0;
     }
     changeWith(var holder, holder.number);
-    return holder.number; //! expected an int32
+    return holder.number; //! expected 'int32', found '?int32'
 }

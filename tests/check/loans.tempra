@@ -65,7 +65,7 @@ void both(var int32 left, var int32 right)
 
 *int32 wrong(*int32 a, *int32 b) from a
 {
-    return b; //! the result may point into 'b', and the function does not say so
+    return b; //! the result may point into 'b', but the function does not say so
 }
 
 *int32 dangling()
@@ -111,7 +111,7 @@ void reuse()
 void twice()
 {
     var number = 3;
-    both(var number, var number); //! 'number' cannot be borrowed again here
+    both(var number, var number); //! 'number' cannot be changed here, because it is borrowed with 'var' in the same line
     var pair = Pair { a = 1, b = 2 };
     both(var pair.a, var pair.b);
     change(var number);
@@ -121,7 +121,7 @@ void twice()
 void append(var string text)
 {
     val view = text.view();
-    text.append(view); //! 'text' cannot be borrowed again here, because it is borrowed in line 123
+    text.append(view); //! 'text' cannot be changed here, because it is borrowed in line 123
     text.append("abc");
 }
 
@@ -150,7 +150,7 @@ void views()
     var text = string("abc");
     val view = View(text);
     val rest = view.rest();
-    text.append("d"); //! 'text' cannot be borrowed again here, because it is borrowed in line 151
+    text.append("d"); //! 'text' cannot be changed here, because it is borrowed in line 151
     print(rest);
 }
 
@@ -249,8 +249,8 @@ ref struct Last : Sink
 
 void hide(str text)
 {
-    own *Sink sink = new Last { text = text }; //! this would hide that an own *Sink points to something that may end
-    val f = own () => print(text); //! this would hide that an own
+    own *Sink sink = new Last { text = text }; //! this would hide that 'own *Sink' points to something that may end
+    val f = own () => print(text); //! 'f' is not used
 }
 
 void outside(void(str) f)

@@ -626,7 +626,7 @@ public struct Map<K : Hashable, V>
         val slotCount = if (slots.length == 0) 8 else slots.length * 2;
         if (slotCount > 0xFFFF_FFFF)
         {
-            panic("a map can have no more keys than this");
+            panic("the map is full");
         }
         val old = exchange(var slots, List<Slot>(new [Slot { position = 0, hash = 0 }; slotCount]));
         for (each in old)

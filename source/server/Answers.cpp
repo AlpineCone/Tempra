@@ -18,6 +18,9 @@ namespace tempra
 
 namespace json = llvm::json;
 
+/// The page with a section about each topic of a problem.
+constexpr std::string_view ErrorsAddress = "https://github.com/AlpineCone/Tempra/blob/main/docs/errors.md";
+
 std::string addressOf(const std::string& path)
 {
     std::string result = path.starts_with('/') ? "file://" : "file:///";
@@ -1417,7 +1420,31 @@ void Answers::addProblems(const View& view, bool ofOwn, std::map<std::string, js
         for (const Diagnostic& each : module.diagnostics.all())
         {
             json::Object item{{"range", rangeOf(module, each.range)}, {"severity", each.severity == Severity::Error ? 1 : 2},
-                {"source", "tempra"}, {"message", json::fixUTF8(each.message + (each.hint.empty() ? "" : "\nhelp: " + each.hint))}};
+                {"source", "tempra"},
+                {"message",
+                    json::fixUTF8(each.message + (each.hint.empty() ? "" : "\nhelp: " + each.hint) +
+                        (each.note.empty() ? "" : "\nnote: " + each.note))}};
+            if (!each.topic.empty())
+            {
+                item["code"] = std::string(each.topic);
+                item["codeDescription"] = json::Object{{"href", std::format("{}#{}", ErrorsAddress, each.topic)}};
+            }
+            json::Array related;
+            for (const DiagnosticLabel& label : each.labels)
+            {
+                const auto where = label.file == nullptr
+                    ? view.analysis.set.modules.end()
+                    : std::ranges::find_if(view.analysis.set.modules, [&](const Module& other) { return other.file.get() == label.file; });
+                if (label.file == nullptr || where != view.analysis.set.modules.end())
+                {
+                    related.push_back(json::Object{{"location", locationOf(label.file == nullptr ? module : *where, label.range)},
+                        {"message", json::fixUTF8(label.text)}});
+                }
+            }
+            if (!related.empty())
+            {
+                item["relatedInformation"] = std::move(related);
+            }
             if (each.severity == Severity::Warning && each.message.starts_with("the import '"))
             {
                 item["tags"] = json::Array{1};

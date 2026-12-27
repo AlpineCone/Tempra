@@ -32,7 +32,8 @@ Expr* Checker::settle(Expr* value)
     const unsigned needed = value->integer->getSignificantBits();
     if (needed > 64)
     {
-        errorWithHint(value->range, "this number is too large for int64", "write the type of the variable, such as uint64 or int128");
+        errorWithHint(value->range, "this number is too large for 'int64'", "write the type of the variable, such as 'uint64' or 'int128'")
+            .explain("number-range");
         return errorExpr(value->range);
     }
     return coerce(value, needed <= 32 ? types.int32 : types.int64);
@@ -81,8 +82,9 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
         }
         if (value->kind == ExprKind::Integer && (value->integer->isNegative() ? !isReal(type) : value->integer->getActiveBits() > 7))
         {
-            errorWithHint(range, std::format("not every type that {} can be holds this number", quoted(type)),
-                "numbers from 0 to 127 always fit; use 'cast' for others");
+            errorWithHint(range, std::format("this number does not fit in every type that {} can be", quoted(type)),
+                "use a number from 0 to 127, which always fits, or 'cast'")
+                .explain("number-range");
             return errorExpr(range);
         }
         return make(ExprKind::Unknown, type, range);
@@ -108,7 +110,7 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
         real = roundedTo(type, real);
         if (!real.isFinite())
         {
-            error(range, "this number is too large for {}", quoted(type));
+            error(range, "this number is too large for {}", quoted(type)).help("choose a wider type").explain("number-range");
             return errorExpr(range);
         }
         return realExpr(real, type, range);
@@ -129,8 +131,9 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
         real.convertToInteger(back, APFloat::rmTowardZero, &exact);
         if (!exact || back != number)
         {
-            errorWithHint(
-                range, std::format("{} cannot hold this number exactly", quoted(type)), "write it with a decimal point to accept rounding");
+            errorWithHint(range, std::format("{} cannot hold this number exactly", quoted(type)),
+                "write it with a decimal point to accept a rounded value")
+                .explain("number-range");
             return errorExpr(range);
         }
         return realExpr(real, type, range);
@@ -144,11 +147,27 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
         number.toString(digits, 10);
         if (isCharacter)
         {
-            error(range, "this character does not fit in one {}", toString(type));
+            error(range, "this character does not fit in one '{}'", toString(type))
+                .help("use 'char32', which holds every character, or a text")
+                .explain("number-range");
         }
         else
         {
-            error(range, "{} does not fit in {}", std::string_view(digits), quoted(type));
+            const auto text = [&](const APSInt& limit)
+            {
+                llvm::SmallString<80> written;
+                limit.toString(written, 10);
+                return std::string(written);
+            };
+            error(range, "{} does not fit in {}", std::string_view(digits), quoted(type))
+                .help("{}",
+                    number.isNegative() && type == types.usize ? "an index or a length is never negative; the last index is one less than "
+                                                                 "the length, as in 'items[items.length - 1]'"
+                        : number.isNegative() && !type->isSigned ? "use a type with a sign, such as 'int32'"
+                                                                 : "use a wider type, or a smaller number")
+                .note("{} holds the numbers from {} to {}", quoted(type), text(APSInt::getMinValue(type->bits, !type->isSigned)),
+                    text(APSInt::getMaxValue(type->bits, !type->isSigned)))
+                .explain("number-range");
         }
         return errorExpr(range);
     }
@@ -235,8 +254,8 @@ Expr* Checker::upcast(Expr* value, const Type* type)
     if (type->isOwned() && type->element->structure->isCpp && !type->element->structure->endsVirtually)
     {
         errorWithHint(value->range,
-            std::format("C++ cannot end a '{}' that is known only as '{}'", from->element->name, type->element->name),
-            std::format("the destructor of '{}' would have to be virtual", type->element->name));
+            std::format("C++ cannot destroy a '{}' through a pointer to '{}'", from->element->name, type->element->name),
+            std::format("give '{}' a virtual destructor in C++", type->element->name));
         return errorExpr(value->range);
     }
     return convert(lend(value, types.pointer(from->element, type->isMutable, type->ownership)), Conversion::Upcast, type);
@@ -416,68 +435,117 @@ Expr* Checker::coerce(Expr* value, const Type* type)
         return result;
     }
     const Type* from = value->type;
+    const std::string code = shown(value->range);
     std::string found = value->isUntyped ? describeLiteral(value)
         : value->kind == ExprKind::Null  ? "null"
         : from->is(TypeKind::Void)       ? "nothing"
-                                         : withArticle(from);
+                                         : quoted(from);
     std::string hint;
     if (type == coreType("Format") && isWritable(from))
     {
-        hint = "write \"{name}\", or \"{(expression)}\"";
+        hint = std::format("write it in a text, as in \"{{{}}}\"", code == "..." ? "value" : code);
     }
     else if (from->is(TypeKind::Optional) && from->element == type)
     {
-        hint = "it can be null; check it first, or use '\?\?'";
+        hint = std::format("check it first, as in 'if ({} != null)', or give a value for null, as in '{} \?\? ...'", code, code);
     }
     else if (from->is(TypeKind::Result))
     {
-        hint = "it can be an error; write 'try' before it or 'catch' after it";
+        hint = "write 'try' before it to pass the error on, or 'catch (e) ...' after it to handle the error";
     }
     else if (!value->isUntyped && castable(from, type))
     {
-        hint = std::format("write 'cast<{}>(...)' to convert it with a check", toString(type));
+        hint = std::format("write 'cast<{}>({})' to convert it", toString(type), code);
     }
     else if (from->is(TypeKind::Array) && type->is(TypeKind::Slice) && from->element == type->element)
     {
-        hint = type->isMutable ? "write '&var name[..]'" : "store it in a variable first";
+        hint = type->isMutable ? std::format("write '&var {}[..]'", code) : "store it in a variable first";
     }
     else if (from->is(TypeKind::Pointer) && from->element->is(TypeKind::Array) && type->is(TypeKind::Slice) &&
         from->element->element == type->element)
     {
-        hint = type->isMutable ? "write '[..]' behind the name, as in '&var name[..]'" : "write 'name[..]'";
+        hint = type->isMutable ? "write '[..]' behind the name, as in '&var name[..]'" : "write '[..]' behind the name, as in 'name[..]'";
     }
     else if (toString(from) == toString(type))
     {
-        hint = "they have the same name, but are from different modules";
+        hint = "use the type from the other module; both have the same name, but are different types";
     }
     else if (from->is(TypeKind::Pointer) && type->is(TypeKind::InterfacePointer) && !hasMethodsOf(from->element, *type->element->info))
     {
-        hint = std::format("'{}' does not declare '{}'", toString(from->element), type->element->name);
+        hint = std::format("declare the interface, as in 'struct {} : {}'", toString(from->element), type->element->name);
     }
     else if (from->isReference() && type->isReference() && type->isOwned() && !from->isOwned())
     {
-        hint = value->kind == ExprKind::Closure ? "write 'own' before its parameters, so that it owns what it uses"
-                                                : "this one only borrows the value, and here somebody has to own it";
+        hint = value->kind == ExprKind::Closure ? "write 'own' before its parameters, so that it owns the variables that it uses"
+                                                : "pass a value that is owned, such as the result of 'new'; this one only borrows it";
     }
     else if (from->isReference() && type->isReference() && type->isMutable && !from->isMutable)
     {
-        hint = "this one can only read";
+        hint = "take the address with '&var', which allows changes; this one can only read";
     }
     else if (type == coreType("string") && from == types.text)
     {
-        hint = "write 'string(...)' to make a copy that owns its text";
+        hint = std::format("write 'string({})' to make a copy that owns its text", code);
     }
     else if (from->is(TypeKind::Pointer) && from->element == type)
     {
-        hint = "write '*' before it for the value it points to";
+        hint = std::format("write '*{}' for the value that it points to", code);
     }
     else if (type->is(TypeKind::Pointer) && type->element == from)
     {
-        hint = type->isOwned() ? std::format("write 'new {}(...)' to make one on the heap", toString(from))
-            : type->isMutable  ? "write '&var' before it"
-                               : "write '&' before it";
+        hint = type->isOwned() ? std::format("write 'new {}(...)' to create one on the heap", toString(from))
+            : type->isMutable  ? std::format("write '&var {}' for a pointer to it", code)
+                               : std::format("write '&{}' for a pointer to it", code);
     }
-    errorWithHint(value->range, std::format("expected {}, found {}", withArticle(type), found), hint);
+    else if (type->is(TypeKind::Bool) && value->type->is(TypeKind::Integer))
+    {
+        hint = std::format("write a comparison, as in '{} != 0'", code == "..." ? "count" : code);
+    }
+    else if (type == types.text || type == coreType("string"))
+    {
+        // A number or anything else that can be written.
+        const bool isCode = code != "..." && !code.contains('"');
+        const std::string text = value->isUntyped && !value->type->is(TypeKind::Character)
+            ? "\"" + code + "\""
+            : std::format("\"{{{}}}\"", isCode ? code : "value");
+        const std::string quoted = isCode && code.size() > 2 ? "\"" + code.substr(1, code.size() - 2) + "\"" : "\"a\"";
+        hint = value->isUntyped || isWritable(from)
+            ? std::format("write it in a text, as in {}", value->type->is(TypeKind::Character) && value->isUntyped ? quoted : text)
+            : "";
+    }
+    else if (value->kind == ExprKind::String && type->is(TypeKind::Character))
+    {
+        hint =
+            code.size() == 3 ? std::format("write '{}' with single quotes", code[1]) : "a character is written in single quotes, as in 'a'";
+    }
+    else if (value->isUntyped && value->kind == ExprKind::Float && isIntegral(type))
+    {
+        hint = "write a whole number, or use a type with a fraction, such as 'float64'";
+    }
+    else if (value->kind == ExprKind::Null && type->isRaw())
+    {
+        hint = std::format("write '?{}' for a pointer that may be null", toString(type));
+    }
+    else if (value->kind == ExprKind::Null)
+    {
+        hint = std::format("write '?{}' for a type that may also be null", toString(type));
+    }
+    else if (from == types.text && isNumeric(type) && value->kind == ExprKind::String)
+    {
+        const std::string_view digits = code.size() > 2 ? std::string_view(code).substr(1, code.size() - 2) : "";
+        hint = !digits.empty() && std::ranges::all_of(digits, [](char c) { return c >= '0' && c <= '9'; })
+            ? std::format("write {} without the quotes", digits)
+            : "";
+    }
+    else if (from == types.text && isNumeric(type))
+    {
+        hint = std::format("read the number with '{}.parse<{}>()', which can fail", code, toString(type));
+    }
+    const char* const topic = from->is(TypeKind::Optional) && from->element == type ? "optional"
+        : from->is(TypeKind::Result)                                                ? "unhandled-error"
+                                                                                    : "type-mismatch";
+    errorWithHint(value->range, std::format("expected {}, found {}", type == coreType("Format") ? "a text" : quoted(type), found), hint)
+        .explain(topic);
     return errorExpr(value->range);
 }
 
@@ -520,7 +588,9 @@ bool Checker::unify(Expr*& left, Expr*& right)
         }
         if (left->type != right->type)
         {
-            error(right->range, "a character and a number do not mix");
+            error(right->range, "a character and a number cannot be combined")
+                .help("convert one of them with 'cast'")
+                .explain("mixed-types");
             return false;
         }
         left = settle(left);
@@ -538,6 +608,20 @@ bool Checker::unify(Expr*& left, Expr*& right)
             }
         }
         return left->kind != ExprKind::Error && right->kind != ExprKind::Error;
+    }
+    // A literal takes the type of the other side, but an integer cannot take a fraction.
+    if (left->isUntyped != right->isUntyped)
+    {
+        Expr* const literal = left->isUntyped ? left : right;
+        Expr* const other = left->isUntyped ? right : left;
+        if (literal->kind == ExprKind::Float && isIntegral(other->type) && tryCoerce(literal, other->type) == nullptr)
+        {
+            errorWithHint({left->range.begin, right->range.end},
+                std::format("{} and a number with a fraction cannot be combined", quoted(other->type)),
+                std::format("convert the integer, as in 'cast<float64>({})'", shown(other->range)))
+                .explain("mixed-types");
+            return false;
+        }
     }
     if (left->isUntyped)
     {
@@ -558,17 +642,29 @@ bool Checker::unify(Expr*& left, Expr*& right)
     else
     {
         std::string hint;
+        std::string rule;
         if (left->type->is(TypeKind::Integer) && right->type->is(TypeKind::Integer))
         {
-            hint = "one is signed and the other is not, or neither holds every value of the other; "
-                   "use 'cast'";
+            hint = std::format("convert one of them, as in 'cast<{}>({})'", toString(left->type), shown(right->range));
+            rule = "neither type can hold every value of the other";
+        }
+        else if ((left->kind == ExprKind::String && right->type->is(TypeKind::Character)) ||
+            (right->kind == ExprKind::String && left->type->is(TypeKind::Character)))
+        {
+            const std::string text = shown((left->kind == ExprKind::String ? left : right)->range);
+            hint = text.size() == 3 ? std::format("write '{}' with single quotes for one character", text[1])
+                                    : "a character can be compared only with a character, as in 'a'";
         }
         else if (castable(left->type, right->type))
         {
-            hint = "use 'cast' on one of them";
+            hint = isIntegral(left->type) && !isIntegral(right->type)
+                ? std::format("convert one of them, as in 'cast<{}>({})'", toString(right->type), shown(left->range))
+                : std::format("convert one of them, as in 'cast<{}>({})'", toString(left->type), shown(right->range));
         }
-        errorWithHint(
-            {left->range.begin, right->range.end}, std::format("{} and {} do not mix", quoted(left->type), quoted(right->type)), hint);
+        errorWithHint({left->range.begin, right->range.end},
+            std::format("{} and {} cannot be combined", quoted(left->type), quoted(right->type)), hint)
+            .note("{}", rule)
+            .explain("mixed-types");
         return false;
     }
     return left->kind != ExprKind::Error && right->kind != ExprKind::Error;

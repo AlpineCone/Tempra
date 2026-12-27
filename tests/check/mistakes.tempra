@@ -24,7 +24,7 @@ void same(int32 a)
 {
 }
 
-void same(int32 b) //! takes the same as the one on line 23
+void same(int32 b) //! this 'same' takes the same parameters as the one on line 23
 {
 }
 
@@ -40,19 +40,19 @@ void main()
     rename(var q.x); //! 'q' is immutable
     print(1);
     uint8 z = 300; //! 300 does not fit in 'uint8'
-    own *Point h = q; //! expected an own *Point, found a Point
-    foo(); //! there is no 'foo' here
+    own *Point h = q; //! expected 'own *Point', found 'Point'
+    foo(); //! there is nothing named 'foo' here
     print("{a}"); //! no 'print' takes these arguments
     val t = "a{a}b";
-    t = "c"; //! 't' is immutable
-    str bad = 5; //! expected a str, found a whole number
-    comptime int32 missing; //! a compile-time value has to be given here
+    t = "c"; //! cannot assign to 't', because it is immutable
+    str bad = 5; //! expected 'str', found a whole number
+    comptime int32 missing; //! a compile-time variable needs a value
 }
 
 void shortFunctions()
 {
-    missing((x) => x + 1); //! there is no 'missing' here
-    val f = (x) => x; //! the type of 'x' is not known here
+    missing((x) => x + 1); //! there is nothing named 'missing' here
+    val f = (x) => x; //! the type of 'x' cannot be inferred here
 }
 
 enum Shape
@@ -63,7 +63,7 @@ enum Shape
 
 void takenValues(own Shape shape)
 {
-    switch (own Shape.Empty) //! nobody else has it
+    switch (own Shape.Empty) //! 'own' is not needed, because this value already belongs to nobody else
     {
         else =>
         {
@@ -93,5 +93,5 @@ void visit<T>(var T value, void(var T) work)
 void changedInside()
 {
     var count = 1;
-    visit(count, (int32 number) => { number += 1; }); //! 'number' is immutable
+    visit(count, (int32 number) => { number += 1; }); //! cannot assign to 'number', because it is immutable
 }
