@@ -39,6 +39,15 @@ jobs:
           python3 tests/grammar/check.py
           python3 tests/grammar/check.py --compare build/parserTests
 
+  website:
+    name: Links of the website
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install markdown-it-py==4.4.0 # The same version as in website.yml.
+      - run: python3 docs/website/make.py site
+
   compiler:
     name: Compiler (${{ matrix.package }})
     runs-on: ${{ matrix.runner }}
