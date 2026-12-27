@@ -26,6 +26,7 @@ public struct Browser
     List<files.FolderEntry> entries = [];
     bool isRead = false; // Whether 'entries' is what is in the folder.
     rows.Rows rows = rows.Rows {};
+    bool hasChosen = false; // Whether the arrow keys are in use.
     Work work = .Nothing;
     /// The name of what is renamed or deleted.
     string subject = "";
@@ -37,6 +38,8 @@ public struct Browser
         isRead = false;
         work = .Nothing;
         rows.scroll = 0;
+        rows.chosen = 0;
+        hasChosen = false;
     }
 
     void read() var
@@ -78,6 +81,7 @@ internal void browse(this var app.App editor, shapes.Area area)
     {
         editor.stopBrowserWork();
     }
+    editor.browseByKeys();
     val isNew = editor.asked.browser.work == .NewFolder || editor.asked.browser.work == .NewFile;
     val first = if (isNew) cast<usize>(1) else 0;
     val count = editor.asked.browser.entries.length + first;
@@ -118,6 +122,71 @@ internal void browse(this var app.App editor, shapes.Area area)
     editor.ui.endList();
 }
 
+/// The arrow keys choose a row, and the others do something with it. In a dialog with a field,
+/// that field has the keys that change text.
+void browseByKeys(this var app.App editor)
+{
+    editor.asked.browser.read();
+    if (editor.asked.browser.work != .Nothing || editor.asked.browser.entries.isEmpty && editor.ui.focused != 0)
+    {
+        return;
+    }
+    val steps = editor.ui.takeSteps();
+    if (steps != 0)
+    {
+        if (exchange(var editor.asked.browser.hasChosen, true))
+        {
+            editor.asked.browser.rows.moveChosen(steps);
+        }
+        else
+        {
+            editor.asked.browser.rows.showChosen();
+        }
+    }
+    if (editor.ui.focused != 0)
+    {
+        return;
+    }
+    if (editor.ui.takeKey(.Left) || editor.ui.takeKey(.Backspace))
+    {
+        editor.goUp();
+        return;
+    }
+    if (!editor.asked.browser.hasChosen || editor.asked.browser.rows.chosen >= editor.asked.browser.entries.length)
+    {
+        return;
+    }
+    val name = editor.asked.browser.entries[editor.asked.browser.rows.chosen].name.clone();
+    val isFolder = editor.asked.browser.entries[editor.asked.browser.rows.chosen].kind == .Folder;
+    if (editor.ui.takeKey(.Delete))
+    {
+        editor.asked.browser.start(.Delete, name);
+    }
+    else if (editor.ui.takeKey(.Function(2)))
+    {
+        editor.asked.browser.start(.Rename, name);
+        editor.ui.focused = nameField;
+    }
+    else if (editor.ui.takeKey(.Enter) || editor.ui.takeKey(.Right))
+    {
+        if (isFolder)
+        {
+            editor.asked.browser.open(paths.join(editor.asked.browser.folder, name));
+            editor.asked.browser.hasChosen = true;
+        }
+    }
+}
+
+/// Goes to the folder around this one, if there is one.
+void goUp(this var app.App editor)
+{
+    val outer = string(paths.folder(editor.asked.browser.folder));
+    if (outer != "" && outer.length < editor.asked.browser.folder.length)
+    {
+        editor.asked.browser.open(outer);
+    }
+}
+
 void showBrowserHead(this var app.App editor, shapes.Area area)
 {
     var head = area;
@@ -136,7 +205,7 @@ void showBrowserHead(this var app.App editor, shapes.Area area)
     val canGoUp = outer != "" && outer.length < editor.asked.browser.folder.length;
     if (editor.ui.buttonAtLeft(var head, "Up", .Up, widgets.ButtonLook { isSolid = true, isEnabled = canGoUp, hint = "The folder around this one" }))
     {
-        editor.asked.browser.open(outer);
+        editor.goUp();
     }
     comptime if (target.system == .Windows)
     {
@@ -164,6 +233,10 @@ void showBrowsed(this var app.App editor, usize index, shapes.Area area, shapes.
 {
     val colors = editor.ui.look.theme;
     var row = area;
+    if (editor.asked.browser.hasChosen && editor.asked.browser.rows.chosen == index)
+    {
+        editor.ui.screen.fillOutlined(area, editor.ui.of(4), colors.accent, colors.chosen);
+    }
     if (editor.ui.isOver(area.common(list)))
     {
         editor.ui.screen.fillRound(area, editor.ui.of(4), colors.hovered);
@@ -234,6 +307,8 @@ void showDeleteQuestion(this var app.App editor, shapes.Area area)
     val style = widgets.ButtonLook { isStrong = true, fill = colors.error };
     val isAccepted = editor.ui.buttonAtRight(var row, if (isForGood) "Delete for good" else "Move to the trash", null, style);
     val isCanceled = editor.ui.buttonAtRight(var row, "Keep", null, widgets.ButtonLook { isSolid = true });
+    // Enter does the same, but not for what nobody can undo. It never means the button of the dialog here.
+    val isEntered = editor.ui.takeKey(.Enter) && !isForGood;
     editor.ui.screen.drawIcon(.Trash, row.takeLeft(editor.ui.of(30)), editor.ui.of(15), colors.error);
     val name = editor.asked.browser.subject.clone();
     editor.ui.write(row, if (isForGood) "{name}: the trash does not take it" else name.clone(), colors.text);
@@ -241,7 +316,7 @@ void showDeleteQuestion(this var app.App editor, shapes.Area area)
     {
         editor.stopBrowserWork();
     }
-    else if (isAccepted)
+    else if (isAccepted || isEntered)
     {
         val path = paths.join(editor.asked.browser.folder, name);
         editor.stopBrowserWork();

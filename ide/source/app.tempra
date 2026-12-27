@@ -203,6 +203,11 @@ public struct App
     internal Popup popup = .Nothing;
     internal bool isPopupNew = false; // The click that opened it does not close it.
     internal float32 popupScroll = 0; // If the window is too small for all of it.
+    internal ?usize popupChosen = null; // The row that the arrow keys have reached.
+    internal bool isMenuByKeys = false; // The mouse rests, and does not open the menu below it.
+    internal float32 tabScroll = 0; // If there are more tabs than room.
+    internal usize tabInView = 0; // The one that was shown last, to notice another one.
+    internal rows.Rows startRows = rows.Rows {}; // The projects on the start page.
     internal shapes.Point popupPlace = shapes.Point { x = 0, y = 0 };
     internal dialogs.Dialog dialog = .Nothing;
     internal dialogs.State asked = dialogs.State {};

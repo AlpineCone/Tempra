@@ -13,6 +13,7 @@
 //     hold 100 200             moves the mouse to a point
 //     pressAt 100 200          the same with a click
 //     drag 230 300 400 300     presses at the first point and lets go at the second one
+//     wheel 230 300 -3         turns the wheel there, down below 0
 //     grab 230 300             presses there, and holds until there is 'letGo'
 //     wait 500                 milliseconds
 //     picture /tmp/name.png
@@ -158,6 +159,11 @@ public struct Player
                 editor.draw();
                 _ = editor.handle(.Press(place, .Left, 1, window.Modifiers {}));
                 editor.draw();
+            }
+            "wheel" =>
+            {
+                val lines = afterWords(rest, 2).trim().parse<float32>() catch (_) 0;
+                _ = editor.handle(.Wheel(pointFrom(rest), 0, lines, window.Modifiers {}));
             }
             "letGo" => _ = editor.handle(.Release(editor.ui.pointer, .Left)),
             "picture" => editor.savePicture(rest),

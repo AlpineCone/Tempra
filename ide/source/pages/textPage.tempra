@@ -1,6 +1,7 @@
 // The open files: their tabs, the fields to find something, and the text itself.
 import app;
 import commands;
+import drawing.icons;
 import drawing.shapes;
 import pages.bars;
 import programs;
@@ -34,35 +35,26 @@ internal void showTabs(this var app.App editor, shapes.Area area)
             editor.runHere(.TogglePage);
         }
     }
-    // If there are too many files, those in front of the visible one are left out.
-    var usize first = 0;
-    var float32 needed = 0;
-    for (index in 0..editor.views.length)
-    {
-        needed += if (index <= editor.current) editor.widthOfTab(index) else 0;
-    }
-    while (needed > rest.width && first < editor.current)
-    {
-        needed -= editor.widthOfTab(first);
-        first += 1;
-    }
+    rest = editor.scrollTabs(rest);
+    var x = rest.x - editor.tabScroll;
     var ?usize closed = null;
     var ?usize shown = null;
     var ?usize asked = null;
     editor.ui.screen.clip(rest);
-    for (index in first..editor.views.length)
+    for (index in 0..editor.views.length)
     {
-        val tab = rest.takeLeft(editor.widthOfTab(index));
-        if (tab.width <= 0)
+        val tab = shapes.Area { x = x, y = rest.y, width = editor.widthOfTab(index), height = rest.height };
+        x = tab.right;
+        if (tab.right <= rest.x || tab.x >= rest.right)
         {
-            break;
+            continue;
         }
         var inner = tab;
         val close = widgets.inMiddle(inner.takeRight(editor.ui.of(28)), editor.ui.of(20));
         val closeArea = shapes.Area { x = close.x, y = close.y, width = editor.ui.of(20), height = close.height };
-        val touch = editor.ui.touchable(widgets.numberOf("tab", index), inner);
+        val touch = editor.ui.touchable(widgets.numberOf("tab", index), inner.common(rest));
         val isShown = index == editor.current;
-        val isOver = editor.ui.isOver(tab);
+        val isOver = editor.ui.isOver(tab.common(rest));
         if (isShown || isOver)
         {
             editor.ui.screen.fill(tab, if (isShown) colors.background else colors.hovered);
@@ -76,7 +68,7 @@ internal void showTabs(this var app.App editor, shapes.Area area)
         editor.ui.screen.fill(side.takeRight(1), colors.line);
         val path = editor.views[index].path.clone();
         val title = string(editor.views[index].title());
-        editor.ui.name("Tab {title}", inner);
+        editor.ui.name("Tab {title}", inner.common(rest));
         if (touch.isOver)
         {
             editor.ui.explain(widgets.numberOf("tab", index), tab, path);
@@ -96,7 +88,7 @@ internal void showTabs(this var app.App editor, shapes.Area area)
         editor.ui.writeSmall(inner, project, colors.faint);
         val isChanged = editor.views[index].file.document.isChanged && !editor.ui.isOver(closeArea);
         val style = widgets.ButtonLook { iconSize = if (isChanged) 14 else 12, color = if (isChanged) colors.accent else colors.faint, hint = "Close" };
-        if (isShown || isOver || isChanged)
+        if (closeArea.right <= rest.right && closeArea.x >= rest.x && (isShown || isOver || isChanged))
         {
             editor.ui.name("Close {title}", closeArea);
             closed = if (editor.ui.button(widgets.numberOf("closeTab", index), closeArea, if (isChanged) .Dot else .Close, "", style)) index else closed;
@@ -116,6 +108,51 @@ internal void showTabs(this var app.App editor, shapes.Area area)
             editor.openMenuFor(.InTab, path);
         }
     }
+}
+
+/// Moves the tabs if there is no room for all of them: with the wheel, and with two buttons.
+/// Returns the area that is left for the tabs.
+shapes.Area scrollTabs(this var app.App editor, shapes.Area area)
+{
+    var rest = area;
+    var float32 whole = 0;
+    for (index in 0..editor.views.length)
+    {
+        whole += editor.widthOfTab(index);
+    }
+    if (whole <= rest.width)
+    {
+        editor.tabScroll = 0;
+        return rest;
+    }
+    val size = editor.ui.of(26);
+    var side = rest.takeRight(2 * size + editor.ui.of(4));
+    editor.ui.screen.fill(side.takeLeft(1), editor.ui.look.theme.line);
+    val step = (rest.width * 0.6).round();
+    if (editor.ui.iconButton(widgets.numberOf("laterTabs"), widgets.inMiddle(side.takeRight(size), size), .Right, "More files at the right", 12))
+    {
+        editor.tabScroll += step;
+    }
+    if (editor.ui.iconButton(widgets.numberOf("earlierTabs"), widgets.inMiddle(side.takeRight(size), size), .Left, "More files at the left", 12))
+    {
+        editor.tabScroll -= step;
+    }
+    if (editor.ui.isOver(rest))
+    {
+        editor.tabScroll += (editor.ui.wheelX - editor.ui.wheelY) * editor.ui.of(90);
+    }
+    if (exchange(var editor.tabInView, editor.current) != editor.current)
+    {
+        var float32 start = 0;
+        for (index in 0..min(editor.current, editor.views.length))
+        {
+            start += editor.widthOfTab(index);
+        }
+        val end = start + (if (editor.current < editor.views.length) editor.widthOfTab(editor.current) else 0);
+        editor.tabScroll = min(max(editor.tabScroll, end - rest.width), start);
+    }
+    editor.tabScroll = editor.tabScroll.clamp(0, whole - rest.width).round();
+    return rest;
 }
 
 /// Files with the same name are told apart by their folder.
@@ -157,7 +194,10 @@ void showFindBar(this var app.App editor, shapes.Area area)
         return;
     }
     val before = editor.finder.wanted.content.clone();
-    val field = widgets.inMiddle(row.takeLeft(editor.ui.of(260)), editor.ui.of(27));
+    // Without much room, icons take the place of words.
+    val isNarrow = area.width < editor.ui.of(800);
+    val fieldWidth = min(editor.ui.of(260), (area.width * 0.32).round());
+    val field = widgets.inMiddle(row.takeLeft(fieldWidth), editor.ui.of(27));
     if (editor.ui.textField(widgets.numberOf("find"), field, var editor.finder.wanted, "Find in this file"))
     {
         editor.findNext(editor.ui.modifiers.shift);
@@ -172,11 +212,11 @@ void showFindBar(this var app.App editor, shapes.Area area)
         editor.closeFinder();
         return;
     }
-    if (editor.ui.buttonAtLeft(var row, "Next", null, solid))
+    if (editor.findButton(var row, "Next", .Down, isNarrow))
     {
         editor.findNext(false);
     }
-    if (editor.ui.buttonAtLeft(var row, "Previous", null, solid))
+    if (editor.findButton(var row, "Previous", .Up, isNarrow))
     {
         editor.findNext(true);
     }
@@ -190,14 +230,14 @@ void showFindBar(this var app.App editor, shapes.Area area)
     {
         editor.finder.rules.wholeWords = !wholeWords;
     }
-    if (editor.ui.buttonAtLeft(var row, "In all files", null, solid))
+    if (editor.findButton(var row, "In all files", .Search, isNarrow))
     {
         editor.panel.search.set(editor.finder.wanted.content);
         editor.panel.wholeWords = wholeWords;
         editor.searchFiles();
         editor.openPage(.Search);
     }
-    if (!editor.finder.replaces && editor.ui.buttonAtLeft(var row, "Replace…", null, solid))
+    if (!editor.finder.replaces && editor.findButton(var row, "Replace…", .Rename, isNarrow))
     {
         editor.finder.replaces = true;
     }
@@ -217,7 +257,7 @@ void showFindBar(this var app.App editor, shapes.Area area)
     }
     _ = rest.takeLeft(editor.ui.of(10));
     var second = rest.takeTop(editor.ui.of(30));
-    val place = second.takeLeft(editor.ui.of(260));
+    val place = second.takeLeft(fieldWidth);
     if (editor.ui.textField(widgets.numberOf("replace"), widgets.inMiddle(place, editor.ui.of(27)), var editor.finder.replacement, "Replace with"))
     {
         editor.replaceNext();
@@ -231,6 +271,18 @@ void showFindBar(this var app.App editor, shapes.Area area)
     {
         editor.replaceAll();
     }
+}
+
+/// A button of this bar: its name, or only its icon.
+bool findButton(this var app.App editor, var shapes.Area row, str title, icons.Icon icon, bool isNarrow)
+{
+    if (!isNarrow)
+    {
+        return editor.ui.buttonAtLeft(var row, title, null, widgets.ButtonLook { isSolid = true });
+    }
+    val place = widgets.inMiddle(row.takeLeft(editor.ui.of(30)), editor.ui.of(28));
+    _ = row.takeLeft(editor.ui.of(4));
+    return editor.ui.button(widgets.numberOf(title), place, icon, "", widgets.ButtonLook { isSolid = true, iconSize = 14, hint = title });
 }
 
 // ------------------------------------------------------------------ the text

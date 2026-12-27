@@ -4,6 +4,7 @@ import drawing.icons;
 import drawing.shapes;
 import pages.debuggerPage;
 import programs;
+import std.math;
 import std.paths;
 import text.matching;
 import views.panel;
@@ -279,7 +280,8 @@ void showSearchFields(this var app.App editor, shapes.Area area)
     val colors = editor.ui.look.theme;
     var row = area;
     _ = row.takeLeft(editor.ui.of(14));
-    val width = min(editor.ui.of(260), row.width * 0.3);
+    val isNarrow = area.width < editor.ui.of(760);
+    val width = min(editor.ui.of(260), row.width * (if (isNarrow) cast<float32>(0.24) else 0.3)).round();
     val before = editor.panel.search.content.clone();
     val isDone = editor.ui.textField(widgets.numberOf("search"), widgets.inMiddle(row.takeLeft(width), editor.ui.of(28)), var editor.panel.search, "Search in all files");
     if (isDone || editor.panel.search.content != before)
@@ -289,7 +291,7 @@ void showSearchFields(this var app.App editor, shapes.Area area)
     _ = row.takeLeft(editor.ui.of(8));
     val wholeWords = editor.panel.wholeWords;
     val look = widgets.ButtonLook { isSolid = !wholeWords, isStrong = wholeWords, hint = "Find only whole words" };
-    if (editor.ui.buttonAtLeft(var row, "Whole words", null, look))
+    if (editor.ui.buttonAtLeft(var row, if (isNarrow) "Words" else "Whole words", null, look))
     {
         editor.panel.wholeWords = !wholeWords;
         editor.searchFiles();
@@ -299,7 +301,7 @@ void showSearchFields(this var app.App editor, shapes.Area area)
     _ = row.takeLeft(editor.ui.of(8));
     val count = editor.panel.found.count();
     val style = widgets.ButtonLook { isSolid = true, isEnabled = count > 0 && !editor.isSearching, hint = "In all of these files. Undo takes it back in each of them" };
-    if (editor.ui.buttonAtLeft(var row, "Replace all of them", null, style))
+    if (editor.ui.buttonAtLeft(var row, if (isNarrow) "Replace all" else "Replace all of them", null, style))
     {
         editor.replaceInFiles();
         return;

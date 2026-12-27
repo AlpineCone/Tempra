@@ -150,8 +150,7 @@ void showColors(this var app.App editor, shapes.Area area)
         _ = cards.takeLeft(space);
     }
     _ = rest.takeTop(editor.ui.of(14));
-    editor.showPreview(rest.takeBottom(editor.ui.of(190)));
-    _ = rest.takeBottom(editor.ui.of(12));
+    editor.showPreviewBelow(var rest);
     editor.showRoles(rest.takeLeft((rest.width / 2).round()));
     _ = rest.takeLeft(editor.ui.of(18));
     editor.showPicker(rest);
@@ -190,6 +189,17 @@ void showPalette(this var app.App editor, shapes.Area area, usize index)
         editor.settings.colors.clear();
         editor.settingsState.shownColor = null;
         editor.setLook();
+    }
+}
+
+/// The same at the bottom, if that leaves enough room for what can be chosen.
+void showPreviewBelow(this var app.App editor, var shapes.Area rest)
+{
+    val height = min(editor.ui.of(190), rest.height - editor.ui.of(212));
+    if (height >= editor.ui.of(60))
+    {
+        editor.showPreview(rest.takeBottom(height));
+        _ = rest.takeBottom(editor.ui.of(12));
     }
 }
 
@@ -342,8 +352,7 @@ void showFonts(this var app.App editor, shapes.Area area)
     _ = rest.takeTop(editor.ui.of(7));
     val scale = editor.ui.stepper(rest.takeTop(editor.ui.of(28)), "Size of the whole window", "{editor.settings.scale * 100:.0} %");
     _ = rest.takeTop(editor.ui.of(14));
-    editor.showPreview(rest.takeBottom(editor.ui.of(190)));
-    _ = rest.takeBottom(editor.ui.of(12));
+    editor.showPreviewBelow(var rest);
     val left = rest.takeLeft(((rest.width - editor.ui.of(16)) / 2).round());
     _ = rest.takeLeft(editor.ui.of(16));
     editor.showFontList(left, true);

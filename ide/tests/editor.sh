@@ -12,6 +12,11 @@ then
     # The editor stops at the end of the first one, and has to know everything afterwards.
     play "$1" "$2" saving --settings settings sample/source/main.tempra
     play "$1" "$2" savingAgain --settings settings
+elif [ "$script" = lists ]
+then
+    # In a window that is too small for most things.
+    mkdir settings && echo '{"windowWidth": 640, "windowHeight": 460}' > settings/settings.json
+    play "$1" "$2" lists --settings settings sample/source/main.tempra
 else
     play "$1" "$2" "$script" sample/source/main.tempra
 fi

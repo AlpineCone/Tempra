@@ -5,6 +5,7 @@ import compilers;
 import drawing.icons;
 import drawing.shapes;
 import packages;
+import pages.filesPage;
 import pages.folderBrowser;
 import pages.settingsPage;
 import programs;
@@ -13,6 +14,7 @@ import std.files;
 import std.math;
 import std.paths;
 import views.field;
+import views.rows;
 import views.widgets;
 import window;
 import workspace;
@@ -91,7 +93,7 @@ public enum Dialog
             .RenameFile => "New name",
             .BreakpointCondition => "Condition",
             .BreakpointMessage => "Message",
-            .Packages => "Name, or address of a Git repository",
+            .Packages => "Search, or type the address of a Git repository",
             .StartOptions => "Such as: --size 5 \"two words\"",
             else => "",
         };
@@ -110,6 +112,9 @@ public struct State
     public field.Field environment = field.Field {};
     public bool isLibrary = false; // The new project.
     public bool keepsProjects = true;
+    public rows.Rows packageRows = rows.Rows {};
+    /// Whether the keys go back to the list of files afterwards.
+    public bool returnsToFiles = false;
 }
 
 /// Opens a dialog about a file, folder or project.
@@ -140,6 +145,7 @@ internal void openDialogFor(this var app.App editor, commands.Command command)
         .Packages =>
         {
             editor.packages = packages.State {};
+            editor.asked.packageRows = rows.Rows {};
             editor.ask(.Packages, editor.projectOfSubject());
             editor.lookAtPackages(editor.subject.clone());
         }
@@ -190,7 +196,7 @@ internal void askForCompiler(this var app.App editor)
 internal void closeDialog(this var app.App editor)
 {
     editor.dialog = .Nothing;
-    editor.ui.focused = 0;
+    editor.ui.focused = if (exchange(var editor.asked.returnsToFiles, false)) filesPage.filesFocus else 0;
     editor.needsPicture = true;
 }
 
@@ -212,6 +218,8 @@ void answer(this var app.App editor)
     }
     val subject = editor.subject.clone();
     val typed = string(editor.asked.text.content.trim());
+    val returnsToFiles = editor.asked.returnsToFiles;
+    val row = editor.treeRows.chosen;
     if (typed == "" && (dialog == .NewProject || dialog == .NewFile || dialog == .NewFolder || dialog == .RenameFile))
     {
         return; // There is nothing to do without a name.
@@ -277,6 +285,12 @@ void answer(this var app.App editor)
         {
         }
     }
+    if (returnsToFiles && dialog != .RenameFile)
+    {
+        // The next file takes the place of the one that is gone. The trash may have led to another question.
+        editor.returnToFiles(row);
+        editor.asked.returnsToFiles = editor.dialog != .Nothing;
+    }
 }
 
 /// Goes on without saving.
@@ -315,7 +329,7 @@ internal void showDialog(this var app.App editor, shapes.Area whole)
     val about = editor.aboutDialog();
     val hasField = dialog.invitation() != "";
     val asksToKeep = dialog.hasBrowser && dialog != .FindCompiler && !editor.folders.isEmpty;
-    val width = min((if (dialog.hasBrowser) cast<float32>(640) else 460) * of, whole.width - 20 * of);
+    val width = min((if (dialog.hasBrowser) cast<float32>(640) else if (dialog == .Packages) cast<float32>(580) else 460) * of, whole.width - 20 * of);
     var height = 116 * of;
     height += if (about != "") 26 * of else 0;
     height += if (hasField) 42 * of else 0;
@@ -346,7 +360,7 @@ internal void showDialog(this var app.App editor, shapes.Area whole)
     var bool isDone = false;
     if (dialog == .Packages)
     {
-        // Below the field stands what can be added with one click, and then what is there.
+        // Below the field is a list of what is there and of what can be added with one click.
         isDone = editor.showPackages(rest);
     }
     else if (hasField && dialog != .StartOptions)
@@ -447,8 +461,9 @@ string aboutDialog(this app.App editor)
         .Packages => "What '{paths.fileName(editor.subject)}' uses, so that its code can import it.",
         .NewFile => "In {editor.nameOfFolder()}. Without an ending, it becomes a Tempra file.",
         .NewFolder => "In {editor.nameOfFolder()}.",
-        .RenameFile, .DeleteFile => string(paths.fileName(editor.subject)),
-        .DeleteForGood => string("The trash does not take it, so nobody can bring it back."),
+        .RenameFile => string(paths.fileName(editor.subject)),
+        .DeleteFile => if (files.isFolder(editor.subject)) "{paths.fileName(editor.subject)}, with everything that is in it" else string(paths.fileName(editor.subject)),
+        .DeleteForGood => "Nobody can bring '{paths.fileName(editor.subject)}' back, because it does not go to the trash.",
         .BreakpointCondition => string("Such as: count > 10"),
         .BreakpointMessage => string("Values go between braces, as in: count is {{count}}"),
         .ChangedOutside => "It changed the same lines of '{paths.fileName(editor.subject)}' as you.",
@@ -483,6 +498,13 @@ void showKinds(this var app.App editor, shapes.Area area)
 /// Adds what stands in the field of the packages.
 void addTyped(this var app.App editor)
 {
+    // A part of a name is enough if only one package has it.
+    val offers = editor.packageOffers();
+    if (offers.length == 1 && !isAddress(editor.asked.text.content) && editor.packages.running == null)
+    {
+        editor.addNamed([offers[0].given.clone()]);
+        return;
+    }
     // An address may have a folder and a version behind it, as on the command line.
     var words = List<string>();
     for (word in editor.asked.text.content.words())
@@ -497,6 +519,10 @@ void addTyped(this var app.App editor)
 
 void addNamed(this var app.App editor, own List<string> given)
 {
+    if (editor.packages.running != null)
+    {
+        return; // The text stays for the time after it.
+    }
     val about = "Adding {paths.fileName(given[given.length - 1])}";
     var words = given;
     words.insert(0, string("add"));
@@ -504,18 +530,57 @@ void addNamed(this var app.App editor, own List<string> given)
     editor.changePackages(editor.subject.clone(), words, about);
 }
 
-/// How much space the packages need in the dialog, besides the field.
-float32 packagesHeight(this app.App editor)
+/// Something that can be added without an address.
+struct Offer
 {
-    val rows = cast<float32>(editor.packages.used.length.clamp(1, 7));
-    return editor.ui.of((if (editor.hasChoices()) cast<float32>(84) else 48) + rows * 46);
+    string title;
+    string about;
+    string given; // What the compiler gets.
+    icons.Icon icon;
 }
 
-/// Whether there is something to add that needs no typing.
-bool hasChoices(this app.App editor)
+/// Whether the typed text says where a package is, instead of a part of its name.
+bool isAddress(str typed)
 {
-    val hasProject = editor.folders.any((each) => each != editor.subject && !editor.packages.used.any((used) => used.path == each));
-    return hasProject || !editor.knownPackages().isEmpty;
+    return typed.contains("/") || typed.contains(":") || typed.trim().contains(" ");
+}
+
+bool hasTyped(this app.App editor, str name)
+{
+    val typed = editor.asked.text.content.trim();
+    return isAddress(typed) || name.toLower().contains(typed.toLower());
+}
+
+/// Packages with a name and the other open projects, as far as they fit to what is typed.
+List<Offer> packageOffers(this app.App editor)
+{
+    var offers = List<Offer>();
+    for (name in editor.knownPackages())
+    {
+        if (editor.hasTyped(name))
+        {
+            offers.add(Offer { title = name.clone(), about = string("From TempraPackages"), given = name.clone(), icon = .Plus });
+        }
+    }
+    for (folder in editor.folders)
+    {
+        val name = paths.fileName(folder);
+        if (folder != editor.subject && !editor.packages.used.any((each) => each.path == folder) && editor.hasTyped(name))
+        {
+            offers.add(Offer { title = string(name), about = "Open project in {folder}", given = folder.clone(), icon = .Project });
+        }
+    }
+    return offers;
+}
+
+float32 packageRowHeight = 44;
+
+/// How much space the packages want in the dialog, besides the field. This does not depend on
+/// what is typed, so that nothing jumps.
+float32 packagesHeight(this app.App editor)
+{
+    val count = editor.packages.used.length + editor.knownPackages().length + editor.folders.length + 1;
+    return editor.ui.of(32 + cast<float32>(count.clamp(4, 11)) * packageRowHeight);
 }
 
 /// The packages of a project, and ways to change them. Returns whether something was typed.
@@ -528,102 +593,158 @@ bool showPackages(this var app.App editor, shapes.Area area)
     var line = rest.takeTop(editor.ui.of(30));
     val button = widgets.ButtonLook { isStrong = true, isEnabled = isFree && !editor.asked.text.content.trim().isEmpty };
     var isDone = editor.ui.buttonAtRight(var line, "Add", null, button);
+    val before = editor.asked.text.content.clone();
     isDone = editor.ui.textField(widgets.numberOf("dialog"), line, var editor.asked.text, Dialog.Packages.invitation()) || isDone;
-    _ = rest.takeTop(editor.ui.of(6));
-
-    // What needs no typing: packages with a name, and the other open projects.
-    var choices = rest.takeTop(editor.ui.of(if (editor.hasChoices()) 36 else 0));
-    val look = widgets.ButtonLook { isSolid = true, isEnabled = isFree, hint = "Add this package" };
-    for (name in editor.knownPackages())
+    if (editor.asked.text.content != before)
     {
-        if (editor.ui.buttonAtLeft(var choices, name, .Plus, look))
-        {
-            editor.addNamed([name.clone()]);
-        }
-    }
-    for (index in 0..editor.folders.length)
-    {
-        val other = editor.folders[index].clone();
-        val isUsed = editor.packages.used.any((each) => each.path == other);
-        val here = widgets.ButtonLook { isSolid = true, isEnabled = isFree, hint = "Use this open project" };
-        if (other != folder && !isUsed && editor.ui.buttonAtLeft(var choices, paths.fileName(other), .Project, here))
-        {
-            editor.addNamed([other]);
-        }
+        editor.asked.packageRows.scroll = 0;
     }
 
     // How the last change went.
-    val status = rest.takeTop(editor.ui.of(24));
-    if (editor.packages.running != null)
+    val status = rest.takeTop(editor.ui.of(26));
+    val message = if (editor.packages.running != null) "{editor.packages.running}…" else editor.packages.message.clone();
+    editor.ui.writeSmall(status, message, if (!isFree) colors.accent else if (editor.packages.isBad) colors.error else colors.good);
+    if (editor.ui.isOver(status) && editor.ui.screen.widthOf(message, editor.ui.look.small) > status.width)
     {
-        val about = "{editor.packages.running}…";
-        editor.ui.writeSmall(status, about, colors.accent);
+        editor.ui.explain(widgets.numberOf("packageMessage"), status, message);
     }
-    else
-    {
-        val message = editor.packages.message.clone();
-        editor.ui.writeSmall(status, message, if (editor.packages.isBad) colors.error else colors.good);
-    }
-    _ = rest.takeBottom(editor.ui.of(36)); // The buttons of the dialog.
-    if (editor.packages.used.isEmpty)
-    {
-        editor.ui.write(rest.takeTop(editor.ui.of(46)), "It uses no packages yet.", colors.faint);
-        return isDone;
-    }
-    var ?List<string> wanted = null;
-    var string about = "";
+    _ = rest.takeBottom(editor.ui.of(42)); // The buttons of the dialog.
+    editor.ui.screen.fillOutlined(rest, editor.ui.of(6), colors.line, colors.background);
+    rest = rest.inside(editor.ui.of(4));
+
+    // One list for what is there and for what can be added, each with a title above it.
+    var used = List<usize>();
     for (index in 0..editor.packages.used.length)
     {
-        var row = rest.takeTop(editor.ui.of(46));
-        if (row.height < editor.ui.of(46))
+        if (editor.hasTyped(editor.packages.used[index].name))
         {
-            break;
+            used.add(index);
         }
-        val package = &editor.packages.used[index];
-        val name = package.name.clone();
-        val title = if (package.version == "") name.clone() else "{name} {package.version}";
-        val owner = name.view().findLast(".");
-        val place = if (owner != null) "Comes with {name[..owner]}"
-            else if (package.address != "") "From {package.address}"
-            else package.path.clone();
-        val hasAddress = package.address != "";
-        if (!package.isBrought)
-        {
-            if (editor.ui.button(widgets.numberOf("removePackage", index), widgets.inMiddle(row.takeRight(editor.ui.of(30)), editor.ui.of(28)), .Trash, "",
-                widgets.ButtonLook { color = colors.faint, isEnabled = isFree, hint = "Remove {name}" }))
-            {
-                wanted = [string("remove"), name.clone()];
-                about = "Removing {name}";
-            }
-        }
-        if (hasAddress)
-        {
-            if (editor.ui.button(widgets.numberOf("updatePackage", index), widgets.inMiddle(row.takeRight(editor.ui.of(30)), editor.ui.of(28)), .Refresh, "",
-                widgets.ButtonLook { color = colors.faint, isEnabled = isFree, hint = "Look for a newer version of {name}" }))
-            {
-                wanted = [string("update"), name.clone()];
-                about = "Updating {name}";
-            }
-        }
-        val mark = row.takeLeft(editor.ui.of(28));
-        editor.ui.screen.drawIcon(.Project, mark, editor.ui.of(14), if (hasAddress) colors.accent else colors.faint);
-        _ = row.takeTop(editor.ui.of(4));
-        editor.ui.write(row.takeTop(editor.ui.of(20)), title, colors.text);
-        editor.ui.writeSmall(row.takeTop(editor.ui.of(18)), place, colors.faint);
     }
+    val offers = editor.packageOffers();
+    val usedRows = max(used.length, 1) + 1;
+    val count = usedRows + (if (offers.isEmpty) 0 else offers.length + 1);
+    val height = editor.ui.of(packageRowHeight);
+    editor.asked.packageRows.scrollBy(cast<float32>(-editor.ui.takeSteps()) * height);
+    val list = editor.ui.startList(widgets.numberOf("packagesScroll"), var editor.asked.packageRows, rest, height, count);
+    var ?List<string> wanted = null;
+    var string about = "";
+    var ?usize added = null;
+    for (index in editor.asked.packageRows.first..editor.asked.packageRows.end)
+    {
+        val place = widgets.withMargin(editor.asked.packageRows.areaOf(index), editor.ui.of(6));
+        if (index == 0 || index == usedRows)
+        {
+            var title = place;
+            _ = title.takeTop(editor.ui.of(12));
+            _ = title.takeLeft(editor.ui.of(6));
+            editor.ui.writeTitle(title, if (index == 0) "In this project" else "Can be added", colors.faint);
+        }
+        else if (index > usedRows)
+        {
+            added = if (editor.showOffer(offers[index - usedRows - 1], index, place, list, isFree)) index - usedRows - 1 else added;
+        }
+        else if (used.isEmpty)
+        {
+            editor.ui.write(widgets.withMargin(place, editor.ui.of(6)), if (editor.packages.used.isEmpty) "It uses no packages yet." else "None with such a name.", colors.faint);
+        }
+        else
+        {
+            val name = editor.packages.used[used[index - 1]].name.clone();
+            val command = editor.showUsedPackage(used[index - 1], place, list, isFree);
+            if (command != "")
+            {
+                wanted = [string(command), name.clone()];
+                about = "{if (command == "remove") "Removing" else "Updating"} {name}";
+            }
+        }
+    }
+    editor.ui.endList();
     val words = exchange(var wanted, null);
     if (words != null)
     {
         editor.changePackages(folder, words, about);
     }
+    else if (added != null)
+    {
+        editor.addNamed([offers[added].given.clone()]);
+    }
     return isDone;
 }
 
-/// A row to choose, with a title and a line about it.
-internal bool showTwoLines(this var app.App editor, uint64 number, shapes.Area area, ?icons.Icon icon, str title, str about)
+/// A package of the project, with its buttons. Returns what the compiler should do with it, or nothing.
+str showUsedPackage(this var app.App editor, usize index, shapes.Area place, shapes.Area list, bool isFree)
 {
-    val touch = editor.ui.row(number, area, area, false);
-    editor.ui.name(title, area);
+    val colors = editor.ui.look.theme;
+    val package = &editor.packages.used[index];
+    val name = package.name.clone();
+    val title = if (package.version == "") name.clone() else "{name} {package.version}";
+    val owner = name.view().findLast(".");
+    val origin = if (owner != null) "Comes with {name[..owner]}"
+        else if (package.address != "") "From {package.address}"
+        else package.path.clone();
+    val hasAddress = package.address != "";
+    val isBrought = package.isBrought;
+    val isOver = editor.ui.isOver(place.common(list));
+    if (isOver)
+    {
+        editor.ui.screen.fillRound(place, editor.ui.of(4), colors.hovered);
+    }
+    var row = place;
+    _ = row.takeRight(editor.ui.of(4));
+    var str command = "";
+    val size = editor.ui.of(28);
+    if (!isBrought)
+    {
+        val look = widgets.ButtonLook { color = colors.faint, isEnabled = isFree, hint = "Remove {name}" };
+        command = if (editor.ui.rowButton(widgets.numberOf("removePackage", index), widgets.inMiddle(row.takeRight(size), size), list, .Trash, look)) "remove" else command;
+    }
+    if (hasAddress)
+    {
+        val look = widgets.ButtonLook { color = colors.faint, isEnabled = isFree, hint = "Look for a newer version of {name}" };
+        command = if (editor.ui.rowButton(widgets.numberOf("updatePackage", index), widgets.inMiddle(row.takeRight(size), size), list, .Refresh, look)) "update" else command;
+    }
+    _ = row.takeRight(editor.ui.of(6));
+    editor.ui.screen.drawIcon(.Project, row.takeLeft(editor.ui.of(30)), editor.ui.of(14), if (hasAddress) colors.accent else colors.faint);
+    editor.writeTwoLines(widgets.numberOf("package", index), row, title, origin, isOver);
+    return command;
+}
+
+/// Something that a click adds. Returns whether that happened.
+bool showOffer(this var app.App editor, Offer offer, usize index, shapes.Area place, shapes.Area list, bool isFree)
+{
+    val colors = editor.ui.look.theme;
+    val number = widgets.numberOf("offer", index);
+    val touch = editor.ui.row(number, place, list, false);
+    editor.ui.name(offer.title, place.common(list));
+    var row = place;
+    val label = "Add";
+    val sign = row.takeRight(editor.ui.widthOf(label) + editor.ui.of(12));
+    editor.ui.write(sign, label, if (!isFree) colors.faint else if (touch.isOver) colors.accent else colors.text);
+    editor.ui.screen.drawIcon(offer.icon, row.takeLeft(editor.ui.of(30)), editor.ui.of(14), colors.faint);
+    editor.writeTwoLines(number, row, offer.title, offer.about, touch.isOver);
+    return touch.isClicked && isFree;
+}
+
+/// A title with a line about it. What is cut appears when the pointer rests on it.
+void writeTwoLines(this var app.App editor, uint64 number, shapes.Area area, str title, str about, bool isOver)
+{
+    var row = area;
+    _ = row.takeTop(((area.height - editor.ui.of(37)) / 2).round());
+    editor.ui.write(row.takeTop(editor.ui.of(20)), title, editor.ui.look.theme.text);
+    editor.ui.writeSmall(row.takeTop(editor.ui.of(17)), about, editor.ui.look.theme.faint);
+    val isTitleCut = editor.ui.widthOf(title) > area.width;
+    if (isOver && editor.ui.pointer.x < area.right && (isTitleCut || editor.ui.screen.widthOf(about, editor.ui.look.small) > area.width))
+    {
+        editor.ui.explain(number, area, if (isTitleCut) title else about);
+    }
+}
+
+/// A row to choose, with a title and a line about it.
+internal bool showTwoLines(this var app.App editor, uint64 number, shapes.Area area, shapes.Area list, bool isChosen, ?icons.Icon icon, str title, str about)
+{
+    val touch = editor.ui.row(number, area, list, isChosen);
+    editor.ui.name(title, area.common(list));
     var row = area;
     val mark = row.takeLeft(editor.ui.of(32));
     if (icon != null)
