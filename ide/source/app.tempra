@@ -1328,7 +1328,8 @@ public struct App
             {
                 panel.problems.items.add(panel.Row
                 {
-                    content = problem.message.clone(),
+                    // The rule behind it is in the explanation of the place.
+                    content = string(problem.message[..(problem.message.find("\nnote: ") ?? problem.message.length)]),
                     severity = problem.severity,
                     goal = panel.Goal { path = file.clone(), span = problem.range.span },
                 });
@@ -1578,7 +1579,8 @@ public struct App
         {
             if (mark.span.contains(place) || mark.span.start == place)
             {
-                found.append(mark.message);
+                // What helps, and the rule behind it, are paragraphs of their own.
+                found.append(mark.message.replace("\n", "\n\n"));
                 found.append("\n\n");
             }
         }

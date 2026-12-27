@@ -555,12 +555,15 @@ private:
         if (variable.isPlaceOfCaller)
         {
             const bool isAll = missing.place.steps.empty();
-            report(*graph, range, std::format("{} is used before the constructor has given {} a value", isAll ? "'this'" : name, isAll ? "every field" : "it"),
+            report(*graph, range,
+                std::format(
+                    "{} is used before the constructor has given {} a value", isAll ? "'this'" : name, isAll ? "every field" : "it"),
                 isAll ? "give every field a value first" : std::format("write '{} = ...;' before this", nameOf(*graph, missing.place)))
                 .explain("constructor");
             return;
         }
-        report(*graph, range, std::format("{} may have no value here", name), "give it a value where it is declared, or on every way that leads here")
+        report(*graph, range, std::format("{} may have no value here", name),
+            "give it a value where it is declared, or on every way that leads here")
             .at(variable.range, variable.isLate ? std::format("{} is declared here without a value", name) : "")
             .explain("uninitialized");
     }

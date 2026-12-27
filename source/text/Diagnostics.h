@@ -92,7 +92,7 @@ public:
 private:
     Diagnostic* problem;
 
-    Report& addTo(std::string Diagnostic::* part, std::string text)
+    Report& addTo(std::string Diagnostic::*part, std::string text)
     {
         if (problem != nullptr && !text.empty())
         {

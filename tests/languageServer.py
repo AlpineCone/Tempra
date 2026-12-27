@@ -438,7 +438,10 @@ def test_problems(folder):
     places = editor.open(path, text)
     found = editor.problems_of(path)
     messages = [each["message"] for each in found]
-    expect("problems", any("there is no 'xy'" in each for each in messages), found)
+    expect("problems", any("nothing named 'xy'" in each for each in messages), found)
+    unknown = next((each for each in found if "nothing named 'xy'" in each["message"]), {})
+    expect("the topic of a problem", unknown.get("code") == "unknown-name", unknown)
+    expect("the page about a problem", unknown.get("codeDescription", {}).get("href", "").endswith("docs/errors.md#unknown-name"), unknown)
     expect("places of problems", any(each["range"]["start"] == {"line": 3, "character": 27} for each in found), found)
 
     def fixes(line, title):
@@ -466,7 +469,7 @@ def test_problems(folder):
     editor.tell("textDocument/didChange", {"textDocument": {"uri": address(path), "version": 3}, "contentChanges": [
         {"range": {"start": {"line": 1, "character": 26}, "end": {"line": 1, "character": 27}}, "text": "wrong"}]})
     found = editor.problems_of(path)
-    expect("changes of a part", any("there is no 'wrong'" in each["message"] and each["range"]["start"]["character"] == 26 for each in found), found)
+    expect("changes of a part", any("nothing named 'wrong'" in each["message"] and each["range"]["start"]["character"] == 26 for each in found), found)
 
     editor.change(path, "void main() {\n  val x=1;\n    _ = x;\n}\n")
     edits = editor.ask("textDocument/formatting", {"textDocument": {"uri": address(path)}, "options": {}})
@@ -555,6 +558,8 @@ void change(var int32 a) { a += 1; }
         (inside("int32 b = scale(a); _ = b;"), "Write the function 'scale'",
          inside("int32 b = scale(a); _ = b;") + "\nint32 scale(int32 a)\n{\n    panic(\"'scale' is not written yet\");\n}\n"),
         (inside("show(a + 1);"), None, "Write the function 'show'"),
+        (inside("?int32 b = nullptr; _ = b;"), "Write 'null'", inside("?int32 b = null; _ = b;")),
+        (inside("const int32 b = 1; _ = b;"), "Remove 'const'", inside("int32 b = 1; _ = b;")),
         (inside("int b = 1; _ = b;"), "Write 'int32'", inside("int32 b = 1; _ = b;")),
         (inside("switch (Color.Red) { .Red => { }, }"), "Add 'else' for all others", inside("switch (Color.Red) { .Red => { }, else => {} }")),
         ("class Dog : Animal { public override str name(int64 b) { return \"\"; } }\n", "Change it to 'str name(int32 b)'",
@@ -679,7 +684,7 @@ public abstract class Shape<T>
         # What was put in has to be right, apart from what is in it.
         editor.change(path, changed.replace("|", "3" if name == "width" else "" if "void" in code else 'panic("later");') + "void main() { }\n")
         editor.settle()
-        problems_now = [each["message"] for each in editor.diagnostics[address(path)] if "lacks the abstract method" not in each["message"] and each["severity"] == 1]
+        problems_now = [each["message"] for each in editor.diagnostics[address(path)] if "does not implement the abstract method" not in each["message"] and each["severity"] == 1]
         expect(f"override {name} without a problem", not problems_now, problems_now)
     details = editor.ask("completionItem/resolve", found["measure"])
     expect("details of a method to override", "Tells how big it is." in details["documentation"]["value"], details)
@@ -979,7 +984,9 @@ def test_project(folder):
     editor.change(path, circle.replace("ar<1>ea", "other"))
     editor.settle()
     found = editor.diagnostics.get(address(project / "source/main.tempra"))
-    expect("problems in files that are not open", found and "has no 'area'" in found[0]["message"], editor.diagnostics)
+    expect("problems in files that are not open", found and "has no member named 'area'" in found[0]["message"], editor.diagnostics)
+    related = [each["location"]["uri"] for each in (found or [{}])[0].get("relatedInformation", [])]
+    expect("places that have to do with a problem", related == [address(path)], found)
     editor.change(path, circle.replace("<1>", ""))
     editor.settle()
     expect("they disappear", editor.diagnostics.get(address(project / "source/main.tempra")) == [], editor.diagnostics)

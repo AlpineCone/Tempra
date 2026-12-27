@@ -7,6 +7,18 @@
 - Ten [tutorials](tutorials/README.md) for beginners, each of which builds a real program: from splitting a bill to a website, a spreadsheet, a library and a game. Their steps are run whenever Tempra changes.
 - The [reference](reference.md) explains much more, with almost twice as many examples, and has a list of what the compiler says and what helps.
 
+**Errors**
+
+- All messages of the compiler are new, about 700. They say what is wrong in plain words, show the code with the names from your program, and nearly always say what to write instead.
+- Other places that have to do with an error are shown with it: where a value was moved, who still borrows it, where a name is declared. A `note` tells the rule behind it.
+- `tempra explain moved-value` explains a kind of error, with an example and how to do it right. Each error has the name of its kind in brackets, and [errors explained](errors.md) has all 59 of them on one page.
+- A name with a mistake in it gets the one that was meant: `did you mean 'length'?`. This also works for modules, options and commands.
+- Habits from C, C++, C#, Java, Python, Rust and JavaScript are recognized, such as `const`, `->`, `foreach`, `nullptr`, `println`, `&&` written as `and`, or `int x[3]`, and the message says what Tempra has for them.
+- Errors in the code of the library that come from how it is used are shown where your program uses it.
+- A mistake deep in brackets, such as a missing `,`, gives one error, and no longer others about the code behind it.
+- In a terminal, messages have colors, and the last line counts them.
+- An index that is out of range is named when a program without optimization stops: `the index is out of range (index 5, length 3)`.
+
 **Compiler**
 
 - An enum that leads to values of its own type, such as a tree with `own *Expression`, no longer crashes the compiler.
@@ -22,18 +34,20 @@
 
 **Editor**
 
-- During a build, *Output* lists the C and C++ files as they are compiled, and the line at the bottom counts them.
+- During a build, *Output* lists the files as they are compiled, and the line at the bottom counts them.
 - The scroll bar for long lines has a strip of its own at the bottom, and is easier to see. It is also there when tabs or the types that the editor shows make a line too long.
 - A click to the right of a folded part puts the caret behind its closing brace. Enter starts a line below it, and the part stays folded.
 - `override`, taken with Enter or followed by a space, lists the methods of the base classes that can still be overridden, those that have to be first. The chosen one is written whole, with the caret in its body, and what its types need is imported.
 - Between the `<>` that the editor completes, as in `var a = List<>`, only types are suggested, and no longer values first.
 - `cast`, `truncate` and `bitCast` written next to a value take it into their parentheses, together with the type that is wanted there: `int32 a = cast count;` becomes `int32 a = cast<int32>(count);`.
 - Many more problems have a button that fixes them, about 50 kinds: names with a mistake in them, `val` that has to be `var`, values that need a cast or can be null, missing methods of a base class or an interface, functions that do not exist yet, and signs from other languages such as `++` and `? :`. The compiler checks each fix before it is shown, so that only those that work are there.
+- The explanation of a problem has what helps and the rule behind it on lines of their own.
 - Each problem in *Problems* has a button that goes there and shows its fixes.
 
 **Extension for Visual Studio Code**
 
 - It has the same methods to override, casts and fixes.
+- Each problem links to the page that explains it, and shows the other places that have to do with it.
 
 ## 0.1
 

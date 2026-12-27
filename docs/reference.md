@@ -268,7 +268,7 @@ All items have one type, which comes from what is needed or from the first item.
 
 ```tempra
 val fixed = [1, 2, 3];
-fixed.add(4); // Error: has no 'add'
+fixed.add(4); // Error: has no member named 'add'
 var List<int32> growing = [1, 2, 3];
 growing.add(4);
 ```
@@ -365,7 +365,7 @@ int32 count = 3;
 int64 wide = count;
 float64 share = cast<float64>(count) / 2;
 char8 letter = cast<char8>(65);
-uint32 other = count; // Error: expected a uint32, found an int32
+uint32 other = count; // Error: expected 'uint32', found 'int32'
 ```
 
 If two types meet in a calculation, the result has the one that holds all values of both. If neither does, it is an error, and you say with a `cast` what you mean. Comparisons follow the same rule, so nobody compares an `int32` with a `uint32` by accident:
@@ -375,7 +375,7 @@ int8 small = 1;
 int16 medium = 2;
 int16 sum = small + medium;
 uint8 positive = 3;
-val mixed = small + positive; // Error: 'int8' and 'uint8' do not mix
+val mixed = small + positive; // Error: 'int8' and 'uint8' cannot be combined
 ```
 
 The four ways to convert differ when the value does not fit:
@@ -780,7 +780,7 @@ void main()
     var List<int32> numbers = [1, 2];
     numbers.add(3);
     List<int32> fixed = [1, 2];
-    fixed.add(3); // Error: 'fixed' is immutable
+    fixed.add(3); // Error: cannot call 'add' on 'fixed', because it is immutable
 }
 ```
 
@@ -809,7 +809,7 @@ void count()
 
 void wrong()
 {
-    plain += 1; // Error: 'plain' can be changed from everywhere
+    plain += 1; // Error: using 'plain' is unsafe, because all threads can change it at once
 }
 ```
 
@@ -1319,7 +1319,7 @@ void main()
     console.printLine("{countOf(basket)}");
     val things = empty(basket);
     console.printLine("{things.join(", ")}");
-    val count = countOf(basket); // Error: 'basket' was given away
+    val count = countOf(basket); // Error: 'basket' was moved
 }
 ```
 
@@ -2202,7 +2202,7 @@ void use()
             .Wrong(position) => return,
         }
     };
-    digitOf("5"); // Error: this call can fail, and its error is not handled
+    digitOf("5"); // Error: this call can fail, but its error is not handled
 }
 ```
 
@@ -2290,14 +2290,14 @@ Some types are copied instead: numbers, `bool`, characters, enums and structs th
 val first = string("Ada");
 val second = first;          // Moved.
 val third = second.clone();  // Copied.
-val length = first.length;   // Error: 'first' was given away
+val length = first.length;   // Error: 'first' was moved
 ```
 
 A `List`, a `Map` and your own types have no `clone()`. A copy of a list whose items can be copied is `items.toList()`, also for a slice. For a list of texts, or for a struct with such parts, write a loop or a method that says what a copy is. That is seldom needed: most functions only read, and borrow.
 
 - A field can be moved out of a local struct that has no destructor. Then the rest can still be used, but not the whole.
 - An item cannot be moved out of a list or a slice with an index. `list.removeAt(i)` does that, and `exchange(var list[i], other)` puts something else in its place.
-- What a loop does over and over can only give away what it makes itself.
+- What a loop does over and over can only move what it makes itself.
 - If a value moves only on one side of an `if`, it is gone after both.
 
 ### Borrowing
@@ -2312,7 +2312,7 @@ A pointer, a slice, a `str` or a `ref struct` borrows what it points to. A borro
 var List<int32> numbers = [1, 2, 3];
 val first = &numbers[0];
 val sum = *first + numbers[1];
-numbers.clear(); // Error: 'numbers' cannot be borrowed again here
+numbers.clear(); // Error: 'numbers' cannot be changed here, because it is borrowed
 val again = *first;
 ```
 
@@ -2925,6 +2925,7 @@ Good things to test are the ends: nothing, one, exactly full, one too many. And 
 | `tempra new` | Makes the folder of a new project. `--library` makes one for others to use |
 | `tempra add`, `tempra update`, `tempra remove`, `tempra packages` | See [packages](#packages) |
 | `tempra outputs` | Lists the programs and libraries that the project builds, with the file where each one begins |
+| `tempra explain` | Explains a kind of error, with an example and how to do it right: `tempra explain moved-value`. Without a name, it lists all of them. See [errors explained](errors.md) |
 | `tempra version` | Says which version of Tempra and LLVM this is, and where it stands |
 | `tempra upgrade` | Replaces this compiler with the newest release, and also the editor if that is next to it. `--check` only looks for one |
 | `tempra language-server`, `tempra debug-adapter` | Help editors |
@@ -2940,6 +2941,7 @@ Good things to test are the ends: nothing, one, exactly full, one too many. And 
 | `-g` | Debug information. It is always there with `-O0` |
 | `--strip` | No debug information and no names |
 | `--warnings <level>` | `none`, `usual` or `all`. See [warnings](#warnings) |
+| `--no-progress` | Does not name each file while it is compiled. See [building again](#building-again) |
 | `--warnings-as-errors` | Fails if there is a warning, for tests on a server |
 | `--dynamic` | Uses the C library of the system where the program runs, on Linux |
 | `--no-console` | No console window, on Windows |
@@ -2962,7 +2964,9 @@ A project chooses its level with `warnings = .All`. The same level counts for C 
 
 ### Building again
 
-`tempra build` and `tempra run` only do what is necessary. If no file and no option is different from the last time, there is nothing to build. After a change in one file, the code of most other files is taken from the last time, and only the code that depends on the change is compiled, on all processors. The same is true for C and C++ files and for headers. Switching between options or branches and back is fast as well, because what was compiled before is still there.
+`tempra build` and `tempra run` only do what is necessary. If no file and no option is different from the last time, there is nothing to build. After a change in one file, the code of most other files is taken from the last time, and only the code that depends on the change is compiled, on all processors. The same is true for C and C++ files and for headers. Each file that is compiled is named, such as `[2/7] source/shapes.tempra`, unless there is `--no-progress`.
+
+Switching between options or branches and back is fast as well, because what was compiled before is still there.
 
 All of this lies in the folder for caches of the user, such as `~/.cache/tempra` on Linux, `~/Library/Caches/tempra` on macOS and `%LOCALAPPDATA%\tempra` on Windows. Parts that nobody needs for 30 days go away. The folder can be deleted at any time, and then the next build does everything once.
 
@@ -2988,33 +2992,43 @@ The folder [`benchmarks`](https://github.com/AlpineCone/Tempra/tree/main/benchma
 An error names the file, the line and the column, says what is wrong, and often how to put it right:
 
 ```text
-main.tempra:12:9: error: cannot assign to this: 'count' is immutable
+main.tempra:12:9: error: cannot assign to 'count', because it is immutable [immutable]
+   9 |     val count = 0;
+     |         ----- 'count' is declared here without 'var'
+  ...
   12 |         count += 1;
      |         ^^^^^
-     = help: declare it with 'var'
+     = help: declare 'count' with 'var' instead of 'val'
+1 error; 'tempra explain immutable' says more
 ```
 
-Start with the first one. The others are often only there because of it. These are the ones that puzzle people most at the start:
+`^^^` is under the place of the error, and `---` under others that have to do with it. A line with `note` tells the rule behind it, and one with `help` what to do. If a name looks like a mistake in typing, the help has the one that you may have meant.
+
+The word in brackets is the topic. `tempra explain immutable` shows what stands about it in [errors explained](errors.md): why the rule is there, an example of the error, and how to do it right. `tempra explain` without a topic lists all of them. In the editors, the topic is a link to the same page.
+
+In a terminal, the compiler uses colors. `NO_COLOR=1` in the environment turns them off.
+
+Start with the first error. The others are often only there because of it. These are the ones that puzzle people most at the start:
 
 | Error | What it means | What helps |
 |---|---|---|
-| `'x' is immutable` | `val`, or a parameter without `var` | `var` in front of the name or the parameter |
+| `cannot assign to 'x', because it is immutable` | `val`, or a parameter without `var` | `var` in front of the name or the parameter |
 | `this method only reads its object` | A method changes a field | `var` after the parentheses of the method |
-| `expected a string, found a str` | The place needs a text of its own | `string(text)` makes a copy |
-| `expected an int32, found a ?int32` | There may be nothing | `??`, or compare it with `null` first. See [optionals](#optionals) |
-| `a SystemError!string has no 'length'` | It can be an error | `try` in front, or `catch` behind. See [errors](#errors) |
-| `this call can fail, and its error is not handled` | The same, for a call alone | The same |
-| `'int32' and 'usize' do not mix` | Two types where neither holds all values of the other | `cast` one of them. See [conversions](#conversions) |
+| `expected 'string', found 'str'` | The place needs a text of its own | `string(text)` makes a copy |
+| `expected 'int32', found '?int32'` | There may be nothing | `??`, or compare it with `null` first. See [optionals](#optionals) |
+| `'SystemError!string' has no member 'length', because it may be an error` | It can be an error | `try` in front, or `catch` behind. See [errors](#errors) |
+| `this call can fail, but its error is not handled` | The same, for a call alone | The same |
+| `'int32' and 'usize' cannot be combined` | Two types where neither holds all values of the other | `cast` one of them. See [conversions](#conversions) |
 | `'a' may have no value here` | There is a way around the assignment | A value in every branch, or one at the start |
-| `'x' was given away before this` | It has moved to somebody else | Use it before, or give away a copy. See [moving](#moving) |
-| `'x' is given away here again and again` | A loop gives the same value away in each round | Make the value in the loop, or let the function borrow it |
-| `an element cannot be taken out of its list like this` | `val a = list[0]` would leave a hole | Borrow it with `&list[0]`, or `list.removeAt(0)` |
-| `'x' cannot be borrowed again here` | It would change while something points into it | See [borrowing](#borrowing) |
+| `'x' was moved in line 8` | It has another owner now | Use it before that line, or pass on a copy. See [moving](#moving) |
+| `'x' is moved in an earlier pass of this loop` | A loop moves the same value again and again | Make the value in the loop, or let the function borrow it |
+| `an element cannot be moved out of its list` | `val a = list[0]` would leave a hole | Borrow it with `&list[0]`, or `list.removeAt(0)` |
+| `'x' cannot be changed here, because it is borrowed in line 8` | It would change while something points into it | See [borrowing](#borrowing) |
 | `the result would point to 'x', which ends with the function` | A pointer to something that will be gone | Return the value itself |
 | `would keep a pointer to something that it does not own` | A `str`, a slice or a pointer in an ordinary struct | A `string` or a `List` in it, or a [`ref struct`](#ref-struct) |
-| `'T' must be a type with 'Copyable'` | Generic code needs more than the type has | Another function, or an interface for the type |
+| `'string' does not implement 'Copyable'` | Generic code needs more than the type has | Another function, or an interface for the type |
 | `this 'switch' has no case for '.B'` | A value would fit nowhere | A case for it, or `else` |
-| `this call gives an int32 that is not used` | The result is lost | Use it, or `_ = f();` |
+| `the result of this call is not used` | The result is lost | Use it, or `_ = f();` |
 | `'x' of 'P' can be used only in its file` | It is not `public` | `public` in front of it, or a method that does what you need |
 
 ## When a check fails

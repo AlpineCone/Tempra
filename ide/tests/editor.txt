@@ -34,7 +34,7 @@ type wrong
 expectProblems 1
 press Show problems
 rest wrong
-expectHover not a statement
+expectHover has no effect
 picture problems.png
 press Undo
 expectProblems 0

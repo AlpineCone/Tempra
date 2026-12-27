@@ -101,7 +101,8 @@ int explainUnknown(const std::string& command)
 {
     if (command.ends_with(".tempra"))
     {
-        fail(std::format("'{}' is a file, but a command must come first", command), std::format("write 'tempra run {0}' to start it, or 'tempra build {0}' to make a program", command));
+        fail(std::format("'{}' is a file, but a command must come first", command),
+            std::format("write 'tempra run {0}' to start it, or 'tempra build {0}' to make a program", command));
         return 2;
     }
     const llvm::StringRef typed = llvm::StringRef(command).ltrim('-');
@@ -119,7 +120,8 @@ int explainUnknown(const std::string& command)
     }
     const std::string kind = command.starts_with("-") ? "an option in front of the command" : "a command";
     fail(std::format("'{}' is not {}", command, kind),
-        nearest.empty() ? "'tempra help' lists all commands and options" : std::format("did you mean 'tempra {}'? 'tempra help' lists all commands", nearest));
+        nearest.empty() ? "'tempra help' lists all commands and options"
+                        : std::format("did you mean 'tempra {}'? 'tempra help' lists all commands", nearest));
     return 2;
 }
 

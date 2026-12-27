@@ -27,7 +27,7 @@ Everything is immutable unless it says `var`. So whoever reads the code knows th
 
 ```tempra
 val count = 1;
-count += 1; // Error: cannot assign to 'count': 'count' is immutable
+count += 1; // Error: cannot assign to 'count', because it is immutable
 ```
 
 ```tempra

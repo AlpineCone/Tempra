@@ -116,7 +116,8 @@ std::string shown(const Section& section, bool hasColors)
         const size_t comment = line.find("// ");
         const llvm::StringRef code = line.take_front(comment);
         const llvm::StringRef said = line.drop_front(code.size());
-        out += line.empty() ? "\n" : "    " + code.str() + (said.empty() ? "" : paint(said.starts_with("// Error") ? "31" : "90", said)) + "\n";
+        out += line.empty() ? "\n"
+                            : "    " + code.str() + (said.empty() ? "" : paint(said.starts_with("// Error") ? "31" : "90", said)) + "\n";
     }
     return out;
 }
@@ -161,7 +162,8 @@ int explainError(const std::vector<std::string>& arguments)
     }
     if (arguments.size() > 1)
     {
-        fail("'tempra explain' takes one name", "write the name that stands in brackets behind the error, as in 'tempra explain immutable'");
+        fail(
+            "'tempra explain' takes one name", "write the name that stands in brackets behind the error, as in 'tempra explain immutable'");
         return 2;
     }
     const std::string name = llvm::StringRef(arguments[0]).trim("[]").lower();
@@ -170,7 +172,8 @@ int explainError(const std::vector<std::string>& arguments)
     {
         const std::string nearest = nearestTo(name, sections);
         fail(std::format("there is no error with the name '{}'", arguments[0]),
-            nearest.empty() ? "'tempra explain' lists all names" : std::format("did you mean '{}'? 'tempra explain' lists all names", nearest));
+            nearest.empty() ? "'tempra explain' lists all names"
+                            : std::format("did you mean '{}'? 'tempra explain' lists all names", nearest));
         return 1;
     }
     const char* const isUnwanted = std::getenv("NO_COLOR");

@@ -594,7 +594,8 @@ private:
             {
                 if (variable.isPlaceOfCaller)
                 {
-                    complain(range, "an object cannot point into itself, because it may move", "store the index instead").explain("dangling-pointer");
+                    complain(range, "an object cannot point into itself, because it may move", "store the index instead")
+                        .explain("dangling-pointer");
                 }
                 else
                 {
@@ -612,7 +613,8 @@ private:
                     isFromOutside ? std::format("{} may point to something that ends before the variables of this short function", name)
                                   : std::format("{} cannot be kept here, because this method belongs to an interface", name),
                     "store a copy instead")
-                    .note("{}", isFromOutside ? "" : "who calls the method through the interface cannot know that the object keeps a pointer")
+                    .note(
+                        "{}", isFromOutside ? "" : "who calls the method through the interface cannot know that the object keeps a pointer")
                     .explain("dangling-pointer");
                 return;
             }
@@ -720,7 +722,8 @@ private:
             showUse(complain(loan.range,
                 isKeeper ? std::format("{} ends before {}, which would keep a pointer to it", name, holderName)
                          : std::format("{} ends before the last use of a pointer to it", name),
-                isKeeper ? "store a copy instead" : std::format("declare {} before the block, so that it lives as long as the pointer", name))
+                isKeeper ? "store a copy instead"
+                         : std::format("declare {} before the block, so that it lives as long as the pointer", name))
                         .explain("dangling-pointer"));
             return;
         }
@@ -733,14 +736,20 @@ private:
                                                            : "replaced";
         const std::string holding = by.empty() ? "the last use of the pointer" : std::format("the last use of {}", holderName);
         Report report = complain(range,
-            std::format("{} cannot be {} here, because it is {} {}", name, what, loan.isMutable ? "borrowed with 'var'" : "borrowed", where),
+            std::format(
+                "{} cannot be {} here, because it is {} {}", name, what, loan.isMutable ? "borrowed with 'var'" : "borrowed", where),
             isOfLoop(holder) ? "do this after the loop, or let the loop go through a copy, as in 'list.toList()'"
                 : use        ? std::format("do this after {}, or use a copy there", holding)
                              : "");
-        report.at(loan.range, isOfLoop(holder) ? "the loop goes through it here" : by.empty() ? "it is borrowed here" : std::format("{} borrows it here", holderName));
+        report.at(loan.range,
+            isOfLoop(holder) ? "the loop goes through it here"
+                : by.empty() ? "it is borrowed here"
+                             : std::format("{} borrows it here", holderName));
         showUse(report);
-        report.note("{}", loan.isMutable ? "while a pointer can change a value, nothing else can use the value"
-                                         : "while something points to a value, the value cannot change, move or end")
+        report
+            .note("{}",
+                loan.isMutable ? "while a pointer can change a value, nothing else can use the value"
+                               : "while something points to a value, the value cannot change, move or end")
             .explain("borrow-conflict");
     }
 
@@ -987,7 +996,8 @@ private:
                 const bool isGood = position == 0 ? loan.kind == Loan::Kind::Content || graph.ownsCaptures : true;
                 if (!isGood)
                 {
-                    complain(resultRange(number), "the result of this short function would point to its own variables", "return the value itself, or a copy")
+                    complain(resultRange(number), "the result of this short function would point to its own variables",
+                        "return the value itself, or a copy")
                         .explain("dangling-pointer");
                 }
                 continue;

@@ -121,7 +121,9 @@ void Checker::checkSendable(const TypeInfo& info, const Name& name)
     const std::string reason = whyNotSendable(info.type);
     if (!reason.empty())
     {
-        errorWithHint(rangeOf(name), std::format("'{}' cannot be 'Sendable', because {}", info.name, reason), "write 'unsafe Sendable' if it takes care of that itself").explain("thread-safety");
+        errorWithHint(rangeOf(name), std::format("'{}' cannot be 'Sendable', because {}", info.name, reason),
+            "write 'unsafe Sendable' if it takes care of that itself")
+            .explain("thread-safety");
     }
 }
 
@@ -146,7 +148,9 @@ bool Checker::checkThreads(const Local& parameter, const Expr* value)
         {
             return value->kind == ExprKind::Function || checkSent(value->range, "this", value->type);
         }
-        errorWithHint(value->range, "another thread calls this function, but the compiler cannot see what it uses", "write the function here, as in '() => work()'").explain("thread-safety");
+        errorWithHint(value->range, "another thread calls this function, but the compiler cannot see what it uses",
+            "write the function here, as in '() => work()'")
+            .explain("thread-safety");
         return false;
     }
     return std::ranges::all_of(value->function->captures, [&](const Local* local)

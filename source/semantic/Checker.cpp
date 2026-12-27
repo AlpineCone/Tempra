@@ -233,8 +233,8 @@ std::string Checker::instanceName() const
 
 void Checker::unsupported(const Node* node, std::string_view what)
 {
-    errorWithHint(
-        rangeOf(node), std::format("{} not supported by the compiler yet", what), "write it in another way for now; it is part of the language, and a later version will support it");
+    errorWithHint(rangeOf(node), std::format("{} not supported by the compiler yet", what),
+        "write it in another way for now; it is part of the language, and a later version will support it");
 }
 
 Expr* Checker::make(ExprKind kind, const Type* type, SourceRange range)
@@ -269,7 +269,9 @@ Expr* Checker::errorExpr(SourceRange range)
     else if (!module->diagnostics.hasErrors() && !set.hasErrors())
     {
         // Never lets code through that the compiler did not understand.
-        error(range, "the compiler cannot check this code").help("please report this at https://github.com/AlpineCone/Tempra/issues, with the code around it").note("this is a mistake in the compiler, and not in your program");
+        error(range, "the compiler cannot check this code")
+            .help("please report this at https://github.com/AlpineCone/Tempra/issues, with the code around it")
+            .note("this is a mistake in the compiler, and not in your program");
     }
     return make(ExprKind::Error, types.error, range);
 }

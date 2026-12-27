@@ -505,9 +505,19 @@ std::vector<std::string> FixFinder::variablesNear(std::string_view name, uint32_
         {"length", "count"}};
     for (auto [each, last] = SameElsewhere.equal_range(name); each != last; ++each)
     {
-        if (names.contains(std::string(each->second)))
+        if (names.contains(std::string(each->second)) &&
+            !std::ranges::contains(close, each->second, &std::pair<size_t, std::string>::second))
         {
             close.emplace_back(0, each->second);
+        }
+    }
+    // The help may already name one.
+    for (const std::string_view start : {"did you mean '", "write '"})
+    {
+        const std::string meant = problem.hint.starts_with(start) ? between(problem.hint, start) : "";
+        if (!meant.empty() && names.contains(meant))
+        {
+            close.emplace_back(0, meant);
         }
     }
     const size_t limit = std::max<size_t>(1, name.size() / 3);
@@ -564,7 +574,7 @@ void FixFinder::addWords()
     {
         insert("Write 'new'", begin, "new ");
     }
-    if (message.starts_with("this call can change the argument"))
+    if (message == "this call can change the argument")
     {
         insert("Write 'var'", begin, "var ");
         for (const Fix& fix : declaredWithVar())
@@ -574,11 +584,11 @@ void FixFinder::addWords()
             add("Write 'var' here and where it is declared", std::move(edits));
         }
     }
-    if (hint.contains("write '_ = ...") && hint.ends_with(" to discard it"))
+    if (hint.contains("write '_ = ") && hint.ends_with(" to discard it"))
     {
         insert("Ignore the result with '_ ='", begin, "_ = ");
     }
-    if (message == "an expression alone is not a statement")
+    if (message == "this expression has no effect")
     {
         for (size_t i = first; i < endOfStatement(first); ++i)
         {
@@ -589,7 +599,7 @@ void FixFinder::addWords()
             }
         }
     }
-    if (const std::string word = between(hint, "leave out '"); !word.empty())
+    if (const std::string word = hint.starts_with("remove '") ? between(hint, "remove '") : ""; !word.empty())
     {
         // It is where the problem begins, in front of it, or somewhere in it.
         size_t found = textAt(first) == word ? first : first > 0 && textAt(first - 1) == word ? first - 1 : tokens.size();
@@ -602,18 +612,14 @@ void FixFinder::addWords()
             remove(found);
         }
     }
-    const bool isWrongHere = message.contains(" is only for ") || message.contains(" cannot stand before ") ||
-        message.contains(" cannot stand next to ") || message.contains(" is declared without ") ||
-        message.contains(" is written without ") || message.starts_with("a constructor cannot be ") ||
-        message.starts_with("a destructor has no word") || message.starts_with("there is no 'private'") ||
-        message == "there is no '+' sign" || message.starts_with("there is no declaration before") ||
-        message.starts_with("there is no statement before") || message == "'own' is written twice" ||
-        message.starts_with("a function cannot be 'var'");
-    if (isWrongHere)
+    const bool isWrongHere = hint.starts_with("remove it") &&
+        (message.contains(" is only for ") || message.contains(" is written without ") || message.contains(" is declared without ") ||
+            message == "there is no 'const'");
+    if (isWrongHere || message == "'own' is written twice")
     {
         remove(first);
     }
-    if (hint == "leave out the parentheses" || message == "these parentheses are empty")
+    if (hint == "remove the parentheses" || message == "these parentheses are empty")
     {
         size_t open = first;
         while (open < tokens.size() && kindAt(open) != TokenKind::LeftParen && kindAt(open) != TokenKind::Semicolon)
@@ -625,7 +631,7 @@ void FixFinder::addWords()
             replace("Remove the parentheses", {tokens[open].range.begin, tokens[closing(open)].range.end}, "");
         }
     }
-    if (hint == "use 'defer'")
+    if (hint.starts_with("write 'defer'"))
     {
         for (size_t i = startOfStatement(first); i <= first; ++i)
         {
@@ -635,7 +641,7 @@ void FixFinder::addWords()
             }
         }
     }
-    if (const std::string call = between(hint, "call it as '"); message.contains("' is static, so it has no object") && call.contains('.'))
+    if (const std::string call = between(hint, "call it as '"); message.contains("' is static and cannot be called") && call.contains('.'))
     {
         size_t name = first;
         while (name < tokens.size() && tokens[name].range.begin < problem.range.end && textAt(name) != between(message, "'"))
@@ -666,7 +672,7 @@ void FixFinder::addWords()
 void FixFinder::addVar()
 {
     const std::string& hint = problem.hint;
-    if (hint == "write 'var' after its parameters")
+    if (hint.starts_with("write 'var' after the parameters of the method"))
     {
         const FunctionDecl* const function = functionAround(module, problem.range.begin);
         size_t open = function != nullptr ? function->name.token : tokens.size();
@@ -688,7 +694,7 @@ void FixFinder::addVar()
     }
     const Definition& definition = *use->definition;
     const Module& where = *definition.module;
-    if (hint.starts_with("write 'var' before the type of '") || hint.starts_with("write 'own' before the parameter"))
+    if (hint.starts_with("write 'var' before the type of '") || hint.starts_with("write 'own' before the type of the parameter"))
     {
         const std::string word = hint.starts_with("write 'own'") ? "own" : "var";
         const auto [function, index] = parameterAt(where, definition.range.begin);
@@ -711,8 +717,7 @@ void FixFinder::addVar()
         add(std::format("Write '{}' before the parameter '{}'{}", word, definition.name, also), std::move(edits), true);
         return;
     }
-    if (hint.starts_with("declare it with 'var'") || hint.starts_with("write 'var' in its declaration") ||
-        hint.starts_with(std::format("write 'var {}' where", definition.name)))
+    if (hint.starts_with(std::format("declare '{}' with 'var'", definition.name)))
     {
         std::ranges::move(declaredWithVar(), std::back_inserter(fixes));
     }
@@ -765,8 +770,8 @@ void FixFinder::addConversions()
     const std::string& message = problem.message;
     const SourceRange range = problem.range;
     const std::string value(textOf(range));
-    static const std::regex Call(R"(write '([^' ]*)\(\.\.\.\)')");
-    static const std::regex Comparison(R"(write '((?:!=|==) \w+)')");
+    static const std::regex Call(R"(write '(\w+(?:<[^']*>)?)\(.*\)' to convert it)");
+    static const std::regex Comparison(R"(write '.* ((?:!=|==) \w+)')");
     std::smatch match;
     int depth = 0;
     bool isSimple = kindAt(first) != TokenKind::Star && kindAt(first) != TokenKind::Minus && kindAt(first) != TokenKind::Amp;
@@ -780,7 +785,7 @@ void FixFinder::addConversions()
         isSimple = isSimple && (depth > 0 || isPart);
     }
     const std::string whole = isSimple ? value : "(" + value + ")";
-    const bool isMismatch = message.starts_with("expected a");
+    const bool isMismatch = message.starts_with("expected '") && message.contains("', found ");
     if (isMismatch && std::regex_search(hint, match, Call))
     {
         // Converting a part can be enough, but the whole value always fits.
@@ -798,16 +803,16 @@ void FixFinder::addConversions()
     {
         return;
     }
-    const std::string_view wanted = std::string_view(message).substr(0, message.find(", found"));
-    const std::string_view found = std::string_view(message).substr(wanted.size());
-    const bool wantsText = wanted.ends_with(" str") || wanted.ends_with(" string");
+    const std::string wanted = between(message, "expected '");
+    const std::string found = between(message, ", found '");
+    const bool wantsText = wanted == "str" || wanted == "string";
     const std::string inside = value.size() > 2 ? value.substr(1, value.size() - 2) : "";
     if (kindAt(first) == TokenKind::Character && tokens[first].range.end == range.end && wantsText)
     {
         replace("Write it as a text", range, "\"" + (inside == "\"" ? "\\\"" : inside) + "\"");
         return;
     }
-    if (kindAt(first) == TokenKind::String && tokens[first].range.end == range.end && wanted.ends_with(" char"))
+    if (kindAt(first) == TokenKind::String && tokens[first].range.end == range.end && wanted == "char")
     {
         replace("Write it as a character", range, "'" + (inside == "'" ? "\\'" : inside) + "'");
         return;
@@ -817,7 +822,7 @@ void FixFinder::addConversions()
         const bool isNumber = std::ranges::all_of(value, [](char c) { return llvm::isDigit(c) || c == '.'; });
         replace("Put it into a text", range, isNumber ? "\"" + value + "\"" : "\"{" + value + "}\"");
     }
-    if (wanted.ends_with(" string"))
+    if (wanted == "string")
     {
         replace("Make a 'string' of it", range, std::format("string({})", value));
     }
@@ -831,7 +836,7 @@ void FixFinder::addConversions()
     {
         insert("Pass all of it with '[..]'", range.end, "[..]");
     }
-    if (hint.contains("can be null") || found.contains(" ?"))
+    if (found.starts_with('?'))
     {
         const FunctionDecl* const function = functionAround(module, range.begin);
         const bool returnsNothing = function != nullptr && function->result != nullptr &&
@@ -862,7 +867,7 @@ void FixFinder::addSyntax()
             insert(std::format("Write '{}'", sign), sign == ";" ? range.begin : before, std::string(sign));
         }
     }
-    if (message.starts_with("expected ") && hint == "a case that is not a block ends with ','")
+    if (hint == "end each case that is not a block with ','")
     {
         insert("Write ','", before, ",");
     }
@@ -870,7 +875,7 @@ void FixFinder::addSyntax()
     {
         insert("Write '()'", before, "()");
     }
-    if (hint == "a body always has braces")
+    if (hint.starts_with("put the body in braces"))
     {
         // The place may be behind a condition whose parentheses are missing.
         if (const size_t end = endOfStatement(first); end != 0)
@@ -962,7 +967,7 @@ void FixFinder::addSyntax()
                     textOf({tokens[colon + 1].range.begin, tokens[end - 1].range.end})));
         }
     }
-    if (message == "a 'for' loop has no three-part form")
+    if (message == "Tempra has no 'for' loop with three parts")
     {
         size_t open = first;
         while (open > 0 && kindAt(open) != TokenKind::LeftParen)
@@ -1004,12 +1009,12 @@ void FixFinder::addSyntax()
             insert("Compare both with '&&'", tokens[first].range.begin, "&& " + middle + " ");
         }
     }
-    if (message == "the '*' of a pointer type comes first" && first > 0)
+    if (message == "the '*' of a pointer type comes before the type" && first > 0)
     {
         replace(std::format("Write '*{}'", textAt(first - 1)), {tokens[first - 1].range.begin, tokens[first].range.end},
             std::format("*{}", textAt(first - 1)));
     }
-    if (hint == "write '..='")
+    if (hint.starts_with("write '..='"))
     {
         replace("Write '..='", tokens[first].range, "..=");
     }
@@ -1033,7 +1038,7 @@ void FixFinder::addSyntax()
                 bodyFor(indentationAt(tokens[function->firstToken].range.begin), function->name.text, hasResult));
         }
     }
-    if (message.starts_with("an 'abstract' method has no body") || message.starts_with("an abstract method has no body"))
+    if (message == "an 'abstract' method cannot have a body" || message == "an abstract method cannot have a body")
     {
         for (size_t i = startOfStatement(first > 0 ? first - 1 : 0); i <= first; ++i)
         {
@@ -1050,8 +1055,9 @@ void FixFinder::addNames()
 {
     const std::string& hint = problem.hint;
     const std::string& message = problem.message;
-    if (const std::string word = between(hint, "use '");
-        hint == std::format("use '{}'", word) && word != "defer" && kindAt(first) == TokenKind::Name)
+    // One word instead of another, as in "write 'null'".
+    if (const std::string word = between(hint, "write '"); hint == std::format("write '{}'", word) && message.starts_with("there is no") &&
+        std::ranges::all_of(word, [](char c) { return llvm::isAlnum(c); }) && kindAt(first) == TokenKind::Name)
     {
         replace(std::format("Write '{}'", word), tokens[first].range, word);
     }
@@ -1060,7 +1066,8 @@ void FixFinder::addNames()
     {
         return; // Something better than a guess is known.
     }
-    for (const std::string_view start : {"there is no '", "there is no type '", " has no '", " has no value '", "no '"})
+    for (const std::string_view start :
+        {"there is nothing named '", "there is no type named '", " named '", " has no member '", "' has no '", "there is no '"})
     {
         missing = missing.empty() ? between(message, start) : missing;
     }
@@ -1086,7 +1093,7 @@ void FixFinder::addNames()
 void FixFinder::addNewDeclarations()
 {
     const std::string& message = problem.message;
-    if (problem.hint.starts_with("add '= ...'") && first > 1)
+    if (message.ends_with("' is declared without a value") && first > 1)
     {
         const std::string_view type = textAt(startOfStatement(first - 1));
         const std::string_view start = type.contains("int") || type.contains("size") ? "0"
@@ -1100,9 +1107,9 @@ void FixFinder::addNewDeclarations()
             insert(std::format("Start with '{}'", start), tokens[first - 1].range.end, std::format(" = {}", start));
         }
     }
-    const std::string name = between(message, "there is no '");
+    const std::string name = between(message, "there is nothing named '");
     const FunctionDecl* const around = functionAround(module, problem.range.begin);
-    if (name.empty() || message != std::format("there is no '{}' here", name) || around == nullptr || textAt(first) != name)
+    if (name.empty() || message != std::format("there is nothing named '{}' here", name) || around == nullptr || textAt(first) != name)
     {
         return;
     }
@@ -1195,7 +1202,7 @@ void FixFinder::addNewDeclarations()
 void FixFinder::addMethods()
 {
     const std::string& message = problem.message;
-    if (message.ends_with("' cannot be a base class"))
+    if (message.ends_with("' is not open, so it cannot be a base class"))
     {
         const std::string name = between(message, "'");
         const auto [where, node] = declarationOf(name);
@@ -1210,7 +1217,7 @@ void FixFinder::addMethods()
             add(std::format("Make '{}' an 'open class'", name), {{where, {all[word].range.begin, all[word].range.begin}, "open "}}, true);
         }
     }
-    if (problem.hint == "write 'public' or 'internal' before its declaration")
+    if (problem.hint.starts_with("write 'public' or 'internal' before its declaration"))
     {
         const std::string name = between(message, "'");
         const auto [where, node] = declarationOf(name);
@@ -1252,7 +1259,7 @@ void FixFinder::addMethods()
     }
     const bool hasNothing = message.ends_with("' has nothing to override");
     const bool isTaken = message.ends_with("' already has these parameters");
-    if (!hasNothing && !isTaken && !message.ends_with("' differs from what it overrides"))
+    if (!hasNothing && !isTaken && !message.ends_with("' does not match the method that it overrides"))
     {
         return;
     }
@@ -1320,8 +1327,8 @@ void FixFinder::addMethods()
 /// Everything that a type still has to have, because of its base class and its interfaces.
 void FixFinder::addMissingMethods()
 {
-    const bool isAbstract = problem.message.contains("' lacks the abstract method '");
-    if (!isAbstract && !problem.message.contains("' lacks the method '"))
+    const bool isAbstract = problem.message.contains("' does not implement the abstract method '");
+    if (!isAbstract && !problem.message.contains("' does not implement the method '"))
     {
         return;
     }
@@ -1338,7 +1345,7 @@ void FixFinder::addMissingMethods()
     }
     for (const Diagnostic& each : module.diagnostics.all())
     {
-        const std::string name = between(each.message, "' lacks the method '");
+        const std::string name = between(each.message, "' does not implement the method '");
         if (name.empty() || each.range.begin != problem.range.begin)
         {
             continue;
@@ -1561,7 +1568,7 @@ void FixFinder::addImportsAndCases()
         insert(std::format("Import '{}'", name), place, textForImport(module, name));
         fixes.back().isSure = true;
     };
-    for (const std::string_view start : {"there is no module '", "there is no '"})
+    for (const std::string_view start : {"there is no module named '", "there is nothing named '", "there is no type named '"})
     {
         const std::string missing = between(problem.message, start);
         for (const std::string& name : missing.empty() ? std::vector<std::string>() : workspace.importableModules(path))
@@ -1606,7 +1613,7 @@ void FixFinder::addImportsAndCases()
                 });
         }
     }
-    if (isSwitch && problem.hint.contains("add") && problem.hint.contains("'else'"))
+    if (isSwitch && problem.hint.contains("'else"))
     {
         addMissing(module, problem.range.begin, {"else => {},"},
             [&](uint32_t where, const std::string& written) { insert("Add 'else' for all others", where, written); });

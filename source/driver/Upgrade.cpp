@@ -110,7 +110,8 @@ int upgrade(const std::vector<std::string>& arguments)
     const bool onlyLooks = arguments == std::vector<std::string>{"--check"};
     if (!arguments.empty() && !onlyLooks)
     {
-        fail("these arguments do not fit 'tempra upgrade'", "write 'tempra upgrade', or 'tempra upgrade --check' to only look for a newer version");
+        fail("these arguments do not fit 'tempra upgrade'",
+            "write 'tempra upgrade', or 'tempra upgrade --check' to only look for a newer version");
         return 2;
     }
     const fs::path compiler(ownPath());
@@ -119,7 +120,8 @@ int upgrade(const std::vector<std::string>& arguments)
     const std::string pattern = (compiler.parent_path() / "tempra-upgrade").string();
     if (onlyLooks ? llvm::sys::fs::createUniqueDirectory("tempra-upgrade", made) : llvm::sys::fs::createUniqueDirectory(pattern, made))
     {
-        fail(std::format("cannot write to '{}', where the compiler is", compiler.parent_path().string()), "run the command with the rights to change this folder");
+        fail(std::format("cannot write to '{}', where the compiler is", compiler.parent_path().string()),
+            "run the command with the rights to change this folder");
         return 1;
     }
     const fs::path folder(std::string(made.str()));

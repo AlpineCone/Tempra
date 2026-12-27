@@ -110,7 +110,9 @@ uint8_t* Machine::at(Address address, uint64_t size, bool isWritten)
     {
         uint64_t offset = 0;
         const Global& global = *memory.find(address, offset)->global;
-        fail(std::format("'{}' {}", global.name, global.isExtern ? "belongs to C, whose values are not known while compiling" : "can change while the program runs; declare it without 'var'"));
+        fail(std::format("'{}' {}", global.name,
+            global.isExtern ? "belongs to C, whose values are not known while compiling"
+                            : "can change while the program runs; declare it without 'var'"));
     }
     default: fail("the pointer leads to nothing that is known while compiling");
     }

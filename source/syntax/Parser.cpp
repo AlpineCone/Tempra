@@ -187,9 +187,16 @@ private:
         {
             return "write '.' to reach a member, also through a pointer";
         }
+        if (at(TokenKind::QuestionQuestion) && wanted == TokenKind::RightBracket)
+        {
+            return "put the value with '?\?' in parentheses, as in '[..(end ?\? 3)]'";
+        }
         switch (wanted)
         {
-        case TokenKind::Semicolon: return "end the statement with ';'";
+        case TokenKind::Semicolon:
+            return at(TokenKind::RightParen) || at(TokenKind::RightBracket)
+                ? std::format("remove '{}', because it closes nothing", text(position))
+                : "end the statement with ';'";
         case TokenKind::RightParen: return "close the '(' with ')'";
         case TokenKind::RightBracket: return "close the '[' with ']'";
         default: return "";
@@ -261,7 +268,9 @@ private:
         const bool isValue = next == TokenKind::Name || next == TokenKind::Integer || next == TokenKind::String || next == TokenKind::New;
         if (word == "const" && (next == TokenKind::Name || next == TokenKind::Star) && second != TokenKind::Assign)
         {
-            errorHere("there is no 'const'", "remove it").note("a variable can change only if it is declared with 'var'").explain("immutable");
+            errorHere("there is no 'const'", "remove it")
+                .note("a variable can change only if it is declared with 'var'")
+                .explain("immutable");
             panicking = false;
             advance();
             return false; // The rest is a declaration like any other.
@@ -276,12 +285,15 @@ private:
         }
         if (word == "using" && next == TokenKind::Name)
         {
-            errorHere("there is no 'using'", "write 'import' and the name of a module, as in 'import std.console;'").explain("unknown-module");
+            errorHere("there is no 'using'", "write 'import' and the name of a module, as in 'import std.console;'")
+                .explain("unknown-module");
             return true;
         }
         if (word == "namespace" && next == TokenKind::Name)
         {
-            errorHere("there are no namespaces", "remove it").note("each file is a module of its own, and others import it by its name").explain("unknown-module");
+            errorHere("there are no namespaces", "remove it")
+                .note("each file is a module of its own, and others import it by its name")
+                .explain("unknown-module");
             return true;
         }
         if (word == "typedef")
@@ -291,13 +303,15 @@ private:
         }
         if (word == "template" && next == TokenKind::Less)
         {
-            errorHere("there is no 'template'", "write the parameters behind the name, as in 'T largest<T>(T a, T b)'").explain("generic-arguments");
+            errorHere("there is no 'template'", "write the parameters behind the name, as in 'T largest<T>(T a, T b)'")
+                .explain("generic-arguments");
             return true;
         }
         if (next == TokenKind::Colon && second == TokenKind::Colon)
         {
             const bool isStream = word == "std" && kind(position + 3) == TokenKind::Name &&
-                (text(position + 3) == "cout" || text(position + 3) == "cerr" || text(position + 3) == "print" || text(position + 3) == "println");
+                (text(position + 3) == "cout" || text(position + 3) == "cerr" || text(position + 3) == "print" ||
+                    text(position + 3) == "println");
             error(tokens[position + 1].range, "there is no '::' operator",
                 isStream ? "write 'console.printLine(...)', with 'import std.console;' at the start of the file"
                          : std::format("write '{}.' instead of '{}::'", word, word));
@@ -308,7 +322,8 @@ private:
         {
             const uint32_t close = closingOf(position + 1);
             const std::string size(file.text({tokens[position + 1].range.begin, tokens[close].range.end}));
-            error({tokens[position].range.begin, tokens[close].range.end}, "the brackets of an array type come before the type of the elements",
+            error({tokens[position].range.begin, tokens[close].range.end},
+                "the brackets of an array type come before the type of the elements",
                 std::format("write '{}{} {}'", size, word, text(close + 1)))
                 .explain("type-syntax");
             return true;
@@ -342,12 +357,15 @@ private:
         }
         if ((word == "delete" || word == "free") && next == TokenKind::Name && second == TokenKind::Semicolon)
         {
-            errorHere(std::format("there is no '{}'", word), "remove the statement").note("a value is released by itself when its owner ends").explain("moved-value");
+            errorHere(std::format("there is no '{}'", word), "remove the statement")
+                .note("a value is released by itself when its owner ends")
+                .explain("moved-value");
             return true;
         }
         if (word == "goto" && next == TokenKind::Name)
         {
-            errorHere("there is no 'goto'", "leave a loop with 'break', also an outer one with a label: 'rows: for (...)' and 'break rows;'");
+            errorHere(
+                "there is no 'goto'", "leave a loop with 'break', also an outer one with a label: 'rows: for (...)' and 'break rows;'");
             return true;
         }
         return false;
@@ -361,7 +379,8 @@ private:
         }
         if (isKeyword(current()))
         {
-            errorHere(std::format("{} is a keyword and cannot be {}", describe(current()), what), "choose another name; a keyword has a fixed meaning in the language");
+            errorHere(std::format("{} is a keyword and cannot be {}", describe(current()), what),
+                "choose another name; a keyword has a fixed meaning in the language");
             // Read on as if it were a name, unless it starts the next thing.
             if (peek() == TokenKind::Assign || peek() == TokenKind::LeftParen)
             {
@@ -429,8 +448,22 @@ private:
     /// began at `start`. Always moves forward.
     void recover(uint32_t start)
     {
+        const bool wasReported = panicking;
         if (panicking)
         {
+            // The error can be deep in brackets, whose end is not the one of the statement.
+            for (uint32_t i = start; i < position && position < tokens.size() - 1; ++i)
+            {
+                const uint32_t end = closingOf(i);
+                if (end != None && end >= position)
+                {
+                    position = i;
+                }
+                else if (end != None)
+                {
+                    i = end;
+                }
+            }
             while (!at(TokenKind::EndOfFile) && !at(TokenKind::RightBrace))
             {
                 if (at(TokenKind::Semicolon))
@@ -453,8 +486,11 @@ private:
         }
         if (position == start)
         {
-            errorHere(std::format("unexpected {}", describeCurrent()));
-            panicking = false;
+            if (!wasReported)
+            {
+                errorHere(std::format("unexpected {}", describeCurrent()));
+                panicking = false;
+            }
             advance();
         }
     }
@@ -892,9 +928,9 @@ private:
         Node* result = hasParens ? parsePrefixType() : parseNamedType();
         if (!at(TokenKind::LeftParen))
         {
-            ownership == Ownership::Owned
-                ? error(tokens[first].range, "'own' is only for pointers, slices and functions", "remove 'own'").note("a value of any other type always owns what is in it")
-                : error(tokens[first].range, "'raw' is only for pointers, slices and functions", "remove 'raw'");
+            ownership == Ownership::Owned ? error(tokens[first].range, "'own' is only for pointers, slices and functions", "remove 'own'")
+                                                .note("a value of any other type always owns what is in it")
+                                          : error(tokens[first].range, "'raw' is only for pointers, slices and functions", "remove 'raw'");
             return errorNode();
         }
         FunctionType* function = parseFunctionTypeAfter(result, inner);
@@ -916,7 +952,8 @@ private:
         bool isMutable = accept(TokenKind::Var);
         if (isMutable && ownership == Ownership::Owned)
         {
-            error(tokens[position - 1].range, "'var' is not needed behind 'own'", "remove 'var'").note("what an owned pointer leads to can change whenever the variable that holds the pointer can");
+            error(tokens[position - 1].range, "'var' is not needed behind 'own'", "remove 'var'")
+                .note("what an owned pointer leads to can change whenever the variable that holds the pointer can");
             isMutable = false;
         }
         Node* target = parsePrefixType();
@@ -1004,7 +1041,8 @@ private:
             node->thenValue = startsJump() ? parseJump() : parseExpr();
             if (!at(TokenKind::Else))
             {
-                errorExpected("'else'", "add 'else' with the value for the other case").note("an 'if' that is used as a value needs one for both cases");
+                errorExpected("'else'", "add 'else' with the value for the other case")
+                    .note("an 'if' that is used as a value needs one for both cases");
             }
             accept(TokenKind::Else);
             node->elseValue = startsJump() ? parseJump() : parseExpr();
@@ -1352,7 +1390,8 @@ private:
             advance();
             if (!at(TokenKind::Dot))
             {
-                errorExpected("'.' after 'base'", "call a method of the base class, as in 'base.draw()'").note("'base' is not a value of its own");
+                errorExpected("'.' after 'base'", "call a method of the base class, as in 'base.draw()'")
+                    .note("'base' is not a value of its own");
             }
             return finish(make<BaseExpr>(), first);
         case TokenKind::New: return parseNew();
@@ -1376,7 +1415,8 @@ private:
             Node* inner = parseExpr();
             if (at(TokenKind::Comma) && !panicking)
             {
-                errorHere("Tempra has no tuples", "declare a struct with a name for each value, as in 'struct Size { int32 width; int32 height; }'");
+                errorHere("Tempra has no tuples",
+                    "declare a struct with a name for each value, as in 'struct Size { int32 width; int32 height; }'");
                 while (accept(TokenKind::Comma))
                 {
                     parseExpr();
@@ -1385,7 +1425,8 @@ private:
             expect(TokenKind::RightParen);
             if (isNameAlone && (at(TokenKind::Name) || at(TokenKind::Integer) || at(TokenKind::Float)))
             {
-                error({tokens[first].range.begin, tokens[position - 1].range.end}, "a conversion is not written with parentheses around the type",
+                error({tokens[first].range.begin, tokens[position - 1].range.end},
+                    "a conversion is not written with parentheses around the type",
                     std::format("write 'cast<{}>({})'", text(first + 1), text(position)))
                     .explain("mixed-types");
             }
@@ -1402,7 +1443,8 @@ private:
         case TokenKind::Switch:
         case TokenKind::If:
         case TokenKind::Struct:
-            errorHere(std::format("{} cannot be part of a larger expression", describe(current())), "put parentheses around it, or store it in a variable first");
+            errorHere(std::format("{} cannot be part of a larger expression", describe(current())),
+                "put parentheses around it, or store it in a variable first");
             return errorNode();
         case TokenKind::Own:
         case TokenKind::Var:
@@ -1415,7 +1457,10 @@ private:
         case TokenKind::Yield:
             errorHere(std::format("{} is reserved for a later version of Tempra", describe(current())), "choose another name");
             return errorNode();
-        case TokenKind::AndAnd: errorHere("expected an expression, found '&&'", "store the first pointer in a variable, and take the address of that").note("'&x' is a temporary value, so it has no address of its own"); return errorNode();
+        case TokenKind::AndAnd:
+            errorHere("expected an expression, found '&&'", "store the first pointer in a variable, and take the address of that")
+                .note("'&x' is a temporary value, so it has no address of its own");
+            return errorNode();
         case TokenKind::Plus:
             if (position > 0 && kind(position - 1) == TokenKind::Plus)
             {
@@ -1430,7 +1475,8 @@ private:
             errorHere("expected an expression, found '|'", "write a short function as in '(x) => x * 2'").explain("function-syntax");
             return errorNode();
         case TokenKind::LeftBrace:
-            errorHere("expected an expression, found '{'", "write the name of the type before the '{', as in 'Point { x = 1 }'; a list has brackets, as in '[1, 2]'")
+            errorHere("expected an expression, found '{'",
+                "write the name of the type before the '{', as in 'Point { x = 1 }'; a list has brackets, as in '[1, 2]'")
                 .explain("missing-field");
             return errorNode();
         case TokenKind::Greater:
@@ -1519,12 +1565,14 @@ private:
             const bool isBare = !at(TokenKind::Name) && !isKeyword(current());
             if (isBare)
             {
-                errorExpected("a field name", "write the name of the field before each value, as in 'Point { x = 1 }'").explain("missing-field");
+                errorExpected("a field name", "write the name of the field before each value, as in 'Point { x = 1 }'")
+                    .explain("missing-field");
             }
             field.name = isBare ? Name{} : parseWord("a field name");
             if (at(TokenKind::Colon))
             {
-                errorHere("a field and its value are separated by '='", std::format("write '{} = ...'", field.name.text)).explain("missing-field");
+                errorHere("a field and its value are separated by '='", std::format("write '{} = ...'", field.name.text))
+                    .explain("missing-field");
                 panicking = false;
                 advance();
             }
@@ -1539,7 +1587,10 @@ private:
                 break;
             }
         }
-        expect(TokenKind::RightBrace);
+        if (!accept(TokenKind::RightBrace))
+        {
+            errorExpected("',' or '}'", "separate the fields with ',', and close the '{' with '}'");
+        }
         node->fields = arena.copy(fields);
         return finish(node, first);
     }
@@ -1717,7 +1768,7 @@ private:
             }
             return value;
         }
-        default: errorExpected("expected a case such as '.Red', a constant or 'else'"); return errorNode();
+        default: errorExpected("a case such as '.Red', a constant or 'else'"); return errorNode();
         }
     }
 
@@ -1838,13 +1889,17 @@ private:
             advance();
             if (!at(TokenKind::This))
             {
-                errorExpected("'this'", "write 'discard this;'").note("this is the only use of 'discard'; it leaves out the destructor of the object");
+                errorExpected("'this'", "write 'discard this;'")
+                    .note("this is the only use of 'discard'; it leaves out the destructor of the object");
             }
             accept(TokenKind::This);
             return withSemicolon(make<DiscardStmt>(), first);
         case TokenKind::Asm: return parseAsm();
         case TokenKind::Comptime: return parseComptime();
-        case TokenKind::Else: errorHere("this 'else' does not belong to an 'if'", "put it right behind the '}' of the 'if', and check that the braces before it match"); return errorNode();
+        case TokenKind::Else:
+            errorHere("this 'else' does not belong to an 'if'",
+                "put it right behind the '}' of the 'if', and check that the braces before it match");
+            return errorNode();
         case TokenKind::Semicolon: errorHere("there is no statement before this ';'", "remove the ';'"); return errorNode();
         case TokenKind::Name:
             if (peek() == TokenKind::Colon)
@@ -1853,7 +1908,8 @@ private:
                 advance();
                 if (!at(TokenKind::While) && !at(TokenKind::For))
                 {
-                    errorExpected("'while' or 'for'", "put the label in front of a loop, as in 'rows: for (...)'").note("only loops can have labels");
+                    errorExpected("'while' or 'for'", "put the label in front of a loop, as in 'rows: for (...)'")
+                        .note("only loops can have labels");
                     return errorNode();
                 }
                 return parseLoop(label);
@@ -1935,7 +1991,8 @@ private:
         }
         else if (!isVal && at(TokenKind::LeftBracket) && node->type != nullptr)
         {
-            errorExpected("a variable name", "write the brackets in front of the type, as in '[]int32' or '[4]int32'").explain("type-syntax");
+            errorExpected("a variable name", "write the brackets in front of the type, as in '[]int32' or '[4]int32'")
+                .explain("type-syntax");
         }
         node->name = parseName("a variable name");
         if (inferred || !at(TokenKind::Semicolon))
@@ -1955,11 +2012,14 @@ private:
         value = errorNode();
         if (at(TokenKind::Semicolon))
         {
-            errorHere(std::format("'{}' is declared without a value", name.text), std::format("add a value, as in '{} = 0'", name.text)).note("a variable whose type is written can get its value later, as in 'int32 count;'").explain("uninitialized");
+            errorHere(std::format("'{}' is declared without a value", name.text), std::format("add a value, as in '{} = 0'", name.text))
+                .note("a variable whose type is written can get its value later, as in 'int32 count;'")
+                .explain("uninitialized");
         }
         else if (at(TokenKind::LeftParen))
         {
-            errorHere("a function cannot be declared inside another function", "move it out, or use a short function such as 'val double = (int32 x) => x * 2;'");
+            errorHere("a function cannot be declared inside another function",
+                "move it out, or use a short function such as 'val double = (int32 x) => x * 2;'");
         }
         else if (at(TokenKind::LeftBracket))
         {
@@ -1967,7 +2027,8 @@ private:
         }
         else if (isVal && at(TokenKind::Colon))
         {
-            errorHere("a type is not written behind the name", std::format("write 'int32 {} = ...', with the type in front, or 'val {} = ...' without one", name.text, name.text))
+            errorHere("a type is not written behind the name",
+                std::format("write 'int32 {} = ...', with the type in front, or 'val {} = ...' without one", name.text, name.text))
                 .explain("type-syntax");
         }
         else if (isVal && at(TokenKind::Name))
@@ -1976,7 +2037,9 @@ private:
         }
         else if (isVal && at(TokenKind::Less))
         {
-            errorExpected("'='", std::format("remove 'val', because a declaration has either 'val' or a type, as in '{}<...> name = ...'", name.text)).explain("declaration");
+            errorExpected(
+                "'='", std::format("remove 'val', because a declaration has either 'val' or a type, as in '{}<...> name = ...'", name.text))
+                .explain("declaration");
         }
         else if (at(TokenKind::Comma))
         {
@@ -2089,7 +2152,8 @@ private:
                 }
                 else if (!at(TokenKind::LeftBrace))
                 {
-                    errorExpected("'{'", "handle the error in a block, as in 'catch (e) { ... }'").note("the result of this call is not used, so another value would have no effect");
+                    errorExpected("'{'", "handle the error in a block, as in 'catch (e) { ... }'")
+                        .note("the result of this call is not used, so another value would have no effect");
                 }
                 node->fallback = parseBlock();
             }
@@ -2120,11 +2184,15 @@ private:
         }
         else if (value->kind == NodeKind::NameExpr && at(TokenKind::Star) && peek() == TokenKind::Name && peek(2) == TokenKind::Assign)
         {
-            errorHere("the '*' of a pointer type comes before the type", std::format("write '*{} {}'", text(first), text(position + 1))).explain("type-syntax");
+            errorHere("the '*' of a pointer type comes before the type", std::format("write '*{} {}'", text(first), text(position + 1)))
+                .explain("type-syntax");
         }
         else
         {
-            error({tokens[first].range.begin, tokens[std::max(position, first + 1) - 1].range.end}, "this expression has no effect", "use its value, or write '_ = ...' to discard it").note("only assignments and calls can be statements of their own").explain("no-effect");
+            error({tokens[first].range.begin, tokens[std::max(position, first + 1) - 1].range.end}, "this expression has no effect",
+                "use its value, or write '_ = ...' to discard it")
+                .note("only assignments and calls can be statements of their own")
+                .explain("no-effect");
         }
     }
 
@@ -2228,7 +2296,8 @@ private:
         node->label = label;
         if (const uint32_t end = endOfThreePartLoop(); end != None)
         {
-            errorHere("Tempra has no 'for' loop with three parts", "loop over a range, as in 'for (i in 0..10)', or use 'while'").explain("for-loop");
+            errorHere("Tempra has no 'for' loop with three parts", "loop over a range, as in 'for (i in 0..10)', or use 'while'")
+                .explain("for-loop");
             position = end;
             node->sequence = errorNode();
             node->body = parseBody();
@@ -2443,7 +2512,9 @@ private:
                 (word == TokenKind::Abstract && peek() != TokenKind::Class);
             if (word == TokenKind::Private)
             {
-                errorHere("there is no 'private'", "remove 'private'").note("a declaration without 'public' or 'internal' can already be used only in its own file").explain("private-name");
+                errorHere("there is no 'private'", "remove 'private'")
+                    .note("a declaration without 'public' or 'internal' can already be used only in its own file")
+                    .explain("private-name");
                 panicking = false;
                 advance();
                 continue;
@@ -2457,7 +2528,8 @@ private:
             {
                 errorHere(token != 0 ? std::format("{} cannot be combined with {}", describe(word), describe(kind(token)))
                                      : std::format("{} must come before {}", describe(word), describe(kind(modifiers.methodToken))),
-                    token != 0 ? std::string("remove one of them") : std::format("write '{} {}'", text(position), text(modifiers.methodToken)));
+                    token != 0 ? std::string("remove one of them")
+                               : std::format("write '{} {}'", text(position), text(modifiers.methodToken)));
                 panicking = false;
             }
             token = position;
@@ -2490,12 +2562,14 @@ private:
     {
         if (modifiers.method != MethodKind::Plain)
         {
-            error(tokens[modifiers.methodToken].range, std::format("{} is only for methods", describe(kind(modifiers.methodToken))), std::format("remove {}", describe(kind(modifiers.methodToken))));
+            error(tokens[modifiers.methodToken].range, std::format("{} is only for methods", describe(kind(modifiers.methodToken))),
+                std::format("remove {}", describe(kind(modifiers.methodToken))));
             panicking = false;
         }
         if (modifiers.access == Access::Protected && !isInClass)
         {
-            error(tokens[modifiers.accessToken].range, "'protected' is only for members of a class", "remove it, or use 'internal' or 'public'");
+            error(tokens[modifiers.accessToken].range, "'protected' is only for members of a class",
+                "remove it, or use 'internal' or 'public'");
             panicking = false;
         }
     }
@@ -2525,7 +2599,8 @@ private:
             }
             else if (!modifiers.attributes.empty() || (!plain && start != TokenKind::Import))
             {
-                error(tokens[first].range, std::format("{} cannot be used before {}", describe(kind(first)), describe(start)), std::format("remove {}", describe(kind(first))));
+                error(tokens[first].range, std::format("{} cannot be used before {}", describe(kind(first)), describe(start)),
+                    std::format("remove {}", describe(kind(first))));
             }
         }
         switch (start)
@@ -2586,6 +2661,9 @@ private:
             }
             return parseFunction(modifiers, first, 0, FunctionPlace::Module);
         case TokenKind::Semicolon: errorHere("there is no declaration before this ';'", "remove the ';'"); return errorNode();
+        case TokenKind::RightBrace:
+            errorHere("this '}' closes nothing", "remove it, or add the '{' that is missing before it");
+            return errorNode();
         default: break;
         }
         const uint32_t end = scanType(position);
@@ -2597,7 +2675,8 @@ private:
         }
         if (end == None || kind(end) != TokenKind::Name)
         {
-            errorExpected("a declaration", "start with a type, 'val', 'var', 'struct', 'class', 'enum', 'interface' or 'import'; statements belong inside a function");
+            errorExpected("a declaration",
+                "start with a type, 'val', 'var', 'struct', 'class', 'enum', 'interface' or 'import'; statements belong inside a function");
             return errorNode();
         }
         if (kind(end + 1) == TokenKind::LeftParen || kind(end + 1) == TokenKind::Less)
@@ -2736,7 +2815,8 @@ private:
             {
                 if (parameters.empty())
                 {
-                    errorHere("'...' must follow at least one parameter", "add a parameter before it, as in 'printf(raw *uint8 format, ...)'");
+                    errorHere(
+                        "'...' must follow at least one parameter", "add a parameter before it, as in 'printf(raw *uint8 format, ...)'");
                 }
                 advance();
                 Parameter variadic;
@@ -2762,7 +2842,8 @@ private:
         {
             if (adjacent(position) && peek() == TokenKind::LeftParen)
             {
-                errorHere("an attribute of a parameter takes no arguments", "remove the arguments, or put a space before '(' if it begins a type");
+                errorHere("an attribute of a parameter takes no arguments",
+                    "remove the arguments, or put a space before '(' if it begins a type");
             }
             attributes.push_back(takeName());
         }
@@ -2776,7 +2857,9 @@ private:
         if (at(TokenKind::Name) && text(position) == "const" && peek() == TokenKind::Name && peek(2) != TokenKind::Comma &&
             peek(2) != TokenKind::RightParen)
         {
-            errorHere("a parameter is written without 'const'", "remove it").note("a function can only read a parameter without 'var' or 'own'").explain("mutable-argument");
+            errorHere("a parameter is written without 'const'", "remove it")
+                .note("a function can only read a parameter without 'var' or 'own'")
+                .explain("mutable-argument");
             panicking = false;
             advance();
         }
@@ -2801,7 +2884,8 @@ private:
         const std::string_view written = file.text({tokens[type].range.begin, tokens[position - 1].range.end});
         if (at(TokenKind::Amp) && peek() == TokenKind::Name)
         {
-            errorHere("a parameter is written without '&'", std::format("write 'var {0} {1}' if the function changes it, or '{0} {1}' if it only reads", written, text(position + 1)))
+            errorHere("a parameter is written without '&'",
+                std::format("write 'var {0} {1}' if the function changes it, or '{0} {1}' if it only reads", written, text(position + 1)))
                 .note("nothing is copied in either case")
                 .explain("mutable-argument");
             panicking = false;
@@ -2819,7 +2903,8 @@ private:
         {
             const uint32_t close = closingOf(position);
             errorHere("the brackets of an array type come before the type of the elements",
-                std::format("write '{}{} {}'", file.text({tokens[position].range.begin, tokens[close].range.end}), written, text(close + 1)))
+                std::format(
+                    "write '{}{} {}'", file.text({tokens[position].range.begin, tokens[close].range.end}), written, text(close + 1)))
                 .explain("type-syntax");
             panicking = false;
             position = close + 1;
@@ -2860,7 +2945,8 @@ private:
         parseAfterParameters(*node, place);
         if (at(TokenKind::Arrow))
         {
-            errorHere("the body of a function must be in braces", "write '{ return ...; }'").note("'=>' is only for computed values, which have no parentheses, and for short functions");
+            errorHere("the body of a function must be in braces", "write '{ return ...; }'")
+                .note("'=>' is only for computed values, which have no parentheses, and for short functions");
             panicking = false;
             advance();
             node->body = at(TokenKind::LeftBrace) ? parseBlock() : parseExpr();
@@ -2871,7 +2957,9 @@ private:
         {
             if (needsBody)
             {
-                errorHere("this method has no body", "add one in braces").note("only 'abstract' methods and those of an interface have none").explain("missing-body");
+                errorHere("this method has no body", "add one in braces")
+                    .note("only 'abstract' methods and those of an interface have none")
+                    .explain("missing-body");
                 panicking = false;
             }
             advance();
@@ -2879,7 +2967,8 @@ private:
         }
         if (!needsBody && place == FunctionPlace::Type && at(TokenKind::LeftBrace))
         {
-            errorHere("an 'abstract' method cannot have a body", "replace the body with ';', or write 'virtual' instead of 'abstract'").explain("abstract-class");
+            errorHere("an 'abstract' method cannot have a body", "replace the body with ';', or write 'virtual' instead of 'abstract'")
+                .explain("abstract-class");
             panicking = false;
         }
         node->body = parseBlock();
@@ -2893,7 +2982,8 @@ private:
         {
             if (place == FunctionPlace::Module || node.modifiers.method == MethodKind::Static)
             {
-                errorHere(std::format("{} is only for methods here", describe(current())), "remove it").note("behind the parameters, it says what the method does with 'this'");
+                errorHere(std::format("{} behind the parameters is only for methods", describe(current())), "remove it")
+                    .note("it says what the method does with 'this'");
                 panicking = false;
             }
             node.receiver = at(TokenKind::Var) ? PassMode::Change : PassMode::Take;
@@ -2901,7 +2991,9 @@ private:
         }
         if (at(TokenKind::Name) && text(position) == "const")
         {
-            errorHere("a method is written without 'const'", "remove it").note("a method can change its object only if 'var' follows its parameters").explain("immutable");
+            errorHere("a method is written without 'const'", "remove it")
+                .note("a method can change its object only if 'var' follows its parameters")
+                .explain("immutable");
             panicking = false;
             advance();
         }
@@ -3106,7 +3198,8 @@ private:
             if (!isClass && (modifiers.access == Access::Protected || modifiers.method > MethodKind::Static))
             {
                 const uint32_t token = modifiers.method > MethodKind::Static ? modifiers.methodToken : modifiers.accessToken;
-                error(tokens[token].range, std::format("{} is only for classes", describe(kind(token))), std::format("remove {}, or make this a 'class'", describe(kind(token))));
+                error(tokens[token].range, std::format("{} is only for classes", describe(kind(token))),
+                    std::format("remove {}, or make this a 'class'", describe(kind(token))));
                 panicking = false;
             }
             return at(TokenKind::Tilde) ? parseDestructor(modifiers, first)
@@ -3129,7 +3222,9 @@ private:
         }
         if (at(TokenKind::Var) || at(TokenKind::Val))
         {
-            errorHere(std::format("a field is declared without {}", describe(current())), "remove it").note("a field can change whenever the variable that holds the struct can").explain("immutable");
+            errorHere(std::format("a field is declared without {}", describe(current())), "remove it")
+                .note("a field can change whenever the variable that holds the struct can")
+                .explain("immutable");
         }
         auto* node = make<FieldDecl>();
         node->modifiers = modifiers;
@@ -3153,7 +3248,8 @@ private:
         node->modifiers = modifiers;
         if (modifiers.method != MethodKind::Plain)
         {
-            error(tokens[modifiers.methodToken].range, std::format("a constructor cannot be {}", describe(kind(modifiers.methodToken))), std::format("remove {}", describe(kind(modifiers.methodToken))));
+            error(tokens[modifiers.methodToken].range, std::format("a constructor cannot be {}", describe(kind(modifiers.methodToken))),
+                std::format("remove {}", describe(kind(modifiers.methodToken))));
             panicking = false;
         }
         node->isUnsafe = accept(TokenKind::Unsafe);
@@ -3194,7 +3290,9 @@ private:
     {
         if (modifiers.accessToken != 0 || modifiers.methodToken != 0)
         {
-            error(tokens[first].range, "a destructor takes no modifiers", "remove everything before '~this()'").note("it runs by itself when the object ends, and for each class of the object").explain("destructor");
+            error(tokens[first].range, "a destructor takes no modifiers", "remove everything before '~this()'")
+                .note("it runs by itself when the object ends, and for each class of the object")
+                .explain("destructor");
             panicking = false;
         }
         advance();
@@ -3210,7 +3308,9 @@ private:
         node->parameters = parseParameters();
         if (!node->parameters.empty())
         {
-            error(tokens[position - 1].range, "a destructor cannot have parameters", "write '~this()'").note("it runs by itself, so nobody could pass them").explain("destructor");
+            error(tokens[position - 1].range, "a destructor cannot have parameters", "write '~this()'")
+                .note("it runs by itself, so nobody could pass them")
+                .explain("destructor");
             panicking = false;
         }
         node->body = parseBlock();
@@ -3231,7 +3331,8 @@ private:
                 {
                     if (needsComma || (!inMethods && first > 0 && kind(first - 1) == TokenKind::LeftBrace))
                     {
-                        errorHere(needsComma ? "expected ',' before the first method" : "the values of an enum must come before its methods",
+                        errorHere(
+                            needsComma ? "expected ',' before the first method" : "the values of an enum must come before its methods",
                             needsComma ? "write ',' behind the last value" : "move this method below the values");
                     }
                     inMethods = true;
@@ -3276,7 +3377,8 @@ private:
         if (modifiers.access == Access::Protected || modifiers.method > MethodKind::Static)
         {
             const uint32_t token = modifiers.method > MethodKind::Static ? modifiers.methodToken : modifiers.accessToken;
-            error(tokens[token].range, std::format("{} is only for classes", describe(kind(token))), std::format("remove {}", describe(kind(token))));
+            error(tokens[token].range, std::format("{} is only for classes", describe(kind(token))),
+                std::format("remove {}", describe(kind(token))));
             panicking = false;
         }
         return parseFunction(modifiers, first, 0, FunctionPlace::Type);
@@ -3298,7 +3400,9 @@ private:
                 if (own.accessToken != 0 || own.methodToken != 0)
                 {
                     const uint32_t token = own.accessToken != 0 ? own.accessToken : own.methodToken;
-                    error(tokens[token].range, std::format("{} is not used on methods of an interface", describe(kind(token))), std::format("remove {}", describe(kind(token)))).note("whoever can use the interface can call all of its methods");
+                    error(tokens[token].range, std::format("{} is not used on methods of an interface", describe(kind(token))),
+                        std::format("remove {}", describe(kind(token))))
+                        .note("whoever can use the interface can call all of its methods");
                     panicking = false;
                 }
                 return parseFunction(own, start, 0, FunctionPlace::Interface);

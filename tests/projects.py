@@ -39,7 +39,7 @@ def main() -> int:
         expect(shop, ["build", "nothing"], "the project has no output 'nothing'", 1)
         expect(shop, ["run", "shop", "a", "b"], "Hello, Shop 7 2\n")
         expect(shop, ["run", "stockTool"], "1 7 7\n")
-        expect(shop, ["run"], "give the name of one: shop, stockTool", 1)
+        expect(shop, ["run"], "write the name of one behind the command: shop, stockTool", 1)
         expect(shop, ["outputs"], "shop\tprogram\tsource/main.tempra\nstockTool\tprogram\tsource/tool.tempra\nshopParts\tlibrary\tsource/parts/prices.tempra\n")
         expect(shop, ["test"], "3 tests, 0 failed")
         expect(shop, ["test", "tool"], "1 test, 0 failed")
@@ -47,11 +47,11 @@ def main() -> int:
         project = shop / "project.tempra"
         original = project.read_text(encoding="utf-8")
         for old, new, text in [
-            ('path = "libraries/letters"', 'path = "libraries/letters", hash = "00"', "are not those that 'project.tempra' names"),
+            ('path = "libraries/letters"', 'path = "libraries/letters", hash = "00"', "were changed, and no longer fit the 'hash' of the package"),
             ("libraries/letters", "libraries/nothing", "the package 'letters' has no file"),
             ('"c/*.c"', '"c/*.cpp"', "there are no files 'c/*.cpp'"),
             ('name = "stockTool"', 'name = "shop"', "two outputs have the name 'shop'"),
-            ("Project project", "Project another", "this file has to say what the project is"),
+            ("Project project", "Project another", "a project file must say what the project is"),
         ]:
             change(project, old, new)
             expect(shop, ["check"], text, 1)
@@ -66,6 +66,17 @@ def main() -> int:
         expect(shop, ["run", "c/count.c", "b"], "2 b\n")
         for kind in ["object", "static-library", "shared-library"]:
             expect(shop, ["build", "c/two.cpp", "--emit", kind, "-o", f"two-{kind}"], "")
+        expect(shop, ["biuld"], "did you mean 'tempra build'?", 2)
+        expect(shop, ["build", "--no-progres"], "did you mean '--no-progress'?", 2)
+        (shop / "wrong.tempra").write_text(
+            "import std.console;\n\nvoid main()\n{\n    val numbers = [1, 2, 3];\n    var place = 5;\n    console.printLine(\"{numbers[place]}\");\n}\n",
+            encoding="utf-8", newline="\n")
+        written = subprocess.run([compiler, "run", "wrong.tempra"], cwd=shop, capture_output=True, text=True, encoding="utf-8").stderr
+        if "the index is out of range (index 5, length 3)" not in written:
+            problems.append(f"an index that is out of range writes\n{written}")
+        expect(shop, ["explain"], "moved-value")
+        expect(shop, ["explain", "moved-value"], "This is right:")
+        expect(shop, ["explain", "moved"], "moved-value", 1)
         expect(shop, ["build", "c/count.c", "--cpu", "abacus"], "LLVM knows no processor 'abacus'", 1)
         expect(shop, ["build", "c/count.c", "--cpu", "native", "-o", "native.exe"], "")
         (shop / "c" / "count.c").unlink()
@@ -143,13 +154,13 @@ def test_libraries(folder, expect, change, problems) -> None:
     if names != [["left", "0.1.0"], ["right", "0.1.0"], ["left.counter", "1"]]:
         problems.append(f"'packages' lists {names}")
     change(folder / "many" / "right" / "libraries" / "counter" / "project.tempra", '"1"', '"2"')
-    expect(app, ["check"], "'left' and 'right' use versions 1 and 2 of the package 'counter'; add it to this project", 1)
+    expect(app, ["check"], "'left' and 'right' use versions 1 and 2 of the package 'counter'\n  help: add it to this project", 1)
     change(app / "project.tempra", "packages = [", 'packages = [Package { name = "counter", path = "../right/libraries/counter" }, ')
     expect(app, ["run"], "41 42")
     expect(app, ["remove", "counter"], "the project 'app' does not use 'counter' anymore")
     expect(app, ["remove", "right"], "does not use 'right'")
     expect(app, ["add", "../right"], "the project 'app' uses 'right' now")
-    expect(app, ["add", "../right"], "uses 'right' already", 1)
+    expect(app, ["add", "../right"], "the project already uses 'right'", 1)
     expect(app, ["add", "."], "cannot use itself", 1)
 
     # The library has all of it, for programs that do not know about the project.
@@ -275,6 +286,14 @@ void main()
         written = expect(app, ["build"], text)
         if written.count("[1/") != (1 if step else 0):
             problems.append(f"after a change in {step!r}, the build wrote\n{written}")
+    change(app / "source" / "numbers.tempra", "return 10;", "return 4711;")
+    written = expect(app, ["build"], "] source/numbers.tempra\n")
+    if "c/part.c" in written:
+        problems.append(f"after a change in Tempra, the build wrote\n{written}")
+    change(app / "source" / "numbers.tempra", "return 4711;", "return 10;")
+    (app / "c" / "more.c").write_text("int more(void) { return 3; }\n", encoding="utf-8", newline="\n")
+    if "[1/" in expect(app, ["build", "--no-progress"], ""):
+        problems.append("--no-progress names files")
 
     # The time decides about the result only where a file asks for it, and not where it only names it.
     more = app / "c" / "more.c"
@@ -301,7 +320,7 @@ def test_packages(folder, expect, change, problems) -> None:
     subprocess.run([*git, "init", "--quiet", "--initial-branch=main"], cwd=adding, check=True)
     commit(adding, "v1.0", "v0.9")
     expect(app, ["add", adding.as_uri()], "added 'adding' 0.1.0 to 'libraries/adding'")
-    expect(app, ["add", adding.as_uri()], "uses 'adding' already; 'tempra update adding'", 1)
+    expect(app, ["add", adding.as_uri()], "the project already uses 'adding'\n  help: 'tempra update adding'", 1)
     change(app / "source" / "main.tempra", '"Hello, world"', '"{adding.addNumbers(2, 3)}"')
     change(app / "source" / "main.tempra", "import std.console;", "import adding;\nimport std.console;")
     expect(app, ["run"], "5\n")
@@ -321,7 +340,7 @@ def test_packages(folder, expect, change, problems) -> None:
     expect(app, ["run"], "15\n")
     copy = app / "libraries" / "adding" / "source" / "adding.tempra"
     change(copy, "+ 10", "+ 11")
-    expect(app, ["run"], "are not those that 'project.tempra' names", 1)
+    expect(app, ["run"], "were changed, and no longer fit the 'hash' of the package", 1)
     expect(app, ["update"], "changes would be lost", 1)
     expect(app, ["update", "adding", "v2.0"], "changes would be lost", 1)
     expect(app, ["update", "adding", "v2.0", "--force"], "updated 'adding'")
@@ -334,7 +353,7 @@ def test_packages(folder, expect, change, problems) -> None:
     shutil.rmtree(app / "libraries")
     expect(app, ["update"], "got 'adding' 1.10")
     expect(app, ["run"], "25\n")
-    expect(app, ["update", "nothing"], "does not use 'nothing'", 1)
+    expect(app, ["update", "nothing"], "does not use a package 'nothing'", 1)
     expect(app, ["add", adding.as_uri() + "x"], "cannot reach", 1)
 
     # A branch goes on, but the project stays at its commit. A commit as the version never changes.
@@ -356,7 +375,7 @@ def test_packages(folder, expect, change, problems) -> None:
     expect(app, ["update", "adding", first], "updated 'adding'")
     expect(app, ["update"], "'adding' 1.10 is up to date")
     expect(app, ["run"], "25\n")
-    expect(app, ["update", "adding", "0" * 40], "cannot get commit", 1)
+    expect(app, ["update", "adding", "0" * 40], "cannot get the commit", 1)
     change(code, "+ 21", "+ 20")
     commit(adding)
 
@@ -379,11 +398,11 @@ def test_packages(folder, expect, change, problems) -> None:
     if sorted(path.name for path in (app / "libraries").iterdir()) != ["adding", "basis", "summing"]:
         problems.append("'add' left something in 'libraries'")
     expect(app, ["add", many.as_uri(), "numbers/nothing"], "has no folder 'numbers/nothing'; it has basis, numbers, other", 1)
-    expect(app, ["add", many.as_uri(), "../other"], "is not the name of a folder", 2)
+    expect(app, ["add", many.as_uri(), "../other"], "is not a folder in the repository", 2)
     shutil.rmtree(app / "libraries" / "summing")
     expect(app, ["update", "--missing"], "got 'summing' 0.1.0")
     expect(app, ["run"], "35\n")
-    expect(app, ["remove", "basis"], "'summing' needs 'basis'", 1)
+    expect(app, ["remove", "basis"], "'basis' cannot be removed, because 'summing' needs it", 1)
     expect(app, ["remove", "summing"], "does not use 'summing' anymore")
     expect(app, ["remove", "basis"], "does not use 'basis' anymore")
     expect(app, ["remove", "adding"], "does not use 'adding' anymore")

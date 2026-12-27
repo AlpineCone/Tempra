@@ -168,8 +168,8 @@ std::string exampleOf(std::string_view name)
 /// What someone may have meant with an option that does not exist.
 std::string nearestOption(llvm::StringRef name)
 {
-    constexpr std::string_view others[] = {"-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-g", "--strip", "--dynamic", "--warnings-as-errors", "--no-console",
-        "--progress", "--no-progress"};
+    constexpr std::string_view others[] = {"-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-g", "--strip", "--dynamic", "--warnings-as-errors",
+        "--no-console", "--progress", "--no-progress"};
     std::string_view nearest;
     unsigned distance = name.size() < 5 ? 2 : 4;
     const auto look = [&](std::string_view each)
@@ -348,7 +348,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         const bool isKnown = std::ranges::contains(OptionsWithValue, name, &std::pair<std::string_view, std::string_view>::first);
         if (isKnown && ((runs && (name == "-o" || name == "--emit")) || (!runs && name == "--runner")))
         {
-            return fail("the option '" + name + "' cannot be used with this command", runs ? "use it with 'tempra build'" : "use it with 'tempra run' or 'tempra test'");
+            return fail("the option '" + name + "' cannot be used with this command",
+                runs ? "use it with 'tempra build'" : "use it with 'tempra run' or 'tempra test'");
         }
         if (!isKnown)
         {
@@ -368,7 +369,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             const auto kind = kindOf(value);
             if (!kind)
             {
-                return fail("'--emit' cannot make '" + value + "'", "use executable, static-library, shared-library, object, assembly or llvm");
+                return fail(
+                    "'--emit' cannot make '" + value + "'", "use executable, static-library, shared-library, object, assembly or llvm");
             }
             options.target.kind = *kind;
         }
@@ -417,7 +419,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     }
     if (!options.source.empty() && !options.outputNames.empty())
     {
-        return fail("'" + options.outputNames[0] + "' is not a file that the compiler knows", "Tempra files end in '.tempra', and those of C and C++ in '.c' or '.cpp'");
+        return fail("'" + options.outputNames[0] + "' is not a file that the compiler knows",
+            "Tempra files end in '.tempra', and those of C and C++ in '.c' or '.cpp'");
     }
     if (options.source.empty() && options.outputNames.empty() && !options.cSources.empty())
     {
@@ -430,7 +433,8 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     {
         if (!options.output.empty() || options.target.kind != OutputKind::Executable)
         {
-            return fail("'-o' and '--emit' need a file", "name a file, as in 'tempra build main.tempra -o main', or describe the outputs of the project in 'project.tempra'");
+            return fail("'-o' and '--emit' need a file",
+                "name a file, as in 'tempra build main.tempra -o main', or describe the outputs of the project in 'project.tempra'");
         }
         return true;
     }
@@ -451,8 +455,10 @@ bool checkOptions(const Options& options)
     {
         if (isObject && (kind != OutputKind::Object || options.cSources.size() != 1 || !options.objects.empty() || !options.libraries.empty()))
         {
-            return fail(kind == OutputKind::Object ? "an object file is made from exactly one C file, without libraries" : "C files cannot become assembly or LLVM code",
-                kind == OutputKind::Object ? "name only one file, or make a library with '--emit static-library'" : "use '--emit object', or build a program or a library");
+            return fail(kind == OutputKind::Object ? "an object file is made from exactly one C file, without libraries"
+                                                   : "C files cannot become assembly or LLVM code",
+                kind == OutputKind::Object ? "name only one file, or make a library with '--emit static-library'"
+                                           : "use '--emit object', or build a program or a library");
         }
     }
     else if (isObject && !(options.cSources.empty() && options.objects.empty() && options.libraries.empty()))
@@ -475,7 +481,8 @@ bool checkOptions(const Options& options)
     }
     if (!options.linkerScript.empty() && !llvm::Triple(tripleOf(options)).isOSBinFormatELF())
     {
-        return fail("linker scripts are only for Linux and for programs without an operating system", "leave out '--linker-script' for this target");
+        return fail("linker scripts are only for Linux and for programs without an operating system",
+            "leave out '--linker-script' for this target");
     }
     return true;
 }

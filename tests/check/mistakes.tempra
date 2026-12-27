@@ -44,7 +44,7 @@ void main()
     foo(); //! there is nothing named 'foo' here
     print("{a}"); //! no 'print' takes these arguments
     val t = "a{a}b";
-    t = "c"; //! 't' is immutable
+    t = "c"; //! cannot assign to 't', because it is immutable
     str bad = 5; //! expected 'str', found a whole number
     comptime int32 missing; //! a compile-time variable needs a value
 }
@@ -93,5 +93,5 @@ void visit<T>(var T value, void(var T) work)
 void changedInside()
 {
     var count = 1;
-    visit(count, (int32 number) => { number += 1; }); //! 'number' is immutable
+    visit(count, (int32 number) => { number += 1; }); //! cannot assign to 'number', because it is immutable
 }

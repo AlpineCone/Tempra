@@ -300,9 +300,13 @@ test "numbers"
 ```console
 $ tempra test numbers
 /home/ada/tables/source/tables.tempra:47:9: error: a table needs a list of structs, because each field is a column
-  47 |         compileError("a table needs a list of structs, because each field is a column");
-     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-     = help: this is in 'columnsOf<int32>'
+   47 |         compileError("a table needs a list of structs, because each field is a column");
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  ...
+  153 |     _ = tableOf([1, 2, 3][..]);
+      |         ---------------------- these type arguments come from here
+      = note: this happens in 'columnsOf<int32>'
+1 error
 ```
 
 `comptime if` is an `if` that is decided while compiling. For a `City`, nothing of it is left.

@@ -226,7 +226,10 @@ private:
                 }
                 all += std::format("{}'{}'", all.empty() ? "" : ", ", each->name);
             }
-            from.diagnostics.error(range, std::format("the standard library has no module '{}'", name), nearest.empty() ? "its modules are " + all : std::format("did you mean '{}'?", nearest)).explain("unknown-module");
+            from.diagnostics
+                .error(range, std::format("the standard library has no module '{}'", name),
+                    nearest.empty() ? "its modules are " + all : std::format("did you mean '{}'?", nearest))
+                .explain("unknown-module");
             return nullptr;
         }
         if (const auto found = known.find(name); found != known.end())
@@ -237,7 +240,10 @@ private:
         Module* module = load(name, path.generic_string(), package);
         if (module == nullptr)
         {
-            from.diagnostics.error(range, std::format("there is no module named '{}'", name), std::format("the file '{}' does not exist; check the name, or create it", path.generic_string())).explain("unknown-module");
+            from.diagnostics
+                .error(range, std::format("there is no module named '{}'", name),
+                    std::format("the file '{}' does not exist; check the name, or create it", path.generic_string()))
+                .explain("unknown-module");
         }
         return module;
     }

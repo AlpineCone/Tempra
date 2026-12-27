@@ -37,8 +37,10 @@ void Checker::declare(const Name& name, Symbol symbol)
     else if (!isNew)
     {
         const uint32_t line = module->file->lineColumn(found->second.range.begin).line;
-        pointTo(error(symbol.range, "'{}' is already declared on line {}", name.text, line).help("choose another name").explain("duplicate-name"), module,
-            found->second.range, "it is declared here first");
+        pointTo(error(symbol.range, "'{}' is already declared on line {}", name.text, line)
+                    .help("choose another name")
+                    .explain("duplicate-name"),
+            module, found->second.range, "it is declared here first");
     }
 }
 
@@ -66,7 +68,8 @@ void Checker::checkModifiers(const Modifiers& modifiers, std::initializer_list<s
             error(rangeOf(attribute.name), "'{}' has no meaning here", attribute.name.text).help("remove it");
             continue;
         }
-        error(rangeOf(attribute.name), "there is no attribute '{}'", attribute.name.text).help("the reference lists the attributes; check the spelling");
+        error(rangeOf(attribute.name), "there is no attribute '{}'", attribute.name.text)
+            .help("the reference lists the attributes; check the spelling");
     }
 }
 
@@ -75,7 +78,9 @@ void Checker::checkLanguage(uint32_t token)
     const SourceRange range = module->tree.source.tokens[token].range;
     if (const std::string_view text = module->file->text(range); text != "\"C\"")
     {
-        error(range, "'extern' needs \"C\" here, found {}", text).help("write 'extern \"C\"'").note("functions with the rules of C are the only ones that other languages can share");
+        error(range, "'extern' needs \"C\" here, found {}", text)
+            .help("write 'extern \"C\"'")
+            .note("functions with the rules of C are the only ones that other languages can share");
     }
 }
 
@@ -163,7 +168,8 @@ void Checker::declareItem(const Node* item, bool isExtern)
         if (!program.target.hasSystem() && !module->isLibrary && declaration.path.size() == 2 && declaration.path[0].text == "std" &&
             declaration.path[1].text != "atomics" && declaration.path[1].text != "vectors")
         {
-            errorWithHint(rangeOf(declaration.path[1]), std::format("'std.{}' needs an operating system", declaration.path[1].text), "use 'std.atomics' or 'std.vectors', which work without one");
+            errorWithHint(rangeOf(declaration.path[1]), std::format("'std.{}' needs an operating system", declaration.path[1].text),
+                "use 'std.atomics' or 'std.vectors', which work without one");
         }
         const Name& name = declaration.alias ? declaration.alias : declaration.path.back();
         if (name)
@@ -295,17 +301,23 @@ void Checker::declareMethod(const FunctionDecl& declaration, TypeInfo& info)
         info.constructors.push_back(function);
         if (info.type->is(TypeKind::Enum))
         {
-            errorWithHint(rangeOf(declaration.name), "an enum has no constructor", "name one of its values, or write a static method that returns one").explain("constructor");
+            errorWithHint(rangeOf(declaration.name), "an enum has no constructor",
+                "name one of its values, or write a static method that returns one")
+                .explain("constructor");
         }
         break;
     case FunctionKind::Destructor:
         if (info.destructor != nullptr)
         {
-            error(rangeOf(declaration.name), "'{}' already has a destructor", info.name).help("put the code of both into one").explain("destructor");
+            error(rangeOf(declaration.name), "'{}' already has a destructor", info.name)
+                .help("put the code of both into one")
+                .explain("destructor");
         }
         else if (info.type->is(TypeKind::Enum))
         {
-            error(rangeOf(declaration.name), "an enum cannot have a destructor").help("give one to the types of its data").explain("destructor");
+            error(rangeOf(declaration.name), "an enum cannot have a destructor")
+                .help("give one to the types of its data")
+                .explain("destructor");
         }
         info.destructor = function;
         break;
@@ -315,7 +327,9 @@ void Checker::declareMethod(const FunctionDecl& declaration, TypeInfo& info)
         std::vector<Function*>& same = info.methods[declaration.name.text];
         if (!same.empty() && (declaration.function == FunctionKind::Computed || same[0]->kind == FunctionKind::Computed))
         {
-            error(rangeOf(declaration.name), "'{}' already has a member named '{}'", info.name, declaration.name.text).help("choose another name").explain("duplicate-name");
+            error(rangeOf(declaration.name), "'{}' already has a member named '{}'", info.name, declaration.name.text)
+                .help("choose another name")
+                .explain("duplicate-name");
         }
         same.push_back(function);
         break;
@@ -396,7 +410,9 @@ void Checker::resolveEnum(EnumInfo& info)
     {
         if (const auto method = info.methods.find(variant.name); method != info.methods.end())
         {
-            error(rangeOf(method->second[0]->declaration->name), "'{}' already has a value with this name", info.name).help("rename the method").explain("duplicate-name");
+            error(rangeOf(method->second[0]->declaration->name), "'{}' already has a value with this name", info.name)
+                .help("rename the method")
+                .explain("duplicate-name");
         }
     }
     if (variants.empty())
@@ -405,7 +421,8 @@ void Checker::resolveEnum(EnumInfo& info)
     }
     if (info.hasPayload && named != nullptr)
     {
-        error(rangeOf(declaration.bases[0]), "an enum whose values have data cannot have an integer type").help("remove the type, or the data of the values");
+        error(rangeOf(declaration.bases[0]), "an enum whose values have data cannot have an integer type")
+            .help("remove the type, or the data of the values");
         named = nullptr;
     }
     finishEnum(info, variants, values, named);
@@ -421,7 +438,9 @@ void Checker::declareVariant(
     noteVariant(declaration.name, variant);
     if (std::ranges::contains(variants, variant.name, &Variant::name))
     {
-        error(rangeOf(declaration.name), "'{}' already has a value named '{}'", info.name, variant.name).help("choose another name").explain("duplicate-name");
+        error(rangeOf(declaration.name), "'{}' already has a value named '{}'", info.name, variant.name)
+            .help("choose another name")
+            .explain("duplicate-name");
         return;
     }
     std::vector<const Type*> payload;
@@ -429,7 +448,8 @@ void Checker::declareVariant(
     {
         if (parameter.isVariadic || parameter.defaultValue != nullptr || parameter.mode != PassMode::Read)
         {
-            error(rangeOf(declaration.name), "the data of '{}' can only have types and names", variant.name).help("remove the default value, 'var' or attribute");
+            error(rangeOf(declaration.name), "the data of '{}' can only have types and names", variant.name)
+                .help("remove the default value, 'var' or attribute");
             continue;
         }
         const Type* type = resolveValueType(parameter.type, "data is");
@@ -456,7 +476,9 @@ void Checker::declareVariant(
     }
     if (named != nullptr && !fits(value, named))
     {
-        error(rangeOf(declaration.name), "the number of '{}' does not fit in {}", variant.name, quoted(named)).help("choose a wider type behind the name of the enum").explain("number-range");
+        error(rangeOf(declaration.name), "the number of '{}' does not fit in {}", variant.name, quoted(named))
+            .help("choose a wider type behind the name of the enum")
+            .explain("number-range");
     }
     if (std::ranges::contains(values, value))
     {
@@ -582,7 +604,9 @@ void Checker::resolveStruct(StructInfo& info)
         Field field{declaration->name.text, resolveValueType(declaration->type, "a field is"), nullptr, declaration->modifiers.access};
         if (std::ranges::contains(fields, field.name, &Field::name))
         {
-            error(rangeOf(declaration->name), "'{}' already has a field named '{}'", info.name, field.name).help("choose another name").explain("duplicate-name");
+            error(rangeOf(declaration->name), "'{}' already has a field named '{}'", info.name, field.name)
+                .help("choose another name")
+                .explain("duplicate-name");
             continue;
         }
         if (!isFinite(field.type, declaration->type))
@@ -603,7 +627,9 @@ void Checker::resolveStruct(StructInfo& info)
     {
         if (const auto method = info.methods.find(field.name); method != info.methods.end())
         {
-            error(rangeOf(method->second[0]->declaration->name), "'{}' already has a field with this name", info.name).help("rename the method").explain("duplicate-name");
+            error(rangeOf(method->second[0]->declaration->name), "'{}' already has a field with this name", info.name)
+                .help("rename the method")
+                .explain("duplicate-name");
         }
     }
     info.fields = program.arena.copy(fields);
@@ -616,21 +642,32 @@ void Checker::checkField(const StructInfo& info, const FieldDecl& declaration, F
     if (info.isUnion && !isCopyable(field.type) && !info.module->isLibrary)
     {
         // Nobody could tell whether there is something to release.
-        errorWithHint(rangeOf(declaration.name), std::format("a union cannot hold {}, because it may need a destructor", quoted(field.type)), "use an enum with data, which knows what it holds").explain("union");
+        errorWithHint(rangeOf(declaration.name),
+            std::format("a union cannot hold {}, because it may need a destructor", quoted(field.type)),
+            "use an enum with data, which knows what it holds")
+            .explain("union");
     }
     if (info.isUnion && declaration.defaultValue != nullptr)
     {
-        error(rangeOf(declaration.defaultValue), "a field of a union cannot have a default").help("remove '= ...'").note("only one field of a union has a value at a time").explain("union");
+        error(rangeOf(declaration.defaultValue), "a field of a union cannot have a default")
+            .help("remove '= ...'")
+            .note("only one field of a union has a value at a time")
+            .explain("union");
     }
     if (info.isPacked && !isCopyable(field.type) && !isAbstract(field.type))
     {
-        error(rangeOf(declaration.name), "a packed struct cannot hold {}", quoted(field.type)).help("move it into a struct that is not 'packed'").note("it needs an address, and the fields of a packed struct may not have one");
+        error(rangeOf(declaration.name), "a packed struct cannot hold {}", quoted(field.type))
+            .help("move it into a struct that is not 'packed'")
+            .note("it needs an address, and the fields of a packed struct may not have one");
     }
     if (!info.isRef && holdsBorrow(field.type))
     {
+        const std::string owner = field.type == types.text ? "use 'string', which owns its text"
+            : field.type->is(TypeKind::Slice)   ? std::format("use 'List<{}>', which owns its elements", toString(field.type->element))
+            : field.type->is(TypeKind::Pointer) ? std::format("use 'own *{}', which owns what it leads to", toString(field.type->element))
+                                                : "use a type that owns its value, such as 'string', 'List<int32>' or 'own *Node'";
         errorWithHint(rangeOf(declaration.name), std::format("'{}' would keep a pointer to something that it does not own", info.name),
-            info.isClass || isOfLibrary(*module) ? "use a type that owns its value, such as 'string', 'List<int32>' or 'own *Node'"
-                         : std::format("use a type that owns its value, such as 'string', 'List<int32>' or 'own *Node', or write 'ref struct {}'", info.declaration->name.text))
+            owner + (info.isClass || isOfLibrary(*module) ? "" : std::format(", or write 'ref struct {}'", info.declaration->name.text)))
             .note("what the pointer leads to could end before the {} does", info.isClass ? "object" : "struct")
             .explain("borrowed-field");
     }
@@ -665,7 +702,10 @@ void Checker::checkSlots(StructInfo& info)
         {
             if (slot->isPure)
             {
-                errorWithHint(rangeOf(info.declaration->name), std::format("'{}' does not implement the abstract method '{}' of '{}'", info.name, slot->name, slot->owner->name), std::format("write 'override {}' in this class, or make it an 'abstract class'", signatureOf(*slot))).explain("abstract-class");
+                errorWithHint(rangeOf(info.declaration->name),
+                    std::format("'{}' does not implement the abstract method '{}' of '{}'", info.name, slot->name, slot->owner->name),
+                    std::format("write 'override {}' in this class, or make it an 'abstract class'", signatureOf(*slot)))
+                    .explain("abstract-class");
             }
         }
     }
@@ -695,15 +735,19 @@ void Checker::giveSlot(StructInfo& info, Function& method)
         if (overrides)
         {
             errorWithHint(place, std::format("'{}' has nothing to override", method.name),
-                info.base == nullptr   ? std::format("remove 'override', because '{}' has no base class{}", info.name,
-                                               info.interfaces.empty() ? "" : "; methods of an interface are written without it")
-                    : other == nullptr ? std::format("remove 'override', or check the name; '{}' has no method '{}'", info.base->name, method.name)
+                info.base == nullptr ? std::format("remove 'override', because '{}' has no base class{}", info.name,
+                                           info.interfaces.empty() ? "" : "; methods of an interface are written without it")
+                    : other == nullptr
+                    ? std::format("remove 'override', or check the name; '{}' has no method '{}'", info.base->name, method.name)
                     : other->isVirtual ? describe(*other)
-                                       : std::format("write 'virtual' before '{}' of '{}'", method.name, other->owner->name)).explain("override");
+                                       : std::format("write 'virtual' before '{}' of '{}'", method.name, other->owner->name))
+                .explain("override");
         }
         else if (other != nullptr && other->type == method.type)
         {
-            errorWithHint(place, std::format("'{}' of '{}' already has these parameters", method.name, other->owner->name), "write 'virtual' before that one and 'override' before this one, or choose another name").explain("override");
+            errorWithHint(place, std::format("'{}' of '{}' already has these parameters", method.name, other->owner->name),
+                "write 'virtual' before that one and 'override' before this one, or choose another name")
+                .explain("override");
         }
         if (method.isVirtual && !overrides)
         {
@@ -714,11 +758,14 @@ void Checker::giveSlot(StructInfo& info, Function& method)
     }
     if (!overrides)
     {
-        errorWithHint(place, std::format("'{}' of '{}' is virtual and has the same parameters", method.name, (*same)->owner->name), "write 'override' before it").explain("override");
+        errorWithHint(place, std::format("'{}' of '{}' is virtual and has the same parameters", method.name, (*same)->owner->name),
+            "write 'override' before it")
+            .explain("override");
     }
     else if (!keepsPromises(method, **same) || method.isUnsafe != (*same)->isUnsafe)
     {
-        errorWithHint(place, std::format("'{}' does not match the method that it overrides", method.name), describe(**same)).explain("override");
+        errorWithHint(place, std::format("'{}' does not match the method that it overrides", method.name), describe(**same))
+            .explain("override");
     }
     method.slot = (*same)->slot;
     *same = &method;
@@ -766,7 +813,10 @@ bool Checker::isFinite(const Type* type, const Node* node)
     }
     if (info->state == State::Busy)
     {
-        errorWithHint(rangeOf(node), std::format("'{}' would contain itself", type->name), std::format("hold a pointer instead, as in '?own *{}'", type->name)).note("a value that contains itself would be infinitely large").explain("recursive-type");
+        errorWithHint(rangeOf(node), std::format("'{}' would contain itself", type->name),
+            std::format("hold a pointer instead, as in '?own *{}'", type->name))
+            .note("a value that contains itself would be infinitely large")
+            .explain("recursive-type");
         return false;
     }
     infoOf(type);
@@ -840,7 +890,8 @@ void Checker::resolveSignature(Function& function)
             function.isVariadic = true;
             if (!function.isExtern)
             {
-                error(rangeOf(declaration.name), "only an 'extern \"C\"' function can take '...'").help("take a slice such as '[]int32', or write overloads");
+                error(rangeOf(declaration.name), "only an 'extern \"C\"' function can take '...'")
+                    .help("take a slice such as '[]int32', or write overloads");
             }
             continue;
         }
@@ -866,7 +917,9 @@ void Checker::resolveSignature(Function& function)
         }
         else if (function.isExported && !exported.emplace(function.linkName, &function).second)
         {
-            error(rangeOf(declaration.name), "another module already has an extern function named '{}'", function.name).help("choose another name, or use the one that exists").explain("duplicate-name");
+            error(rangeOf(declaration.name), "another module already has an extern function named '{}'", function.name)
+                .help("choose another name, or use the one that exists")
+                .explain("duplicate-name");
         }
     }
     if (hasAttribute(declaration.modifiers, "@trapHandler"))
@@ -881,16 +934,22 @@ void Checker::resolveSignature(Function& function)
     {
         if (declaration.body != nullptr)
         {
-            errorWithHint(rangeOf(declaration.name), "an abstract method cannot have a body", "remove the body, or write 'virtual' instead of 'abstract'").explain("abstract-class");
+            errorWithHint(rangeOf(declaration.name), "an abstract method cannot have a body",
+                "remove the body, or write 'virtual' instead of 'abstract'")
+                .explain("abstract-class");
         }
         if (function.owner == nullptr || !function.owner->type->is(TypeKind::Struct) || !function.owner->type->structure->isUnfinished)
         {
-            error(rangeOf(declaration.name), "only an 'abstract class' can have abstract methods").help("write 'abstract class', or give the method a body").explain("abstract-class");
+            error(rangeOf(declaration.name), "only an 'abstract class' can have abstract methods")
+                .help("write 'abstract class', or give the method a body")
+                .explain("abstract-class");
         }
     }
     else if (declaration.body == nullptr && !function.isRequirement)
     {
-        errorWithHint(rangeOf(declaration.name), std::format("'{}' has no body", function.name), "add one in braces, or write 'extern \"C\"' before it if it is defined in C").explain("missing-body");
+        errorWithHint(rangeOf(declaration.name), std::format("'{}' has no body", function.name),
+            "add one in braces, or write 'extern \"C\"' before it if it is defined in C")
+            .explain("missing-body");
     }
 }
 
@@ -901,7 +960,9 @@ void Checker::resolveResult(Function& function)
     {
         if (declaration.body == nullptr)
         {
-            error(rangeOf(declaration.name), "the error type must be written here").help("name it, as in 'SystemError!void'").note("there is no body in which the compiler could find the errors");
+            error(rangeOf(declaration.name), "the error type must be written here")
+                .help("name it, as in 'SystemError!void'")
+                .note("there is no body in which the compiler could find the errors");
             function.result = types.error;
             return;
         }
@@ -955,7 +1016,9 @@ void Checker::declareThis(Function& function)
     {
         if (declaration.receiver != PassMode::Read)
         {
-            error(rangeOf(declaration.name), "'{}' has no 'this' that it could {}", function.name, declaration.receiver == PassMode::Change ? "change" : "take over").help("remove the word behind the parameters");
+            error(rangeOf(declaration.name), "'{}' has no 'this' that it could {}", function.name,
+                declaration.receiver == PassMode::Change ? "change" : "take over")
+                .help("remove the word behind the parameters");
         }
         return;
     }
@@ -981,7 +1044,9 @@ void Checker::declareParameter(Function& function, const Parameter& parameter)
     local->isMutable = local->mode == PassMode::Change;
     if (parameter.thisToken != 0 && (!function.isExtension || !function.parameters.empty()))
     {
-        errorWithHint(module->tree.source.tokens[parameter.thisToken].range, "'this' is allowed only on the first parameter of a function outside of types", "remove 'this'").note("there, it lets the function be called on a value, as if it were a method");
+        errorWithHint(module->tree.source.tokens[parameter.thisToken].range,
+            "'this' is allowed only on the first parameter of a function outside of types", "remove 'this'")
+            .note("there, it lets the function be called on a value, as if it were a method");
     }
     for (const Name& attribute : parameter.attributes)
     {
@@ -999,23 +1064,31 @@ void Checker::declareParameter(Function& function, const Parameter& parameter)
         defaultValue = checkConstant(parameter.defaultValue, local->type, "the default of a parameter");
         if (local->mode == PassMode::Change)
         {
-            error(rangeOf(parameter.name), "a parameter with 'var' cannot have a default").help("remove '= ...'").note("the caller has to pass a variable that can be changed").explain("mutable-argument");
+            error(rangeOf(parameter.name), "a parameter with 'var' cannot have a default")
+                .help("remove '= ...'")
+                .note("the caller has to pass a variable that can be changed")
+                .explain("mutable-argument");
         }
     }
     else if (!function.defaults.empty() && function.defaults.back() != nullptr)
     {
-        error(rangeOf(parameter.name), "this parameter needs a default, because the one before it has one").help("add '= ...', or move it in front of those with defaults");
+        error(rangeOf(parameter.name), "this parameter needs a default, because the one before it has one")
+            .help("add '= ...', or move it in front of those with defaults");
     }
     for (const Local* other : function.parameters)
     {
         if (!other->name.empty() && other->name == local->name && local->name != "_")
         {
-            error(rangeOf(parameter.name), "there are two parameters named '{}'", local->name).help("rename one of them").explain("duplicate-name");
+            error(rangeOf(parameter.name), "there are two parameters named '{}'", local->name)
+                .help("rename one of them")
+                .explain("duplicate-name");
         }
     }
     if (findArgument(local->name) != nullptr)
     {
-        error(rangeOf(parameter.name), "'{}' is already the name of a generic parameter", local->name).help("choose another name").explain("duplicate-name");
+        error(rangeOf(parameter.name), "'{}' is already the name of a generic parameter", local->name)
+            .help("choose another name")
+            .explain("duplicate-name");
     }
     function.parameters.push_back(local);
     if (noted != nullptr)
@@ -1078,7 +1151,9 @@ void Checker::findSources(Function& function)
             const bool isThis = name.text == "this" && function.self != nullptr;
             if (!isThis && found == function.parameters.end())
             {
-                error(rangeOf(name), "'{}' has no parameter named '{}'", function.name, name.text).help("name one of its parameters behind 'from'").explain("missing-from");
+                error(rangeOf(name), "'{}' has no parameter named '{}'", function.name, name.text)
+                    .help("name one of its parameters behind 'from'")
+                    .explain("missing-from");
                 continue;
             }
             function.sources.push_back({isThis ? -1 : static_cast<int>(found - function.parameters.begin()), true});
@@ -1087,7 +1162,9 @@ void Checker::findSources(Function& function)
         const bool isOfGeneric = !function.arguments.empty() || (function.owner != nullptr && !function.owner->arguments.empty());
         if (success != nullptr && !success->isError() && !holdsBorrow(success) && !isAbstract(success) && !isOfGeneric)
         {
-            error(rangeOf(declaration.sources[0]), "'from' has no meaning here, because {} does not point to anything", quoted(success)).help("remove 'from' and what follows it").explain("missing-from");
+            error(rangeOf(declaration.sources[0]), "'from' has no meaning here, because {} does not point to anything", quoted(success))
+                .help("remove 'from' and what follows it")
+                .explain("missing-from");
         }
         return;
     }
@@ -1131,7 +1208,10 @@ void Checker::findSources(Function& function)
         {
             names += (names.empty() ? "" : ", ") + std::string(function.parameters[static_cast<size_t>(source.parameter)]->name);
         }
-        errorWithHint(rangeOf(declaration.name), std::format("the result of '{}' can point into more than one parameter", function.name), std::format("say into which one it points after the parameters, as in 'from {}'", names)).note("the compiler has to know what must live as long as the result").explain("missing-from");
+        errorWithHint(rangeOf(declaration.name), std::format("the result of '{}' can point into more than one parameter", function.name),
+            std::format("say into which one it points after the parameters, as in 'from {}'", names))
+            .note("the compiler has to know what must live as long as the result")
+            .explain("missing-from");
     }
 }
 
@@ -1159,7 +1239,8 @@ void Checker::checkExternSignature(Function& function)
 {
     if (function.isFallible)
     {
-        error(rangeOf(function.declaration->result), "a function for C cannot return an error").help("return a number or a null pointer that stands for a failure");
+        error(rangeOf(function.declaration->result), "a function for C cannot return an error")
+            .help("return a number or a null pointer that stands for a failure");
         return;
     }
     bool hasPointer = false;
@@ -1175,7 +1256,8 @@ void Checker::checkExternSignature(Function& function)
             // C itself has declared a struct whose fields it hides.
             if (!isOpaque(target) && !existsInC(target))
             {
-                errorWithHint(rangeOf(node), std::format("the fields of {} may be in another order than C expects", quoted(target)), "write 'extern' before its 'struct', or pass a '*void' if C does not look into it");
+                errorWithHint(rangeOf(node), std::format("the fields of {} may be in another order than C expects", quoted(target)),
+                    "write 'extern' before its 'struct', or pass a '*void' if C does not look into it");
                 return;
             }
         }
@@ -1195,7 +1277,8 @@ void Checker::checkExternSignature(Function& function)
         }
         const bool never = type->is(TypeKind::Slice) || type->is(TypeKind::Optional);
         errorWithHint(rangeOf(node),
-            never ? std::format("C has no type that corresponds to {}", quoted(type)) : std::format("C cannot have a value of type {}", quoted(type)),
+            never ? std::format("C has no type that corresponds to {}", quoted(type))
+                  : std::format("C cannot have a value of type {}", quoted(type)),
             never && type->is(TypeKind::Slice) ? "pass the '.pointer' and the '.length' of the slice"
                 : type->is(TypeKind::Function) ? "write 'raw' before it, for a function that C can call"
                                                : "pass a pointer to it");
@@ -1293,7 +1376,8 @@ void Checker::checkOverloads(const std::vector<Function*>& functions)
         const SourceRange range = later.declaration != nullptr ? rangeOf(later.declaration->name) : SourceRange();
         if (later.isExtern || later.isExported)
         {
-            error(range, "C has no overloading, so there can be only one function with this name").help("give each function a name of its own");
+            error(range, "C has no overloading, so there can be only one function with this name")
+                .help("give each function a name of its own");
             continue;
         }
         if (later.isTemplate || later.type == nullptr)
@@ -1310,7 +1394,10 @@ void Checker::checkOverloads(const std::vector<Function*>& functions)
                 std::ranges::equal(earlier.type->parameters, later.type->parameters))
             {
                 const uint32_t line = earlier.file->lineColumn(rangeOf(earlier.declaration).begin).line;
-                errorWithHint(range, std::format("this '{}' takes the same parameters as the one on line {}", later.name, line), "change the types of the parameters, or choose another name").note("functions with the same name must differ in the types of their parameters").explain("duplicate-name");
+                errorWithHint(range, std::format("this '{}' takes the same parameters as the one on line {}", later.name, line),
+                    "change the types of the parameters, or choose another name")
+                    .note("functions with the same name must differ in the types of their parameters")
+                    .explain("duplicate-name");
                 break;
             }
         }
@@ -1328,7 +1415,8 @@ void Checker::describeProject()
     Function* const describe = symbolsOf[module->projects].at("describe").functions[0];
     if (project == nullptr || project->type != describe->parameters[0]->type || project->isMutable)
     {
-        errorWithHint(project != nullptr ? found->second.range : SourceRange{}, "a project file must say what the project is", "write 'Project project = Project { name = \"...\" };'");
+        errorWithHint(project != nullptr ? found->second.range : SourceRange{}, "a project file must say what the project is",
+            "write 'Project project = Project { name = \"...\" };'");
         return;
     }
     const SourceRange range = found->second.range;
@@ -1384,7 +1472,8 @@ void Checker::checkMain()
     else if (!main->result->is(TypeKind::Void) && main->result != types.int32 && !main->result->isError() &&
         !main->result->is(TypeKind::Never))
     {
-        error(range, "'main' must return 'void', 'int32', '!void' or '!int32', found {}", quoted(main->result)).help("write 'void' if the program has no exit code, or '!void' if it can fail");
+        error(range, "'main' must return 'void', 'int32', '!void' or '!int32', found {}", quoted(main->result))
+            .help("write 'void' if the program has no exit code, or '!void' if it can fail");
     }
     program.main = main;
 }

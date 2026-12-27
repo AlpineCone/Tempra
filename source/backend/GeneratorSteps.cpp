@@ -1213,8 +1213,8 @@ llvm::Function* Generator::numbersHandler()
     if (numbersFunction == nullptr)
     {
         llvm::Type* wide = builder.getInt64Ty();
-        numbersFunction = makeInternal(
-            llvm::FunctionType::get(builder.getVoidTy(), {pointerType, sizeType, wide, builder.getInt1Ty(), pointerType, sizeType, wide}, false),
+        numbersFunction = makeInternal(llvm::FunctionType::get(builder.getVoidTy(),
+                                           {pointerType, sizeType, wide, builder.getInt1Ty(), pointerType, sizeType, wide}, false),
             "tempra.trapNumbers");
         numbersFunction->setDoesNotReturn();
         numbersFunction->addFnAttr(llvm::Attribute::Cold);
@@ -1244,7 +1244,8 @@ llvm::Function* Generator::numberWriter()
     if (numberWriterFunction == nullptr)
     {
         llvm::Type* wide = builder.getInt64Ty();
-        numberWriterFunction = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {wide, builder.getInt1Ty()}, false), "tempra.writeNumber");
+        numberWriterFunction =
+            makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {wide, builder.getInt1Ty()}, false), "tempra.writeNumber");
         numberWriterFunction->addFnAttr(llvm::Attribute::Cold);
         numberWriterFunction->addFnAttr(llvm::Attribute::NoInline);
         const Aside aside(*this, *numberWriterFunction);
@@ -1282,7 +1283,8 @@ llvm::Function* Generator::numberWriter()
         start->addIncoming(before, sign);
         start->addIncoming(withSign, negative);
         llvm::FunctionCallee write = writeFunction();
-        Code* count = builder.CreateZExtOrTrunc(builder.CreateSub(builder.getInt64(Longest), start), write.getFunctionType()->getParamType(2));
+        Code* count =
+            builder.CreateZExtOrTrunc(builder.CreateSub(builder.getInt64(Longest), start), write.getFunctionType()->getParamType(2));
         builder.CreateCall(write, {builder.getInt32(2), builder.CreateInBoundsGEP(builder.getInt8Ty(), digits, start), count});
         builder.CreateRetVoid();
     }

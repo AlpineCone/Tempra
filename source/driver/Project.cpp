@@ -195,7 +195,8 @@ private:
             if (!(value.starts_with("-f") || value.starts_with("-m") || value.starts_with("-std=")) || value.starts_with("-mllvm") ||
                 value.contains("plugin"))
             {
-                return wrong("a part cannot have the option '" + value + "'", "only options that start with '-f', '-m' or '-std=' are allowed");
+                return wrong(
+                    "a part cannot have the option '" + value + "'", "only options that start with '-f', '-m' or '-std=' are allowed");
             }
             project.groups.back().flags.push_back(value);
         }
@@ -345,9 +346,8 @@ private:
                 return chosen->package;
             }
             const std::string help = isOfProject && !listed.address.empty() ? "'tempra update --missing' gets it"
-                : isOfProject                                             ? "check its 'path' in 'project.tempra'"
-                                                                          : "add '" + listed.name + "' to this project, or tell the authors of '" +
-                    user.name + "'";
+                : isOfProject                                               ? "check its 'path' in 'project.tempra'"
+                              : "add '" + listed.name + "' to this project, or tell the authors of '" + user.name + "'";
             fail(std::format("the package '{}' has no file '{}/project.tempra'", listed.name, listed.path), help);
             return nullptr;
         }
@@ -368,8 +368,10 @@ private:
         }
         if (!listed.hash.empty() && contentHash(listed.path) != listed.hash)
         {
-            fail(std::format("the files in '{}' were changed, and no longer fit the 'hash' of the package '{}' in 'project.tempra'", listed.path, listed.name),
-                std::format("'tempra update {} --force' brings back the original files; to keep the changes, remove the 'hash'", listed.name));
+            fail(std::format("the files in '{}' were changed, and no longer fit the 'hash' of the package '{}' in 'project.tempra'",
+                     listed.path, listed.name),
+                std::format(
+                    "'tempra update {} --force' brings back the original files; to keep the changes, remove the 'hash'", listed.name));
             return nullptr;
         }
         for (const Known& other : all)
@@ -389,7 +391,8 @@ private:
                 const std::string versions = other.project.version == made.project.version
                     ? "different files"
                     : std::format("versions {} and {}", other.project.version, made.project.version);
-                fail(std::format("{} and {} use {} of the package '{}'", nameOf(other.user), nameOf(made.user), versions, made.project.name),
+                fail(
+                    std::format("{} and {} use {} of the package '{}'", nameOf(other.user), nameOf(made.user), versions, made.project.name),
                     isOfProject ? "use the same version for both" : "add it to this project, and then both use the one that stands there");
                 return nullptr;
             }
@@ -511,7 +514,8 @@ bool openProject(const fs::path& start, const TargetOptions& target, ProjectGrap
     if (!folder)
     {
         return fail("this folder is not part of a project, and no file was given",
-            "name a file, as in 'tempra run main.tempra', go to a folder with a 'project.tempra', or create a project with 'tempra new <folder>'");
+            "name a file, as in 'tempra run main.tempra', go to a folder with a 'project.tempra', or create a project with 'tempra new "
+            "<folder>'");
     }
     return loadProject(*folder, target, graph);
 }
@@ -580,7 +584,8 @@ int createProject(const std::vector<std::string>& arguments)
     if (isLibrary ? !isImportName(name) : !isPlainName(name))
     {
         fail(std::format("'{}' cannot be the name of a {}", name, isLibrary ? "library" : "project"),
-            isLibrary ? "other projects import it by its name, so use letters, digits and '_', and no word of the language" : "use only letters, digits, '-' and '_'");
+            isLibrary ? "other projects import it by its name, so use letters, digits and '_', and no word of the language"
+                      : "use only letters, digits, '-' and '_'");
         return 2;
     }
     std::error_code failure;

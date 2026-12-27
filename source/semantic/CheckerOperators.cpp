@@ -76,12 +76,16 @@ Expr* Checker::checkUnary(const UnaryExpr& node, const Type* wanted)
         }
         if (!pointer->type->is(TypeKind::Pointer))
         {
-            errorWithHint(range, std::format("'*' needs a pointer, found {}", quoted(pointer->type)), pointer->type->is(TypeKind::Optional) ? "check first that it is not null, or give another value with '\?\?'" : "remove the '*'");
+            errorWithHint(range, std::format("'*' needs a pointer, found {}", quoted(pointer->type)),
+                pointer->type->is(TypeKind::Optional) ? "check first that it is not null, or give another value with '\?\?'"
+                                                      : "remove the '*'");
             return errorExpr(range);
         }
         if (pointer->type->isRaw() && !body.inUnsafe)
         {
-            errorWithHint(range, "reading through a raw pointer is unsafe", "write 'unsafe' before it").note("nobody checks whether it still points to a value").explain("unsafe-code");
+            errorWithHint(range, "reading through a raw pointer is unsafe", "write 'unsafe' before it")
+                .note("nobody checks whether it still points to a value")
+                .explain("unsafe-code");
         }
         if (pointer->type->element->is(TypeKind::Void))
         {
@@ -90,7 +94,8 @@ Expr* Checker::checkUnary(const UnaryExpr& node, const Type* wanted)
         }
         if (isOpaque(pointer->type->element))
         {
-            error(range, "C hides what is in {}, so only its address can be used", quoted(pointer->type->element)).help("pass the pointer on to a function of C");
+            error(range, "C hides what is in {}, so only its address can be used", quoted(pointer->type->element))
+                .help("pass the pointer on to a function of C");
             return errorExpr(range);
         }
         return make(ExprKind::Dereference, pointer->type->element, range, pointer);
@@ -117,17 +122,22 @@ Expr* Checker::checkUnary(const UnaryExpr& node, const Type* wanted)
                                                         : lane->is(TypeKind::Bool);
     if (!valid)
     {
-        explainOperator(error(range, "'{}' does not work on {}", spelling(node.op), value->isUntyped ? describeLiteral(value) : quoted(type)), spelling(node.op), value, nullptr);
+        explainOperator(
+            error(range, "'{}' does not work on {}", spelling(node.op), value->isUntyped ? describeLiteral(value) : quoted(type)),
+            spelling(node.op), value, nullptr);
         return errorExpr(range);
     }
     if (node.op == UnaryOperator::Negate && isAbstract(lane) && !isReal(lane))
     {
-        errorWithHint(range, std::format("{} may have no negative numbers", quoted(type)), "subtract from 0, which stops the program if there are none");
+        errorWithHint(range, std::format("{} may have no negative numbers", quoted(type)),
+            "subtract from 0, which stops the program if there are none");
         return errorExpr(range);
     }
     if (node.op == UnaryOperator::Negate && lane->is(TypeKind::Integer) && !value->isUntyped && !lane->isSigned)
     {
-        errorWithHint(range, std::format("{} cannot be negative", quoted(type)), "use a signed type such as 'int32', or write '0 -% x' for the bit pattern").explain("number-range");
+        errorWithHint(range, std::format("{} cannot be negative", quoted(type)),
+            "use a signed type such as 'int32', or write '0 -% x' for the bit pattern")
+            .explain("number-range");
         return errorExpr(range);
     }
     if (value->kind == ExprKind::Integer)
@@ -143,7 +153,9 @@ Expr* Checker::checkUnary(const UnaryExpr& node, const Type* wanted)
         }
         else if (!value->isUntyped && number.isMinSignedValue())
         {
-            error(range, "the result does not fit in {}", quoted(type)).help("use a wider type, or an operator that wraps around, such as '+%'").explain("number-range");
+            error(range, "the result does not fit in {}", quoted(type))
+                .help("use a wider type, or an operator that wraps around, such as '+%'")
+                .explain("number-range");
             return errorExpr(range);
         }
         else
@@ -281,13 +293,18 @@ Expr* Checker::binaryOperation(BinaryOperator op, Expr* left, Expr* right, Sourc
         Expr*& null = left->kind == ExprKind::Null ? left : right;
         if ((op != BinaryOperator::Equal && op != BinaryOperator::NotEqual) || other->kind == ExprKind::Null)
         {
-            error(range, "'null' can only be compared with an optional value").help("use '==' or '!=', with a value of a type such as '?int32'").explain("optional");
+            error(range, "'null' can only be compared with an optional value")
+                .help("use '==' or '!=', with a value of a type such as '?int32'")
+                .explain("optional");
             return errorExpr(range);
         }
         other = settle(other);
         if (!other->type->is(TypeKind::Optional))
         {
-            error(other->range, "this is never null, because its type is {}", quoted(other->type)).help("remove the comparison").note("only a type with '?' can be null").explain("optional");
+            error(other->range, "this is never null, because its type is {}", quoted(other->type))
+                .help("remove the comparison")
+                .note("only a type with '?' can be null")
+                .explain("optional");
             return errorExpr(range);
         }
         null = make(ExprKind::Null, other->type, null->range);
@@ -299,7 +316,9 @@ Expr* Checker::binaryOperation(BinaryOperator op, Expr* left, Expr* right, Sourc
         const Type* vector = left->type->is(TypeKind::Vector) ? left->type : right->type;
         if (!number->isUntyped && !isNumeric(number->type) && !number->type->is(TypeKind::Bool))
         {
-            error(range, "{} and {} cannot be compared", quoted(left->type), quoted(right->type)).help("convert one of them with 'cast'").explain("mixed-types");
+            error(range, "{} and {} cannot be compared", quoted(left->type), quoted(right->type))
+                .help("convert one of them with 'cast'")
+                .explain("mixed-types");
             return errorExpr(range);
         }
         number = coerce(number, vector->element);
@@ -311,7 +330,8 @@ Expr* Checker::binaryOperation(BinaryOperator op, Expr* left, Expr* right, Sourc
     }
     else if (op == BinaryOperator::Add && isText(left->type) != isText(right->type))
     {
-        explainOperator(error(range, "a text cannot be combined with {} by '+'", describe(isText(left->type) ? right : left)), "+", left, right);
+        explainOperator(
+            error(range, "a text cannot be combined with {} by '+'", describe(isText(left->type) ? right : left)), "+", left, right);
         return errorExpr(range);
     }
     else if (left->isUntyped && right->isUntyped)
@@ -330,7 +350,8 @@ Expr* Checker::binaryOperation(BinaryOperator op, Expr* left, Expr* right, Sourc
     const bool isNumber = isNumeric(lane);
     if (type->is(TypeKind::Vector) && isComparison(op) && !isEquality)
     {
-        errorWithHint(range, std::format("'{}' gives a single bool, but a vector has several elements", spelling(op)), "use the functions of 'std.vectors', which compare each element");
+        errorWithHint(range, std::format("'{}' gives a single bool, but a vector has several elements", spelling(op)),
+            "use the functions of 'std.vectors', which compare each element");
         return errorExpr(range);
     }
     const bool valid = isNullTest        ? true
@@ -437,9 +458,9 @@ void Checker::explainOperator(Report report, std::string_view sign, const Expr* 
             {
                 const std::string code = shown(value->range);
                 return value->kind == ExprKind::String && code.size() > 2 && code.starts_with('"') ? code.substr(1, code.size() - 2)
-                    : value->isUntyped && !value->type->is(TypeKind::Character)                   ? code
-                    : code == "..." || code.contains('"')                                         ? std::string("{value}")
-                                                                                                  : "{" + code + "}";
+                    : value->isUntyped && !value->type->is(TypeKind::Character)                    ? code
+                    : code == "..." || code.contains('"')                                          ? std::string("{value}")
+                                                                                                   : "{" + code + "}";
             };
             report.help("write both in one text: \"{}{}\"", part(left), part(right)).explain("text-format");
         }
@@ -463,14 +484,22 @@ void Checker::explainOperator(Report report, std::string_view sign, const Expr* 
     }
     if (type->is(TypeKind::Struct) && !type->structure->isCpp && sign != "!")
     {
-        report.help("define 'operator{}' in '{}'", sign == "<" || sign == "<=" || sign == ">" || sign == ">=" ? "<=>" : sign == "!=" ? "==" : sign, type->structure->name);
+        report.help("define 'operator{}' in '{}'",
+            sign == "<" || sign == "<=" || sign == ">" || sign == ">=" ? "<=>"
+                : sign == "!="                                         ? "=="
+                                                                       : sign,
+            type->structure->name);
         return;
     }
     if (type->is(TypeKind::Parameter))
     {
-        report.help("ask for an interface that has the operator, as in '{} : {}'", type->name,
-                  sign == "==" || sign == "!=" ? "Equatable" : sign.starts_with('<') || sign.starts_with('>') ? "Ordered" : "Number")
-            .note("generic code can use only what every type for '{}' has", type->name).explain("missing-interface");
+        report
+            .help("ask for an interface that has the operator, as in '{} : {}'", type->name,
+                sign == "==" || sign == "!="                         ? "Equatable"
+                    : sign.starts_with('<') || sign.starts_with('>') ? "Ordered"
+                                                                     : "Number")
+            .note("generic code can use only what every type for '{}' has", type->name)
+            .explain("missing-interface");
     }
 }
 
@@ -490,12 +519,16 @@ Expr* Checker::shift(BinaryOperator op, Expr* left, Expr* right, SourceRange ran
     const Type* count = laneOf(right->type);
     if (right->type->is(TypeKind::Vector) && (!left->type->is(TypeKind::Vector) || left->type->length != right->type->length))
     {
-        error(range, "{} and {} cannot be combined", quoted(left->type), quoted(right->type)).help("convert one of them with 'cast'").explain("mixed-types");
+        error(range, "{} and {} cannot be combined", quoted(left->type), quoted(right->type))
+            .help("convert one of them with 'cast'")
+            .explain("mixed-types");
         return errorExpr(range);
     }
     if (!isIntegral(lane) || left->kind == ExprKind::Float || !isIntegral(count))
     {
-        error(range, "'{}' works only on integers", spelling(op)).help("convert the value with 'cast<int64>(...)' first").explain("mixed-types");
+        error(range, "'{}' works only on integers", spelling(op))
+            .help("convert the value with 'cast<int64>(...)' first")
+            .explain("mixed-types");
         return errorExpr(range);
     }
     const unsigned width = isLiteral ? 128 : isAbstract(lane) ? 8 : lane->bits;
@@ -503,7 +536,8 @@ Expr* Checker::shift(BinaryOperator op, Expr* left, Expr* right, SourceRange ran
     {
         if (right->integer->isNegative() || right->integer->getActiveBits() > 32 || right->integer->getZExtValue() >= width)
         {
-            error(right->range, "a shift of a {}-bit value must be less than {}", width, width).help("convert the value to a wider type first, or shift by less");
+            error(right->range, "a shift of a {}-bit value must be less than {}", width, width)
+                .help("convert the value to a wider type first, or shift by less");
             return errorExpr(range);
         }
         if (left->kind == ExprKind::Integer)
@@ -515,7 +549,9 @@ Expr* Checker::shift(BinaryOperator op, Expr* left, Expr* right, SourceRange ran
             expr->isUntyped = isLiteral;
             if (isLiteral && result.getSignificantBits() > 129)
             {
-                error(range, "no integer type can hold the result").help("use smaller numbers, or a float such as '1e30'").explain("number-range");
+                error(range, "no integer type can hold the result")
+                    .help("use smaller numbers, or a float such as '1e30'")
+                    .explain("number-range");
                 return errorExpr(range);
             }
             return expr;
@@ -548,7 +584,9 @@ Expr* Checker::literalOperation(BinaryOperator op, Expr* left, Expr* right, Sour
             result->natural = keeps ? natural : nullptr;
             if (result->integer->getSignificantBits() > 129)
             {
-                error(range, "no integer type can hold the result").help("use smaller numbers, or a float such as '1e30'").explain("number-range");
+                error(range, "no integer type can hold the result")
+                    .help("use smaller numbers, or a float such as '1e30'")
+                    .explain("number-range");
                 return errorExpr(range);
             }
         }
@@ -634,12 +672,15 @@ Expr* Checker::foldIntegers(BinaryOperator op, const APSInt& left, const APSInt&
     }
     if (isWrapping(op) && isLiteral)
     {
-        errorWithHint(range, std::format("'{}' needs a type whose range it can wrap around", spelling(op)), "use a variable with a type, such as 'uint32'");
+        errorWithHint(range, std::format("'{}' needs a type whose range it can wrap around", spelling(op)),
+            "use a variable with a type, such as 'uint32'");
         return errorExpr(range);
     }
     if (overflow)
     {
-        error(range, "the result does not fit in {}", quoted(type)).help("use a wider type, or an operator that wraps around, such as '+%'").explain("number-range");
+        error(range, "the result does not fit in {}", quoted(type))
+            .help("use a wider type, or an operator that wraps around, such as '+%'")
+            .explain("number-range");
         return errorExpr(range);
     }
     return integerExpr(APSInt(value, !isSigned), type, range);
@@ -785,7 +826,9 @@ Expr* Checker::checkCoalesce(const BinaryExpr& node, const Type* wanted)
     }
     if (left->kind == ExprKind::Null || (!type->isError() && !type->is(TypeKind::Optional)))
     {
-        error(left->range, "'?\?' has no effect, because the value on its left is never null").help("remove '?\?' and what follows it").explain("optional");
+        error(left->range, "'?\?' has no effect, because the value on its left is never null")
+            .help("remove '?\?' and what follows it")
+            .explain("optional");
         checkValue(node.right, wanted);
         return errorExpr(range);
     }
@@ -848,7 +891,9 @@ Expr* Checker::checkIfExpr(const IfExpr& node, const Type* wanted)
     }
     if (thenValue->type->is(TypeKind::Void) || elseValue->type->is(TypeKind::Void))
     {
-        error(range, "both branches must give a value").help("write a value behind 'else' as well, or use 'if' as a statement").explain("conditional-value");
+        error(range, "both branches must give a value")
+            .help("write a value behind 'else' as well, or use 'if' as a statement")
+            .explain("conditional-value");
         return errorExpr(range);
     }
     if (thenValue->kind == ExprKind::Null && elseValue->kind == ExprKind::Null && thenValue->type == elseValue->type)

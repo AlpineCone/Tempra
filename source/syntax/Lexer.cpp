@@ -1,7 +1,7 @@
 #include "syntax/Lexer.h"
 
-#include <array>
 #include <algorithm>
+#include <array>
 #include <format>
 #include <utility>
 
@@ -82,7 +82,9 @@ public:
             if (peek() == '\\')
             {
                 ++position;
-                error(start, "a value in braces cannot contain a backslash escape", "compute the text in a variable first, and put the variable in the braces").explain("text-format");
+                error(start, "a value in braces cannot contain a backslash escape",
+                    "compute the text in a variable first, and put the variable in the braces")
+                    .explain("text-format");
                 return end;
             }
             const TokenKind kind = next();
@@ -210,10 +212,10 @@ private:
         else
         {
             const bool isForeign = static_cast<unsigned char>(c) >= 0x80;
-            error(begin,
-                isForeign ? "this character is not allowed in a name" : "this character has no meaning in Tempra",
-                isForeign      ? "use only the letters a to z, digits and '_'; every other character can be in a text"
-                    : c == '#' ? "there is no preprocessor; write 'import c \"header.h\" as name;' for a header, and 'comptime if' for '#if'"
+            error(begin, isForeign ? "this character is not allowed in a name" : "this character has no meaning in Tempra",
+                isForeign ? "use only the letters a to z, digits and '_'; every other character can be in a text"
+                    : c == '#'
+                    ? "there is no preprocessor; write 'import c \"header.h\" as name;' for a header, and 'comptime if' for '#if'"
                     : c == '`' ? "write a text with \"...\", or with \"\"\" for several lines"
                                : "remove it");
         }
@@ -313,16 +315,19 @@ private:
         {
             suffix += peek(i);
         }
-        if (constexpr std::string_view Suffixes[] = {"f", "F", "d", "D", "m", "u", "U", "l", "L", "ul", "UL", "ll", "LL", "ull", "ULL", "i32", "i64", "u32", "u64", "f32", "f64"};
+        if (constexpr std::string_view Suffixes[] = {"f", "F", "d", "D", "m", "u", "U", "l", "L", "ul", "UL", "ll", "LL", "ull", "ULL",
+                "i32", "i64", "u32", "u64", "f32", "f64"};
             !suffix.empty() && std::ranges::contains(Suffixes, suffix))
         {
             const bool isReal = kind == TokenKind::Float || suffix[0] == 'f' || suffix[0] == 'F';
             finishBadNumber(begin, std::format("a number has no suffix such as '{}'", suffix),
-                std::format("remove it, and write the type at the variable if it matters, as in '{}'", isReal ? "float32 x = 1.5" : "uint64 x = 42"));
+                std::format("remove it, and write the type at the variable if it matters, as in '{}'",
+                    isReal ? "float32 x = 1.5" : "uint64 x = 42"));
         }
         else if (!suffix.empty())
         {
-            finishBadNumber(begin, "this is not a valid number", "write it as in '42', '0xFF', '0b1010', '1.5' or '1_000_000'; a name cannot begin with a digit");
+            finishBadNumber(begin, "this is not a valid number",
+                "write it as in '42', '0xFF', '0b1010', '1.5' or '1_000_000'; a name cannot begin with a digit");
         }
         return kind;
     }
@@ -408,7 +413,8 @@ private:
             {
                 skipCodePoint();
             }
-            error(begin, "unknown escape sequence", "write '\\\\' for a backslash; the others are '\\n', '\\t', '\\r', '\\0', '\\\"', '\\'', '\\x41' and '\\u{1F600}'");
+            error(begin, "unknown escape sequence",
+                "write '\\\\' for a backslash; the others are '\\n', '\\t', '\\r', '\\0', '\\\"', '\\'', '\\x41' and '\\u{1F600}'");
         }
     }
 
@@ -432,7 +438,8 @@ private:
         ++position;
         if (value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF))
         {
-            error(begin, std::format("U+{:04X} is not a Unicode code point", value)).note("code points end at U+10FFFF, and those from U+D800 to U+DFFF are reserved for UTF-16");
+            error(begin, std::format("U+{:04X} is not a Unicode code point", value))
+                .note("code points end at U+10FFFF, and those from U+D800 to U+DFFF are reserved for UTF-16");
         }
     }
 
@@ -495,7 +502,8 @@ private:
         }
         else
         {
-            error(begin, "this string is never closed", "add '\"' at its end, or use \"\"\" for text that spans several lines").explain("text-literal");
+            error(begin, "this string is never closed", "add '\"' at its end, or use \"\"\" for text that spans several lines")
+                .explain("text-literal");
         }
         return TokenKind::String;
     }
@@ -541,7 +549,8 @@ private:
         }
         if (peek() != '\'')
         {
-            error(begin, "this character literal is never closed", "add a ' after the character, or use \"...\" for text").explain("text-literal");
+            error(begin, "this character literal is never closed", "add a ' after the character, or use \"...\" for text")
+                .explain("text-literal");
             return TokenKind::Character;
         }
         ++position;

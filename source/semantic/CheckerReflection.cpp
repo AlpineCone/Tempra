@@ -168,14 +168,17 @@ Expr* Checker::checkFieldOf(const CallExpr& node, const Local* local)
     }
     if (!pointer->type->is(TypeKind::Pointer) || pointer->type->element != type)
     {
-        error(pointer->range, "this is a field of '{}', but {} is not a pointer to one", toString(type), quoted(pointer->type)).help("pass a pointer to a '{}'", toString(type));
+        error(pointer->range, "this is a field of '{}', but {} is not a pointer to one", toString(type), quoted(pointer->type))
+            .help("pass a pointer to a '{}'", toString(type));
         return errorExpr(range);
     }
     const Field& field = type->structure->fields[index];
     const bool isRaw = pointer->type->isRaw();
     if (isRaw && !body.inUnsafe)
     {
-        errorWithHint(range, "using a field through a raw pointer is unsafe", "write 'unsafe' before it").note("nobody checks whether it still points to a value").explain("unsafe-code");
+        errorWithHint(range, "using a field through a raw pointer is unsafe", "write 'unsafe' before it")
+            .note("nobody checks whether it still points to a value")
+            .explain("unsafe-code");
     }
     if (field.isShared && !body.inUnsafe)
     {
@@ -206,7 +209,8 @@ Expr* Checker::checkFieldDefault(const CallExpr& node, const Local* local)
     const Field& field = type->structure->fields[index];
     if (field.defaultValue == nullptr)
     {
-        errorWithHint(range, std::format("the field '{}' has no default", field.name), "check 'field.hasDefault' first, with 'comptime if'");
+        errorWithHint(
+            range, std::format("the field '{}' has no default", field.name), "check 'field.hasDefault' first, with 'comptime if'");
         return errorExpr(range);
     }
     return field.defaultValue;

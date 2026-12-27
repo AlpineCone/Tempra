@@ -32,7 +32,8 @@ Expr* Checker::settle(Expr* value)
     const unsigned needed = value->integer->getSignificantBits();
     if (needed > 64)
     {
-        errorWithHint(value->range, "this number is too large for 'int64'", "write the type of the variable, such as 'uint64' or 'int128'").explain("number-range");
+        errorWithHint(value->range, "this number is too large for 'int64'", "write the type of the variable, such as 'uint64' or 'int128'")
+            .explain("number-range");
         return errorExpr(value->range);
     }
     return coerce(value, needed <= 32 ? types.int32 : types.int64);
@@ -81,7 +82,9 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
         }
         if (value->kind == ExprKind::Integer && (value->integer->isNegative() ? !isReal(type) : value->integer->getActiveBits() > 7))
         {
-            errorWithHint(range, std::format("this number does not fit in every type that {} can be", quoted(type)), "use a number from 0 to 127, which always fits, or 'cast'").explain("number-range");
+            errorWithHint(range, std::format("this number does not fit in every type that {} can be", quoted(type)),
+                "use a number from 0 to 127, which always fits, or 'cast'")
+                .explain("number-range");
             return errorExpr(range);
         }
         return make(ExprKind::Unknown, type, range);
@@ -128,7 +131,9 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
         real.convertToInteger(back, APFloat::rmTowardZero, &exact);
         if (!exact || back != number)
         {
-            errorWithHint(range, std::format("{} cannot hold this number exactly", quoted(type)), "write it with a decimal point to accept a rounded value").explain("number-range");
+            errorWithHint(range, std::format("{} cannot hold this number exactly", quoted(type)),
+                "write it with a decimal point to accept a rounded value")
+                .explain("number-range");
             return errorExpr(range);
         }
         return realExpr(real, type, range);
@@ -142,7 +147,9 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
         number.toString(digits, 10);
         if (isCharacter)
         {
-            error(range, "this character does not fit in one '{}'", toString(type)).help("use 'char32', which holds every character, or a text").explain("number-range");
+            error(range, "this character does not fit in one '{}'", toString(type))
+                .help("use 'char32', which holds every character, or a text")
+                .explain("number-range");
         }
         else
         {
@@ -153,8 +160,11 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
                 return std::string(written);
             };
             error(range, "{} does not fit in {}", std::string_view(digits), quoted(type))
-                .help("{}", number.isNegative() && type == types.usize ? "an index or a length is never negative; the last index is one less than the length, as in 'items[items.length - 1]'"
-                          : number.isNegative() && !type->isSigned ? "use a type with a sign, such as 'int32'" : "use a wider type, or a smaller number")
+                .help("{}",
+                    number.isNegative() && type == types.usize ? "an index or a length is never negative; the last index is one less than "
+                                                                 "the length, as in 'items[items.length - 1]'"
+                        : number.isNegative() && !type->isSigned ? "use a type with a sign, such as 'int32'"
+                                                                 : "use a wider type, or a smaller number")
                 .note("{} holds the numbers from {} to {}", quoted(type), text(APSInt::getMinValue(type->bits, !type->isSigned)),
                     text(APSInt::getMaxValue(type->bits, !type->isSigned)))
                 .explain("number-range");
@@ -243,7 +253,9 @@ Expr* Checker::upcast(Expr* value, const Type* type)
     }
     if (type->isOwned() && type->element->structure->isCpp && !type->element->structure->endsVirtually)
     {
-        errorWithHint(value->range, std::format("C++ cannot destroy a '{}' through a pointer to '{}'", from->element->name, type->element->name), std::format("give '{}' a virtual destructor in C++", type->element->name));
+        errorWithHint(value->range,
+            std::format("C++ cannot destroy a '{}' through a pointer to '{}'", from->element->name, type->element->name),
+            std::format("give '{}' a virtual destructor in C++", type->element->name));
         return errorExpr(value->range);
     }
     return convert(lend(value, types.pointer(from->element, type->isMutable, type->ownership)), Conversion::Upcast, type);
@@ -493,12 +505,18 @@ Expr* Checker::coerce(Expr* value, const Type* type)
     {
         // A number or anything else that can be written.
         const bool isCode = code != "..." && !code.contains('"');
-        const std::string text = value->isUntyped && !value->type->is(TypeKind::Character) ? "\"" + code + "\"" : std::format("\"{{{}}}\"", isCode ? code : "value");
-        hint = value->isUntyped || isWritable(from) ? std::format("write it in a text, as in {}", value->type->is(TypeKind::Character) && value->isUntyped ? "\"a\"" : text) : "";
+        const std::string text = value->isUntyped && !value->type->is(TypeKind::Character)
+            ? "\"" + code + "\""
+            : std::format("\"{{{}}}\"", isCode ? code : "value");
+        const std::string quoted = isCode && code.size() > 2 ? "\"" + code.substr(1, code.size() - 2) + "\"" : "\"a\"";
+        hint = value->isUntyped || isWritable(from)
+            ? std::format("write it in a text, as in {}", value->type->is(TypeKind::Character) && value->isUntyped ? quoted : text)
+            : "";
     }
     else if (value->kind == ExprKind::String && type->is(TypeKind::Character))
     {
-        hint = code.size() == 3 ? std::format("write '{}' with single quotes", code[1]) : "a character is written in single quotes, as in 'a'";
+        hint =
+            code.size() == 3 ? std::format("write '{}' with single quotes", code[1]) : "a character is written in single quotes, as in 'a'";
     }
     else if (value->isUntyped && value->kind == ExprKind::Float && isIntegral(type))
     {
@@ -516,7 +534,8 @@ Expr* Checker::coerce(Expr* value, const Type* type)
     {
         const std::string_view digits = code.size() > 2 ? std::string_view(code).substr(1, code.size() - 2) : "";
         hint = !digits.empty() && std::ranges::all_of(digits, [](char c) { return c >= '0' && c <= '9'; })
-            ? std::format("write {} without the quotes", digits) : "";
+            ? std::format("write {} without the quotes", digits)
+            : "";
     }
     else if (from == types.text && isNumeric(type))
     {
@@ -525,7 +544,8 @@ Expr* Checker::coerce(Expr* value, const Type* type)
     const char* const topic = from->is(TypeKind::Optional) && from->element == type ? "optional"
         : from->is(TypeKind::Result)                                                ? "unhandled-error"
                                                                                     : "type-mismatch";
-    errorWithHint(value->range, std::format("expected {}, found {}", type == coreType("Format") ? "a text" : quoted(type), found), hint).explain(topic);
+    errorWithHint(value->range, std::format("expected {}, found {}", type == coreType("Format") ? "a text" : quoted(type), found), hint)
+        .explain(topic);
     return errorExpr(value->range);
 }
 
@@ -568,7 +588,9 @@ bool Checker::unify(Expr*& left, Expr*& right)
         }
         if (left->type != right->type)
         {
-            error(right->range, "a character and a number cannot be combined").help("convert one of them with 'cast'").explain("mixed-types");
+            error(right->range, "a character and a number cannot be combined")
+                .help("convert one of them with 'cast'")
+                .explain("mixed-types");
             return false;
         }
         left = settle(left);
@@ -594,7 +616,8 @@ bool Checker::unify(Expr*& left, Expr*& right)
         Expr* const other = left->isUntyped ? right : left;
         if (literal->kind == ExprKind::Float && isIntegral(other->type) && tryCoerce(literal, other->type) == nullptr)
         {
-            errorWithHint({left->range.begin, right->range.end}, std::format("{} and a number with a fraction cannot be combined", quoted(other->type)),
+            errorWithHint({left->range.begin, right->range.end},
+                std::format("{} and a number with a fraction cannot be combined", quoted(other->type)),
                 std::format("convert the integer, as in 'cast<float64>({})'", shown(other->range)))
                 .explain("mixed-types");
             return false;
@@ -625,10 +648,12 @@ bool Checker::unify(Expr*& left, Expr*& right)
             hint = std::format("convert one of them, as in 'cast<{}>({})'", toString(left->type), shown(right->range));
             rule = "neither type can hold every value of the other";
         }
-        else if ((left->kind == ExprKind::String && right->type->is(TypeKind::Character)) || (right->kind == ExprKind::String && left->type->is(TypeKind::Character)))
+        else if ((left->kind == ExprKind::String && right->type->is(TypeKind::Character)) ||
+            (right->kind == ExprKind::String && left->type->is(TypeKind::Character)))
         {
             const std::string text = shown((left->kind == ExprKind::String ? left : right)->range);
-            hint = text.size() == 3 ? std::format("write '{}' with single quotes for one character", text[1]) : "a character can be compared only with a character, as in 'a'";
+            hint = text.size() == 3 ? std::format("write '{}' with single quotes for one character", text[1])
+                                    : "a character can be compared only with a character, as in 'a'";
         }
         else if (castable(left->type, right->type))
         {
@@ -636,7 +661,10 @@ bool Checker::unify(Expr*& left, Expr*& right)
                 ? std::format("convert one of them, as in 'cast<{}>({})'", toString(right->type), shown(left->range))
                 : std::format("convert one of them, as in 'cast<{}>({})'", toString(left->type), shown(right->range));
         }
-        errorWithHint({left->range.begin, right->range.end}, std::format("{} and {} cannot be combined", quoted(left->type), quoted(right->type)), hint).note("{}", rule).explain("mixed-types");
+        errorWithHint({left->range.begin, right->range.end},
+            std::format("{} and {} cannot be combined", quoted(left->type), quoted(right->type)), hint)
+            .note("{}", rule)
+            .explain("mixed-types");
         return false;
     }
     return left->kind != ExprKind::Error && right->kind != ExprKind::Error;

@@ -265,7 +265,9 @@ bool Checker::allowsOptions(const Expr* value, const TextPiece& piece)
     }
     if (problem != nullptr)
     {
-        errorWithHint(piece.range, problem, "remove this option").note("the value has the type '{}'", toString(value->type)).explain("text-format");
+        errorWithHint(piece.range, problem, "remove this option")
+            .note("the value has the type '{}'", toString(value->type))
+            .explain("text-format");
     }
     return problem == nullptr;
 }
@@ -304,7 +306,8 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
     }
     if (!isWritable(type))
     {
-        std::string hint = std::format("declare the interface 'Formattable' on '{}', and give it the method 'format', or write its fields one by one", toString(type));
+        std::string hint = std::format(
+            "declare the interface 'Formattable' on '{}', and give it the method 'format', or write its fields one by one", toString(type));
         if (type->is(TypeKind::Pointer))
         {
             hint = std::format("write '*{}' for the value that it points to", shown(range));

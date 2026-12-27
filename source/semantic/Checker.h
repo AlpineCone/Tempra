@@ -618,7 +618,9 @@ private:
     void noteUse(const void* made, SourceRange range);
     /// Who asked for the generic code that is checked now. Null if there is none.
     const FirstUse* currentUse() const;
+
     static bool isOfLibrary(const Module& where) { return where.isLibrary || where.name == "core"; }
+
     /// Adds a place in the program to an error, unless it is in the library or in a header.
     Report pointTo(Report report, const Module* where, SourceRange range, std::string text);
     Report pointTo(Report report, const Function& function, std::string text);
@@ -672,7 +674,8 @@ private:
             const Expr* value = attribute.arguments.size() == 1 ? checkConstant(attribute.arguments[0], types.text, "this name") : nullptr;
             if (value == nullptr || (value->kind == ExprKind::String && value->text.empty()))
             {
-                error(rangeOf(attribute.name), "'{}' needs a name, as in '{}(\"{}\")'", name, name, name == "@name" ? "_start" : ".text.boot");
+                error(rangeOf(attribute.name), "'{}' needs a name, as in '{}(\"{}\")'", name, name,
+                    name == "@name" ? "_start" : ".text.boot");
             }
             else if (value->kind != ExprKind::String)
             {
@@ -680,7 +683,8 @@ private:
             }
             else if (name == "@section" && program.target.operatingSystem == "MacOs" && !value->text.contains(','))
             {
-                error(rangeOf(attribute.name), "a section of macOS needs two names, separated by a comma, as in '@section(\"__TEXT,__fast\")'");
+                error(rangeOf(attribute.name),
+                    "a section of macOS needs two names, separated by a comma, as in '@section(\"__TEXT,__fast\")'");
             }
             else if (name == "@section")
             {
@@ -688,7 +692,8 @@ private:
             }
             else if (!item.isExtern && !item.isExported)
             {
-                errorWithHint(rangeOf(attribute.name), "'@name' is only for functions and variables that C can see", "write 'extern \"C\"' in front of the declaration");
+                errorWithHint(rangeOf(attribute.name), "'@name' is only for functions and variables that C can see",
+                    "write 'extern \"C\"' in front of the declaration");
             }
             else
             {
@@ -1094,7 +1099,8 @@ private:
         }
         if (tokens[first].range.begin == at)
         {
-            fail({begin, at + 1}, "there is no value in these braces", "write the value between them, as in \"{count}\", or '{{' for a brace in the text");
+            fail({begin, at + 1}, "there is no value in these braces",
+                "write the value between them, as in \"{count}\", or '{{' for a brace in the text");
             return end;
         }
         TextPiece piece{.value = parseInText(*module->file, diagnostics, module->tree, first)};
@@ -1125,7 +1131,8 @@ private:
                 ++at;
                 if (piece.alignment != 0 || !isAt("123456789"))
                 {
-                    fail({options, at}, piece.alignment != 0 ? "zeros cannot be combined with '<', '^' or '>'" : "a width must follow this '0'",
+                    fail({options, at},
+                        piece.alignment != 0 ? "zeros cannot be combined with '<', '^' or '>'" : "a width must follow this '0'",
                         "write it as in '{value:04}', which fills up with zeros to a width of 4");
                     return end;
                 }
@@ -1144,7 +1151,8 @@ private:
                 piece.precision = static_cast<int32_t>(number());
                 if (at == start)
                 {
-                    fail({start - 1, at}, "a number must follow this '.'", "write how many digits come after the point, as in '{value:.2}'");
+                    fail(
+                        {start - 1, at}, "a number must follow this '.'", "write how many digits come after the point, as in '{value:.2}'");
                     return end;
                 }
                 if (piece.precision > maxPrecision)

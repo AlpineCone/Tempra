@@ -246,10 +246,7 @@ struct SourceCompiler::State
     std::vector<std::string> said;
     std::vector<size_t> missing;
 
-    bool isQuiet(size_t i) const
-    {
-        return quiet.contains(sources[i].path);
-    }
+    bool isQuiet(size_t i) const { return quiet.contains(sources[i].path); }
 };
 
 SourceCompiler::SourceCompiler(
@@ -273,8 +270,7 @@ SourceCompiler::SourceCompiler(
     all.objects.assign(all.sources.size(), "");
     all.said.resize(all.sources.size());
     std::vector<char> isThere(all.sources.size());
-    onAllProcessors(all.sources.size(),
-        [&](size_t i)
+    onAllProcessors(all.sources.size(), [&](size_t i)
         { isThere[i] = all.keepers[all.sources[i].options].find(all.sources[i].path, all.isQuiet(i), all.objects[i], all.said[i]); });
     for (size_t i = 0; i < all.sources.size(); ++i)
     {

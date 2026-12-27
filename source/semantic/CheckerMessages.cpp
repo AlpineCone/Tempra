@@ -166,6 +166,14 @@ bool isSameWord(std::string_view a, std::string_view b)
     return plain(a) == plain(b);
 }
 
+/// Whether two letters next to each other are the wrong way round, as in "lenght".
+bool isSwapped(std::string_view a, std::string_view b)
+{
+    const auto [left, right] = std::ranges::mismatch(a, b);
+    return a.size() == b.size() && a.end() - left > 1 && left[0] == right[1] && left[1] == right[0] &&
+        std::equal(left + 2, a.end(), right + 2);
+}
+
 } // namespace
 
 std::string Checker::nearestOf(std::string_view name, const std::set<std::string_view>& names)
@@ -179,7 +187,7 @@ std::string Checker::nearestOf(std::string_view name, const std::set<std::string
         {
             continue;
         }
-        if (isSameWord(each, name))
+        if (isSameWord(each, name) || (name.size() > 2 && isSwapped(each, name)))
         {
             return std::string(each);
         }
@@ -304,10 +312,10 @@ std::string Checker::meantField(const Type* type, std::string_view name)
         all += std::format("{}'{}'", all.empty() ? "" : ", ", field.name);
     }
     const std::string meant = meantOf(name, names);
-    return !meant.empty()                ? meant
-        : all.empty()                    ? "it has no fields"
+    return !meant.empty()                    ? meant
+        : all.empty()                        ? "it has no fields"
         : type->structure->fields.size() > 8 ? ""
-                                         : std::format("its fields are {}", all);
+                                             : std::format("its fields are {}", all);
 }
 
 std::string Checker::meantVariant(const EnumInfo& info, std::string_view name)
@@ -320,7 +328,9 @@ std::string Checker::meantVariant(const EnumInfo& info, std::string_view name)
         all += std::format("{}'{}'", all.empty() ? "" : ", ", variant.name);
     }
     const std::string meant = nearestOf(name, names);
-    return !meant.empty() ? std::format("did you mean '{}'?", meant) : info.variants.size() > 8 ? "" : std::format("its values are {}", all);
+    return !meant.empty()          ? std::format("did you mean '{}'?", meant)
+        : info.variants.size() > 8 ? ""
+                                   : std::format("its values are {}", all);
 }
 
 std::string Checker::suggestType(std::string_view name)
@@ -388,7 +398,8 @@ std::string Checker::shown(SourceRange range) const
 Report Checker::pointTo(Report report, const Module* where, SourceRange range, std::string text)
 {
     // Nobody can change the files of the library or of a header, so only those of the program are shown.
-    if (where != nullptr && where != &set.core && where->file != nullptr && !where->isLibrary && !where->isHeader && range.end > range.begin)
+    if (where != nullptr && where != &set.core && where->file != nullptr && !where->isLibrary && !where->isHeader &&
+        range.end > range.begin)
     {
         report.at(range, std::move(text), where == module ? nullptr : where->file.get());
     }

@@ -42,7 +42,7 @@ def additions(path: pathlib.Path) -> list[pathlib.Path]:
 
 def runTests(compiler: str, path: pathlib.Path, level: str, text: str) -> list[str]:
     wanted, reports = text.split("// tests: ", 1)[1].split("\n// reports:\n")
-    done = subprocess.run([compiler, "test", level, *TARGET, *(["--runner", "node"] if isWeb else []), path.name], cwd=path.parent, capture_output=True, text=True, encoding="utf-8", timeout=300)
+    done = subprocess.run([compiler, "test", "--no-progress", level, *TARGET, *(["--runner", "node"] if isWeb else []), path.name], cwd=path.parent, capture_output=True, text=True, encoding="utf-8", timeout=300)
     problems = []
     if done.stdout.strip() != wanted:
         problems.append(f"{path.name} {level}: '{done.stdout.strip()}' and not '{wanted}'\n{done.stderr}")

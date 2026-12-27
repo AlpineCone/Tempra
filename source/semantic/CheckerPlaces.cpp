@@ -86,7 +86,9 @@ bool Checker::requireAligned(const Expr* place)
     {
         return true;
     }
-    errorWithHint(place->range, std::format("a pointer to {} must be aligned, and this place in a packed struct may not be", quoted(place->type)), "copy it into a variable first");
+    errorWithHint(place->range,
+        std::format("a pointer to {} must be aligned, and this place in a packed struct may not be", quoted(place->type)),
+        "copy it into a variable first");
     return false;
 }
 
@@ -96,7 +98,9 @@ bool Checker::checkBits(const Field& field, const Expr* value)
     {
         return true;
     }
-    error(value->range, "{} does not fit in the {} bits of '{}'", llvm::toString(*value->integer, 10), field.bitCount, field.name).help("use a smaller number, or give the field more bits").explain("number-range");
+    error(value->range, "{} does not fit in the {} bits of '{}'", llvm::toString(*value->integer, 10), field.bitCount, field.name)
+        .help("use a smaller number, or give the field more bits")
+        .explain("number-range");
     return false;
 }
 
@@ -263,12 +267,12 @@ bool Checker::requireMutable(Expr* place, std::string_view action)
         const auto before = std::ranges::lower_bound(
             module->tree.source.tokens, local.range.begin, {}, [](const Token& token) { return token.range.begin; });
         const bool isVal = before != module->tree.source.tokens.begin() && std::prev(before)->kind == TokenKind::Val;
-        hint = local.isThis      ? "write 'var' after the parameters of the method, which allows it to change its object"
-            : local.isAlias      ? std::format("write 'var {}' where it gets its name", name)
-            : !local.isParameter ? (isVal ? std::format("declare '{}' with 'var' instead of 'val'", name) : std::format("declare '{}' with 'var', as in 'var {} {}'", name, toString(local.type), name))
-            : local.mode == PassMode::Take
-            ? std::format("move it into a variable that can change, as in 'var changed = {};'", name)
-            : std::format("write 'var' before the type of '{}'; the caller then sees the change", name);
+        hint = local.isThis                ? "write 'var' after the parameters of the method, which allows it to change its object"
+            : local.isAlias                ? std::format("write 'var {}' where it gets its name", name)
+            : !local.isParameter           ? (isVal ? std::format("declare '{}' with 'var' instead of 'val'", name)
+                                                    : std::format("declare '{}' with 'var', as in 'var {} {}'", name, toString(local.type), name))
+            : local.mode == PassMode::Take ? std::format("move it into a variable that can change, as in 'var changed = {};'", name)
+                                           : std::format("write 'var' before the type of '{}'; the caller then sees the change", name);
         declared = local.range;
         about = local.isThis ? "" : std::format("'{}' is declared here without 'var'", name);
     }
@@ -288,8 +292,10 @@ bool Checker::requireMutable(Expr* place, std::string_view action)
         }
     }
     const std::string code = shown(place->range);
+    const std::string what = code == "..." ? "this" : code == "this" ? "the object" : std::format("'{}'", code);
+    // "cannot change 'count', because it is immutable" does not say the name twice.
     Report report = errorWithHint(place->range,
-        std::format("cannot {} {}: {}", action, code == "..." ? "this" : code == "this" ? "the object" : std::format("'{}'", code), reason), hint);
+        std::format("cannot {} {}, because {}", action, what, reason == what + " is immutable" ? "it is immutable" : reason), hint);
     report.explain(reason.contains("temporary") ? "mutable-argument" : "immutable");
     if (!about.empty())
     {

@@ -167,11 +167,15 @@ void Checker::reportUnusedLocals()
         }
         if (isMentioned)
         {
-            item->diagnostics.warning(declared->range, std::format("the value of '{}' is never read", named.local->name), "use it, or remove it").explain("unused");
+            item->diagnostics
+                .warning(declared->range, std::format("the value of '{}' is never read", named.local->name), "use it, or remove it")
+                .explain("unused");
         }
         else if (!named.cleansUp)
         {
-            item->diagnostics.warning(declared->range, std::format("'{}' is not used", named.local->name), "remove it, or write '_' instead of the name").explain("unused");
+            item->diagnostics
+                .warning(declared->range, std::format("'{}' is not used", named.local->name), "remove it, or write '_' instead of the name")
+                .explain("unused");
         }
     }
 }
@@ -239,7 +243,11 @@ void Checker::reportUnusedParameters()
             look(*function.module, declaration->parameters, declaration->body,
                 [&](const Parameter& parameter)
                 {
-                    function.module->diagnostics.warning(function.module->tree.source.tokens[parameter.name.token].range, std::format("the parameter '{}' is not used", parameter.name.text), "remove it, or write '_' instead of the name").explain("unused");
+                    function.module->diagnostics
+                        .warning(function.module->tree.source.tokens[parameter.name.token].range,
+                            std::format("the parameter '{}' is not used", parameter.name.text),
+                            "remove it, or write '_' instead of the name")
+                        .explain("unused");
                 });
         }
     }
@@ -284,7 +292,10 @@ void Checker::reportUnusedNames()
                 });
             if (!isUsed)
             {
-                item.diagnostics.warning(symbol.range, std::format("nothing in this file uses '{}'", name), "remove it, or make it 'public' so that other files can use it").explain("unused");
+                item.diagnostics
+                    .warning(symbol.range, std::format("nothing in this file uses '{}'", name),
+                        "remove it, or make it 'public' so that other files can use it")
+                    .explain("unused");
             }
         }
     }

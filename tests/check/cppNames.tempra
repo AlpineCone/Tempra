@@ -22,7 +22,7 @@ void main()
     x.shapes.Square direct = q; //! a variable is a value, but objects of the class 'Square' are used only through a pointer
     x.shapes.Square(3); //! objects of the class 'Square' must be created with 'new'
     val q = new x.shapes.Square(3);
-    q.grow(1); //! cannot call 'grow' on 'q': 'q' is immutable
+    q.grow(1); //! cannot call 'grow' on 'q', because it is immutable
     val n = q.name(); //! calling 'name' is unsafe
     val list = new v.std.vector<int32>();
     val bad = new v.std.vector<int32, int32, int32>(); //! 'vector' cannot be used: it does not take these arguments

@@ -30,7 +30,8 @@ Expr* Checker::checkLiteral(const LiteralExpr& node)
         APInt value;
         if (digits.empty() || llvm::StringRef(digits).getAsInteger(base, value) || value.getActiveBits() > LiteralBits / 2)
         {
-            error(range, "this number is too long: a literal can have at most {} bits", LiteralBits / 2).help("split it, or calculate the value");
+            error(range, "this number is too long: a literal can have at most {} bits", LiteralBits / 2)
+                .help("split it, or calculate the value");
             return errorExpr(range);
         }
         Expr* expr = integerExpr(APSInt(value.zextOrTrunc(LiteralBits), false), types.int32, range);
@@ -195,7 +196,9 @@ Expr* Checker::checkArray(const ArrayLiteral& node, const Type* wanted)
     }
     if (node.elements.empty() && element == nullptr)
     {
-        errorWithHint(range, "the type of this empty array cannot be inferred", "write the type of the variable, as in '[4]int32 numbers', or 'List<int32> numbers = [];' for a list").explain("cannot-infer");
+        errorWithHint(range, "the type of this empty array cannot be inferred",
+            "write the type of the variable, as in '[4]int32 numbers', or 'List<int32> numbers = [];' for a list")
+            .explain("cannot-infer");
         return errorExpr(range);
     }
     std::vector<Expr*> items;
@@ -208,7 +211,9 @@ Expr* Checker::checkArray(const ArrayLiteral& node, const Type* wanted)
             value = settle(value);
             if (value->kind == ExprKind::Null)
             {
-                error(value->range, "the type of 'null' cannot be inferred here").help("write the type of the variable, as in '?int32 number'").explain("cannot-infer");
+                error(value->range, "the type of 'null' cannot be inferred here")
+                    .help("write the type of the variable, as in '?int32 number'")
+                    .explain("cannot-infer");
                 return errorExpr(range);
             }
             element = value->type;
@@ -245,7 +250,9 @@ Expr* Checker::checkFill(const ArrayFill& node, const Type* wanted)
     }
     if (value->kind == ExprKind::Null && value->type->element->is(TypeKind::Void))
     {
-        error(value->range, "the type of 'null' cannot be inferred here").help("write the type of the variable, as in '[]?int32'").explain("cannot-infer");
+        error(value->range, "the type of 'null' cannot be inferred here")
+            .help("write the type of the variable, as in '[]?int32'")
+            .explain("cannot-infer");
         return errorExpr(range);
     }
     if (value->type->is(TypeKind::Void) || value->type->is(TypeKind::Never))
@@ -283,7 +290,9 @@ Expr* Checker::checkStruct(const StructLiteral& node)
     {
         if (type->is(TypeKind::Struct))
         {
-            errorWithHint(range, std::format("'{}' is a class, and only its constructors create objects", type->name), std::format("write 'new {}(...)'", type->name)).explain("class-objects");
+            errorWithHint(range, std::format("'{}' is a class, and only its constructors create objects", type->name),
+                std::format("write 'new {}(...)'", type->name))
+                .explain("class-objects");
         }
         else if (!type->isError())
         {
@@ -303,7 +312,8 @@ Expr* Checker::checkStruct(const StructLiteral& node)
     }
     if (type->structure->needsConstructor)
     {
-        errorWithHint(range, std::format("only a constructor of C++ can create a '{}'", type->name), std::format("write '{}(...)'", type->name));
+        errorWithHint(
+            range, std::format("only a constructor of C++ can create a '{}'", type->name), std::format("write '{}(...)'", type->name));
         return errorExpr(range);
     }
     checkFieldDefaults(*type->structure);
@@ -325,7 +335,9 @@ Expr* Checker::checkStruct(const StructLiteral& node)
             }
             else if (item.name)
             {
-                error(rangeOf(item.name), "'{}' has no field named '{}'", type->name, item.name.text).helpText(meantField(type, item.name.text)).explain("unknown-member");
+                error(rangeOf(item.name), "'{}' has no field named '{}'", type->name, item.name.text)
+                    .helpText(meantField(type, item.name.text))
+                    .explain("unknown-member");
             }
             checkValue(item.value, nullptr);
             good = false;
@@ -351,7 +363,9 @@ Expr* Checker::checkStruct(const StructLiteral& node)
         {
             if (given[i] != nullptr && i != index && firstBit(fields[i]) < endBit(*found) && firstBit(*found) < endBit(fields[i]))
             {
-                error(rangeOf(item.name), "'{}' and '{}' share the same memory, so only one can be given", fields[i].name, found->name).help("remove one of them").explain("union");
+                error(rangeOf(item.name), "'{}' and '{}' share the same memory, so only one can be given", fields[i].name, found->name)
+                    .help("remove one of them")
+                    .explain("union");
                 good = false;
                 break;
             }
@@ -367,7 +381,9 @@ Expr* Checker::checkStruct(const StructLiteral& node)
             {
                 if (good && std::ranges::none_of(given, [](const Expr* each) { return each != nullptr; }))
                 {
-                    error(range, "one field of the union '{}' needs a value", type->name).help("write the one that you want to use, as in '{} {{ ... }}'", type->name).explain("union");
+                    error(range, "one field of the union '{}' needs a value", type->name)
+                        .help("write the one that you want to use, as in '{} {{ ... }}'", type->name)
+                        .explain("union");
                     good = false;
                 }
                 continue;
@@ -393,7 +409,8 @@ Expr* Checker::checkStruct(const StructLiteral& node)
                 errorWithHint(range, std::format("the field '{}' needs a value", fields[i].name),
                     isHidden     ? "create the value with a constructor or a function of its module, because this field is not visible here"
                         : isBusy ? "give it here, because the defaults of this struct are not known yet"
-                                 : std::format("write '{} = ...' between the braces, or give the field a default value in '{}'", fields[i].name, type->name))
+                                 : std::format("write '{} = ...' between the braces, or give the field a default value in '{}'",
+                                       fields[i].name, type->name))
                     .explain("missing-field");
                 good = false;
             }

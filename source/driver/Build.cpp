@@ -69,7 +69,8 @@ bool makeTemporaryFile(const char* ending, std::string& path)
     llvm::SmallString<128> made;
     if (const std::error_code failure = llvm::sys::fs::createTemporaryFile("tempra", ending, made))
     {
-        return fail("cannot create a temporary file: " + failure.message(), "check that the folder for temporary files exists and has space left");
+        return fail(
+            "cannot create a temporary file: " + failure.message(), "check that the folder for temporary files exists and has space left");
     }
     path = std::string(made);
     return true;
@@ -141,7 +142,8 @@ SourceCompiler sourcesOf(const Options& options)
 }
 
 /// Compiles the C files and puts everything together.
-bool finish(const Options& options, const std::vector<std::string>& pieces, SourceCompiler& sources, Progress& progress, const llvm::Triple& triple)
+bool finish(
+    const Options& options, const std::vector<std::string>& pieces, SourceCompiler& sources, Progress& progress, const llvm::Triple& triple)
 {
     std::vector<std::string> fromC;
     std::string messages;
@@ -249,7 +251,8 @@ std::string summaryOf(const ModuleSet& set, size_t errors)
         uint32_t begin = UINT32_MAX;
         for (const Diagnostic& each : diagnostics.all())
         {
-            if (each.severity == Severity::Error && !each.topic.empty() && each.range.begin < begin && (topic.empty() || begin != UINT32_MAX))
+            if (each.severity == Severity::Error && !each.topic.empty() && each.range.begin < begin &&
+                (topic.empty() || begin != UINT32_MAX))
             {
                 topic = each.topic;
                 begin = each.range.begin;
@@ -313,8 +316,7 @@ TempraFiles filesOf(const ModuleSet& set)
 }
 
 /// Makes the output from the code of the Tempra files and all others.
-bool writeOutputs(
-    const Options& options, llvm::Module& module, const Homes& homes, const TempraFiles& files, llvm::TargetMachine& target)
+bool writeOutputs(const Options& options, llvm::Module& module, const Homes& homes, const TempraFiles& files, llvm::TargetMachine& target)
 {
     std::string problem;
     const llvm::Triple& triple = target.getTargetTriple();
@@ -352,8 +354,8 @@ bool writeOutputs(
     // A file can have several pieces, and is named with the first of them.
     const bool isWhole = !missing.empty() && pieces[missing[0]].isWhole;
     TempraFiles changed;
-    std::ranges::copy_if(files, std::back_inserter(changed),
-        [&](const auto& file) { return isWhole || std::ranges::contains(missing, file.first, [&](size_t i) { return pieces[i].module; }); });
+    std::ranges::copy_if(files, std::back_inserter(changed), [&](const auto& file)
+        { return isWhole || std::ranges::contains(missing, file.first, [&](size_t i) { return pieces[i].module; }); });
     SourceCompiler sources = sourcesOf(options);
     Progress progress(changed.size() + sources.missingCount());
     std::mutex lock;
@@ -720,8 +722,9 @@ bool buildProgram(Options& options)
         {
             names += (names.empty() ? "" : ", ") + each->name;
         }
-        return programs.empty() ? fail("the project builds only libraries, so there is no program to run", "add an 'Output' with 'source' to 'project.tempra', or use 'tempra test'")
-                         : fail("the project builds several programs", "write the name of one behind the command: " + names);
+        return programs.empty() ? fail("the project builds only libraries, so there is no program to run",
+                                      "add an 'Output' with 'source' to 'project.tempra', or use 'tempra test'")
+                                : fail("the project builds several programs", "write the name of one behind the command: " + names);
     }
     options = optionsFor(options, graph, *programs[0]);
     return buildOutput(options, graph, *programs[0]);
