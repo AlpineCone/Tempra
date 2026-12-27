@@ -321,7 +321,7 @@ const Stmt* Checker::findOther(const Stmt* stmt)
     {
         return nullptr; // Reported already.
     }
-    if (stmt->kind == StmtKind::Block)
+    if (stmt->kind == StmtKind::Block || stmt->kind == StmtKind::Group)
     {
         for (const Stmt* inner : stmt->statements)
         {
@@ -544,6 +544,7 @@ Stmt* Checker::checkStatement(const Node* node)
     case NodeKind::ErrorNode: ++errorsFound; return nullptr;
     case NodeKind::Block: return checkBlock(*as<Block>(node));
     case NodeKind::LocalStmt: return checkLocal(*as<LocalStmt>(node));
+    case NodeKind::TakeApartStmt: return checkTakeApart(*as<TakeApartStmt>(node));
     case NodeKind::AssignStmt: return checkAssign(*as<AssignStmt>(node));
     case NodeKind::CallStmt: return checkCallStatement(*as<CallStmt>(node));
     case NodeKind::JumpExpr: return checkJump(*as<JumpExpr>(node));
@@ -905,6 +906,113 @@ Stmt* Checker::checkLocal(const LocalStmt& node)
     return stmt;
 }
 
+Stmt* Checker::checkTakeApart(const TakeApartStmt& node)
+{
+    const auto declareAll = [&]
+    {
+        for (const Name& name : node.names)
+        {
+            declareLocal(name, types.error, node.isMutable);
+        }
+        return nullptr;
+    };
+    Expr* value = settle(checkValue(node.value, nullptr));
+    const Type* const type = value->type;
+    if (type->isError())
+    {
+        return declareAll();
+    }
+    if (type->is(TypeKind::Pointer) && type->element->is(TypeKind::Struct) && !type->element->structure->isClass)
+    {
+        errorWithHint(value->range, std::format("{} is a pointer, and only a struct can be taken apart", quoted(type)),
+            std::format("write '*{}' for the value that it points to", program.texts.emplace_back(module->file->text(value->range))))
+            .explain("declaration");
+        return declareAll();
+    }
+    if (!type->is(TypeKind::Struct) || type->structure->isClass || type->structure->isUnion || type->structure->isCpp)
+    {
+        error(value->range, "{} cannot be taken apart", quoted(type))
+            .help("{}",
+                type->is(TypeKind::Enum) ? "write 'if (value is .Name(data))' for the data of an enum"
+                                         : "this is only for structs; declare each variable in a statement of its own")
+            .explain("declaration");
+        return declareAll();
+    }
+    StructInfo& info = *type->structure;
+    resolveStruct(info);
+    const List<Field> fields = info.fields;
+    if (info.destructor != nullptr)
+    {
+        errorWithHint(value->range, std::format("'{}' has a destructor, so it cannot be taken apart", type->name),
+            "read the fields that you need, one by one")
+            .explain("destructor");
+        return declareAll();
+    }
+    if (node.names.size() != fields.size())
+    {
+        std::string names;
+        for (const Field& field : fields)
+        {
+            names += std::format("{}{}", names.empty() ? "" : ", ", field.name);
+        }
+        Report report = error(value->range, "'{}' has {} field{}, but {} name{} given", type->name, fields.size(), fields.size() == 1 ? "" : "s",
+            node.names.size(), node.names.size() == 1 ? " is" : "s are");
+        report.explain("declaration");
+        fields.empty() ? report.help("remove this statement")
+                       : report.help("write a name for each field, as in '({})', and '_' for one that you do not need", names);
+        return declareAll();
+    }
+    bool isGood = true;
+    for (size_t i = 0; i < fields.size(); ++i)
+    {
+        const Name& name = node.names[i];
+        if (!name || name.text == "_")
+        {
+            isGood &= static_cast<bool>(name);
+            continue;
+        }
+        const auto same = std::ranges::find(fields, name.text, &Field::name);
+        if (same != fields.end() && same->name != fields[i].name)
+        {
+            errorWithHint(rangeOf(name), std::format("'{}' would get the field '{}' of '{}' here", name.text, fields[i].name, type->name),
+                "write the names in the order of the fields, or choose names that are not those of other fields")
+                .explain("declaration");
+            isGood = false;
+        }
+        const size_t before = errorsFound;
+        checkAccess(fields[i].access, info, Name{fields[i].name, name.token});
+        isGood &= before == errorsFound;
+    }
+    if (!isGood)
+    {
+        return declareAll();
+    }
+    std::vector<Stmt*> statements;
+    // What a call has made has to be somewhere while its fields go to the variables.
+    if (!isPlace(value) || !pathOf(value))
+    {
+        statements.push_back(declareHidden(value, false, Name{{}, node.firstToken}));
+        value = localValue(statements.back()->local, value->range);
+    }
+    for (size_t i = 0; i < fields.size(); ++i)
+    {
+        const Name& name = node.names[i];
+        if (name.text == "_")
+        {
+            continue;
+        }
+        Expr* field = make(ExprKind::Field, fields[i].type, rangeOf(name), value);
+        field->index = i;
+        Stmt* stmt = makeStmt(StmtKind::Local, rangeOf(name));
+        stmt->local = declareLocal(name, fields[i].type, node.isMutable);
+        stmt->value = field;
+        statements.push_back(stmt);
+    }
+    Stmt* group = makeStmt(StmtKind::Group, rangeOf(&node));
+    group->statements = program.arena.copy(statements);
+    return group;
+}
+
 Stmt* Checker::checkAssign(const AssignStmt& node)
 {
     Stmt* stmt = makeStmt(StmtKind::Assign, rangeOf(&node));
@@ -1152,12 +1260,15 @@ Stmt* Checker::checkIf(const IfStmt& first)
     while (const auto* branch = as<IfStmt>(node))
     {
         Stmt* stmt = makeStmt(StmtKind::If, rangeOf(branch));
+        const size_t scope = body.locals.size();
+        allowNames(branch->condition);
         stmt->value = checkCondition(branch->condition);
         const ConditionFacts facts = factsOf(stmt->value);
         const Facts before = body.present;
         const bool reachable = body.isReachable;
         body.present = unite(before, facts.whenTrue);
         stmt->body = checkBlock(*branch->thenBody);
+        body.locals.resize(scope);
         branches.push_back({body.isReachable, body.present});
         body.isReachable = reachable;
         body.present = unite(before, facts.whenFalse);
@@ -1194,6 +1305,8 @@ Stmt* Checker::checkWhile(const WhileStmt& node)
     checkLabel(node.label);
     Stmt* stmt = makeStmt(StmtKind::While, rangeOf(&node));
     forgetChanged(&node); // It may be another round.
+    const size_t scope = body.locals.size();
+    allowNames(node.condition);
     stmt->value = checkCondition(node.condition);
     const ConditionFacts facts = factsOf(stmt->value);
     const Facts before = body.present;
@@ -1202,6 +1315,7 @@ Stmt* Checker::checkWhile(const WhileStmt& node)
     body.loops.push_back({stmt, node.label.text, false, {}});
     body.present = unite(before, facts.whenTrue);
     stmt->body = checkBlock(*node.body);
+    body.locals.resize(scope);
     const Loop loop = std::move(body.loops.back());
     body.loops.pop_back();
     body.present = unite(before, facts.whenFalse);

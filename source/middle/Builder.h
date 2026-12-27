@@ -117,6 +117,11 @@ private:
 
     // ---- expressions
     void condition(const Expr& expr, uint32_t whenTrue, uint32_t whenFalse);
+    /// Whether a condition gives names to data, so that these need a scope around what follows.
+    static bool hasNames(const Expr& expr);
+    /// A condition whose names stay in the scopes that are open now, down to `depth`. These have
+    /// ended on the way to `whenFalse`.
+    void decide(const Expr& expr, uint32_t whenTrue, uint32_t whenFalse, size_t depth);
     void convert(const Place& target, const Expr& expr);
     void binary(const Place& target, const Expr& expr);
     void compare(const Place& target, const Expr& expr);

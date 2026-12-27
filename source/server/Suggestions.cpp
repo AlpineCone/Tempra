@@ -672,6 +672,11 @@ json::Array Answers::methodsToOverride(
     {
         return items;
     }
+    // In a `public` block, the word is not written again.
+    hasAccess = hasAccess || std::ranges::any_of(module->tree.accessBlocks, [&](const AccessBlock& block) {
+        const auto& read = module->tree.source.tokens;
+        return read[block.firstToken].range.begin < start && start < read[block.endToken - 1].range.end;
+    });
     suggestedMethods = {view, {}};
     const auto editAt = [&](uint32_t where, const std::string& written)
     {

@@ -8,7 +8,9 @@ statements: stmt*
 
 // ---------------------------------------------------------------- items
 
-?item: import_decl | declaration | test_decl | extern_block | comptime_block
+?item: import_decl | declaration | test_decl | extern_block | comptime_block | access_block
+// The compiler refuses an ACCESS on what is in such a block.
+access_block: BLOCK_ACCESS "{" (import_decl | declaration | extern_block)* "}"
 declaration: _attrs [ACCESS] (function | struct_decl | class_decl | enum_decl | union_decl | interface_decl | alias | global)
 _attrs: (ATTR | attr_call)*
 
@@ -16,7 +18,8 @@ import_decl: [ACCESS] _IMPORT path [_AS NAME] ";"
            | [ACCESS] [UNSAFE] _IMPORT HEADER_KIND STRING _AS NAME [THROWS] ";"             -> import_header
 path: NAME ("." NAME)*
 test_decl: _TEST STRING block
-extern_block: _EXTERN STRING "{" (declaration | extern_global)* "}"
+extern_block: _EXTERN STRING "{" (declaration | extern_global | extern_access)* "}"
+extern_access: BLOCK_ACCESS "{" (declaration | extern_global)* "}"
 extern_global: _attrs [ACCESS] [VAR] type NAME ";"
 comptime_block: _COMPTIME block
 
@@ -38,7 +41,8 @@ struct_decl: [STRUCT_KIND] _STRUCT NAME [generic_params] [bases] struct_body
 class_decl: [CLASS_KIND] _CLASS NAME [generic_params] [bases] struct_body
 bases: ":" base ("," base)*
 base: [_UNSAFE] named
-struct_body: "{" member* "}"
+struct_body: "{" (member | access_members)* "}"
+access_members: BLOCK_ACCESS "{" member* "}"
 ?member: field | computed | method | constructor | destructor | operator | declaration_inside
 declaration_inside: _attrs [ACCESS] (struct_decl | class_decl | enum_decl | alias)
 field: _attrs [ACCESS] type NAME ["=" expr] ";"
@@ -49,9 +53,11 @@ operator: _attrs [ACCESS] type _OPERATOR OVERLOADABLE "(" [params] ")" [mode] [f
 constructor: _attrs [ACCESS] [UNSAFE] [[named] "!"] THIS "(" [params] ")" [":" (THIS | BASE) "(" [arguments] ")"] block
 destructor: "~" THIS "(" ")" block
 enum_decl: _ENUM NAME [generic_params] [bases] "{" enum_body "}"
-enum_body: [variant ("," variant)* [","]] | (variant ",")+ method+
+enum_body: [variant ("," variant)* [","]] | (variant ",")+ (method | access_methods)+
+access_methods: BLOCK_ACCESS "{" method* "}"
 variant: NAME ["(" params ")"] ["=" expr]
-union_decl: _UNION NAME [generic_params] "{" field* "}"
+union_decl: _UNION NAME [generic_params] "{" (field | access_fields)* "}"
+access_fields: BLOCK_ACCESS "{" field* "}"
 interface_decl: _INTERFACE NAME [generic_params] [bases] "{" signature* "}"
 signature: _attrs type NAME ";" -> computed_signature
          | _attrs [UNSAFE] type NAME [generic_params] "(" [params] ")" [mode] [from_clause] (";" | block)
@@ -93,7 +99,7 @@ generic_args: "<" generic_arg ("," generic_arg)* ">"
 
 block: "{" stmt* "}"
 
-?stmt: local ";" | caught_local | caught_assign | _DISCARD THIS ";" -> discard
+?stmt: local ";" | apart ";" | caught_apart | caught_local | caught_assign | _DISCARD THIS ";" -> discard
      | [TRY] call _CATCH "(" NAME ")" block -> caught_call | simple ";" | jump ";" | block | if_stmt | switch
      | [NAME ":"] loop                              -> loop_stmt
      | _DEFER (simple ";" | block)                 -> defer
@@ -104,6 +110,9 @@ block: "{" stmt* "}"
      | _COMPTIME local ";"                         -> comptime_local
 
 local: [VAR] type NAME ["=" expr] | (_VAL | VAR) NAME "=" expr -> local_inferred
+// Takes a struct apart. `_` is for a field that is not needed.
+apart: (_VAL | VAR) "(" NAME ("," NAME)* ")" "=" expr
+caught_apart: (_VAL | VAR) "(" NAME ("," NAME)* ")" "=" caught_value
 caught_local: ([VAR] type | _VAL | VAR) NAME "=" caught_value
 caught_assign: place (ASSIGN_OP | "=") caught_value
 caught_value: coalesce _CATCH "(" NAME ")" block
@@ -146,6 +155,7 @@ constant: ["-"] INT | CHAR | STRING | TRUE | FALSE | NULL | path
 ?or_expr: and_expr | or_expr "||" and_expr
 ?and_expr: compare | and_expr "&&" compare
 ?compare: bit_or | bit_or COMPARE bit_or | bit_or "<" bit_or -> less | bit_or ">" bit_or -> greater
+        | [OWN] bit_or _IS "." NAME ["(" binding ("," binding)* ")"] -> is_test
 ?bit_or: bit_xor | bit_or "|" bit_xor
 ?bit_xor: bit_and | bit_xor "^" bit_and
 ?bit_and: shift | bit_and AMP shift
@@ -163,16 +173,20 @@ constant: ["-"] INT | CHAR | STRING | TRUE | FALSE | NULL | path
         | postfix "." WORD "<" generic_arg ("," generic_arg)* GENERIC_CLOSE -> member_generic
 call: postfix "(" [arguments] ")"
 arguments: argument ("," argument)* [","]
-?argument: expr | VAR unary -> var_argument
+// The compiler wants those with a name behind the others.
+?argument: expr | VAR unary -> var_argument | NAME "=" (expr | VAR unary) -> named_argument
 lambda_param: [parameter_type] NAME
 ?primary: NAME | THIS | BASE | INT | new | FLOAT | CHAR | STRING | RAW_STRING | TRUE | FALSE | NULL
         | NAME "<" generic_arg ("," generic_arg)* GENERIC_CLOSE -> name_generic
         | "(" expr ")"
         | "." NAME -> variant_name
         | "[" [expr ("," expr)* [","]] "]" -> array_literal
+        | "[" pair ("," pair)* [","] "]" -> map_literal
         | "[" expr ";" expr "]" -> array_fill
         | named "{" [field_init ("," field_init)* [","]] "}" -> struct_literal
-field_init: WORD "=" expr
+// A name alone takes the variable with the same name.
+field_init: WORD "=" expr | NAME -> short_field
+pair: expr ":" expr
 new: _NEW [CHECKED] ["(" expr ")"] named "(" [arguments] ")"
    | _NEW [CHECKED] ["(" expr ")"] named "{" [field_init ("," field_init)* [","]] "}" -> new_literal
    | _NEW [CHECKED] ["(" expr ")"] "[" expr ";" expr "]"  -> new_filled
@@ -200,6 +214,8 @@ _FOR: /\bfor\b/
 _IF: /\bif\b/
 _IMPORT: /\bimport\b/
 _IN: /\bin\b/
+// A name like any other, except behind a value and in front of a `.`.
+_IS: /\bis\b(?=\s*\.)/
 _INTERFACE: /\binterface\b/
 _RETURN: /\breturn\b/
 _STRUCT: /\bstruct\b/
@@ -225,6 +241,7 @@ _CLASS: /\bclass\b/
 _DISCARD: /\bdiscard\b/
 _OPERATOR: /\boperator\b/
 HEADER_KIND: /\b(c|cpp)\b/
+BLOCK_ACCESS: /\b(public|internal)\b/
 ACCESS: /\b(public|private|protected|internal)\b/
 STRUCT_KIND: /\b(ref|packed|extern)\b/
 CLASS_KIND: /\b(open|abstract)\b/

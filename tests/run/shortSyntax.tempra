@@ -1,0 +1,138 @@
+// Short fields, structs that are taken apart, arguments with names, and maps written out.
+import std.console;
+
+struct Point { int32 x; int32 y; }
+struct Person { string name; int32 age; List<int32> marks = []; }
+
+void openWindow(str title, int32 width = 640, int32 height = 480, bool isFullScreen = false)
+{
+    console.printLine("{title} {width} {height} {isFullScreen}");
+}
+void openWindow(int32 number, int32 width = 1) { console.printLine("#{number} {width}"); }
+T pick<T : Copyable>(T first, T second, bool takesSecond = false) { return if (takesSecond) second else first; }
+void grow(var int32 value, int32 by = 1) { value += by; }
+Point makePoint() { console.printLine("made"); return Point { x = 7, y = 8 }; }
+
+struct Box
+{
+    int32 size;
+    int32 depth;
+    public this(int32 size, int32 depth = 5) { this.size = size; this.depth = depth; }
+    public int32 scaled(int32 by, int32 plus = 0) { return size * by + plus; }
+}
+
+int32 total(int32 a, int32 b) { return a * 10 + b; }
+int32 show(int32 n) { console.printLine("arg {n}"); return n; }
+Map<string, int32> ages() { return ["Ada": 36, "Bob": 41]; }
+void printAll(Map<string, int32> all) { for (key, value in all) { console.printLine("{key}: {value}"); } }
+
+void main()
+{
+    val x = 3;
+    val y = 4;
+    val p = Point { x, y };
+    val q = Point { x, y = 9 };
+    val r = Point { y, x = 1, };
+    console.printLine("{p.x} {p.y} {q.y} {r.x} {r.y}");
+    val (a, b) = p;
+    var (c, _) = makePoint();
+    c += 1;
+    console.printLine("{a} {b} {c}");
+    string name = "Ada";
+    val person = Person { name, age = 36, marks = [1, 2] };
+    val (who, age, marks) = person;
+    console.printLine("{who} {age} {marks.length}");
+    openWindow("Bricks", isFullScreen = true);
+    openWindow("Bricks", width = 800, isFullScreen = true);
+    openWindow(title = "T", height = 5);
+    openWindow(3, width = 4);
+    openWindow(number = 3);
+    console.printLine("{pick(1, second = 2, takesSecond = true)}");
+    var n = 1;
+    grow(value = var n, by = 4);
+    console.printLine("{n}");
+    val box = Box(size = 3);
+    console.printLine("{box.scaled(by = 2, plus = 1)} {box.depth}");
+    console.printLine("{total(show(1), b = show(2))}");
+    printAll(ages());
+    printAll(["Zoe": 1]);
+    Map<int32, string> names = [1: "one", 2: "two",];
+    console.printLine("{*(names.get(2) ?? return)}");
+    var Map<int32, int32> none = [];
+    none.set(1, 2);
+    console.printLine("{none.length}");
+    Map<string, List<int32>> lists = ["a": [1, 2], "b": []];
+    console.printLine("{lists.length}");
+    takeApart();
+    more();
+}
+struct Pair { string a; List<int32> b; own *int32 c; }
+struct Loud { int32 n; ~this() { console.printLine("bye {n}"); } }
+struct Two { Loud first; Loud second; }
+struct Holder { Pair pair; }
+Two makeTwo() { return Two { first = Loud { n = 1 }, second = Loud { n = 2 } }; }
+Pair pair() { return Pair { a = "x", b = [1], c = new int32(4) }; }
+void takeApart()
+{
+    val (first, _) = makeTwo();
+    console.printLine("have {first.n}");
+    var (a, b, c) = pair();
+    a.append("y");
+    b.add(2);
+    *c += 1;
+    console.printLine("{a} {b.length} {*c}");
+    val h = Holder { pair = pair() };
+    val (d, e, f) = h.pair;
+    console.printLine("{d} {e.length} {*f}");
+    for (i in 0..2) { val (x, _) = makeTwo(); if (i == 0) { continue; } console.printLine("loop {x.n}"); }
+    comptime val z = sum();
+    console.printLine("{z}");
+}
+int32 sum() { val (x, y) = Point { x = 2, y = 3 }; Map<string, int32> m = ["a": 1, "b": 2]; return x + y + *(m.get("b") ?? return 0) + named(b = 5); }
+int32 named(int32 a = 1, int32 b = 2) { return a * 100 + b; }
+
+class Shape { int32 a; public this(int32 a = 1, int32 b = 2) { this.a = a * 10 + b; } public this(str text, int32 b = 3) { a = b; } }
+void run(str name, void(int32) work, int32 times = 2) { for (i in 0..times) { work(i); } console.printLine(name); }
+void more()
+{
+    val shape = new Shape(b = 7);
+    val text = new Shape("x", b = 8);
+    console.printLine("{shape.a} {text.a}");
+    run("a", work = (int32 n) => console.printLine("n {n}"), times = 1);
+}
+// prints:
+// 3 4 9 1 4
+// made
+// 3 4 8
+// Ada 36 2
+// Bricks 640 480 true
+// Bricks 800 480 true
+// T 640 5 false
+// #3 4
+// #3 1
+// 2
+// 5
+// 7 5
+// arg 1
+// arg 2
+// 12
+// Ada: 36
+// Bob: 41
+// Zoe: 1
+// two
+// 1
+// 2
+// have 1
+// xy 2 5
+// x 1 4
+// bye 1
+// bye 2
+// loop 1
+// bye 1
+// bye 2
+// 112
+// bye 1
+// bye 2
+// 17 8
+// n 0
+// a

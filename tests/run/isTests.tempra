@@ -1,0 +1,86 @@
+// `value is .Name(data)`: whether an enum has a value, with names for what comes with it.
+import std.console;
+
+enum Shape
+{
+    Circle(float64 radius),
+    Named(string name, int32 sides),
+    Empty,
+}
+
+struct Loud
+{
+    int32 id;
+
+    ~this() { console.printLine("end {id}"); }
+}
+
+enum Holder
+{
+    Full(Loud thing, Loud other),
+    Nothing,
+}
+
+Holder make(int32 id)
+{
+    if (id == 0) { return .Nothing; }
+    return .Full(Loud { id = id }, Loud { id = id + 1 });
+}
+
+bool isBig(Shape shape) { return shape is .Circle(radius) && radius > 5; }
+
+string take(own Shape shape)
+{
+    if (own shape is .Named(name, _)) { return name; }
+    return string("none");
+}
+
+void main()
+{
+    var shape = Shape.Circle(3);
+    if (shape is .Circle(radius)) { console.printLine("{radius}"); }
+    if (shape is .Named(name, _)) { console.printLine(name); }
+    else if (shape is .Circle(radius) && radius > 10) { console.printLine("big"); }
+    else if (shape is .Circle(var radius) && radius < 10) { radius += 1; }
+    else { console.printLine("other"); }
+    console.printLine("{isBig(shape)} {if (shape is .Circle(r)) r else 0.0} {shape is .Empty} {!(shape is .Empty)}");
+    shape = .Named(string("box"), 4);
+    if (shape is .Named(name, sides) && sides == 4 && name == "box") { console.printLine("{name} {sides}"); }
+    console.printLine(take(.Named(string("taken"), 1)));
+    if (make(1) is .Full(thing, _)) { console.printLine("has {thing.id}"); }
+    if (make(3) is .Full(a, b) && a.id > b.id) { console.printLine("never"); } else { console.printLine("else"); }
+    if (make(0) is .Full(a, _)) { console.printLine("never {a.id}"); }
+    val yes = make(5) is .Full(a, _) && a.id == 5;
+    console.printLine("{yes}");
+    var i = 9;
+    while (make(i) is .Full(a, _))
+    {
+        i -= 3;
+        if (i == 6) { continue; }
+        console.printLine("round {a.id}");
+        if (i == 3) { break; }
+    }
+    var count = 0;
+    while (shape is .Named(_, _) && count < 2) { count += 1; }
+    console.printLine("{count}");
+}
+// prints:
+// 3.0
+// false 4.0 false true
+// box 4
+// taken
+// has 1
+// end 2
+// end 1
+// end 4
+// end 3
+// else
+// end 6
+// end 5
+// true
+// end 10
+// end 9
+// round 6
+// end 7
+// end 6
+// 2

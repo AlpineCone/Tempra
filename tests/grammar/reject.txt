@@ -42,3 +42,27 @@ void f(var this int32 x) {}
 for (i in 0..10 reversed by 2) {}
 === body a step without a number
 for (i in 0..10 by) {}
+=== file a test in a public block
+public { test "a" {} }
+=== file values of an enum in a public block
+enum E { public { A, B } }
+=== file a block for methods of an interface
+interface I { public { void f(); } }
+=== file static in front of a block
+struct A { static { void f() {} } }
+=== body is without a value of an enum
+val a = b is c;
+=== body two tests in a row
+val a = b is .C is .D;
+=== body types in a struct that is taken apart
+val (int32 a, b) = c;
+=== body a struct that is taken apart later
+val (a, b);
+=== body a map with a key alone
+f(["a": 1, "b"]);
+=== body an array with a key
+f(["a", "b": 1]);
+=== body a field without a name
+val a = Point { b.c };
+=== body an argument that is not the name of a parameter
+f(a.b = 1);

@@ -35,6 +35,10 @@ public ?str endOfBlock(str text, coloring.Language language) from text
     {
         return "";
     }
+    if (isTempra && (line == "public" || line == "internal"))
+    {
+        return "";
+    }
     val rest = withoutModifiers(line);
     val first = firstWord(rest);
     if (isAmong(types, first) && rest.length > first.length)
@@ -309,7 +313,7 @@ public string indented(str content, usize width)
 test "lines with a block"
 {
     for (line in ["void main()", "public !void write(str text) var", "if (a == (b + 1))", "else if (a)", "else", "for (x in list) // All.", "while (true)", "switch (x)",
-        "public struct Shape", "enum Color : uint8", "class Circle : Shape", "test \"it works\"", "extern \"C\"", "public this(int32 x)", "~this()", "comptime if (a)", "unsafe",
+        "public struct Shape", "enum Color : uint8", "class Circle : Shape", "test \"it works\"", "extern \"C\"", "public", "internal", "public this(int32 x)", "~this()", "comptime if (a)", "unsafe",
         ".Red =>", "Map<string, int32> count<T>([]T items)", "?*Node find(str name) from this", "Error!this(str path)", "files.write(path) catch (error)",
         "public Vector operator +(Vector other)", "sdl.Window open()"])
     {

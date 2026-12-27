@@ -42,7 +42,7 @@ struct Local
     bool isSent = false; ///< A parameter that another thread uses.
     bool isShared = false; ///< A parameter that several threads call at once.
     bool isAlias = false; ///< Another name for a place, which it does not own.
-    bool isOfCase = false; ///< Stands for data of an enum in a `switch`.
+    bool isOfCase = false; ///< Stands for data of an enum in a `switch`, or behind `is`.
     struct Global* constant = nullptr; ///< After `comptime val`, what holds the value.
 };
 
@@ -263,6 +263,7 @@ enum class ExprKind : uint8_t
     Jump, ///< `jump`, which never finishes
     Never, ///< a, which never finishes, where a value of another type is wanted
     Variant, ///< The variant `index` of an enum, with items as its data
+    Is, ///< Whether the value of a is the case of the only one of `branches`, whose names count from then on
     Switch, ///< Picks one of `branches` by the value of a
     Try, ///< The value of result a, or leaves the function with its error
     Catch, ///< The value of result a; or with its error in `local`, b or `body`
@@ -318,8 +319,8 @@ struct Expr
         const Type* made;
     };
 
-    List<SwitchBranch> branches; ///< Switch
-    bool byAddress = false; ///< Switch: a is a place that bindings point into.
+    List<SwitchBranch> branches; ///< Switch and Is
+    bool byAddress = false; ///< Switch and Is: a is a place that bindings point into.
     Stmt* body = nullptr; ///< Catch
     std::string_view text;
     UnaryOperator unary = UnaryOperator::Negate;
@@ -337,6 +338,7 @@ struct Expr
 enum class StmtKind : uint8_t
 {
     Block, ///< statements
+    Group, ///< statements, whose variables belong to the block around them
     Local, ///< `local` = value
     Assign, ///< target = value, or target `binary`= value when compound
     Expr, ///< value, with its result unused

@@ -1187,7 +1187,12 @@ void FixFinder::addNewDeclarations()
         if (item->endToken > item->firstToken && tokens[item->firstToken].range.begin <= problem.range.begin &&
             problem.range.begin <= tokens[item->endToken - 1].range.end)
         {
-            std::vector<TextEdit> edits{insertAt(tokens[item->endToken - 1].range.end,
+            uint32_t last = item->endToken;
+            for (const AccessBlock& block : module.tree.accessBlocks)
+            { // Not into the block around it, which could make it public.
+                last = block.firstToken < item->firstToken ? std::max(last, block.endToken) : last;
+            }
+            std::vector<TextEdit> edits{insertAt(tokens[last - 1].range.end,
                 std::format("\n\n{} {}({}){}", result, name, parameters, bodyFor("", name, result != "void")))};
             if (const std::string imports = textForImports(module, writer.imports()); !imports.empty())
             {
@@ -1222,16 +1227,11 @@ void FixFinder::addMethods()
         const std::string name = between(message, "'");
         const auto [where, node] = declarationOf(name);
         const Modifiers* const modifiers = node != nullptr ? modifiersOf(node) : nullptr;
-        if (modifiers != nullptr)
+        if (modifiers != nullptr && !modifiers->isFromBlock)
         {
             const auto& all = where->tree.source.tokens;
-            size_t start = node->firstToken;
-            while (start < node->endToken && all[start].kind == TokenKind::Attribute)
-            {
-                start = all[start + 1].kind == TokenKind::LeftParen ? node->endToken : start + 1;
-            }
-            const SourceRange range = modifiers->accessToken != 0 ? all[modifiers->accessToken].range
-                                                                  : SourceRange{all[start].range.begin, all[start].range.begin};
+            const uint32_t start = all[modifiers->startToken].range.begin;
+            const SourceRange range = modifiers->access != Access::File ? all[modifiers->accessToken].range : SourceRange{start, start};
             for (const std::string_view word : {"internal", "public"})
             {
                 add(std::format("Make '{}' '{}'", name, word), {{where, range, std::string(word) + (range.begin == range.end ? " " : "")}},

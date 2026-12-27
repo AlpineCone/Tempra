@@ -347,6 +347,7 @@ Expr* Checker::callBest(Candidates candidates, const CallExpr& node, const Type*
         given.push_back(candidates.receiver);
     }
     std::vector<Function*>& functions = candidates.functions;
+    const CallExpr* arranged = &node;
     const auto note = [&](const Function& picked)
     {
         if (picked.isExtension && picked.module != module && picked.module != &set.core)
@@ -370,7 +371,8 @@ Expr* Checker::callBest(Candidates candidates, const CallExpr& node, const Type*
     if (functions.size() == 1 && functions[0]->isTemplate && candidates.written.size() == functions[0]->declaration->generics.size())
     {
         Function* function = withArguments(*functions[0], candidates.written, candidates.range);
-        return function != nullptr ? callFunction(*function, candidates, node, given) : errorExpr(range);
+        arranged = function != nullptr ? arrange(node, *function, given, true) : nullptr;
+        return arranged != nullptr ? callFunction(*function, candidates, *arranged, given) : errorExpr(range);
     }
     if (functions.size() == 1 && !functions[0]->isTemplate)
     {
@@ -381,7 +383,8 @@ Expr* Checker::callBest(Candidates candidates, const CallExpr& node, const Type*
                 .explain("generic-arguments");
             return errorExpr(range);
         }
-        return callFunction(*functions[0], candidates, node, given);
+        arranged = arrange(node, *functions[0], given, true);
+        return arranged != nullptr ? callFunction(*functions[0], candidates, *arranged, given) : errorExpr(range);
     }
     given = checkEarly(node, candidates.receiver);
     if (std::ranges::any_of(given, [](const Expr* value) { return value != nullptr && value->kind == ExprKind::Error; }))
@@ -389,10 +392,126 @@ Expr* Checker::callBest(Candidates candidates, const CallExpr& node, const Type*
         note(*functions[0]);
         return errorExpr(range);
     }
-    Function* function = functions.size() == 1 ? inferArguments(*functions[0], node, candidates.written, wanted, given)
-                                               : pickOverload(candidates, node, wanted, given);
+    Function* function = nullptr;
+    if (functions.size() == 1)
+    {
+        arranged = arrange(node, *functions[0], given, true);
+        function = arranged != nullptr ? inferArguments(*functions[0], *arranged, candidates.written, wanted, given) : nullptr;
+    }
+    else
+    {
+        std::tie(function, arranged) = pickOverload(candidates, node, wanted, given);
+        if (function != nullptr && hasNames(node))
+        {
+            Arguments early = given;
+            arrange(node, *function, early, true); // Tells the editor what the names mean.
+        }
+    }
     note(function != nullptr ? *function : *functions[0]);
-    return function != nullptr ? callFunction(*function, candidates, node, given) : errorExpr(range);
+    return function != nullptr ? callFunction(*function, candidates, *arranged, given) : errorExpr(range);
+}
+
+bool Checker::hasNames(const CallExpr& node)
+{
+    return !node.arguments.empty() && as<NamedArgument>(node.arguments.back()) != nullptr;
+}
+
+const CallExpr* Checker::arrange(const CallExpr& node, Function& function, Arguments& given, bool reports)
+{
+    if (!hasNames(node))
+    {
+        return &node;
+    }
+    // A generic function has no parameters yet, only their declarations.
+    const bool isTemplate = function.isTemplate;
+    if (!isTemplate)
+    {
+        resolveSignature(function);
+    }
+    const size_t count = isTemplate ? function.declaration->parameters.size() : function.parameters.size();
+    const auto nameOf = [&](size_t i) { return isTemplate ? function.declaration->parameters[i].name.text : function.parameters[i]->name; };
+    const auto hasDefault = [&](size_t i)
+    { return isTemplate ? function.declaration->parameters[i].defaultValue != nullptr : function.defaults[i] != nullptr; };
+    const auto explain = [&](Report report)
+    {
+        report.explain("wrong-arguments");
+        pointTo(report, function, std::format("'{}' is declared here", function.name));
+    };
+    std::vector<Node*> arguments;
+    Arguments values;
+    std::vector<const NamedArgument*> names; // Of each parameter up to now. Null for one without.
+    for (size_t i = 0; i < node.arguments.size(); ++i)
+    {
+        Node* argument = node.arguments[i];
+        const auto* named = as<NamedArgument>(argument);
+        if (named != nullptr)
+        {
+            size_t place = 0;
+            while (place < count && nameOf(place) != named->name.text)
+            {
+                ++place;
+            }
+            const std::string_view name = named->name.text;
+            const SourceRange range = rangeOf(named->name);
+            if (place == count)
+            {
+                if (reports)
+                {
+                    std::string list;
+                    for (size_t each = arguments.size(); each < count; ++each)
+                    {
+                        list += std::format("{}'{}'", list.empty() ? "" : ", ", nameOf(each));
+                    }
+                    explain(error(range, "'{}' has no parameter named '{}'", function.name, name)
+                                .help("{}",
+                                    list.empty() ? "remove this argument, because all parameters have one"
+                                                 : std::format("the parameters that follow here are {}", list)));
+                }
+                return nullptr;
+            }
+            if (place < arguments.size())
+            {
+                if (reports)
+                {
+                    const bool isWritten = as<OmittedArgument>(arguments[place]) == nullptr;
+                    const auto next = std::ranges::find_if(names.begin() + static_cast<std::ptrdiff_t>(place), names.end(),
+                        [](const NamedArgument* each) { return each != nullptr; });
+                    explain(isWritten ? error(range, "the parameter '{}' gets two arguments", name).help("remove one of them")
+                                      : error(range, "'{}' must be written before '{}'", name, (*next)->name.text)
+                                            .help("move it to the front")
+                                            .note("arguments are written in the order of the parameters, so that a call reads the same everywhere"));
+                }
+                return nullptr;
+            }
+            for (; arguments.size() < place; arguments.push_back(program.arena.create<OmittedArgument>()))
+            {
+                if (!hasDefault(arguments.size()))
+                {
+                    if (reports)
+                    {
+                        const std::string_view missing = nameOf(arguments.size());
+                        explain(error(range, "the argument for the parameter '{}' is missing", missing)
+                                    .help("pass a value for '{}' before this one", missing));
+                    }
+                    return nullptr;
+                }
+                values.push_back(nullptr);
+                names.push_back(nullptr);
+            }
+            if (reports && noted != nullptr)
+            {
+                noteParameter(range, function, place);
+            }
+            argument = named->value;
+        }
+        arguments.push_back(argument);
+        values.push_back(i < given.size() ? given[i] : nullptr);
+        names.push_back(named);
+    }
+    auto* call = program.arena.create<CallExpr>(node);
+    call->arguments = program.arena.copy(arguments);
+    given = std::move(values);
+    return call;
 }
 
 Checker::Arguments Checker::checkEarly(const CallExpr& node, Expr* receiver)
@@ -404,6 +523,10 @@ Checker::Arguments Checker::checkEarly(const CallExpr& node, Expr* receiver)
         {
             given.push_back(receiver);
             continue;
+        }
+        if (const auto* named = as<NamedArgument>(argument))
+        {
+            argument = named->value;
         }
         const bool waits = needsType(argument) || as<LambdaExpr>(argument) != nullptr || as<ArrayLiteral>(argument) != nullptr ||
             as<ArrayFill>(argument) != nullptr;
@@ -458,6 +581,12 @@ int Checker::distanceTo(const Node* node, const Expr* value, const Local& parame
         if (const auto* lambda = as<LambdaExpr>(node))
         {
             return inner->is(TypeKind::Function) && hasModes(*lambda, inner->modes) ? 1 : never;
+        }
+        if (const auto* list = as<ArrayLiteral>(node); list != nullptr && !list->keys.empty())
+        {
+            const auto* declaration =
+                inner->is(TypeKind::Struct) && inner->info == nullptr ? as<StructDecl>(inner->structure->origin) : nullptr;
+            return declaration != nullptr && inner->structure->module == &set.core && declaration->name.text == "Map" ? 1 : never;
         }
         if (as<ArrayLiteral>(node) != nullptr || as<ArrayFill>(node) != nullptr)
         {
@@ -597,7 +726,8 @@ bool isMorePrecise(const FunctionDecl& first, const FunctionDecl& second)
 
 } // namespace
 
-Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& node, const Type* wanted, Arguments& given)
+std::pair<Function*, const CallExpr*> Checker::pickOverload(
+    const Candidates& candidates, const CallExpr& node, const Type* wanted, Arguments& given)
 {
     const SourceRange range = rangeOf(&node);
 
@@ -608,10 +738,11 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
         std::vector<int> distances;
         Arguments given;
         int farness; ///< Of extension functions: 0 in this module, 1 in an imported one, and 2 in the core.
+        const CallExpr* call = nullptr; ///< With an argument for each parameter.
     };
 
     std::vector<Fit> fits;
-    std::vector<Function*> likely; // Generic ones, which take such short functions.
+    std::vector<std::pair<Function*, const CallExpr*>> likely; // Generic ones, which take such short functions.
     for (Function* function : candidates.functions)
     {
         const int farness = !function->isExtension || function->module == module ? 0 : function->module == &set.core ? 2 : 1;
@@ -622,15 +753,20 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
         {
             continue;
         }
+        fit.call = arrange(node, *function, fit.given, false);
+        if (fit.call == nullptr)
+        {
+            continue;
+        }
         if (function->isTemplate)
         {
-            if (!mayTake(*function->declaration, node))
+            if (!mayTake(*function->declaration, *fit.call))
             {
                 continue;
             }
-            likely.push_back(function);
+            likely.emplace_back(function, fit.call);
             const Quiet quiet(*this);
-            fit.function = inferArguments(*function, node, candidates.written, wanted, fit.given);
+            fit.function = inferArguments(*function, *fit.call, candidates.written, wanted, fit.given);
         }
         if (fit.function == nullptr)
         {
@@ -638,16 +774,17 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
         }
         resolveSignature(*fit.function);
         const std::vector<Local*>& parameters = fit.function->parameters;
-        bool isGood = given.size() <= parameters.size();
+        const std::vector<Expr*> values = fit.given;
+        bool isGood = values.size() <= parameters.size();
         for (size_t i = 0; i < parameters.size() && isGood; ++i)
         {
-            if (i >= given.size())
+            const Node* argument = i < fit.call->arguments.size() ? fit.call->arguments[i] : nullptr;
+            if (i >= values.size() || as<OmittedArgument>(argument) != nullptr)
             {
                 isGood = fit.function->defaults[i] != nullptr;
                 continue;
             }
-            const Node* argument = i < node.arguments.size() ? node.arguments[i] : nullptr;
-            fit.distances.push_back(distanceTo(argument, given[i], *parameters[i], candidates.receiver != nullptr && i == 0));
+            fit.distances.push_back(distanceTo(argument, values[i], *parameters[i], candidates.receiver != nullptr && i == 0));
             isGood = fit.distances.back() >= 0;
         }
         if (isGood)
@@ -693,17 +830,19 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
             given = std::move(fit.given);
             // What failed was only tried out. The call checks it again and reports it.
             std::ranges::replace_if(given, [](const Expr* value) { return value != nullptr && value->kind == ExprKind::Error; }, nullptr);
-            return fit.function;
+            return {fit.function, fit.call};
         }
     }
     if (fits.empty() && likely.size() == 1)
     {
         // A mistake inside of a short function says more than a list of functions.
         const size_t before = errorsFound;
-        inferArguments(*likely.front(), node, candidates.written, wanted, given);
+        const auto& [function, call] = likely.front();
+        Arguments values = given;
+        inferArguments(*function, *arrange(node, *function, values, false), candidates.written, wanted, values);
         if (errorsFound != before)
         {
-            return nullptr;
+            return {nullptr, call};
         }
     }
     std::string list;
@@ -746,7 +885,7 @@ Function* Checker::pickOverload(const Candidates& candidates, const CallExpr& no
             .note("these functions fit equally well: {}", list)
             .explain("ambiguous-call");
     }
-    return nullptr;
+    return {nullptr, &node};
 }
 
 bool Checker::allowsThis(const Function& method, Expr* self, SourceRange range)
@@ -920,7 +1059,7 @@ Expr* Checker::callOperator(std::string_view name, Expr* self, const std::vector
     Function* function = candidates.functions[0];
     if (candidates.functions.size() > 1)
     {
-        function = pickOverload(candidates, node, nullptr, given);
+        function = pickOverload(candidates, node, nullptr, given).first;
     }
     return function != nullptr ? callFunction(*function, candidates, node, given) : errorExpr(range);
 }
@@ -1196,6 +1335,13 @@ bool Checker::checkArguments(
         const Node* argument = i < node.arguments.size() ? node.arguments[i] : nullptr;
         const Type* const parameter = i < wanted ? type->parameters[i] : nullptr;
         const PassMode mode = i < wanted ? type->modes[i] : PassMode::Read;
+        if (as<OmittedArgument>(argument) != nullptr)
+        {
+            Expr* const usual = function->defaults[i];
+            good &= usual->kind != ExprKind::Error;
+            arguments.push_back(usual);
+            continue;
+        }
         const auto* changed = as<VarArgument>(argument);
         // A text with values is read again when it is known that one is wanted.
         const bool isText = as<LiteralExpr>(argument) != nullptr && parameter == coreType("Format");

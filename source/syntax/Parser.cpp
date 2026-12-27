@@ -16,7 +16,8 @@ class Parser
 {
 public:
     Parser(const SourceFile& file, Diagnostics& diagnostics, SyntaxTree& tree, uint32_t first = 0)
-        : file(file), diagnostics(diagnostics), arena(tree.arena), tokens(tree.source.tokens), firstIndex(first), position(first)
+        : file(file), diagnostics(diagnostics), arena(tree.arena), tokens(tree.source.tokens), accessBlocks(tree.accessBlocks), firstIndex(first),
+          position(first)
     {
         matchBrackets();
     }
@@ -27,7 +28,7 @@ public:
         while (!at(TokenKind::EndOfFile))
         {
             const uint32_t start = position;
-            items.push_back(finishItem(parseItem(true)));
+            parseInto(items, [this] { return finishItem(parseItem(true)); });
             recover(start);
         }
         return arena.copy(items);
@@ -60,6 +61,9 @@ private:
     Diagnostics& diagnostics;
     Arena& arena;
     const std::vector<Token>& tokens;
+    std::vector<AccessBlock>& accessBlocks;
+    /// The word of the `public` or `internal` block around the declaration, or none.
+    uint32_t accessBlock = None;
     /// For every opening bracket, the index of the one that closes it, or none.
     /// It has no entries for the tokens before `firstIndex`.
     std::vector<uint32_t> closing;
@@ -1191,13 +1195,53 @@ private:
 
     bool atShiftRightAssign() const { return at(TokenKind::Greater) && adjacent(position) && peek() == TokenKind::GreaterEqual; }
 
+    /// Whether the `is` of `shape is .Circle(radius)` is here, which is a name elsewhere.
+    bool atIs() const
+    {
+        return at(TokenKind::Name) && text(position) == "is" && (peek() == TokenKind::Dot || peek() == TokenKind::Name);
+    }
+
+    Node* parseIs(Node* subject, uint32_t first, bool isTaken)
+    {
+        advance();
+        auto* node = make<IsExpr>();
+        node->subject = subject;
+        node->isTaken = isTaken;
+        if (!at(TokenKind::Dot))
+        {
+            errorHere("'is' asks for a value of an enum", std::format("write 'is .{}'", text(position))).explain("missing-case");
+            panicking = false;
+        }
+        accept(TokenKind::Dot);
+        node->pattern = parseVariantPattern();
+        return finish(node, first);
+    }
+
     Node* parseBinary(int minimum)
     {
         const uint32_t first = position;
+        const bool isTaken = at(TokenKind::Own) && minimum <= compareLevel;
+        position += isTaken ? 1 : 0;
         Node* left = parseUnary();
         bool compared = false;
+        if (isTaken && !atIs())
+        {
+            error(tokens[first].range, "expected an expression, found 'own'", "remove 'own'");
+            return left;
+        }
         while (true)
         {
+            if (atIs() && minimum <= compareLevel)
+            {
+                if (compared)
+                {
+                    errorHere("comparisons cannot be chained", "write '&&' between them");
+                    return left;
+                }
+                compared = true;
+                left = parseIs(left, first, isTaken);
+                continue;
+            }
             const auto next = currentOperator();
             if (!next || next->level < minimum)
             {
@@ -1301,13 +1345,33 @@ private:
         return finish(node, first);
     }
 
+    Node* parseArgument() { return at(TokenKind::Var) ? parseVarArgument() : parseExpr(); }
+
+    /// `width = 800` in a call.
+    Node* parseNamedArgument()
+    {
+        const uint32_t first = position;
+        auto* node = make<NamedArgument>();
+        node->name = takeName();
+        advance();
+        node->value = parseArgument();
+        return finish(node, first);
+    }
+
     List<Node*> parseArguments()
     {
         std::vector<Node*> arguments;
         expect(TokenKind::LeftParen);
         while (!at(TokenKind::RightParen))
         {
-            arguments.push_back(at(TokenKind::Var) ? parseVarArgument() : parseExpr());
+            arguments.push_back(at(TokenKind::Name) && peek() == TokenKind::Assign ? parseNamedArgument() : parseArgument());
+            if (arguments.size() > 1 && arguments.back()->kind != NodeKind::NamedArgument &&
+                arguments[arguments.size() - 2]->kind == NodeKind::NamedArgument && !panicking)
+            {
+                error(tokens[arguments.back()->firstToken].range, "an argument without a name cannot follow one with a name",
+                    "write its name as well, or move it to the front")
+                    .explain("wrong-arguments");
+            }
             if (!accept(TokenKind::Comma))
             {
                 break;
@@ -1530,9 +1594,16 @@ private:
         const uint32_t first = position;
         advance();
         std::vector<Node*> elements;
+        std::vector<Node*> keys;
         while (!at(TokenKind::RightBracket))
         {
             elements.push_back(parseExpr());
+            if (elements.size() == 1 ? at(TokenKind::Colon) : !keys.empty())
+            {
+                keys.push_back(elements.back());
+                expect(TokenKind::Colon, "write a ':' and a value behind each key, as in '[\"Ada\": 36]'");
+                elements.back() = parseExpr();
+            }
             if (elements.size() == 1 && accept(TokenKind::Semicolon))
             {
                 auto* fill = make<ArrayFill>();
@@ -1549,6 +1620,7 @@ private:
         expect(TokenKind::RightBracket);
         auto* node = make<ArrayLiteral>();
         node->elements = arena.copy(elements);
+        node->keys = arena.copy(keys);
         return finish(node, first);
     }
 
@@ -1575,6 +1647,20 @@ private:
                     .explain("missing-field");
                 panicking = false;
                 advance();
+            }
+            else if (!isBare && tokens[position - 1].kind == TokenKind::Name && (at(TokenKind::Comma) || at(TokenKind::RightBrace)))
+            {
+                // `Point { x, y }` takes the variables with these names.
+                auto* value = make<NameExpr>();
+                value->name = field.name;
+                field.value = finish(value, field.name.token);
+                field.isShort = true;
+                fields.push_back(field);
+                if (!accept(TokenKind::Comma))
+                {
+                    break;
+                }
+                continue;
             }
             else
             {
@@ -1682,6 +1768,25 @@ private:
         return false;
     }
 
+    /// The rest of `.Circle(radius)`, behind the '.'.
+    Pattern parseVariantPattern()
+    {
+        Pattern pattern;
+        pattern.kind = Pattern::Kind::Variant;
+        pattern.variant = parseName("the name of an enum value");
+        if (accept(TokenKind::LeftParen))
+        {
+            std::vector<Binding> bindings;
+            do
+            {
+                bindings.push_back(parseBinding());
+            } while (accept(TokenKind::Comma));
+            expect(TokenKind::RightParen);
+            pattern.bindings = arena.copy(bindings);
+        }
+        return pattern;
+    }
+
     List<Pattern> parsePatterns()
     {
         std::vector<Pattern> patterns;
@@ -1695,18 +1800,7 @@ private:
             Pattern pattern;
             if (accept(TokenKind::Dot))
             {
-                pattern.kind = Pattern::Kind::Variant;
-                pattern.variant = parseName("the name of an enum value");
-                if (accept(TokenKind::LeftParen))
-                {
-                    std::vector<Binding> bindings;
-                    do
-                    {
-                        bindings.push_back(parseBinding());
-                    } while (accept(TokenKind::Comma));
-                    expect(TokenKind::RightParen);
-                    pattern.bindings = arena.copy(bindings);
-                }
+                pattern = parseVariantPattern();
             }
             else
             {
@@ -1853,7 +1947,7 @@ private:
         {
         case TokenKind::LeftBrace: return parseBlock();
         case TokenKind::Val:
-        case TokenKind::Var: return withSemicolon(parseLocal(), first);
+        case TokenKind::Var: return withSemicolon(atTakeApart() ? parseTakeApart() : parseLocal(), first);
         case TokenKind::If: return parseIf();
         case TokenKind::Switch: return parseSwitch();
         case TokenKind::While:
@@ -1967,8 +2061,9 @@ private:
     bool endsWithBlock(const Node* node) const
     {
         const auto* local = as<LocalStmt>(node);
+        const auto* apart = as<TakeApartStmt>(node);
         const auto* assignment = as<AssignStmt>(node);
-        const Node* value = local != nullptr ? local->value : assignment != nullptr ? assignment->value : nullptr;
+        const Node* value = local != nullptr ? local->value : apart != nullptr ? apart->value : assignment != nullptr ? assignment->value : nullptr;
         const auto* caught = value != nullptr ? as<CatchExpr>(value) : nullptr;
         return !panicking && caught != nullptr && caught->fallback->kind == NodeKind::Block;
     }
@@ -1998,6 +2093,51 @@ private:
         if (inferred || !at(TokenKind::Semicolon))
         {
             parseInitializer(node->name, node->value, isVal);
+        }
+        return finish(node, first);
+    }
+
+    /// Whether `val (x, y) = ...` begins here, and not `var (*Node(int32)) find = ...`, whose type has parentheses.
+    bool atTakeApart() const
+    {
+        if (peek() != TokenKind::LeftParen)
+        {
+            return false;
+        }
+        const uint32_t end = closingOf(position + 1);
+        return at(TokenKind::Val) || end == None || kind(end + 1) != TokenKind::Name;
+    }
+
+    /// `val (x, y) = point`
+    Node* parseTakeApart()
+    {
+        const uint32_t first = position;
+        auto* node = make<TakeApartStmt>();
+        node->isMutable = at(TokenKind::Var);
+        advance();
+        advance();
+        std::vector<Name> names;
+        do
+        {
+            if (at(TokenKind::Name) && peek() == TokenKind::Name)
+            {
+                errorHere("the names between the parentheses have no types", "write only the names, as in 'val (x, y) = point;'")
+                    .note("each variable gets the type of its field")
+                    .explain("declaration");
+                panicking = false;
+                advance();
+            }
+            names.push_back(parseName("a variable name"));
+        } while (accept(TokenKind::Comma));
+        expect(TokenKind::RightParen);
+        node->names = arena.copy(names);
+        if (expect(TokenKind::Assign, "write the value to take apart, as in 'val (x, y) = point;'"))
+        {
+            node->value = parseExpr();
+        }
+        else
+        {
+            node->value = errorNode();
         }
         return finish(node, first);
     }
@@ -2500,10 +2640,28 @@ private:
         return arena.copy(attributes);
     }
 
+    static Access accessOf(TokenKind word)
+    {
+        return word == TokenKind::Public ? Access::Public : word == TokenKind::Protected ? Access::Protected : Access::Internal;
+    }
+
+    /// Reports that this word stands in a block that already says who can use what is in it.
+    void errorInAccessBlock()
+    {
+        const TokenKind around = kind(accessBlock);
+        const bool isSame = current() == around;
+        errorHere(isSame ? std::format("everything in this block is already {}", describe(around))
+                         : std::format("{} is not allowed inside a {} block", describe(current()), describe(around)),
+            isSame ? std::format("remove {}", describe(around)) : "move it out of the block")
+            .at(tokens[accessBlock].range, "the block starts here");
+        panicking = false;
+    }
+
     Modifiers parseModifiers()
     {
         Modifiers modifiers;
         modifiers.attributes = parseAttributes();
+        modifiers.startToken = position;
         while (true)
         {
             const TokenKind word = current();
@@ -2521,7 +2679,16 @@ private:
             }
             if (!isAccess && !isMethod)
             {
+                if (accessBlock != None && modifiers.access == Access::File)
+                {
+                    modifiers.access = accessOf(kind(accessBlock));
+                    modifiers.isFromBlock = true;
+                }
                 return modifiers;
+            }
+            if (isAccess && accessBlock != None)
+            {
+                errorInAccessBlock();
             }
             uint32_t& token = isAccess ? modifiers.accessToken : modifiers.methodToken;
             if (token != 0 || (isAccess && modifiers.methodToken != 0))
@@ -2535,9 +2702,7 @@ private:
             token = position;
             if (isAccess)
             {
-                modifiers.access = word == TokenKind::Public ? Access::Public
-                    : word == TokenKind::Protected           ? Access::Protected
-                                                             : Access::Internal;
+                modifiers.access = accessOf(word);
             }
             else
             {
@@ -2593,14 +2758,20 @@ private:
         const bool isExternBlock = start == TokenKind::Extern && peek() == TokenKind::String && peek(2) == TokenKind::LeftBrace;
         if (start == TokenKind::Import || start == TokenKind::Test || start == TokenKind::Comptime || isExternBlock)
         {
-            if (!topLevel)
+            if (accessBlock != None && (start == TokenKind::Test || start == TokenKind::Comptime))
+            {
+                errorHere(std::format("{} is not allowed inside a {} block", describe(start), describe(kind(accessBlock))),
+                    "move it out of the block");
+            }
+            else if (!topLevel)
             {
                 errorHere(std::format("{} is not allowed inside an 'extern' block", describe(start)), "move it out of the block");
             }
             else if (!modifiers.attributes.empty() || (!plain && start != TokenKind::Import))
             {
+                const bool isAccess = isExternBlock && kind(first) == TokenKind::Public;
                 error(tokens[first].range, std::format("{} cannot be used before {}", describe(kind(first)), describe(start)),
-                    std::format("remove {}", describe(kind(first))));
+                    isAccess ? "write 'public { ... }' inside the block, around what is public" : std::format("remove {}", describe(kind(first))));
             }
         }
         switch (start)
@@ -2739,24 +2910,84 @@ private:
         auto* node = make<ExternBlock>();
         node->language = position;
         advance();
-        node->members = parseBraced([this] { return parseItem(false); });
+        node->members = parseBraced([this] { return parseItem(false); }, AccessBlocks::GoOn);
         return finish(node, first);
     }
 
-    /// Declarations between braces, recovering after each one.
+    /// What `public { ... }` means between the braces of something.
+    enum class AccessBlocks
+    {
+        Allowed,
+        GoOn, ///< Allowed, and the block around the braces counts for what is in them too.
+        Refused,
+    };
+
+    bool atAccessBlock() const
+    {
+        const bool isAccess = at(TokenKind::Public) || at(TokenKind::Internal) || at(TokenKind::Protected) || at(TokenKind::Private);
+        return isAccess && peek() == TokenKind::LeftBrace;
+    }
+
+    /// Adds the next declaration, or those of a block such as `public { ... }`.
     template <typename ParseOne>
-    List<Node*> parseBraced(ParseOne parseOne)
+    void parseInto(std::vector<Node*>& members, ParseOne parseOne, AccessBlocks blocks = AccessBlocks::Allowed)
+    {
+        if (!atAccessBlock())
+        {
+            members.push_back(parseOne());
+            return;
+        }
+        const DepthGuard guard(depth);
+        if (tooDeep())
+        {
+            return;
+        }
+        const TokenKind word = current();
+        bool isKept = false;
+        if (blocks == AccessBlocks::Refused)
+        {
+            errorHere(std::format("{} is not used on methods of an interface", describe(word)), "remove the block around them")
+                .note("whoever can use the interface can call all of its methods");
+        }
+        else if (word == TokenKind::Private)
+        {
+            errorHere("there is no 'private'", "remove the block around these declarations")
+                .note("a declaration without 'public' or 'internal' can already be used only in its own file")
+                .explain("private-name");
+        }
+        else if (word == TokenKind::Protected)
+        {
+            errorHere("only 'public' and 'internal' can have a block", "write 'protected' before each member");
+        }
+        else if (accessBlock != None)
+        {
+            errorInAccessBlock();
+        }
+        else
+        {
+            isKept = true;
+        }
+        panicking = false;
+        const uint32_t first = position;
+        const uint32_t around = std::exchange(accessBlock, isKept ? first : accessBlock);
+        const size_t index = accessBlocks.size();
+        accessBlocks.push_back({.firstToken = first});
+        advance();
+        parseUntilBrace(members, parseOne, blocks);
+        accessBlocks[index].endToken = position;
+        accessBlock = around;
+    }
+
+    /// The rest of a block, from its '{' on.
+    template <typename ParseOne>
+    void parseUntilBrace(std::vector<Node*>& members, ParseOne parseOne, AccessBlocks blocks)
     {
         const uint32_t open = position;
-        std::vector<Node*> members;
-        if (!expect(TokenKind::LeftBrace))
-        {
-            return {};
-        }
+        advance();
         while (!at(TokenKind::RightBrace) && !at(TokenKind::EndOfFile))
         {
             const uint32_t start = position;
-            members.push_back(parseOne());
+            parseInto(members, parseOne, blocks);
             recover(start);
         }
         if (accept(TokenKind::RightBrace))
@@ -2767,6 +2998,21 @@ private:
         {
             error(tokens[open].range, "this '{' is never closed", "add the missing '}'");
         }
+    }
+
+    /// Declarations between braces, recovering after each one.
+    template <typename ParseOne>
+    List<Node*> parseBraced(ParseOne parseOne, AccessBlocks blocks = AccessBlocks::Allowed)
+    {
+        if (!at(TokenKind::LeftBrace))
+        {
+            expect(TokenKind::LeftBrace);
+            return {};
+        }
+        std::vector<Node*> members;
+        const uint32_t around = std::exchange(accessBlock, blocks == AccessBlocks::GoOn ? accessBlock : None);
+        parseUntilBrace(members, parseOne, blocks);
+        accessBlock = around;
         return arena.copy(members);
     }
 
@@ -3299,6 +3545,8 @@ private:
         auto* node = make<FunctionDecl>();
         node->function = FunctionKind::Destructor;
         node->modifiers = modifiers;
+        node->modifiers.access = Access::File; // Also in a block, since nobody calls it.
+        node->modifiers.isFromBlock = false;
         node->name = at(TokenKind::This) ? takeName() : Name{};
         if (!node->name)
         {
@@ -3319,6 +3567,7 @@ private:
 
     List<Node*> parseEnumMembers()
     {
+        bool hasValues = false;
         bool inMethods = false;
         bool needsComma = false;
         return parseBraced(
@@ -3329,16 +3578,23 @@ private:
                     at(TokenKind::Attribute) || at(TokenKind::Public) || at(TokenKind::Internal) || at(TokenKind::Static);
                 if (hasModifiers || atFunction())
                 {
-                    if (needsComma || (!inMethods && first > 0 && kind(first - 1) == TokenKind::LeftBrace))
+                    if (needsComma || (!inMethods && !hasValues))
                     {
                         errorHere(
                             needsComma ? "expected ',' before the first method" : "the values of an enum must come before its methods",
                             needsComma ? "write ',' behind the last value" : "move this method below the values");
                     }
                     inMethods = true;
+                    needsComma = false;
                     return parseMemberFunction();
                 }
-                if (inMethods)
+                if (accessBlock != None)
+                {
+                    errorHere(std::format("the values of an enum cannot be in a {} block", describe(kind(accessBlock))),
+                        "move this value out of the block")
+                        .note("whoever can use the enum can use all of its values");
+                }
+                else if (inMethods)
                 {
                     errorHere("the values of an enum must come before its methods", "move this value up");
                 }
@@ -3350,6 +3606,7 @@ private:
                         panicking = false;
                     }
                 }
+                hasValues = true;
                 auto* node = make<VariantDecl>();
                 node->name = parseName("the name of an enum value");
                 if (at(TokenKind::LeftParen))
@@ -3406,7 +3663,8 @@ private:
                     panicking = false;
                 }
                 return parseFunction(own, start, 0, FunctionPlace::Interface);
-            });
+            },
+            AccessBlocks::Refused);
         return finish(node, first);
     }
 

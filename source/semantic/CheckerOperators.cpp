@@ -234,9 +234,15 @@ Expr* Checker::checkBinary(const BinaryExpr& node, const Type* wanted)
     case BinaryOperator::And:
     case BinaryOperator::Or:
     {
+        const bool isAnd = node.op == BinaryOperator::And;
+        const size_t scope = body.locals.size();
+        const bool endsNames = isAnd && !namingConditions.contains(&node);
+        if (endsNames)
+        {
+            allowNames(&node);
+        }
         Expr* left = checkCondition(node.left);
         const ConditionFacts facts = factsOf(left);
-        const bool isAnd = node.op == BinaryOperator::And;
         const Facts before = body.present;
         const bool reachable = body.isReachable;
         body.present = unite(before, isAnd ? facts.whenTrue : facts.whenFalse);
@@ -244,6 +250,11 @@ Expr* Checker::checkBinary(const BinaryExpr& node, const Type* wanted)
         // The right side may not run, so nothing it does is certain.
         body.present = before;
         body.isReachable = reachable;
+        if (endsNames)
+        {
+            body.locals.resize(scope);
+            namingConditions.erase(&node); // It may be checked again, for other types.
+        }
         if (left->kind == ExprKind::Error || right->kind == ExprKind::Error)
         {
             return errorExpr(range);
@@ -868,11 +879,18 @@ bool Checker::wouldEndEarly(std::span<Expr* const> values, const Type* wanted)
 Expr* Checker::checkIfExpr(const IfExpr& node, const Type* wanted)
 {
     const SourceRange range = rangeOf(&node);
+    const size_t scope = body.locals.size();
+    allowNames(node.condition);
     Expr* condition = checkCondition(node.condition);
     Expr* thenValue = nullptr;
     Expr* elseValue = nullptr;
     checkBranches(
-        factsOf(condition), [&] { thenValue = checkValue(node.thenValue, wanted); },
+        factsOf(condition),
+        [&]
+        {
+            thenValue = checkValue(node.thenValue, wanted);
+            body.locals.resize(scope);
+        },
         [&] { elseValue = checkValue(node.elseValue, wanted); });
     if (condition->kind == ExprKind::Error || thenValue->type->isError() || elseValue->type->isError())
     {

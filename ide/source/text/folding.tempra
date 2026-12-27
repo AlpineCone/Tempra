@@ -269,6 +269,10 @@ str trimMatching(this str text, str letters)
 /// Whether what is in front of a brace declares something with members.
 bool isTypeHeader(str header)
 {
+    if (header == "public" || header == "internal")
+    {
+        return true;
+    }
     for (word in header.split(" "))
     {
         for (each in ["struct", "class", "enum", "interface", "union", "extern", "namespace"])

@@ -328,6 +328,17 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
         {
             hint = "";
         }
+        else if (type->is(TypeKind::Struct) && as<StructDecl>(type->structure->origin) != nullptr && !type->structure->isUnion &&
+            type->structure->module->package == module->package && !type->structure->module->isLibrary)
+        {
+            const Module& where = *type->structure->module;
+            hint = std::format("write 'struct {} : Formattable' where it is declared, and it is written with all its fields",
+                where.file->text(placeOfType(*type->structure)));
+            if (type->structure->isClass)
+            {
+                hint.replace(hint.find("struct"), 6, "class");
+            }
+        }
         errorWithHint(range, std::format("{} cannot be written as text", quoted(type)), hint).explain("text-format");
         return nullptr;
     }

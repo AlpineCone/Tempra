@@ -4,6 +4,8 @@
 #include "syntax/Ast.h"
 #include "syntax/Lexer.h"
 
+#include <vector>
+
 namespace tempra
 {
 
@@ -14,6 +16,7 @@ struct SyntaxTree
     TokenList source;
     Arena arena;
     List<Node*> items;
+    std::vector<AccessBlock> accessBlocks; ///< In the order of their first tokens.
 };
 
 enum class ParseMode

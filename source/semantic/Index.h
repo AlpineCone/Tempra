@@ -81,6 +81,8 @@ struct Index
 {
     std::deque<Definition> definitions;
     std::map<const Module*, std::map<uint32_t, NameUse>> uses; ///< By where they begin.
+    /// The fields that `Point { x, y }` names. The variables with these names are in `uses`.
+    std::map<const Module*, std::map<uint32_t, NameUse>> shortFields;
     /// Methods, and what they implement in an interface.
     std::vector<std::pair<const Definition*, const Definition*>> related;
     Suggestions suggestions;

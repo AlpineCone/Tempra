@@ -62,10 +62,20 @@ public:
 
     std::string run()
     {
+        // First, because the braces of types are looked for among those that are not known.
+        for (const AccessBlock& block : tree.accessBlocks)
+        {
+            markBrace(block.firstToken + 1, BraceOwner::Statement, block.firstToken);
+        }
         for (const Node* item : tree.items)
         {
             startsItem[item->firstToken] = true;
             visit(item);
+        }
+        for (const AccessBlock& block : tree.accessBlocks)
+        {
+            startsItem[block.firstToken] = true;
+            startsLine[block.firstToken] = true;
         }
         matchBrackets();
         collectPieces();
@@ -179,9 +189,9 @@ private:
 
     void markMembers(const Node* declaration, List<Node*> members)
     {
-        // The members come last, so the brace is the last one before them.
+        // The members come last, so the brace is the last one before them that does not belong to a `public` block.
         uint32_t brace = members.empty() ? declaration->endToken - 1 : members.front()->firstToken;
-        while (brace > declaration->firstToken && kindOf(brace) != TokenKind::LeftBrace)
+        while (brace > declaration->firstToken && (kindOf(brace) != TokenKind::LeftBrace || braces[brace].isKnown))
         {
             --brace;
         }
@@ -310,9 +320,22 @@ private:
         {
             roles[find(TokenKind::LeftBracket, slice->base->endToken, slice->endToken)] = Role::Tight;
         }
+        else if (const auto* list = as<ArrayLiteral>(node))
+        {
+            for (size_t i = 0; i < list->keys.size(); ++i)
+            {
+                roles[find(TokenKind::Colon, list->keys[i]->endToken, list->elements[i]->firstToken)] = Role::Suffix;
+            }
+        }
         else if (const auto* literal = as<StructLiteral>(node))
         {
             markBrace(find(TokenKind::LeftBrace, literal->type->endToken, node->endToken), BraceOwner::Expression, node->firstToken);
+        }
+        else if (const auto* question = as<IsExpr>(node))
+        {
+            roles[question->pattern.variant.token - 1] = Role::Start;
+            roles[question->pattern.variant.token + 1] =
+                question->pattern.bindings.empty() ? roles[question->pattern.variant.token + 1] : Role::Tight;
         }
         else if (const auto* choice = as<SwitchExpr>(node))
         {
@@ -528,7 +551,7 @@ private:
         const bool isTopLevel = open.empty() && before != TokenKind::Comma;
         const bool isStatement =
             !open.empty() && braces[open.back().token].hasStatements && isBroken(open.back().token) && before != TokenKind::Comma;
-        return isTopLevel || isStatement || (startsLine[piece.token] && isBroken(open.back().token)) ? std::max<size_t>(written, 1)
+        return isTopLevel || isStatement || (startsLine[piece.token] && !open.empty() && isBroken(open.back().token)) ? std::max<size_t>(written, 1)
                                                                                                      : written;
     }
 

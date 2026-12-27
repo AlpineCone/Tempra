@@ -16,6 +16,8 @@ constexpr Keyword EveryKeyword[] = {
     {"import c", "import c \"${1:header.h}\" as ${2:name};", "use a C header"},
     {"public", {}, "everyone can use it"},
     {"internal", {}, "the whole project can use it"},
+    {"public block", "public\n{\n    $0\n}", "everyone can use what is in it"},
+    {"internal block", "internal\n{\n    $0\n}", "the whole project can use what is in it"},
     {"protected", {}, "classes made from this one can use it"},
     {"struct", "struct ${1:Name}\n{\n    $0\n}", "a type that is copied or moved as a value"},
     {"class", "class ${1:Name}\n{\n    $0\n}", "a type whose objects stay in one place"},
@@ -45,6 +47,7 @@ constexpr Keyword EveryKeyword[] = {
     {"abstract", {}, "every class made from this one must have it"},
     // Statements.
     {"if", "if (${1:condition})\n{\n    $0\n}", {}},
+    {"if is", "if (${1:value} is .${2:Name}(${3:data}))\n{\n    $0\n}", "names what comes with a value of an enum"},
     {"else", "else\n{\n    $0\n}", {}},
     {"else if", "else if (${1:condition})\n{\n    $0\n}", {}},
     {"while", "while (${1:condition})\n{\n    $0\n}", {}},
@@ -108,7 +111,8 @@ constexpr std::pair<std::string_view, std::string_view> Explanations[] = {
     {"import", "Uses another module, or a C header.\n\n```tempra\nimport std.console;\nimport c \"SDL3/SDL.h\" as sdl;\n```"},
     {"in", "Stands in front of what a `for` goes through."},
     {"interface", "Methods that a type must have. A type that has them says so: `struct Circle : Shape`."},
-    {"internal", "The whole project can use this, but nobody else."},
+    {"internal", "The whole project can use this, but nobody else. `internal { ... }` says it for all declarations in the braces."},
+    {"is", "Whether an enum has this value, with names for the data that comes with it.\n\n```tempra\nif (shape is .Circle(radius)) { }\n```"},
     {"new", "Makes a value in memory of its own, which is freed when its owner ends. `new?` gives `null` if there is no memory left."},
     {"null", "No value, for types that begin with `?`."},
     {"operator", "Says what an operator means for this type.\n\n```tempra\nPoint operator +(Point other) { }\n```"},
@@ -118,7 +122,9 @@ constexpr std::pair<std::string_view, std::string_view> Explanations[] = {
         "In front of a pointer, it frees what it points to."},
     {"private", "Not needed: without a word in front, only this file can use a name."},
     {"protected", "Only this class and those made from it can use this."},
-    {"public", "Everyone can use this."},
+    {"public",
+        "Everyone can use this. In front of braces, it counts for all declarations in them.\n\n"
+        "```tempra\npublic\n{\n    int32 width;\n    int32 height;\n}\n```"},
     {"raw", "A pointer as C has it. Nobody checks whether something is there, so using it is unsafe."},
     {"ref", "A `ref struct` may hold borrowed pointers, so it cannot live longer than what they point to."},
     {"return", "Leaves the function, with its result."},
@@ -301,6 +307,30 @@ private:
         return closing < count && openers[closing] != none ? before(openers[closing]) : TokenKind::EndOfFile;
     }
 
+    /// Whether this bracket is the one of `public { ... }`.
+    bool isAccessBlock(size_t opener) const
+    {
+        return tokens[opener].kind == TokenKind::LeftBrace && is(before(opener), {TokenKind::Public, TokenKind::Internal});
+    }
+
+    /// Whether the place is in `public { ... }`, so that no such word can be written there.
+    bool isInAccessBlock() const
+    {
+        for (size_t i = open.size(); i > 0; --i)
+        {
+            const size_t opener = open[i - 1];
+            if (isAccessBlock(opener))
+            {
+                return true;
+            }
+            if (before(opener) != TokenKind::String || before(opener - 1) != TokenKind::Extern)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
     Body bodyOf(size_t opener) const
     {
         if (tokens[opener].kind == TokenKind::LeftBracket)
@@ -332,6 +362,11 @@ private:
         }
         // A brace: what it belongs to stands before it.
         const TokenKind last = before(opener);
+        if (isAccessBlock(opener))
+        {
+            const auto parent = std::ranges::find(open, opener);
+            return parent == open.begin() ? Body::Top : bodyOf(*(parent - 1));
+        }
         if (last == TokenKind::RightParen)
         {
             const TokenKind head = headOf(opener - 1);
@@ -398,15 +433,17 @@ private:
         }
         const auto has = [&](std::initializer_list<TokenKind> wanted)
         { return std::ranges::any_of(words, [&](TokenKind word) { return is(word, wanted); }); };
-        const bool hasAccess = has({TokenKind::Public, TokenKind::Internal, TokenKind::Protected});
+        const bool isWritten = has({TokenKind::Public, TokenKind::Internal, TokenKind::Protected});
+        const bool isInBlock = isInAccessBlock();
+        const bool hasAccess = isWritten || isInBlock;
         const TokenKind start = before(i);
         const bool isStart = is(start, {TokenKind::EndOfFile, TokenKind::Semicolon, TokenKind::LeftBrace, TokenKind::RightBrace});
-        if (body == Body::Enum && words.empty() && is(start, {TokenKind::Comma, TokenKind::LeftBrace}))
+        if (body == Body::Enum && words.empty() && !isInBlock && is(start, {TokenKind::Comma, TokenKind::LeftBrace}))
         {
             result.isNewName = true; // Another variant, though a method can follow too.
             if (start == TokenKind::Comma)
             {
-                add({"public"});
+                add({"public", "public block"});
             }
             return;
         }
@@ -448,7 +485,7 @@ private:
                 "type", "val", "var", "unsafe", "extern", "union", "packed struct", "extern struct"});
             if (!hasAccess)
             {
-                add({"public", "internal", "test", "main", "comptime"});
+                add({"public", "internal", "public block", "internal block", "test", "main", "comptime"});
             }
             return;
         }
@@ -457,7 +494,7 @@ private:
             add({"unsafe"});
             return;
         }
-        result.prefersKeywords = !hasAccess;
+        result.prefersKeywords = !isWritten;
         if (body == Body::Interface)
         {
             add({"signature", "unsafe"});
@@ -467,13 +504,13 @@ private:
         {
             if (!hasAccess)
             {
-                add({"public", "internal"});
+                add({"public", "internal", "public block", "internal block"});
             }
             return;
         }
         if (!hasAccess)
         {
-            add({"public", "internal"});
+            add({"public", "internal", "public block", "internal block"});
         }
         if (body == Body::Class)
         {
@@ -488,7 +525,7 @@ private:
         {
             add({"constructor"});
         }
-        if (!hasAccess && body != Body::Enum)
+        if (!isWritten && body != Body::Enum)
         {
             add({"destructor"});
         }
@@ -723,7 +760,7 @@ private:
     void startStatement()
     {
         result.wantsTypes = true;
-        add({"if", "for", "for range", "while", "switch", "return", "val", "var", "try", "defer", "errdefer", "fail", "unsafe",
+        add({"if", "if is", "for", "for range", "while", "switch", "return", "val", "var", "try", "defer", "errdefer", "fail", "unsafe",
             "unsafe block", "comptime", "asm"});
         addThis(true);
         for (const size_t brace : open)

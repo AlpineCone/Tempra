@@ -1,0 +1,115 @@
+// Mistakes with short fields, structs that are taken apart, arguments with names, maps, and `is`.
+import std.console;
+
+struct Point
+{
+    int32 x;
+    int32 y;
+}
+
+struct Closed
+{
+    int32 id;
+
+    public this() { id = 1; }
+
+    ~this() {}
+}
+
+enum Shape
+{
+    Circle(float64 radius),
+    Named(string name),
+    Empty,
+}
+
+struct Size
+{
+    int32 width;
+}
+
+struct Window : Formattable //! 'Size' cannot be written as text, but a field
+{
+    Size size;
+}
+
+enum Written : Formattable //! 'Written' needs the method 'void format(
+{
+    One,
+    Two(int32 value),
+}
+
+void open(int32 id, int32 width = 1, int32 height = 2) {}
+
+void twice(int32 a, int32 b = 1) {}
+
+void twice(bool a, int32 b = 1) {}
+
+Point make() { return Point { x = 1, y = 2 }; }
+
+void fields()
+{
+    val x = 1;
+    console.printLine("{x}");
+    _ = Point { x, y }; //! there is no variable named 'y' for this field | write 'y = ...' with its value
+    _ = Point { x, z }; //! 'Point' has no field named 'z'
+}
+
+void apart()
+{
+    val (y, w) = make(); //! 'y' would get the field 'x' of 'Point' here | in the order of the fields
+    val (one) = make(); //! 'Point' has 2 fields, but 1 name is given | as in '(x, y)'
+    val (k, l) = 3; //! 'int32' cannot be taken apart
+    val (_) = Closed(); //! 'Closed' has a destructor
+    val point = make();
+    val (q, r) = &point; //! '*Point' is a pointer | write '*&point'
+    val (c, d) = make();
+    c = d; //! cannot assign to 'c'
+}
+
+void arguments()
+{
+    open(1, height = 3, width = 2); //! 'width' must be written before 'height' | in the order of the parameters
+    open(1, id = 2); //! the parameter 'id' gets two arguments
+    open(1, depth = 2); //! 'open' has no parameter named 'depth' | 'width', 'height'
+    open(height = 2); //! the argument for the parameter 'id' is missing
+    open(1, width = "a"); //! expected 'int32', found 'str'
+    twice(1, c = 2); //! no 'twice' takes these arguments
+    twice(true, b = 2);
+    val f = open;
+    f(1, 2, height = 3); //! this argument cannot have a name | remove 'height ='
+    Shape shape = .Circle(radius = 2.0); //! this argument cannot have a name
+    _ = cast<int8>(value = 3); //! this argument cannot have a name
+    _ = shape;
+}
+
+void maps()
+{
+    val a = ["a": 1]; //! the type of this map cannot be inferred | Map<string, int32> ages
+    Map<string, int32> b = ["a"]; //! a map needs a value for each key
+    Map<string, int32> c = ["a": 1, "b": 2, "a": 3]; //! this key is in the map twice | it is here first
+    Map<int32, int32> d = [1: 1, 2: 2, 0x1: 3]; //! this key is in the map twice
+    []int32 e = [1: 2]; //! expected '[]int32', found a map
+    Map<string, int32> f = ["a": "b"]; //! expected 'int32', found 'str'
+    List<int32> g = [1: 1]; //! expected 'List<int32>', found a map
+}
+
+void written()
+{
+    console.printLine("{Window { size = Size { width = 1 } }}");
+    Written value = .One;
+    console.printLine("{value}");
+    console.printLine("{make()}"); //! 'Point' cannot be written as text | struct Point : Formattable
+}
+
+void tests(Shape shape, int32 number)
+{
+    val isRound = shape is .Circle(half); //! the names behind '.Circle' could stand for nothing here
+    if (shape is .Circle(both) || shape is .Empty) {} //! could stand for nothing here
+    if (!(shape is .Named(name))) {} //! could stand for nothing here
+    if (shape is .Square) {} //! 'Shape' has no value named 'Square'
+    if (shape is .Circle(a, b)) {} //! 'Circle' holds
+    if (number is .Circle) {} //! 'int32'
+    if (shape is .Circle(radius)) { console.printLine("{radius}"); }
+    console.printLine("{radius}"); //! there is nothing named 'radius' here
+}

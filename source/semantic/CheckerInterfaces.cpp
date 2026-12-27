@@ -458,8 +458,21 @@ void Checker::addDefaults(TypeInfo& info)
             function->access = Access::Public;
             function->arguments = interface->arguments;
             info.methods[function->name].push_back(function);
+            if (interface->module->isLibrary && !info.module->isLibrary)
+            {
+                // Nothing in the program calls it by name, so what is wrong with it is reported at the type.
+                usePlaces[function] = {info.module, placeOfType(info), nullptr};
+            }
         }
     }
+}
+
+SourceRange Checker::placeOfType(const TypeInfo& info)
+{
+    const auto* structure = as<StructDecl>(info.origin);
+    const auto* enumeration = as<EnumDecl>(info.origin);
+    const Name name = structure != nullptr ? structure->name : enumeration != nullptr ? enumeration->name : Name{};
+    return name ? info.module->tree.source.tokens[name.token].range : SourceRange{};
 }
 
 Function* Checker::findImplementation(const TypeInfo& info, const Function& wanted)

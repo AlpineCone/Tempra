@@ -143,12 +143,31 @@ Definition Checker::definitionOf(const Field& field, const TypeInfo& info)
         .type = field.type};
 }
 
-void Checker::noteField(const Name& name, const Field& field, const TypeInfo& info)
+void Checker::noteField(const Name& name, const Field& field, const TypeInfo& info, bool isShort)
 {
-    if (noted != nullptr)
+    if (noted != nullptr && isShort)
+    {
+        const SourceRange range = rangeOf(name);
+        noted->shortFields[module].try_emplace(range.begin, NameUse{range, noted->define(definitionOf(field, info))});
+    }
+    else if (noted != nullptr)
     {
         noteUse(rangeOf(name), definitionOf(field, info));
     }
+}
+
+void Checker::noteParameter(SourceRange range, const Function& function, size_t index)
+{
+    // The use in the declaration has the place and the type. A generic function has more than one type.
+    const bool isDeclared = function.declaration != nullptr && index < function.declaration->parameters.size();
+    const std::string_view name = isDeclared ? function.declaration->parameters[index].name.text : function.parameters[index]->name;
+    const SourceRange place = isDeclared ? placeOf(name, function.module) : function.parameters[index]->range;
+    noteUse(range,
+        {.kind = NameKind::Parameter,
+            .name = std::string(name),
+            .module = function.module,
+            .range = place,
+            .type = index < function.parameters.size() ? function.parameters[index]->type : nullptr});
 }
 
 Definition Checker::definitionOf(const Variant& variant)

@@ -7,6 +7,16 @@
 - Ten [tutorials](tutorials/README.md) for beginners, each of which builds a real program: from splitting a bill to a website, a spreadsheet, a library and a game. Their steps are run whenever Tempra changes.
 - The [reference](reference.md) explains much more, with almost twice as many examples, and has a list of what the compiler says and what helps.
 
+**Language**
+
+- `public { ... }` and `internal { ... }` count for everything between the braces, so the word does not have to be in front of each declaration.
+- `if (shape is .Circle(radius))` asks for one value of an enum and names its data, without a whole `switch`.
+- `Point { x, y }` takes the variables `x` and `y` for the fields with these names.
+- `val (x, y) = point;` takes a struct apart.
+- Arguments can have names, as in `openWindow("Bricks", isFullScreen = true)`. This also leaves out defaults in the middle.
+- `["Ada": 36, "Bob": 41]` is a map.
+- A struct with `: Formattable` and no method `format` is written with its fields, such as `Point { x = 1, y = 2 }`.
+
 **Errors**
 
 - All messages of the compiler are new, about 700. They say what is wrong in plain words, show the code with the names from your program, and nearly always say what to write instead.

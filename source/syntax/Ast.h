@@ -22,11 +22,11 @@ namespace tempra
     X(FunctionType)                                                                                \
     /* expressions */                                                                              \
     X(NameExpr) X(ThisExpr) X(BaseExpr) X(LiteralExpr) X(VariantExpr) X(MemberExpr) X(IndexExpr)   \
-    X(SliceExpr) X(CallExpr) X(VarArgument) X(NewExpr) X(UnaryExpr) X(BinaryExpr) X(CatchExpr)     \
-    X(IfExpr) X(SwitchExpr) X(ArrayLiteral) X(ArrayFill) X(StructLiteral) X(LambdaExpr)            \
-    X(StructExpr) X(JumpExpr)                                                                      \
+    X(SliceExpr) X(CallExpr) X(VarArgument) X(NamedArgument) X(OmittedArgument) X(NewExpr)         \
+    X(UnaryExpr) X(BinaryExpr) X(CatchExpr) X(IfExpr) X(IsExpr) X(SwitchExpr) X(ArrayLiteral)      \
+    X(ArrayFill) X(StructLiteral) X(LambdaExpr) X(StructExpr) X(JumpExpr)                          \
     /* statements */                                                                               \
-    X(Block) X(LocalStmt) X(AssignStmt) X(CallStmt) X(IfStmt) X(WhileStmt) X(ForStmt)              \
+    X(Block) X(LocalStmt) X(TakeApartStmt) X(AssignStmt) X(CallStmt) X(IfStmt) X(WhileStmt) X(ForStmt)              \
     X(DeferStmt) X(DiscardStmt) X(UnsafeStmt) X(ComptimeStmt) X(AsmStmt)                           \
     /* declarations */                                                                             \
     X(ImportDecl) X(HeaderImportDecl) X(FunctionDecl) X(StructDecl) X(EnumDecl)                    \
@@ -213,6 +213,18 @@ struct VarArgument : NodeOf<NodeKind::VarArgument>
     Node* value = nullptr;
 };
 
+/// `width = 800` as an argument, for the parameter with that name.
+struct NamedArgument : NodeOf<NodeKind::NamedArgument>
+{
+    Name name;
+    Node* value = nullptr;
+};
+
+/// Stands for an argument that is not written, before one that is. The checker makes it.
+struct OmittedArgument : NodeOf<NodeKind::OmittedArgument>
+{
+};
+
 /// `new Node(1)`, `new [1, 2]` and `new [0; 10]`
 struct NewExpr : NodeOf<NodeKind::NewExpr>
 {
@@ -335,9 +347,18 @@ struct SwitchExpr : NodeOf<NodeKind::SwitchExpr>
     List<SwitchArm> arms;
 };
 
+/// `shape is .Circle(radius)`
+struct IsExpr : NodeOf<NodeKind::IsExpr>
+{
+    Node* subject = nullptr;
+    bool isTaken = false; ///< `own shape is .Circle(radius)`: the names get what is in it.
+    Pattern pattern; ///< Always a Variant.
+};
+
 struct ArrayLiteral : NodeOf<NodeKind::ArrayLiteral>
 {
     List<Node*> elements;
+    List<Node*> keys; ///< One for each element in `["Ada": 36]`. Else empty.
 };
 
 /// `[value; count]`
@@ -351,6 +372,7 @@ struct FieldValue
 {
     Name name;
     Node* value = nullptr;
+    bool isShort = false; ///< Only the name is written, and `value` is the variable with the same name.
 };
 
 struct StructLiteral : NodeOf<NodeKind::StructLiteral>
@@ -420,6 +442,14 @@ struct LocalStmt : NodeOf<NodeKind::LocalStmt>
     Node* type = nullptr; ///< Null when inferred.
     Name name;
     Node* value = nullptr; ///< Null if the value comes later.
+};
+
+/// `val (x, y) = point;`
+struct TakeApartStmt : NodeOf<NodeKind::TakeApartStmt>
+{
+    bool isMutable = false;
+    List<Name> names; ///< `_` for a field that is not needed.
+    Node* value = nullptr;
 };
 
 struct AssignStmt : NodeOf<NodeKind::AssignStmt>
@@ -531,6 +561,8 @@ struct Modifiers
     List<Attribute> attributes;
     Access access = Access::File;
     uint32_t accessToken = 0; ///< Only if one is written.
+    bool isFromBlock = false; ///< The access is the one of the block around it.
+    uint32_t startToken = 0; ///< The first one behind the attributes.
     MethodKind method = MethodKind::Plain;
     uint32_t methodToken = 0; ///< Only if one is written.
 };
@@ -679,6 +711,14 @@ struct ExternBlock : NodeOf<NodeKind::ExternBlock>
 {
     uint32_t language = 0; ///< The string token.
     List<Node*> members;
+};
+
+/// `public { ... }` or `internal { ... }`. What is in it belongs to the file, the type or the `extern`
+/// block around it, as if the word stood in front of each declaration.
+struct AccessBlock
+{
+    uint32_t firstToken = 0; ///< The word, with the '{' right behind it.
+    uint32_t endToken = 0; ///< The one after the '}'.
 };
 
 struct ComptimeDecl : NodeOf<NodeKind::ComptimeDecl>

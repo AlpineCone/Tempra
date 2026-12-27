@@ -133,6 +133,16 @@ int32 count() { return 1; } // Only for this file.
 public int32 countAll() { return count(); } // For everybody.
 ```
 
+`public { ... }` and `internal { ... }` open everything between the braces.
+
+```tempra
+public
+{
+    int32 one() { return 1; }
+    int32 two() { return 2; }
+}
+```
+
 ### unused
 
 Nothing uses this variable, import or value. That is a warning, as it often shows a mistake, such as a wrong name. If it is right, `_` instead of the name says so.
@@ -447,6 +457,8 @@ val greeting = string("Hello, {name}");
 ```
 
 A brace that belongs to the text is written twice, as in `"{{"`.
+
+A struct can stand in a text if it says so: `struct Point : Formattable`. It is written with all its fields, or as its own method `format` says.
 
 ### text-literal
 

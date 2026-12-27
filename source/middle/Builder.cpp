@@ -150,6 +150,7 @@ bool Builder::isCalm(const Expr& expr)
     case ExprKind::Closure:
     case ExprKind::Jump:
     case ExprKind::Never:
+    case ExprKind::Is:
     case ExprKind::Switch:
     case ExprKind::Try:
     case ExprKind::Catch:
@@ -523,6 +524,7 @@ void Builder::compute(const Place& target, const Expr& expr)
         break;
     }
     case ExprKind::Binary: binary(target, expr); break;
+    case ExprKind::Is:
     case ExprKind::And:
     case ExprKind::Or:
     {
@@ -605,13 +607,16 @@ void Builder::compute(const Place& target, const Expr& expr)
         const uint32_t yes = newBlock();
         const uint32_t no = newBlock();
         const uint32_t after = newBlock();
-        condition(*expr.a, yes, no);
-        for (const auto& [block, branch] : {std::pair(yes, expr.b), std::pair(no, expr.c)})
-        {
-            enter(block);
-            inScope([&] { into(target, *branch); });
-            jump(after);
-        }
+        const size_t depth = scopes.size();
+        push();
+        decide(*expr.a, yes, no, depth);
+        enter(yes);
+        into(target, *expr.b);
+        pop();
+        jump(after);
+        enter(no);
+        inScope([&] { into(target, *expr.c); });
+        jump(after);
         enter(after);
         break;
     }
@@ -674,8 +679,68 @@ void Builder::compute(const Place& target, const Expr& expr)
     }
 }
 
+bool Builder::hasNames(const Expr& expr)
+{
+    return expr.kind == ExprKind::Is || (expr.kind == ExprKind::And && (hasNames(*expr.a) || hasNames(*expr.b)));
+}
+
+void Builder::decide(const Expr& expr, uint32_t whenTrue, uint32_t whenFalse, size_t depth)
+{
+    if (!hasNames(expr) && scopes[depth].empty())
+    {
+        condition(expr, whenTrue, whenFalse);
+        return;
+    }
+    if (expr.kind == ExprKind::And)
+    {
+        const uint32_t second = newBlock();
+        decide(*expr.a, second, whenFalse, depth);
+        enter(second);
+        decide(*expr.b, whenTrue, whenFalse, depth);
+        return;
+    }
+    const uint32_t failed = newBlock();
+    if (expr.kind != ExprKind::Is)
+    {
+        condition(expr, whenTrue, failed);
+        enter(failed);
+        leave(depth, false);
+        jump(whenFalse);
+        return;
+    }
+    const Expr& subjectExpr = *expr.a;
+    const SwitchBranch& branch = expr.branches[0];
+    const Place subject = place(subjectExpr);
+    const Type* tagType = subjectExpr.type->enumeration->tag;
+    const Place number = fresh(tagType);
+    Value tag = value(ValueKind::Tag, tagType);
+    tag.place = subject;
+    assign(number, std::move(tag));
+    const uint32_t matched = newBlock();
+    here = expr.range;
+    finish(ExitKind::Switch, {matched, failed}, read(number));
+    graph->blocks[current].exit.numbers = {*branch.cases[0].low};
+    enter(failed);
+    leave(depth, false);
+    jump(whenFalse);
+    enter(matched);
+    bind(branch, subject, isPlace(subjectExpr) && subjectExpr.kind != ExprKind::Temporary);
+    jump(whenTrue);
+}
+
 void Builder::condition(const Expr& expr, uint32_t whenTrue, uint32_t whenFalse)
 {
+    if (hasNames(expr))
+    {
+        const uint32_t yes = newBlock();
+        const size_t depth = scopes.size();
+        push();
+        decide(expr, yes, whenFalse, depth);
+        enter(yes);
+        pop();
+        jump(whenTrue);
+        return;
+    }
     if (expr.kind == ExprKind::Unary && expr.unary == UnaryOperator::Not)
     {
         condition(*expr.a, whenFalse, whenTrue);
@@ -1511,7 +1576,7 @@ void Builder::statement(const Stmt& stmt)
 {
     const SourceRange outer = std::exchange(here, stmt.range);
     const uint32_t outerEnd = partEnd;
-    if (stmt.kind != StmtKind::Local)
+    if (stmt.kind != StmtKind::Local && stmt.kind != StmtKind::Group)
     {
         partEnd = stmt.range.end;
     }
@@ -1527,6 +1592,12 @@ void Builder::statement(const Stmt& stmt)
                 }
                 here = {std::max(stmt.range.begin, stmt.range.end - 1), stmt.range.end}; // The closing brace.
             });
+        break;
+    case StmtKind::Group:
+        for (const Stmt* each : stmt.statements)
+        {
+            statement(*each);
+        }
         break;
     case StmtKind::Local: localStatement(stmt); break;
     case StmtKind::Assign: assignStatement(stmt); break;
@@ -1655,9 +1726,12 @@ void Builder::ifStatement(const Stmt& first)
     {
         const uint32_t yes = newBlock();
         const uint32_t no = newBlock();
-        condition(*stmt->value, yes, no);
+        const size_t depth = scopes.size();
+        push();
+        decide(*stmt->value, yes, no, depth);
         enter(yes);
         statement(*stmt->body);
+        pop();
         jump(after);
         enter(no);
         stmt = stmt->elseBody;
@@ -1677,10 +1751,13 @@ void Builder::whileStatement(const Stmt& stmt)
     const uint32_t after = newBlock();
     jump(test);
     enter(test);
-    condition(*stmt.value, body, after);
-    loops.push_back({&stmt, test, after, scopes.size()});
+    const size_t depth = scopes.size();
+    push();
+    decide(*stmt.value, body, after, depth);
+    loops.push_back({&stmt, test, after, depth});
     enter(body);
     statement(*stmt.body);
+    pop();
     jump(test);
     loops.pop_back();
     enter(after);

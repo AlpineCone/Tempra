@@ -94,6 +94,10 @@ struct Walker
 
     void below(const VarArgument& node) { all(node.value); }
 
+    void below(const NamedArgument& node) { all(node.value); }
+
+    void below(const OmittedArgument&) {}
+
     void below(const NewExpr& node) { all(node.allocator, node.type, node.arguments, node.literal); }
 
     void below(const UnaryExpr& node) { all(node.operand); }
@@ -104,9 +108,21 @@ struct Walker
 
     void below(const IfExpr& node) { all(node.condition, node.thenValue, node.elseValue); }
 
+    void below(const IsExpr& node) { all(node.subject, node.pattern); }
+
     void below(const SwitchExpr& node) { all(node.subject, node.arms); }
 
-    void below(const ArrayLiteral& node) { all(node.elements); }
+    void below(const ArrayLiteral& node)
+    {
+        for (size_t i = 0; i < node.elements.size(); ++i)
+        {
+            if (!node.keys.empty())
+            {
+                one(node.keys[i]);
+            }
+            one(node.elements[i]);
+        }
+    }
 
     void below(const ArrayFill& node) { all(node.value, node.count); }
 
@@ -121,6 +137,8 @@ struct Walker
     void below(const Block& node) { all(node.statements); }
 
     void below(const LocalStmt& node) { all(node.type, node.value); }
+
+    void below(const TakeApartStmt& node) { all(node.value); }
 
     void below(const AssignStmt& node) { all(node.target, node.value); }
 
