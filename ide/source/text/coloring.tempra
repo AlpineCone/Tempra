@@ -334,4 +334,7 @@ test "colors"
     pieces.clear();
     expect(color("more */ int32", .Comment, .Tempra, var pieces) == .Code);
     expect(pieces[0].end == 7 && pieces[1].kind == .Type);
+    pieces.clear();
+    expect(color("a is .B; is = 1;", .Code, .Tempra, var pieces) == .Code);
+    expect(pieces[1].kind == .Keyword && pieces[2].kind == .EnumValue && pieces[3].kind == .Plain);
 }

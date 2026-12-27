@@ -261,7 +261,7 @@ void testMessages()
         {"val d = (int32) y;", statements, {"write 'cast<int32>(y)'"}},
         {"val p = Point { x: 1 }; f();", statements, {"separated by '='", "write 'x = ...'"}},
         {"val p = Point { 1 };", statements, {"name of the field"}},
-        {"val (int32 a, b) = c; f(;", statements, {"have no types", "'val (x, y) = point;'", "1:25"}},
+        {"val (int32 a, b) = c; f(;", statements, {"have no types", "'val (x, y) = point;'", "1:25"}, 2},
         {"val (a, b);", statements, {"expected '=', found ';'", "value to take apart"}},
         {"f(a = 1, b);", statements, {"without a name cannot follow one with a name"}},
         {"val a = [\"b\": 1, \"c\"];", statements, {"expected ':', found ']'", "behind each key"}},
