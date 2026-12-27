@@ -1,0 +1,530 @@
+// The page with the terminal, in which a shell runs.
+import app;
+import commands;
+import drawing.canvas;
+import drawing.shapes;
+import pages.bars;
+import std.files;
+import std.math;
+import std.paths;
+import terminal.screen;
+import terminal.terminal;
+import text.places;
+import theme;
+import views.panel;
+import views.widgets;
+import window;
+
+uint64 terminalNumber = widgets.numberOf("terminal");
+
+/// Whether the terminal gets what is typed.
+internal bool isInTerminal(this app.App editor)
+{
+    return editor.ui.focused == terminalNumber && editor.showsPanel && !editor.settings.folded.panel && editor.panel.page == .Terminal;
+}
+
+/// Shows the terminal and goes into it, or closes it and goes back to the code.
+internal void toggleTerminal(this var app.App editor)
+{
+    if (editor.isInTerminal())
+    {
+        editor.showsPanel = false;
+        editor.ui.focused = 0;
+        return;
+    }
+    editor.openPage(.Terminal);
+    editor.ui.focused = terminalNumber;
+}
+
+/// Takes over what the shell has written, and leaves the terminal if it is not visible any more.
+internal void takeTerminal(this var app.App editor)
+{
+    if (editor.ui.focused == terminalNumber && !editor.isInTerminal())
+    {
+        editor.ui.focused = 0;
+    }
+    if (editor.terminal == null)
+    {
+        return;
+    }
+    val hasNews = editor.terminal.takeNews();
+    if (hasNews)
+    {
+        editor.needsPicture = true;
+        editor.caretMovedAt = window.now();
+        // There can be more, which should not keep the window from being drawn.
+        editor.ui.drawAgainAt(window.now());
+    }
+    if (editor.terminal.isWaiting)
+    {
+        editor.ui.drawAgainAt(window.now() + 20);
+    }
+}
+
+internal void startTerminalAgain(this var app.App editor)
+{
+    // The page starts a new one, because it knows how large it is.
+    editor.terminal = null;
+    editor.terminalProblem = string("");
+    editor.openPage(.Terminal);
+    editor.ui.focused = terminalNumber;
+}
+
+// --------------------------------------------------------------------- keys
+
+/// Gives the program a key. Returns false if the editor should do something with it instead.
+internal bool pressInTerminal(this var app.App editor, window.Key key, window.Modifiers modifiers)
+{
+    editor.skipsLetter = false;
+    val isMac = target.system == .MacOs;
+    val chosen = editor.shortcuts.commandFor(commands.Combination { key = key, modifiers = modifiers });
+    if (chosen != null && chosen == .Terminal || editor.terminal == null)
+    {
+        return false;
+    }
+    val shown = &var editor.terminal;
+    if (shown.endedWith != null)
+    {
+        if (key == .Enter)
+        {
+            editor.startTerminalAgain();
+            return true;
+        }
+        return false;
+    }
+    val hasSelection = shown.selection != null;
+    if (modifiers.control)
+    {
+        // Programs in a terminal need most keys with Ctrl themselves, so these need Shift as well.
+        val isPlain = !modifiers.shift && !modifiers.alt;
+        val copies = if (isMac) isPlain else modifiers.shift || isPlain && hasSelection;
+        val pastes = if (isMac) isPlain else modifiers.shift || isPlain && target.system == .Windows;
+        if (key == .Letter('c') && copies)
+        {
+            editor.copyFromTerminal();
+            return true;
+        }
+        if (key == .Letter('v') && pastes)
+        {
+            shown.paste(window.copiedText());
+            return true;
+        }
+        if (isMac && key == .Letter('a') && isPlain)
+        {
+            shown.selectAll();
+            return true;
+        }
+    }
+    if (chosen != null && (isMac && modifiers.control || modifiers.control && modifiers.shift || key == .Tab && modifiers.control))
+    {
+        return false;
+    }
+    if (chosen != null && isFunction(key) && !shown.screen.isWhole)
+    {
+        return false; // F5 still runs the program.
+    }
+    if (modifiers.shift && !shown.screen.isWhole && (key == .PageUp || key == .PageDown))
+    {
+        val first = shown.firstLine();
+        val page = max(shown.screen.rows, 2) - 1;
+        shown.showFrom(if (key == .PageDown) first + page else if (first > page) first - page else 0);
+        return true;
+    }
+    // On a Mac, the command key is not the one that programs know as Ctrl.
+    val held = window.Modifiers { control = if (isMac) window.holdsControl() else modifiers.control, shift = modifiers.shift, alt = modifiers.alt };
+    val isLetter = switch (key)
+    {
+        .Letter(_) => true,
+        else => false,
+    };
+    if (isLetter && held.alt && (isMac || window.writesWithAlt()))
+    {
+        return true; // Such as '@' or '{' on many keyboards. The letter follows.
+    }
+    editor.skipsLetter = isLetter && held.alt;
+    shown.send(terminal.textOfKey(key, held, shown.screen.hasOtherArrows));
+    return true;
+}
+
+bool isFunction(window.Key key)
+{
+    return switch (key)
+    {
+        .Function(_) => true,
+        else => false,
+    };
+}
+
+internal void typeInTerminal(this var app.App editor, str typed)
+{
+    if (exchange(var editor.skipsLetter, false) || editor.terminal == null)
+    {
+        return;
+    }
+    editor.terminal.send(typed);
+}
+
+internal void copyFromTerminal(this var app.App editor)
+{
+    if (editor.terminal == null)
+    {
+        return;
+    }
+    val text = editor.terminal.selectedText();
+    if (!text.isEmpty)
+    {
+        window.copyText(text);
+        editor.terminal.selection = null;
+    }
+}
+
+/// Does a command of the menus that is about the terminal. Returns false if it is about something else.
+internal bool runInTerminal(this var app.App editor, commands.Command command)
+{
+    if (!editor.isInTerminal() || editor.terminal == null)
+    {
+        return false;
+    }
+    switch (command)
+    {
+        .Copy => editor.copyFromTerminal(),
+        .Paste => editor.terminal.paste(window.copiedText()),
+        .SelectAll => editor.terminal.selectAll(),
+        else => return false,
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------ drawing
+
+internal void showTerminal(this var app.App editor, shapes.Area area)
+{
+    val look = editor.ui.look;
+    editor.ui.screen.fill(area, look.theme.background);
+    var rest = area;
+    val bar = rest.takeRight(editor.ui.of(12));
+    _ = rest.takeLeft(editor.ui.of(10));
+    _ = rest.takeTop(editor.ui.of(4));
+    if (!editor.terminalProblem.isEmpty)
+    {
+        editor.ui.write(rest.takeTop(editor.ui.of(24)), editor.terminalProblem, look.theme.error);
+        return;
+    }
+    if (editor.terminal != null && editor.terminal.endedWith != null)
+    {
+        val message = "The shell has ended with {editor.terminal.endedWith ?? 0}. Press Enter to start it again.";
+        editor.ui.write(rest.takeBottom(editor.ui.of(24)), message, look.theme.faint);
+    }
+    val cell = Size { width = editor.ui.screen.widthOfCharacter('0', look.fixed), height = editor.ui.of(18) };
+    val columns = cast<usize>(max(rest.width / cell.width, 10));
+    val rows = cast<usize>(max(rest.height / cell.height, 1));
+    if (editor.terminal == null)
+    {
+        val folder = editor.folder();
+        editor.terminal = terminal.Terminal(folder, columns, rows, editor.compiler) catch (error)
+        {
+            editor.terminalProblem = "The shell cannot start: {error}";
+            return;
+        };
+    }
+    var shown = exchange(var editor.terminal, null) ?? return;
+    shown.resize(columns, rows);
+    editor.moveInTerminal(var shown, area, bar, rest, cell);
+    editor.drawTerminal(shown, rest, cell);
+    editor.terminal = shown;
+}
+
+/// How large a letter is.
+struct Size
+{
+    float32 width;
+    float32 height;
+}
+
+/// What the mouse does in the terminal.
+void moveInTerminal(this var app.App editor, var terminal.Terminal shown, shapes.Area area, shapes.Area bar, shapes.Area inside, Size cell)
+{
+    val whole = cast<float32>(shown.screen.lines.length) * cell.height;
+    val seen = cast<float32>(shown.screen.rows) * cell.height;
+    val before = cast<float32>(shown.firstLine() - shown.screen.forgotten) * cell.height;
+    val after = editor.ui.scrollBar(widgets.numberOf("terminalScroll"), bar, before, seen, whole);
+    if (after != before)
+    {
+        shown.showFrom(shown.screen.forgotten + cast<usize>((after / cell.height).round()));
+    }
+    if (editor.ui.isOver(area) && editor.ui.wheelY != 0)
+    {
+        shown.wheelRest += editor.ui.wheelY * 3;
+        val steps = shown.wheelRest.round();
+        shown.wheelRest -= steps;
+        val count = cast<usize>(steps.abs());
+        if (shown.screen.isWhole)
+        {
+            // Such programs have no lines above, but nearly all of them know these keys.
+            val key = terminal.textOfKey(if (steps > 0) .Up else .Down, window.Modifiers {}, shown.screen.hasOtherArrows);
+            for (_ in 0..count)
+            {
+                shown.send(key);
+            }
+        }
+        else
+        {
+            val first = shown.firstLine();
+            shown.showFrom(if (steps < 0) first + count else if (first > count) first - count else 0);
+        }
+    }
+
+    val touch = editor.ui.touch(terminalNumber, shapes.Area { x = area.x, y = area.y, width = area.width - bar.width, height = area.height });
+    editor.ui.name("Inside the terminal", inside);
+    if (touch.isOver)
+    {
+        editor.ui.pointerShape = .Text;
+    }
+    if (touch.isRightClicked)
+    {
+        editor.ui.focused = terminalNumber;
+        editor.openMenuFor(.InTerminal, "");
+    }
+    if (!touch.isHeld)
+    {
+        shown.pressedAt = null;
+        return;
+    }
+    editor.ui.focused = terminalNumber;
+    // Beyond the borders, the selection goes on above or below.
+    val row = ((editor.ui.pointer.y - inside.y) / cell.height).floor();
+    if (row < 0 && !touch.isPressed)
+    {
+        val first = shown.firstLine();
+        shown.showFrom(if (first > 0) first - 1 else 0);
+        editor.ui.drawAgainAt(window.now() + 40);
+    }
+    else if (row >= cast<float32>(shown.screen.rows) && !touch.isPressed)
+    {
+        shown.showFrom(shown.firstLine() + 1);
+        editor.ui.drawAgainAt(window.now() + 40);
+    }
+    val line = shown.firstLine() + cast<usize>(row.clamp(0, cast<float32>(shown.screen.rows - 1)));
+    val column = ((editor.ui.pointer.x - inside.x) / cell.width).clamp(0, cast<float32>(shown.screen.columns));
+    val spot = screen.Spot { line = line, column = cast<usize>(column.round()) };
+    val over = screen.Spot { line = line, column = cast<usize>(column.floor()) };
+    if (touch.isPressed)
+    {
+        shown.selection = null;
+        if (editor.ui.modifiers.control)
+        {
+            editor.openFromTerminal(shown, shown.screen.textOf(shown.screen.wordAt(over)));
+        }
+        else if (editor.ui.clicks == 2)
+        {
+            shown.selection = shown.screen.wordAt(over);
+        }
+        else if (editor.ui.clicks > 2)
+        {
+            shown.selection = screen.Stretch { start = screen.Spot { line = line, column = 0 }, end = screen.Spot { line = line, column = shown.screen.columns } };
+        }
+        else
+        {
+            shown.pressedAt = spot;
+        }
+        return;
+    }
+    val start = shown.pressedAt ?? return;
+    shown.selection = if (spot == start) null else if (spot.isBefore(start)) screen.Stretch { start = spot, end = start } else screen.Stretch { start = start, end = spot };
+}
+
+/// Opens a file that a program has named, such as in 'source/main.tempra:3:5'.
+void openFromTerminal(this var app.App editor, terminal.Terminal shown, str word)
+{
+    val name = terminal.withoutBrackets(word);
+    if (name.isEmpty)
+    {
+        return;
+    }
+    val start = places.Place { line = 0, column = 0 };
+    val whole = panel.Goal { path = paths.join(shown.folder, name), span = places.Span { start = start, end = start } };
+    val goal = panel.goalIn("{name}:", shown.folder) ?? whole;
+    if (files.isFile(goal.path))
+    {
+        editor.goTo(goal.path, goal.span);
+    }
+}
+
+void drawTerminal(this var app.App editor, terminal.Terminal shown, shapes.Area area, Size cell)
+{
+    val look = editor.ui.look;
+    val theme = &look.theme;
+    val written = &shown.screen;
+    val boldStyle = canvas.Style { face = .CodeBold, size = look.fixed.size };
+    val first = shown.firstLine();
+    val caret = written.caretSpot;
+    val isActive = editor.isInTerminal() && editor.isFocused && shown.endedWith == null;
+    val isCaretOn = written.showsCaret && shown.endedWith == null && (editor.ui.isBlinkOn || !isActive);
+    val thick = max(editor.ui.of(1), 1);
+    var ?shapes.Area typingArea = null;
+    val canvas = &var editor.ui.screen;
+    canvas.clip(area);
+    for (row in 0..written.rows)
+    {
+        val number = first + row;
+        val cells = written.lines[number - written.forgotten].cells.view();
+        var place = shapes.Area { x = area.x, y = area.y + cast<float32>(row) * cell.height, width = cell.width, height = cell.height };
+        val foot = canvas.lineIn(place, look.fixed);
+        // First what is behind the letters, because some of them are wider than their cell.
+        for (column, each in cells)
+        {
+            val fill = if (each.style & screen.reversed != 0) colorOf(each.color, *theme) ?? theme.text else colorOf(each.fill, *theme);
+            val isSelected = shown.selection != null && shown.selection.contains(screen.Spot { line = number, column = column });
+            val behind = if (isSelected) theme.selection else fill;
+            if (behind != null)
+            {
+                canvas.fill(place, behind);
+            }
+            place.x += cell.width;
+        }
+        place.x = area.x;
+        for (column, each in cells)
+        {
+            val isCaret = isCaretOn && number == caret.line && column == caret.column;
+            if (isCaret && isActive)
+            {
+                canvas.fill(place, theme.accent);
+            }
+            else if (isCaret)
+            {
+                canvas.fill(place, theme.accent);
+                canvas.fill(place.inside(thick), theme.background);
+            }
+            if (each.letter != ' ' && each.style & (screen.hidden | screen.secondHalf) == 0 || each.style & (screen.underlined | screen.crossedOut) != 0)
+            {
+                val usual = if (each.style & screen.reversed != 0) colorOf(each.fill, *theme) ?? theme.background else colorOf(each.color, *theme) ?? theme.text;
+                val color = if (isCaret && isActive) theme.onAccent else if (each.style & screen.faint != 0) usual.withAlpha(150) else usual;
+                if (!canvas.drawLines(each.letter, place, color))
+                {
+                    canvas.writeLetter(each.letter, place.x, foot, if (each.style & screen.bold != 0) boldStyle else look.fixed, color);
+                }
+                if (each.style & screen.underlined != 0)
+                {
+                    canvas.fill(shapes.Area { x = place.x, y = foot + 2 * thick, width = cell.width, height = thick }, color);
+                }
+                if (each.style & screen.crossedOut != 0)
+                {
+                    canvas.fill(shapes.Area { x = place.x, y = place.center.y.round(), width = cell.width, height = thick }, color);
+                }
+            }
+            if (number == caret.line && column == caret.column && isActive)
+            {
+                typingArea = place;
+            }
+            place.x += cell.width;
+        }
+    }
+    canvas.clip(null);
+    editor.ui.typingArea = typingArea ?? editor.ui.typingArea;
+}
+
+/// The color with a number, or null for the usual one.
+?shapes.Color colorOf(uint32 number, theme.Theme colors)
+{
+    if (number == 0)
+    {
+        return null;
+    }
+    if (number & screen.exact != 0)
+    {
+        return shapes.colorOf(number & 0xFF_FFFF);
+    }
+    val which = number & 0xFF;
+    if (which >= 232)
+    {
+        return shapes.colorOf((8 + (which - 232) * 10) * 0x01_0101);
+    }
+    if (which >= 16)
+    {
+        val levels = [cast<uint32>(0), 95, 135, 175, 215, 255];
+        val cube = which - 16;
+        return shapes.colorOf(levels[cube / 36] << 16 | levels[cube / 6 % 6] << 8 | levels[cube % 6]);
+    }
+    // The first ones belong to the colors of the editor, so that they can be read on its background.
+    val isLight = colors.isLight;
+    val color = switch (which & 7)
+    {
+        0 => if (which == 8) colors.faint else if (isLight) colors.text else colors.line,
+        1 => colors.error,
+        2 => colors.good,
+        3 => colors.warning,
+        4 => colors.function,
+        5 => colors.keyword,
+        6 => colors.typeName,
+        else => if (isLight) (if (which == 15) colors.line else colors.faint) else colors.text,
+    };
+    return if (which > 8 && which < 15) stronger(color, isLight) else color;
+}
+
+/// A color that stands out more from the background.
+shapes.Color stronger(shapes.Color color, bool isLight)
+{
+    val goal = cast<uint32>(if (isLight) 0 else 255);
+    return shapes.Color
+    {
+        red = cast<uint8>((cast<uint32>(color.red) * 3 + goal) / 4),
+        green = cast<uint8>((cast<uint32>(color.green) * 3 + goal) / 4),
+        blue = cast<uint8>((cast<uint32>(color.blue) * 3 + goal) / 4),
+    };
+}
+
+/// Draws letters that are lines or blocks without a gap to the next cell. Returns whether it is one of them.
+bool drawLines(this var canvas.Canvas canvas, char32 letter, shapes.Area place, shapes.Color color)
+{
+    if (letter < '─' || letter > '▟')
+    {
+        return false;
+    }
+    val eighth = place.height / 8;
+    if (letter >= '▁' && letter <= '█')
+    {
+        val height = (cast<float32>(cast<uint32>(letter) - 0x2580) * eighth).round();
+        canvas.fill(shapes.Area { x = place.x, y = place.bottom - height, width = place.width, height = height }, color);
+        return true;
+    }
+    if (letter == '▀')
+    {
+        canvas.fill(shapes.Area { x = place.x, y = place.y, width = place.width, height = (eighth * 4).round() }, color);
+        return true;
+    }
+    if (letter >= '░' && letter <= '▓')
+    {
+        canvas.fill(place, color.withAlpha(cast<uint8>((cast<uint32>(letter) - 0x2590) * 64)));
+        return true;
+    }
+    // Which sides the lines go to: 1 is left, 2 is right, 4 is up and 8 is down.
+    val sides = switch (letter)
+    {
+        '─', '━' => 3,
+        '│', '┃' => 12,
+        '┌', '┏', '╭' => 10,
+        '┐', '┓', '╮' => 9,
+        '└', '┗', '╰' => 6,
+        '┘', '┛', '╯' => 5,
+        '├', '┣' => 14,
+        '┤', '┫' => 13,
+        '┬', '┳' => 11,
+        '┴', '┻' => 7,
+        '┼', '╋' => 15,
+        else => return false,
+    };
+    val thick = max((place.width / 8).round(), 1);
+    val x = (place.x + (place.width - thick) / 2).round();
+    val y = (place.y + (place.height - thick) / 2).round();
+    if (sides & 3 != 0)
+    {
+        val from = if (sides & 1 != 0) place.x else x;
+        canvas.fill(shapes.Area { x = from, y = y, width = (if (sides & 2 != 0) place.right else x + thick) - from, height = thick }, color);
+    }
+    if (sides & 12 != 0)
+    {
+        val from = if (sides & 4 != 0) place.y else y;
+        canvas.fill(shapes.Area { x = x, y = from, width = thick, height = (if (sides & 8 != 0) place.bottom else y + thick) - from }, color);
+    }
+    return true;
+}

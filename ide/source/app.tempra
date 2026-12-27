@@ -12,6 +12,7 @@ import language.messages;
 import packages;
 import pages.dialogs;
 import pages.outputPage;
+import pages.terminalPage;
 import pages.popups;
 import pages.settingsPage;
 import programs;
@@ -28,6 +29,7 @@ import text.merging;
 import text.places;
 import text.searching;
 import text.snippets;
+import terminal.terminal;
 import theme;
 import views.field;
 import views.fileTree;
@@ -207,6 +209,9 @@ public struct App
     internal bool showsTree = true;
     internal bool needsReveal = false; // Whether the file that is visible has to be visible in the tree.
     internal panel.Panel panel = panel.Panel {};
+    internal ?terminal.Terminal terminal = null;
+    internal string terminalProblem = ""; // Why the shell could not start.
+    internal bool skipsLetter = false; // The terminal has got the letter that comes next, because it was a key with Alt.
     internal bool showsPanel = false;
     internal outputPage.State outputState = outputPage.State {};
     internal Map<string, List<messages.Problem>> problems = Map<string, List<messages.Problem>>();
@@ -897,7 +902,7 @@ public struct App
     {
         needsPicture = true;
         hover = null;
-        if (!canDo(command) || this.hasOutputFocus() && this.runInOutput(command))
+        if (!canDo(command) || this.hasOutputFocus() && this.runInOutput(command) || this.runInTerminal(command))
         {
             return;
         }
@@ -1017,6 +1022,7 @@ public struct App
                 showsPanel = !showsPanel;
                 settings.folded.panel = false;
             }
+            .Terminal => this.toggleTerminal(),
             .FoldFiles =>
             {
                 settings.folded.files = !showsTree || !settings.folded.files;
@@ -1085,6 +1091,17 @@ public struct App
         val hasHelp = hasFile && hasServerFor(views[current].file.language);
         val hasProject = !folders.isEmpty;
         val isStopped = session != null && session.isStopped;
+        if (this.isInTerminal() && terminal != null)
+        {
+            switch (command)
+            {
+                .Copy => return terminal.selection != null,
+                .Paste, .SelectAll => return true,
+                else =>
+                {
+                }
+            }
+        }
         return switch (command)
         {
             .Undo => isWritable && views[current].file.document.canUndo,
@@ -1122,6 +1139,7 @@ public struct App
         {
             .ToggleFiles => showsTree,
             .TogglePanel => showsPanel,
+            .Terminal => showsPanel && panel.page == .Terminal,
             .FoldFiles => showsTree && settings.folded.files,
             .FoldPanel => showsPanel && settings.folded.panel,
             .OnlyCode => (!showsTree || settings.folded.files) && (!showsPanel || settings.folded.panel),

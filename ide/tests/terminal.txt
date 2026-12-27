@@ -1,0 +1,35 @@
+# A shell in the panel at the bottom. Run it with tests/editor.sh.
+expect void main()
+key ctrl+`
+expectSeen Inside the terminal
+type echo "first $((40 + 2)) line"
+key enter
+expectTerminal first 42 line
+
+# What is typed goes to the program that runs, and comes back.
+type tempra --version
+key enter
+expectTerminal Tempra 0
+wait 300
+picture terminal.png
+
+# The shortcut leads back to the code, and the shell is still there.
+key ctrl+`
+expectGone Inside the terminal
+type // Written after the terminal
+expect // Written after the terminal
+key ctrl+`
+expectTerminal first 42 line
+
+# A shell that has ended starts again with Enter.
+type exit
+key enter
+expectTerminalEnded
+key enter
+expectTerminalGone first 42 line
+type echo "second $((40 + 3)) line"
+key enter
+expectTerminal second 43 line
+press Close this part
+expectGone Inside the terminal
+close

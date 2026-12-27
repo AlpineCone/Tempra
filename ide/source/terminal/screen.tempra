@@ -1,0 +1,1106 @@
+// What a terminal shows. Programs write letters and orders for the terminal in between, as xterm knows
+// them: to move the caret, to change colors, or to clear a part.
+
+/// How a cell looks besides its colors.
+public uint8 bold = 1;
+public uint8 faint = 2;
+public uint8 underlined = 4;
+public uint8 reversed = 8;
+public uint8 hidden = 16;
+public uint8 crossedOut = 32;
+/// The right half of a letter that is as wide as two.
+public uint8 secondHalf = 64;
+
+/// A color: 0 for the usual one, one of the 256 with a number, or an exact one.
+public uint32 numbered = 0x0100_0000;
+public uint32 exact = 0x0200_0000;
+
+public struct Cell
+{
+    public char32 letter = ' ';
+    public uint32 color = 0;
+    public uint32 fill = 0;
+    public uint8 style = 0;
+}
+
+public struct Line
+{
+    public List<Cell> cells = [];
+    public bool goesOn = false; // The next line is a part of this one, because there was no more room.
+
+    /// The letters of some columns, without the spaces at the end.
+    public string textOf(usize first, usize end)
+    {
+        var text = string("");
+        for (column in first..max(min(end, cells.length), first))
+        {
+            if (cells[column].style & secondHalf == 0)
+            {
+                text.appendCharacter(cells[column].letter);
+            }
+        }
+        return if (goesOn && end >= cells.length) text else string(text.trimEnd());
+    }
+}
+
+/// A place in everything that was written, also in what has left the screen.
+public struct Spot
+{
+    public usize line;
+    public usize column;
+
+    public bool isBefore(Spot other)
+    {
+        return line < other.line || line == other.line && column < other.column;
+    }
+}
+
+/// Everything between two places. The end does not belong to it.
+public struct Stretch
+{
+    public Spot start;
+    public Spot end;
+
+    public bool contains(Spot place)
+    {
+        return !place.isBefore(start) && place.isBefore(end);
+    }
+}
+
+struct Caret
+{
+    usize column = 0;
+    usize row = 0;
+    Cell pen = Cell {}; // The colors for the next letter.
+    bool drawsLines = false; // Small letters stand for lines and corners.
+}
+
+enum State
+{
+    Letters,
+    Order, // After Escape.
+    Control, // After Escape and '['.
+    Name, // After Escape and ']', until a bell or 'Escape \'.
+    NameEnd,
+    Skipped, // One letter that does not matter.
+    LettersForLines, // The letter says which ones '(' chooses.
+}
+
+/// How many lines are kept that have left the screen.
+usize keptLines = 10000;
+
+public struct Screen
+{
+    public usize columns;
+    public usize rows;
+    /// Everything that is kept. The last 'rows' of them are the screen.
+    public List<Line> lines = [];
+    /// How many lines are not kept anymore. Places count them as well.
+    public usize forgotten = 0;
+    /// What the terminal answers to questions of the program. It has to be sent, and then cleared.
+    public string answers = "";
+    public bool showsCaret = true;
+    /// Whether the arrow keys have to be sent in the other way that programs can ask for.
+    public bool hasOtherArrows = false;
+    /// Whether the program wants to know where a pasted text begins and ends.
+    public bool marksPasted = false;
+    /// Whether a program such as an editor has the whole screen for itself.
+    public bool isWhole => aside != null;
+
+    Caret caret = Caret {};
+    Caret kept = Caret {}; // Where a program can go back to.
+    bool isFull = false; // The last column is written, so the next letter starts a line.
+    bool wraps = true;
+    bool inserts = false;
+    usize top = 0; // The rows that move when there is no more room, up to 'bottom'.
+    usize bottom;
+    /// The usual lines, while a program has the screen for itself.
+    ?List<Line> aside = null;
+    Caret caretAside = Caret {};
+
+    State state = .Letters;
+    List<int32> numbers = []; // Of an order.
+    List<bool> belongs = []; // Whether a number stands behind a ':', and so belongs to the one before.
+    char8 mark = ' '; // In front of the numbers, such as '?'.
+    char8 between = ' '; // Behind them, such as '!'.
+    uint32 unfinished = 0; // A letter of several bytes.
+    int32 missing = 0; // How many bytes of it are still to come.
+    char32 last = ' ';
+
+    public this(usize columns, usize rows)
+    {
+        this.columns = max(columns, 2);
+        this.rows = max(rows, 1);
+        bottom = this.rows;
+        for (_ in 0..this.rows)
+        {
+            lines.add(emptyLine(this.columns, 0));
+        }
+    }
+
+    /// Where the next letter goes.
+    public Spot caretSpot => Spot { line = forgotten + first + caret.row, column = min(caret.column, columns - 1) };
+
+    /// The first line of the screen in 'lines'.
+    public usize first => lines.length - rows;
+
+    // ------------------------------------------------------------- the size
+
+    public void resize(usize newColumns, usize newRows) var
+    {
+        val wantedColumns = max(newColumns, 2);
+        val wantedRows = max(newRows, 1);
+        if (wantedColumns == columns && wantedRows == rows)
+        {
+            return;
+        }
+        caret.row = fit(var lines, rows, caret.row, wantedColumns, wantedRows, !isWhole);
+        if (isWhole)
+        {
+            var others = exchange(var aside, null) ?? return;
+            caretAside.row = fit(var others, rows, caretAside.row, wantedColumns, wantedRows, true);
+            aside = others;
+        }
+        columns = wantedColumns;
+        rows = wantedRows;
+        caret.column = min(caret.column, columns - 1);
+        kept.column = min(kept.column, columns - 1);
+        kept.row = min(kept.row, rows - 1);
+        isFull = false;
+        top = 0;
+        bottom = rows;
+    }
+
+    // -------------------------------------------------------- what is written
+
+    public void write([]uint8 bytes) var
+    {
+        for (byte in bytes)
+        {
+            take(byte);
+        }
+    }
+
+    void take(uint8 byte) var
+    {
+        if (missing > 0)
+        {
+            if (byte & 0xC0 == 0x80)
+            {
+                unfinished = unfinished << 6 | cast<uint32>(byte & 0x3F);
+                missing -= 1;
+                if (missing == 0)
+                {
+                    put(characterOf(unfinished));
+                }
+                return;
+            }
+            missing = 0;
+            put('\u{FFFD}');
+        }
+        if (state == .Name || state == .NameEnd)
+        {
+            // The name of the window and the like are not shown.
+            val ends = byte == 7 || state == .NameEnd;
+            state = if (ends) .Letters else if (byte == 27) .NameEnd else .Name;
+            return;
+        }
+        if (byte < 32)
+        {
+            // These also count in the middle of an order.
+            control(byte);
+            return;
+        }
+        val letter = cast<char8>(byte);
+        switch (state)
+        {
+            .Letters => takeLetter(byte),
+            .Order => takeOrder(letter),
+            .Control => takeControl(letter),
+            .LettersForLines =>
+            {
+                caret.drawsLines = letter == '0';
+                state = .Letters;
+            }
+            else => state = .Letters,
+        }
+    }
+
+    void takeLetter(uint8 byte) var
+    {
+        if (byte < 127)
+        {
+            put(if (caret.drawsLines) lineLetter(byte) else cast<char32>(byte));
+        }
+        else if (byte >= 0xF0 && byte < 0xF8)
+        {
+            unfinished = byte & 7;
+            missing = 3;
+        }
+        else if (byte >= 0xE0 && byte < 0xF0)
+        {
+            unfinished = byte & 15;
+            missing = 2;
+        }
+        else if (byte >= 0xC2 && byte < 0xE0)
+        {
+            unfinished = byte & 31;
+            missing = 1;
+        }
+        else if (byte != 127)
+        {
+            put('\u{FFFD}');
+        }
+    }
+
+    void control(uint8 byte) var
+    {
+        switch (byte)
+        {
+            8 =>
+            {
+                caret.column = if (caret.column > 0) caret.column - 1 else 0;
+                isFull = false;
+            }
+            9 =>
+            {
+                caret.column = min((caret.column / 8 + 1) * 8, columns - 1);
+                isFull = false;
+            }
+            10, 11, 12 => lineDown(),
+            13 =>
+            {
+                caret.column = 0;
+                isFull = false;
+            }
+            24, 26 => state = .Letters,
+            27 => state = .Order,
+            else =>
+            {
+            }
+        }
+    }
+
+    void takeOrder(char8 letter) var
+    {
+        state = .Letters;
+        switch (letter)
+        {
+            '[' =>
+            {
+                state = .Control;
+                numbers.clear();
+                belongs.clear();
+                mark = ' ';
+                between = ' ';
+            }
+            ']', 'P', '_', '^', 'X' => state = .Name,
+            '(' => state = .LettersForLines,
+            ')', '*', '+', '#', '%', ' ' => state = .Skipped,
+            '7' => kept = caret,
+            '8' => goBack(),
+            'D' => lineDown(),
+            'E' =>
+            {
+                caret.column = 0;
+                lineDown();
+            }
+            'M' => lineUp(),
+            'c' => reset(),
+            else =>
+            {
+            }
+        }
+    }
+
+    void takeControl(char8 letter) var
+    {
+        if (letter.isDigit())
+        {
+            if (numbers.isEmpty)
+            {
+                startNumber(false);
+            }
+            val index = numbers.length - 1;
+            numbers[index] = min(max(numbers[index], 0) * 10 + cast<int32>(cast<uint8>(letter) - 48), 99999);
+        }
+        else if (letter == ';' || letter == ':')
+        {
+            if (numbers.isEmpty)
+            {
+                startNumber(false);
+            }
+            startNumber(letter == ':');
+        }
+        else if (letter >= '<' && letter <= '?')
+        {
+            mark = letter;
+        }
+        else if (letter < '@')
+        {
+            between = letter;
+        }
+        else
+        {
+            state = .Letters;
+            if (between == ' ')
+            {
+                obey(letter);
+            }
+            else if (between == '!' && letter == 'p')
+            {
+                resetModes();
+            }
+        }
+    }
+
+    void startNumber(bool belongsToLast) var
+    {
+        if (numbers.length < 32)
+        {
+            numbers.add(-1);
+            belongs.add(belongsToLast);
+        }
+    }
+
+    /// A number of an order, or what it means if it is not there or 0.
+    usize numberAt(usize index, usize usual)
+    {
+        val number = if (index < numbers.length) numbers[index] else 0;
+        return if (number > 0) cast<usize>(number) else usual;
+    }
+
+    void obey(char8 letter) var
+    {
+        if (mark == '?')
+        {
+            if (letter == 'h' || letter == 'l')
+            {
+                for (index in 0..numbers.length)
+                {
+                    setPrivateMode(numbers[index], letter == 'h');
+                }
+            }
+            return;
+        }
+        if (mark == '>' && letter == 'c')
+        {
+            answers.append("\x1B[>0;0;0c");
+            return;
+        }
+        if (mark != ' ')
+        {
+            return;
+        }
+        val count = numberAt(0, 1);
+        switch (letter)
+        {
+            'A' => moveTo(if (caret.row > count) caret.row - count else 0, caret.column),
+            'B', 'e' => moveTo(caret.row + count, caret.column),
+            'C', 'a' => moveTo(caret.row, caret.column + count),
+            'D' => moveTo(caret.row, if (caret.column > count) caret.column - count else 0),
+            'E' => moveTo(caret.row + count, 0),
+            'F' => moveTo(if (caret.row > count) caret.row - count else 0, 0),
+            'G', '`' => moveTo(caret.row, count - 1),
+            'd' => moveTo(count - 1, caret.column),
+            'H', 'f' => moveTo(count - 1, numberAt(1, 1) - 1),
+            'J' => clearScreen(numberAt(0, 0)),
+            'K' => clearLine(numberAt(0, 0)),
+            'L' => insertLines(count),
+            'M' => removeLines(count),
+            'P' => removeLetters(count),
+            '@' => insertLetters(count),
+            'X' => clearCells(caret.row, caret.column, caret.column + count),
+            'S' => scrollUp(count),
+            'T' => scrollDown(top, count),
+            'b' =>
+            {
+                for (_ in 0..min(count, columns * rows))
+                {
+                    put(last);
+                }
+            }
+            'm' => changePen(),
+            'r' =>
+            {
+                val newTop = numberAt(0, 1) - 1;
+                val newBottom = min(numberAt(1, rows), rows);
+                if (newTop + 1 < newBottom)
+                {
+                    top = newTop;
+                    bottom = newBottom;
+                    moveTo(0, 0);
+                }
+            }
+            'h', 'l' =>
+            {
+                if (numberAt(0, 0) == 4)
+                {
+                    inserts = letter == 'h';
+                }
+            }
+            's' => kept = caret,
+            'u' => goBack(),
+            'n' =>
+            {
+                switch (numberAt(0, 0))
+                {
+                    5 => answers.append("\x1B[0n"),
+                    6 => answers.append("\x1B[{caret.row + 1};{caret.column + 1}R"),
+                    else =>
+                    {
+                    }
+                }
+            }
+            'c' => answers.append("\x1B[?62;22c"),
+            else =>
+            {
+            }
+        }
+    }
+
+    void setPrivateMode(int32 number, bool isOn) var
+    {
+        switch (number)
+        {
+            1 => hasOtherArrows = isOn,
+            7 => wraps = isOn,
+            25 => showsCaret = isOn,
+            47, 1047 => setWhole(isOn),
+            1048 =>
+            {
+                if (isOn)
+                {
+                    kept = caret;
+                }
+                else
+                {
+                    goBack();
+                }
+            }
+            1049 =>
+            {
+                if (isOn == isWhole)
+                {
+                    return;
+                }
+                if (isOn)
+                {
+                    caretAside = caret;
+                }
+                setWhole(isOn);
+                if (!isOn)
+                {
+                    caret = caretAside;
+                    caret.column = min(caret.column, columns - 1);
+                }
+            }
+            2004 => marksPasted = isOn,
+            else =>
+            {
+            }
+        }
+    }
+
+    /// Gives a program the whole screen, or brings back what was there before.
+    void setWhole(bool isOn) var
+    {
+        if (isOn == isWhole)
+        {
+            return;
+        }
+        isFull = false;
+        top = 0;
+        bottom = rows;
+        if (isOn)
+        {
+            // Places keep their numbers, because they count from the first line that is kept.
+            var fresh = List<Line>();
+            for (_ in 0..rows)
+            {
+                fresh.add(emptyLine(columns, 0));
+            }
+            aside = exchange(var lines, fresh);
+        }
+        else
+        {
+            lines = exchange(var aside, null) ?? return;
+        }
+    }
+
+    void goBack() var
+    {
+        caret = kept;
+        caret.row = min(caret.row, rows - 1);
+        caret.column = min(caret.column, columns - 1);
+        isFull = false;
+    }
+
+    void resetModes() var
+    {
+        hasOtherArrows = false;
+        showsCaret = true;
+        wraps = true;
+        inserts = false;
+        top = 0;
+        bottom = rows;
+        caret.pen = Cell {};
+        caret.drawsLines = false;
+    }
+
+    void reset() var
+    {
+        setWhole(false);
+        resetModes();
+        marksPasted = false;
+        clearScreen(2);
+        moveTo(0, 0);
+        kept = caret;
+    }
+
+    void moveTo(usize row, usize column) var
+    {
+        caret.row = min(row, rows - 1);
+        caret.column = min(column, columns - 1);
+        isFull = false;
+    }
+
+    // ---------------------------------------------------------------- colors
+
+    void changePen() var
+    {
+        if (numbers.isEmpty)
+        {
+            caret.pen = Cell {};
+        }
+        var usize index = 0;
+        while (index < numbers.length)
+        {
+            val number = max(numbers[index], 0);
+            index += 1;
+            // What belongs to it, such as '4:3' for a line in waves.
+            val start = index;
+            while (index < numbers.length && belongs[index])
+            {
+                index += 1;
+            }
+            switch (number)
+            {
+                0 => caret.pen = Cell {},
+                1 => caret.pen.style |= bold,
+                2 => caret.pen.style |= faint,
+                4 =>
+                {
+                    val isNone = index > start && numbers[start] == 0;
+                    caret.pen.style = if (isNone) caret.pen.style & ~underlined else caret.pen.style | underlined;
+                }
+                7 => caret.pen.style |= reversed,
+                8 => caret.pen.style |= hidden,
+                9 => caret.pen.style |= crossedOut,
+                21 => caret.pen.style |= underlined,
+                22 => caret.pen.style &= ~(bold | faint),
+                24 => caret.pen.style &= ~underlined,
+                27 => caret.pen.style &= ~reversed,
+                28 => caret.pen.style &= ~hidden,
+                29 => caret.pen.style &= ~crossedOut,
+                30..=37 => caret.pen.color = numbered | cast<uint32>(number - 30),
+                39 => caret.pen.color = 0,
+                40..=47 => caret.pen.fill = numbered | cast<uint32>(number - 40),
+                49 => caret.pen.fill = 0,
+                90..=97 => caret.pen.color = numbered | cast<uint32>(number - 82),
+                100..=107 => caret.pen.fill = numbered | cast<uint32>(number - 92),
+                38, 48, 58 =>
+                {
+                    // Either '38:2::255:0:0' or '38;2;255;0;0'.
+                    val isTogether = index > start;
+                    var place = start;
+                    val kind = numberAt(place, 0);
+                    place += 1;
+                    if (isTogether && kind == 2 && index - start > 4)
+                    {
+                        place += 1;
+                    }
+                    var ?uint32 found = null;
+                    if (kind == 5)
+                    {
+                        found = numbered | cast<uint32>(min(numberAt(place, 0), 255));
+                        place += 1;
+                    }
+                    else if (kind == 2)
+                    {
+                        val red = cast<uint32>(min(numberAt(place, 0), 255));
+                        val green = cast<uint32>(min(numberAt(place + 1, 0), 255));
+                        val blue = cast<uint32>(min(numberAt(place + 2, 0), 255));
+                        found = exact | red << 16 | green << 8 | blue;
+                        place += 3;
+                    }
+                    index = if (isTogether) index else place;
+                    if (number == 38)
+                    {
+                        caret.pen.color = found ?? caret.pen.color;
+                    }
+                    else if (number == 48)
+                    {
+                        caret.pen.fill = found ?? caret.pen.fill;
+                    }
+                }
+                else =>
+                {
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- letters
+
+    void put(char32 letter) var
+    {
+        val width = widthOf(letter);
+        if (width == 0)
+        {
+            return; // Accents that belong to the letter before.
+        }
+        if (isFull && wraps || width == 2 && caret.column + 1 >= columns)
+        {
+            lines[first + caret.row].goesOn = true;
+            caret.column = 0;
+            lineDown();
+        }
+        isFull = false;
+        if (inserts)
+        {
+            insertLetters(width);
+        }
+        val line = &var lines[first + caret.row];
+        var cell = caret.pen;
+        cell.letter = letter;
+        line.cells[caret.column] = cell;
+        if (width == 2)
+        {
+            cell.letter = ' ';
+            cell.style |= secondHalf;
+            line.cells[caret.column + 1] = cell;
+        }
+        last = letter;
+        caret.column += width;
+        if (caret.column >= columns)
+        {
+            caret.column = columns - 1;
+            isFull = true;
+        }
+    }
+
+    void clearCells(usize row, usize start, usize end) var
+    {
+        val line = &var lines[first + row];
+        for (column in min(start, columns)..max(min(end, columns), min(start, columns)))
+        {
+            line.cells[column] = Cell { fill = caret.pen.fill };
+        }
+        if (end >= columns)
+        {
+            line.goesOn = false;
+        }
+    }
+
+    void clearLine(usize what) var
+    {
+        isFull = false;
+        clearCells(caret.row, if (what == 0) caret.column else 0, if (what == 1) caret.column + 1 else columns);
+    }
+
+    void clearScreen(usize what) var
+    {
+        if (what == 3)
+        {
+            // Also what has left the screen.
+            forgotten += first;
+            lines.removeRange(0, first);
+            return;
+        }
+        if (what != 2)
+        {
+            clearLine(what);
+        }
+        for (row in 0..rows)
+        {
+            if (what == 2 || what == 0 && row > caret.row || what == 1 && row < caret.row)
+            {
+                clearCells(row, 0, columns);
+            }
+        }
+    }
+
+    void insertLetters(usize count) var
+    {
+        val line = &var lines[first + caret.row];
+        var column = columns;
+        while (column > caret.column)
+        {
+            column -= 1;
+            line.cells[column] = if (column >= caret.column + count) line.cells[column - count] else Cell { fill = caret.pen.fill };
+        }
+    }
+
+    void removeLetters(usize count) var
+    {
+        isFull = false;
+        val line = &var lines[first + caret.row];
+        for (column in caret.column..columns)
+        {
+            line.cells[column] = if (column + count < columns) line.cells[column + count] else Cell { fill = caret.pen.fill };
+        }
+    }
+
+    // ----------------------------------------------------------------- lines
+
+    void lineDown() var
+    {
+        isFull = false;
+        if (caret.row + 1 == bottom)
+        {
+            scrollUp(1);
+        }
+        else
+        {
+            caret.row = min(caret.row + 1, rows - 1);
+        }
+    }
+
+    void lineUp() var
+    {
+        isFull = false;
+        if (caret.row == top)
+        {
+            scrollDown(top, 1);
+        }
+        else
+        {
+            caret.row = if (caret.row > 0) caret.row - 1 else 0;
+        }
+    }
+
+    /// Moves the lines up. What leaves the screen at its top is kept, unless a program has it for itself.
+    void scrollUp(usize count) var
+    {
+        for (_ in 0..min(count, bottom - top))
+        {
+            val added = emptyLine(columns, caret.pen.fill);
+            if (top > 0 || isWhole)
+            {
+                _ = lines.removeAt(first + top);
+                lines.insert(lines.length + 1 - rows + bottom - 1, added);
+                continue;
+            }
+            // The rows below 'bottom' stay where they are on the screen.
+            lines.insert(first + bottom, added);
+            if (lines.length > keptLines + 1000 + rows)
+            {
+                lines.removeRange(0, 1000);
+                forgotten += 1000;
+            }
+        }
+    }
+
+    void scrollDown(usize from, usize count) var
+    {
+        for (_ in 0..min(count, bottom - from))
+        {
+            _ = lines.removeAt(first + bottom - 1);
+            lines.insert(lines.length + 1 - rows + from, emptyLine(columns, caret.pen.fill));
+        }
+    }
+
+    void insertLines(usize count) var
+    {
+        if (caret.row >= top && caret.row < bottom)
+        {
+            scrollDown(caret.row, count);
+            moveTo(caret.row, 0);
+        }
+    }
+
+    void removeLines(usize count) var
+    {
+        if (caret.row < top || caret.row >= bottom)
+        {
+            return;
+        }
+        for (_ in 0..min(count, bottom - caret.row))
+        {
+            _ = lines.removeAt(first + caret.row);
+            lines.insert(lines.length + 1 - rows + bottom - 1, emptyLine(columns, caret.pen.fill));
+        }
+        moveTo(caret.row, 0);
+    }
+
+    // ------------------------------------------------------------- selecting
+
+    /// The text between two places, in lines as they were written.
+    public string textOf(Stretch place)
+    {
+        var text = string("");
+        val from = max(place.start.line, forgotten) - forgotten;
+        val to = max(place.end.line, forgotten) - forgotten;
+        for (index in from..min(to + 1, lines.length))
+        {
+            val line = &lines[index];
+            val firstColumn = if (index + forgotten == place.start.line) place.start.column else 0;
+            val isLast = index + forgotten == place.end.line;
+            text.append(line.textOf(firstColumn, if (isLast) place.end.column else line.cells.length));
+            if (!isLast && !line.goesOn)
+            {
+                text.append("\n");
+            }
+        }
+        return text;
+    }
+
+    /// The word around a place, up to the next space.
+    public Stretch wordAt(Spot place)
+    {
+        val line = &lines[max(place.line, forgotten) - forgotten];
+        var start = min(place.column, line.cells.length - 1);
+        var end = start;
+        while (start > 0 && line.cells[start - 1].letter != ' ')
+        {
+            start -= 1;
+        }
+        while (end < line.cells.length && line.cells[end].letter != ' ')
+        {
+            end += 1;
+        }
+        return Stretch { start = Spot { line = place.line, column = start }, end = Spot { line = place.line, column = end } };
+    }
+
+    /// Whether a line that is kept has this text.
+    public bool contains(str wanted)
+    {
+        val end = Spot { line = forgotten + lines.length - 1, column = columns };
+        return textOf(Stretch { start = Spot { line = forgotten, column = 0 }, end = end }).contains(wanted);
+    }
+}
+
+Line emptyLine(usize columns, uint32 fill)
+{
+    var line = Line {};
+    line.cells.reserve(columns);
+    for (_ in 0..columns)
+    {
+        line.cells.add(Cell { fill = fill });
+    }
+    return line;
+}
+
+/// Gives lines another size. Returns the row of the caret after that.
+usize fit(var List<Line> lines, usize rows, usize caretRow, usize newColumns, usize newRows, bool keepsLines)
+{
+    for (var line in lines)
+    {
+        while (line.cells.length > newColumns)
+        {
+            _ = line.cells.removeLast();
+        }
+        while (line.cells.length < newColumns)
+        {
+            line.cells.add(Cell {});
+        }
+    }
+    var line = lines.length - rows + caretRow;
+    // Empty rows below the caret go first. The others leave the screen at its top.
+    var spare = if (rows > newRows) rows - newRows else 0;
+    while (spare > 0 && lines.length > line + 1 && isEmpty(lines[lines.length - 1]))
+    {
+        _ = lines.removeLast();
+        spare -= 1;
+    }
+    while (lines.length < newRows)
+    {
+        lines.add(emptyLine(newColumns, 0));
+    }
+    if (!keepsLines)
+    {
+        while (lines.length > newRows)
+        {
+            _ = lines.removeAt(0);
+            line = if (line > 0) line - 1 else 0;
+        }
+    }
+    val first = lines.length - newRows;
+    return if (line > first) min(line - first, newRows - 1) else 0;
+}
+
+bool isEmpty(Line line)
+{
+    return !line.cells.any((cell) => cell.letter != ' ' || cell.fill != 0);
+}
+
+/// What a small letter stands for when a program draws lines with them.
+char32 lineLetter(uint8 byte)
+{
+    return switch (cast<char8>(byte))
+    {
+        'j' => '┘',
+        'k' => '┐',
+        'l' => '┌',
+        'm' => '└',
+        'n' => '┼',
+        'q' => '─',
+        't' => '├',
+        'u' => '┤',
+        'v' => '┴',
+        'w' => '┬',
+        'x' => '│',
+        'a' => '▒',
+        '`' => '◆',
+        'f' => '°',
+        'g' => '±',
+        '~' => '·',
+        else => cast<char32>(byte),
+    };
+}
+
+/// The letter with a number, or the sign for a mistake if there is none.
+char32 characterOf(uint32 number)
+{
+    val isWrong = number > 0x10FFFF || number >= 0xD800 && number < 0xE000;
+    return if (isWrong) '\u{FFFD}' else cast<char32>(number);
+}
+
+/// How many columns a letter takes. Those of East Asia and small pictures take two.
+usize widthOf(char32 letter)
+{
+    val number = cast<uint32>(letter);
+    if (number < 0x300)
+    {
+        return 1;
+    }
+    for (each in none)
+    {
+        if (number >= each[0] && number <= each[1])
+        {
+            return 0;
+        }
+    }
+    for (each in wide)
+    {
+        if (number >= each[0] && number <= each[1])
+        {
+            return 2;
+        }
+    }
+    return 1;
+}
+
+[][2]uint32 none = [[0x300, 0x36F], [0x1AB0, 0x1AFF], [0x200B, 0x200F], [0x20D0, 0x20FF], [0xFE00, 0xFE0F]];
+[][2]uint32 wide = [
+    [0x1100, 0x115F], [0x2E80, 0x303E], [0x3041, 0xA4CF], [0xAC00, 0xD7A3], [0xF900, 0xFAFF], [0xFE30, 0xFE6F], [0xFF00, 0xFF60],
+    [0xFFE0, 0xFFE6], [0x1F300, 0x1F64F], [0x1F900, 0x1F9FF], [0x20000, 0x3FFFD],
+];
+
+// ------------------------------------------------------------------- tests
+
+/// The rows of a screen, with '|' between them.
+string shown(Screen screen)
+{
+    var text = string("");
+    for (row in 0..screen.rows)
+    {
+        text.append(if (row > 0) "|" else "");
+        text.append(screen.lines[screen.first + row].textOf(0, screen.columns));
+    }
+    return text;
+}
+
+Screen screenAfter(str written, usize columns = 10, usize rows = 3)
+{
+    var screen = Screen(columns, rows);
+    screen.write(written.bytes());
+    return screen;
+}
+
+test "letters and lines"
+{
+    expect(shown(screenAfter("ab\r\ncd\x08x\te")) == "ab|cx      e|");
+    // A full line goes on in the next one, but only when another letter comes.
+    expect(shown(screenAfter("0123456789")) == "0123456789||");
+    val long = screenAfter("0123456789ab");
+    expect(shown(long) == "0123456789|ab|" && long.contains("9ab"));
+    val moved = screenAfter("1\r\n2\r\n3\r\n4\r\n5");
+    expect(shown(moved) == "3|4|5" && moved.lines.length == 5 && moved.contains("1\n2\n3"));
+}
+
+test "letters of several bytes"
+{
+    val screen = screenAfter("é→日x\u{301}y");
+    expect(shown(screen) == "é→日xy||" && screen.caretSpot.column == 6);
+    var broken = Screen(10, 1);
+    List<uint8> bytes = [0xC3, 0x41, 0xFF, 0x42];
+    broken.write(bytes);
+    expect(shown(broken) == "\u{FFFD}A\u{FFFD}B");
+}
+
+test "moving and clearing"
+{
+    expect(shown(screenAfter("abc\x1B[2;3Hx\x1B[Ay\x1B[3;1Hz")) == "abcy|  x|z");
+    expect(shown(screenAfter("abcdef\x1B[3D\x1B[K")) == "abc||");
+    expect(shown(screenAfter("abc\r\ndef\x1B[2J\x1B[Hx")) == "x||");
+    expect(shown(screenAfter("abcdef\x1B[1;2H\x1B[2P")) == "adef||");
+    expect(shown(screenAfter("abc\x1B[1;2H\x1B[2@")) == "a  bc||");
+    expect(shown(screenAfter("1\r\n2\r\n3\x1B[2;1H\x1B[L")) == "1||2");
+    expect(shown(screenAfter("1\r\n2\r\n3\x1B[1;1H\x1B[M")) == "2|3|");
+    expect(shown(screenAfter("1\r\n2\x1B[H\x1BMx")) == "x|1|2");
+}
+
+test "a part that moves"
+{
+    // The last row stays, as in a program with a line of its own at the end.
+    val screen = screenAfter("\x1B[3;1Hend\x1B[1;2r1\r\n2\r\n3\r\n4");
+    expect(shown(screen) == "3|4|end" && screen.contains("1\n2\n3"));
+    expect(shown(screenAfter("top\x1B[2;3r\x1B[2;1H1\r\n2\r\n3")) == "top|2|3");
+}
+
+test "colors"
+{
+    val screen = screenAfter("\x1B[1;31ma\x1B[0;44mb\x1B[38;2;1;2;3mc\x1B[38;5;200;4md\x1B[4:0;38:2::9:8:7me\x1B[mf");
+    val cells = &screen.lines[0].cells;
+    expect(cells[0].color == numbered | 1 && cells[0].style == bold);
+    expect(cells[1].color == 0 && cells[1].fill == numbered | 4 && cells[1].style == 0);
+    expect(cells[2].color == exact | 0x010203 && cells[3].color == numbered | 200 && cells[3].style == underlined);
+    expect(cells[4].color == exact | 0x090807 && cells[4].style == 0 && cells[5] == Cell { letter = 'f' });
+}
+
+test "a program that has the screen for itself"
+{
+    var screen = screenAfter("one\r\ntwo\x1B[?1049h\x1B[Hedit");
+    expect(screen.isWhole && shown(screen) == "edit||");
+    screen.resize(12, 4);
+    screen.write("\x1B[?1049l!".bytes());
+    expect(!screen.isWhole && shown(screen) == "one|two!||");
+}
+
+test "questions and names"
+{
+    val screen = screenAfter("ab\x1B[6n\x1B[c\x1B]0;a name\x07c\x1B]8;;x\x1B\\d\x1B(0qx\x1B(Bq");
+    expect(screen.answers == "\x1B[1;3R\x1B[?62;22c" && shown(screen) == "abcd─│q||");
+}
+
+test "another size"
+{
+    var screen = screenAfter("1\r\n2\r\n3");
+    screen.resize(5, 2);
+    expect(shown(screen) == "2|3" && screen.caretSpot == Spot { line = 2, column = 1 });
+    screen.resize(5, 4);
+    expect(shown(screen) == "1|2|3|" && screen.caretSpot.line == 2);
+    // Empty rows at the end go first.
+    var fresh = screenAfter("$");
+    fresh.resize(10, 1);
+    expect(shown(fresh) == "$" && fresh.lines.length == 1);
+}
+
+test "selecting"
+{
+    val screen = screenAfter("cd /a/b x");
+    val word = screen.wordAt(Spot { line = 0, column = 4 });
+    expect(screen.textOf(word) == "/a/b" && word.contains(Spot { line = 0, column = 3 }) && !word.contains(Spot { line = 0, column = 7 }));
+}

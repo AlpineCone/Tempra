@@ -10,6 +10,7 @@ import packages;
 import input;
 import language.addresses;
 import pages.dialogs;
+import pages.terminalPage;
 import picture;
 import play;
 import programs;
@@ -77,6 +78,7 @@ import workspace;
         }
         editor.takeAnswers();
         editor.takeOutput();
+        editor.takeTerminal();
         editor.takeDebugger();
         editor.takeFound();
         editor.takePackages();

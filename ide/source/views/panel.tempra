@@ -10,6 +10,7 @@ public enum Page
 {
     Problems,
     Output,
+    Terminal, // It is not in the panel itself, too.
     Debug, // Variables and functions, which are not in the panel itself.
     Uses,
     Search,
@@ -20,6 +21,7 @@ public enum Page
         {
             .Problems => "Problems",
             .Output => "Output",
+            .Terminal => "Terminal",
             .Debug => "Debugger",
             .Uses => "Uses",
             .Search => "Search",

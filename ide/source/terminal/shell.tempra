@@ -1,0 +1,517 @@
+// A shell that runs in a terminal of this editor, as in every other terminal: on Linux and macOS with
+// two ends of a pseudo terminal, and on Windows with a pseudo console.
+import std.files;
+import std.paths;
+import std.processes;
+import std.system;
+import std.threads;
+import std.time;
+import window;
+
+public type StartError = system.SystemError;
+
+extern "C"
+{
+    int32 posix_openpt(int32 flags);
+    int32 grantpt(int32 file);
+    int32 unlockpt(int32 file);
+    ?raw *char8 ptsname(int32 file);
+    int32 open(raw *char8 path, int32 flags, ...);
+    int32 close(int32 file);
+    int32 dup(int32 file);
+    int32 dup2(int32 file, int32 place);
+    int32 fcntl(int32 file, int32 command, ...);
+    int32 ioctl(int32 file, usize request, ...);
+    int32 poll(raw *var Waiting files, usize count, int32 milliseconds);
+    isize read(int32 file, raw *var void buffer, usize size);
+    @name("write")
+    isize writeInC(int32 file, raw *void data, usize size);
+    int32 fork();
+    int32 setsid();
+    int32 chdir(raw *char8 folder);
+    int32 setenv(raw *char8 name, raw *char8 value, int32 replaces);
+    int32 unsetenv(raw *char8 name);
+    int32 execvp(raw *char8 program, raw *?raw *char8 arguments);
+    int32 waitpid(int32 process, raw *var int32 status, int32 options);
+    int32 kill(int32 process, int32 number);
+    isize signal(int32 number, isize action);
+    never _exit(int32 code);
+
+    // Of Windows
+    int32 CreatePipe(raw *var isize readEnd, raw *var isize writeEnd, ?raw *void security, uint32 size);
+    int32 CreatePseudoConsole(uint32 size, isize input, isize output, uint32 flags, raw *var isize console);
+    int32 ResizePseudoConsole(isize console, uint32 size);
+    void ClosePseudoConsole(isize console);
+    int32 InitializeProcThreadAttributeList(?raw *var void list, uint32 count, uint32 flags, raw *var usize size);
+    int32 UpdateProcThreadAttribute(raw *var void list, uint32 flags, usize attribute, isize value, usize size, ?raw *void before, ?raw *void given);
+    int32 CreateProcessW(?raw *char16 program, raw *var char16 command, ?raw *void security, ?raw *void threadSecurity,
+        int32 inheritsHandles, uint32 flags, ?raw *void environment, ?raw *char16 folder, raw *void start, raw *var void result);
+    int32 SetEnvironmentVariableW(raw *char16 name, raw *char16 value);
+    uint32 WaitForSingleObject(isize handle, uint32 milliseconds);
+    int32 GetExitCodeProcess(isize handle, raw *var uint32 code);
+    int32 CloseHandle(isize handle);
+}
+
+/// A file that `poll` waits for.
+extern struct Waiting
+{
+    int32 file;
+    int16 wanted;
+    int16 found = 0;
+}
+
+/// STARTUPINFOEXW of Windows.
+extern struct StartForConsole
+{
+    [13]uint64 numbers = [0; 13];
+    raw *void list; // Has the console in it.
+}
+
+bool isMac = target.system == .MacOs;
+int32 forBoth = 2; // To read and to write.
+int32 withoutControl = if (isMac) 0x20000 else 0x100;
+int32 withoutWaiting = if (isMac) 4 else 0x800;
+int32 mustWait = if (isMac) 35 else 11;
+usize takesControl = if (isMac) 0x2000_7461 else 0x540E;
+usize hasSize = if (isMac) 0x8008_7467 else 0x5414;
+
+public enum News
+{
+    Written(List<uint8> bytes),
+    Ended(int32 code),
+}
+
+/// What was written by the shell that the editor shows, and not read yet.
+struct Inbox
+{
+    uint32 shell = 0; // Only what comes from this one is kept.
+    uint32 count = 0; // How many shells there have been.
+    List<News> news = [];
+}
+
+threads.Locked<Inbox> inbox = threads.Locked<Inbox>(Inbox {});
+
+/// Keeps something for the editor. Waits while there is a lot already, so that a program that never stops
+/// writing does not fill the memory.
+void tell(uint32 shell, own News news)
+{
+    var ?News place = news;
+    while (true)
+    {
+        var bool isDone = false;
+        inbox.use((var inbox) =>
+        {
+            isDone = inbox.shell != shell;
+            if (!isDone && inbox.news.length < 64)
+            {
+                inbox.news.add(exchange(var place, null) ?? return);
+                isDone = true;
+            }
+        });
+        if (isDone)
+        {
+            window.wake();
+            return;
+        }
+        time.sleep(time.milliseconds(1));
+    }
+}
+
+/// A shell that runs. When this value ends, the shell and what it has started end, too.
+public struct Shell
+{
+    uint32 number;
+    /// Where what is typed goes: the end of the pseudo terminal, or of a pipe to the console.
+    ?files.File input = null;
+    isize handle = 0; // The process, or the console on Windows.
+    string waiting = ""; // What the shell could not take yet.
+
+    public StartError!this(str folder, usize columns, usize rows, str compiler)
+    {
+        var uint32 given = 0;
+        inbox.use((var inbox) =>
+        {
+            inbox.count += 1;
+            given = inbox.count;
+            inbox.shell = given;
+            inbox.news.clear();
+        });
+        number = given;
+        val command = usualShell();
+        comptime if (target.system == .Windows)
+        {
+            try startOnWindows(command, folder, columns, rows, compiler);
+        }
+        else
+        {
+            try startWithFork(command, folder, columns, rows, compiler);
+        }
+    }
+
+    ~this()
+    {
+        val ended = number;
+        inbox.use((var inbox) =>
+        {
+            // Nobody reads any more, and whoever writes must not wait for that.
+            inbox.shell = if (inbox.shell == ended) 0 else inbox.shell;
+        });
+        comptime if (target.system == .Windows)
+        {
+            if (handle != 0)
+            {
+                unsafe ClosePseudoConsole(handle);
+            }
+        }
+        else
+        {
+            if (handle != 0)
+            {
+                // The shell passes it on to what it has started.
+                _ = unsafe kill(-cast<int32>(handle), 1);
+                _ = unsafe kill(cast<int32>(handle), 1);
+            }
+        }
+    }
+
+    /// Says that the shell has ended by itself, so nothing has to end it.
+    public void hasEnded() var
+    {
+        comptime if (target.system != .Windows)
+        {
+            handle = 0;
+        }
+    }
+
+    /// The next thing that the shell or one of its programs has written, or that it has ended.
+    public ?News next()
+    {
+        val wanted = number;
+        var ?News result = null;
+        inbox.use((var inbox) =>
+        {
+            if (inbox.shell == wanted && !inbox.news.isEmpty)
+            {
+                result = inbox.news.removeAt(0);
+            }
+        });
+        return result;
+    }
+
+    /// Gives the shell what was typed.
+    public void write(str text) var
+    {
+        waiting.append(text);
+        send();
+    }
+
+    /// Whether something waits because a program does not read.
+    public bool isWaiting => !waiting.isEmpty;
+
+    /// Gives the shell what has waited, as much as it takes now.
+    public void send() var
+    {
+        if (input == null || waiting.isEmpty)
+        {
+            return;
+        }
+        comptime if (target.system == .Windows)
+        {
+            input.writeText(waiting) catch (_)
+            {
+            }
+            waiting = string("");
+        }
+        else
+        {
+            val file = cast<int32>(input.systemHandle);
+            while (!waiting.isEmpty)
+            {
+                val count = unsafe writeInC(file, waiting.view().pointer, waiting.length);
+                if (count > 0)
+                {
+                    waiting = string(waiting[cast<usize>(count)..]);
+                }
+                else if (count == 0 || !system.wasInterrupted())
+                {
+                    waiting = if (system.lastErrorNumber() == mustWait) exchange(var waiting, string("")) else string("");
+                    return;
+                }
+            }
+        }
+    }
+
+    public void resize(usize columns, usize rows) var
+    {
+        comptime if (target.system == .Windows)
+        {
+            _ = unsafe ResizePseudoConsole(handle, sizeForWindows(columns, rows));
+        }
+        else
+        {
+            if (input != null)
+            {
+                val size = [cast<uint16>(rows), cast<uint16>(columns), 0, 0];
+                _ = unsafe ioctl(cast<int32>(input.systemHandle), hasSize, &size[0]);
+            }
+        }
+    }
+
+    // ------------------------------------------------------ Linux and macOS
+
+    StartError!void startWithFork([]string command, str folder, usize columns, usize rows, str compiler) var
+    {
+        val file = unsafe posix_openpt(forBoth | withoutControl);
+        if (file < 0)
+        {
+            fail system.lastError();
+        }
+        input = unsafe files.File(file);
+        _ = unsafe fcntl(file, 2, cast<int32>(1)); // Other programs do not get it.
+        if (unsafe grantpt(file) != 0 || unsafe unlockpt(file) != 0)
+        {
+            fail system.lastError();
+        }
+        val otherEnd = try system.CText(unsafe system.textFromC(ptsname(file) ?? fail system.lastError()));
+        resize(columns, rows);
+
+        // After 'fork' only few functions may be called, so everything is made before.
+        var arguments = List<system.CText>();
+        var pointers = List<?raw *char8>();
+        for (argument in command)
+        {
+            arguments.add(try system.CText(argument));
+            pointers.add(arguments[arguments.length - 1].pointer);
+        }
+        pointers.add(null);
+        val program = arguments[0].pointer;
+        val list = pointers.view().pointer;
+        val folderInC = try system.CText(folder);
+        var variables = List<system.CText>(); // A name, its value, the next name, and so on.
+        for (text in ["TERM", "xterm-256color", "COLORTERM", "truecolor", "TERM_PROGRAM", "TempraEditor", "PATH", pathWith(compiler)])
+        {
+            variables.add(try system.CText(text));
+        }
+        if (["LC_ALL", "LC_CTYPE", "LANG"].all((name) => (processes.environment(name) ?? string("")).isEmpty))
+        {
+            // Programs that are started from a desktop do not always know that letters are in UTF-8.
+            variables.add(try system.CText("LC_CTYPE"));
+            variables.add(try system.CText(if (isMac) "UTF-8" else "C.UTF-8"));
+        }
+        val columnsName = try system.CText("COLUMNS");
+        val linesName = try system.CText("LINES");
+
+        val process = unsafe fork();
+        if (process == 0)
+        {
+            unsafe
+            {
+                for (each in 1..32)
+                {
+                    // The editor may ignore some signals, which programs would take over.
+                    _ = signal(each, 0);
+                }
+                _ = setsid();
+                val screen = open(otherEnd.pointer, forBoth);
+                _ = ioctl(screen, takesControl, cast<int32>(0));
+                _ = dup2(screen, 0);
+                _ = dup2(screen, 1);
+                _ = dup2(screen, 2);
+                if (screen > 2)
+                {
+                    _ = close(screen);
+                }
+                for (index in 0..variables.length / 2)
+                {
+                    _ = setenv(variables[index * 2].pointer, variables[index * 2 + 1].pointer, 1);
+                }
+                _ = unsetenv(columnsName.pointer);
+                _ = unsetenv(linesName.pointer);
+                _ = chdir(folderInC.pointer);
+                _ = execvp(program, list);
+                _exit(127);
+            }
+        }
+        if (process < 0)
+        {
+            fail system.lastError();
+        }
+        handle = process;
+        val copy = unsafe dup(file);
+        if (copy < 0)
+        {
+            fail system.lastError();
+        }
+        _ = unsafe fcntl(copy, 2, cast<int32>(1));
+        // A program that reads nothing must not stop the editor. This counts for both.
+        _ = unsafe fcntl(file, 4, withoutWaiting | forBoth);
+        val given = number;
+        val reader = try threads.start(own () => readFromTerminal(given, process, copy));
+        reader.detach();
+    }
+
+    // -------------------------------------------------------------- Windows
+
+    StartError!void startOnWindows([]string command, str folder, usize columns, usize rows, str compiler) var
+    {
+        var [4]isize ends = [0; 4];
+        if (unsafe CreatePipe(&var ends[0], &var ends[1], null, 0) == 0 || unsafe CreatePipe(&var ends[2], &var ends[3], null, 0) == 0)
+        {
+            fail system.lastError();
+        }
+        input = unsafe files.File(ends[1]);
+        val output = ends[2];
+        val result = unsafe CreatePseudoConsole(sizeForWindows(columns, rows), ends[0], ends[3], 0, &var handle);
+        // The console has its own copies of these.
+        _ = unsafe CloseHandle(ends[0]);
+        _ = unsafe CloseHandle(ends[3]);
+        if (result != 0)
+        {
+            handle = 0;
+            fail .NotFound;
+        }
+        var [32]uint64 list = [0; 32];
+        var usize listSize = 256;
+        if (unsafe InitializeProcThreadAttributeList(&var list, 1, 0, &var listSize) == 0
+            || unsafe UpdateProcThreadAttribute(&var list, 0, 0x20016, handle, 8, null, null) == 0)
+        {
+            fail system.lastError();
+        }
+        var start = StartForConsole { list = &list };
+        start.numbers[0] = 112; // The size of all this.
+        start.numbers[7] = cast<uint64>(0x100) << 32; // Without this, it would get the output of the editor.
+        val pathName = try system.WideText("PATH");
+        val path = try system.WideText(pathWith(compiler));
+        _ = unsafe SetEnvironmentVariableW(pathName.pointer, path.pointer);
+        var line = try system.WideText(command[0]);
+        val folderForWindows = try system.WideText(folder.replace("/", "\\"));
+        var [3]isize process = [0; 3];
+        if (unsafe CreateProcessW(null, line.varPointer(), null, null, 0, 0x80000, null, folderForWindows.pointer, &start, &var process) == 0)
+        {
+            fail system.lastError();
+        }
+        _ = unsafe CloseHandle(process[1]);
+        val given = number;
+        val program = process[0];
+        val reader = try threads.start(own () => readFromConsole(given, output));
+        reader.detach();
+        val waiter = try threads.start(own () => waitForEnd(given, program));
+        waiter.detach();
+    }
+}
+
+/// The shell of the person, and what it is started with.
+List<string> usualShell()
+{
+    comptime if (target.system == .Windows)
+    {
+        return [string("powershell.exe -NoLogo")];
+    }
+    else
+    {
+        val chosen = processes.environment("SHELL") ?? string("");
+        for (path in [chosen.view(), "/bin/bash", "/bin/zsh"])
+        {
+            if (path != "" && files.isFile(path))
+            {
+                // On macOS, programs with windows do not know the folders of the person's programs. The shell
+                // reads them at a login.
+                var List<string> command = [string(path)];
+                if (isMac)
+                {
+                    command.add(string("-l"));
+                }
+                return command;
+            }
+        }
+        return [string("/bin/sh")];
+    }
+}
+
+/// The folders of programs, with that of the compiler at the end if it is not there yet.
+string pathWith(str compiler)
+{
+    val path = processes.environment("PATH") ?? string("");
+    val folder = string(paths.folder(compiler));
+    val separator = if (target.system == .Windows) ";" else ":";
+    val native = if (target.system == .Windows) folder.replace("/", "\\") else folder;
+    return if (native == "" || "{separator}{path}{separator}".contains("{separator}{native}{separator}")) path else "{path}{separator}{native}";
+}
+
+uint32 sizeForWindows(usize columns, usize rows)
+{
+    return cast<uint32>(rows) << 16 | cast<uint32>(columns);
+}
+
+/// Reads what the shell and its programs write, until the shell has ended.
+void readFromTerminal(uint32 shell, int32 process, int32 file)
+{
+    defer { _ = unsafe close(file); }
+    var [16384]uint8 chunk = [0; 16384];
+    var int32 status = 0;
+    var bool isOver = false;
+    while (true)
+    {
+        var waiting = Waiting { file = file, wanted = 1 };
+        val found = unsafe poll(&var waiting, 1, if (isOver) 0 else 1000);
+        if (found > 0)
+        {
+            val count = unsafe read(file, &var chunk, chunk.length);
+            if (count > 0)
+            {
+                tell(shell, .Written(copyOf(chunk[..cast<usize>(count)])));
+                continue;
+            }
+            val isLater = count < 0 && (system.wasInterrupted() || system.lastErrorNumber() == mustWait);
+            if (isLater)
+            {
+                time.sleep(time.milliseconds(2)); // For systems whose 'poll' knows nothing about terminals.
+                continue;
+            }
+            // Everyone who could write is gone.
+            while (!isOver && unsafe waitpid(process, &var status, 0) < 0 && system.wasInterrupted())
+            {
+            }
+            break;
+        }
+        if (isOver)
+        {
+            break;
+        }
+        // Something in the background can keep the terminal open after the shell has ended.
+        isOver = unsafe waitpid(process, &var status, 1) == process;
+    }
+    val number = status & 0x7F;
+    tell(shell, .Ended(if (number == 0) status >> 8 & 0xFF else 128 + number));
+}
+
+void readFromConsole(uint32 shell, isize output)
+{
+    var from = unsafe files.File(output);
+    var [16384]uint8 chunk = [0; 16384];
+    while (true)
+    {
+        val count = from.read(&var chunk[..]) catch (_) 0;
+        if (count == 0)
+        {
+            return;
+        }
+        tell(shell, .Written(copyOf(chunk[..count])));
+    }
+}
+
+void waitForEnd(uint32 shell, isize process)
+{
+    var uint32 code = 0;
+    _ = unsafe WaitForSingleObject(process, 0xFFFF_FFFF);
+    _ = unsafe GetExitCodeProcess(process, &var code);
+    _ = unsafe CloseHandle(process);
+    tell(shell, .Ended(truncate<int32>(code)));
+}
+
+List<uint8> copyOf([]uint8 bytes)
+{
+    var result = List<uint8>();
+    result.addAll(bytes);
+    return result;
+}

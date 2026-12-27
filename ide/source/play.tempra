@@ -12,6 +12,7 @@
 //     line 7                   next to the number of this line, for a breakpoint
 //     hold 100 200             moves the mouse to a point
 //     pressAt 100 200          the same with a click
+//     controlAt 100 200        a click with Ctrl
 //     drag 230 300 400 300     presses at the first point and lets go at the second one
 //     wheel 230 300 -3         turns the wheel there, down below 0
 //     selectOutput some text   pulls the mouse over this text in the output
@@ -20,6 +21,9 @@
 //     picture /tmp/name.png
 //     expect some text         in the visible file, where \n is the end of a line
 //     expectOutput some text   in a line of a program or the compiler
+//     expectTerminal some text in the terminal
+//     expectTerminalGone some text
+//     expectTerminalEnded      the shell of the terminal
 //     expectSuggestion name    is the chosen one
 //     expectProblems 2
 //     expectStop 7             the debugger is at this line
@@ -154,6 +158,13 @@ public struct Player
             {
                 val place = pointFrom(rest);
                 click(var editor, shapes.Area { x = place.x, y = place.y, width = 0, height = 0 }, .Left);
+            }
+            "controlAt" =>
+            {
+                val place = pointFrom(rest);
+                _ = editor.handle(.Press(place, .Left, 1, window.Modifiers { control = true }));
+                editor.draw();
+                _ = editor.handle(.Release(place, .Left));
             }
             "drag" =>
             {
@@ -300,6 +311,9 @@ bool isTrue(str what, str wanted, app.App editor)
             }
             return false;
         }
+        "expectTerminal" => return editor.terminal != null && editor.terminal.screen.contains(wanted),
+        "expectTerminalGone" => return editor.terminal != null && !editor.terminal.screen.contains(wanted),
+        "expectTerminalEnded" => return editor.terminal != null && editor.terminal.endedWith != null,
         "expectSuggestion" =>
         {
             val chosen = editor.suggestions.chosen();

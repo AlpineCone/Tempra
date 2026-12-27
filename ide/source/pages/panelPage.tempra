@@ -4,6 +4,7 @@ import drawing.icons;
 import drawing.shapes;
 import pages.debuggerPage;
 import pages.outputPage;
+import pages.terminalPage;
 import programs;
 import std.math;
 import std.paths;
@@ -34,6 +35,7 @@ internal void showPanel(this var app.App editor, shapes.Area area)
             editor.panel.problems = content;
         }
         .Output => editor.showOutput(rest),
+        .Terminal => editor.showTerminal(rest),
         .Debug => editor.showDebugger(rest),
         .Uses =>
         {
@@ -65,7 +67,7 @@ void showTitles(this var app.App editor, shapes.Area area)
     var rest = area;
     editor.ui.screen.fill(rest.takeBottom(1), colors.line);
     _ = rest.takeLeft(editor.ui.of(8));
-    for (index, page in [panel.Page.Problems, .Output, .Debug, .Uses, .Search])
+    for (index, page in [panel.Page.Problems, .Output, .Terminal, .Debug, .Uses, .Search])
     {
         val count = if (page == .Problems) editor.panel.problems.items.length else 0;
         val title = if (count > 0) "{page.title()}  {count}" else string(page.title());
@@ -82,6 +84,10 @@ void showTitles(this var app.App editor, shapes.Area area)
         if (touch.isClicked)
         {
             editor.openPage(page);
+            if (page == .Terminal && !editor.isInTerminal())
+            {
+                editor.toggleTerminal();
+            }
         }
     }
     val size = editor.ui.of(28);
@@ -95,6 +101,14 @@ void showTitles(this var app.App editor, shapes.Area area)
     if (editor.ui.iconButton(widgets.numberOf("foldPanel"), widgets.inMiddle(rest.takeRight(size), size), if (isFolded) .Up else .Down, hint, 14))
     {
         editor.settings.folded.panel = !isFolded;
+    }
+    if (!isFolded && editor.panel.page == .Terminal)
+    {
+        if (editor.ui.iconButton(widgets.numberOf("startTerminalAgain"), widgets.inMiddle(rest.takeRight(size), size), .Refresh, "End the shell and start another one", 14))
+        {
+            editor.startTerminalAgain();
+        }
+        return;
     }
     if (isFolded || editor.panel.page != .Output || editor.panel.output.items.isEmpty)
     {
