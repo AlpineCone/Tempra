@@ -15,6 +15,7 @@
 - The arrow keys and Enter work in every menu, and Left and Right go to the next one.
 - Tabs that do not fit scroll with the wheel and with two arrows, and the chosen one is always visible. The projects on the start page scroll too, and the bar of the suggestions can be dragged.
 - The mouse selects text in *Output*: a double click takes a word, a third one the line, and `Shift` with a click makes it longer. `Ctrl+C` or the right mouse button copies it, and `Ctrl+A` selects everything. If you have scrolled up or are selecting something, new lines no longer move the text away.
+- Buttons are as wide as their text in every size and font. In some sizes, those of the lower part ended in `…`, as in `Out…`.
 - In a small window, the buttons at the top, the bar that finds text, the search in all files and the settings take less room, so that nothing is cut off.
 
 ## 0.1.1

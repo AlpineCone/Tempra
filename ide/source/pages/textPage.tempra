@@ -195,7 +195,12 @@ void showFindBar(this var app.App editor, shapes.Area area)
     }
     val before = editor.finder.wanted.content.clone();
     // Without much room, icons take the place of words.
-    val isNarrow = area.width < editor.ui.of(800);
+    var needed = editor.ui.of(420); // For the field, the number of what was found, and the last button.
+    for (title in ["Next", "Previous", "Aa", "Words", "In all files", if (editor.finder.replaces) "" else "Replace…"])
+    {
+        needed += if (title == "") 0 else editor.ui.buttonWidth(title, false) + editor.ui.of(6);
+    }
+    val isNarrow = area.width < needed;
     val fieldWidth = min(editor.ui.of(260), (area.width * 0.32).round());
     val field = widgets.inMiddle(row.takeLeft(fieldWidth), editor.ui.of(27));
     if (editor.ui.textField(widgets.numberOf("find"), field, var editor.finder.wanted, "Find in this file"))

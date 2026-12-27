@@ -89,11 +89,40 @@ void useUsualSubject(this var app.App editor)
     }
 }
 
+/// How much room these buttons need with their names.
+float32 widthOfProgramButtons(this app.App editor)
+{
+    var titles = List<string>();
+    if (editor.session != null)
+    {
+        titles.add(string("Stop"));
+        titles.add(string("Continue"));
+    }
+    else
+    {
+        for (command in [commands.Command.Run, .Debug, .Test])
+        {
+            titles.add(string(commands.entryOf(command).title));
+        }
+        titles.add("Build: {editor.mode.title()}");
+        if (editor.folders.length > 1)
+        {
+            titles.add(string(paths.fileName(editor.folder())));
+        }
+    }
+    var result = if (editor.session != null) 3 * editor.ui.of(44) else 0;
+    for (title in titles)
+    {
+        result += editor.ui.buttonWidth(title, true) + editor.ui.of(6);
+    }
+    return result;
+}
+
 /// The buttons at the right that build, run, test and debug.
 void showProgramButtons(this var app.App editor, var shapes.Area bar)
 {
     val colors = editor.ui.look.theme;
-    val hasNames = bar.width > editor.ui.of(if (editor.folders.length > 1) 600 else 440);
+    val hasNames = bar.width > editor.widthOfProgramButtons() + editor.ui.of(40);
     val strong = widgets.ButtonLook { isStrong = true };
     if (editor.job != null || editor.session != null)
     {
@@ -173,7 +202,8 @@ void showButton(this var app.App editor, var shapes.Area bar, bool hasName, comm
 /// A button that opens a list. Returns whether it was clicked.
 bool showChoice(this var app.App editor, var shapes.Area bar, str title, str hint, bool isOpen, app.Popup opens)
 {
-    val width = min(editor.ui.buttonWidth(title, true), editor.ui.of(190));
+    // Only a very long name of a project is cut.
+    val width = min(editor.ui.buttonWidth(title, true), max(editor.ui.of(190), bar.width / 2)).round();
     val place = widgets.inMiddle(bar.takeRight(width), editor.ui.of(28));
     _ = bar.takeRight(editor.ui.of(6));
     editor.ui.name(hint, place);

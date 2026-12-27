@@ -65,7 +65,12 @@ internal void showSettings(this var app.App editor, shapes.Area whole)
     val colors = editor.ui.look.theme;
     editor.ui.screen.fillRaised(area, editor.ui.of(10), colors.side, colors.line);
     var rest = area.inside(editor.ui.of(20));
-    var side = rest.takeLeft(editor.ui.of(150));
+    var widest = editor.ui.buttonWidth("Back to usual", false);
+    for (page in [Page.Colors, .Fonts, .Editor, .Keys])
+    {
+        widest = max(widest, editor.ui.buttonWidth(page.title(), false));
+    }
+    var side = rest.takeLeft(max(editor.ui.of(150), widest));
     _ = rest.takeLeft(editor.ui.of(20));
     _ = editor.ui.screen.writeIn(side.takeTop(editor.ui.of(26)), "Settings", editor.ui.look.heading, colors.text);
     _ = side.takeTop(editor.ui.of(12));

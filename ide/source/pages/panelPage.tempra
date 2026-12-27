@@ -69,7 +69,7 @@ void showTitles(this var app.App editor, shapes.Area area)
     {
         val count = if (page == .Problems) editor.panel.problems.items.length else 0;
         val title = if (count > 0) "{page.title()}  {count}" else string(page.title());
-        val place = rest.takeLeft(editor.ui.widthOf(title) + editor.ui.of(24));
+        val place = rest.takeLeft(editor.ui.widthOf(title).ceil() + 2 * editor.ui.of(12));
         val isShown = editor.panel.page == page;
         val touch = editor.ui.touchable(widgets.numberOf("page", index), place);
         editor.ui.name(page.title(), place);
@@ -295,8 +295,12 @@ void showSearchFields(this var app.App editor, shapes.Area area)
     val colors = editor.ui.look.theme;
     var row = area;
     _ = row.takeLeft(editor.ui.of(14));
-    val isNarrow = area.width < editor.ui.of(760);
-    val width = min(editor.ui.of(260), row.width * (if (isNarrow) cast<float32>(0.24) else 0.3)).round();
+    // The buttons get the room that their names need, and the fields share the rest.
+    val spaces = editor.ui.of(30);
+    val whole = editor.ui.buttonWidth("Whole words", false) + editor.ui.buttonWidth("Replace all of them", false) + spaces;
+    val isNarrow = row.width - whole < editor.ui.of(410);
+    val buttons = if (isNarrow) editor.ui.buttonWidth("Words", false) + editor.ui.buttonWidth("Replace all", false) + spaces else whole + editor.ui.of(110);
+    val width = ((row.width - buttons) / 2).clamp(editor.ui.of(60), editor.ui.of(260)).round();
     val before = editor.panel.search.content.clone();
     val isDone = editor.ui.textField(widgets.numberOf("search"), widgets.inMiddle(row.takeLeft(width), editor.ui.of(28)), var editor.panel.search, "Search in all files");
     if (isDone || editor.panel.search.content != before)
@@ -324,5 +328,8 @@ void showSearchFields(this var app.App editor, shapes.Area area)
     _ = row.takeLeft(editor.ui.of(8));
     val files = editor.panel.found.items.length - count;
     val text = if (editor.isSearching) string("Searching…") else if (count > 0) "{count} in {files} {if (files == 1) "file" else "files"}" else string("");
-    editor.ui.writeSmall(row, text, colors.faint);
+    if (editor.ui.screen.widthOf(text, editor.ui.look.small) <= row.width)
+    {
+        editor.ui.writeSmall(row, text, colors.faint);
+    }
 }
