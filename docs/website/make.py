@@ -267,6 +267,7 @@ def main() -> int:
     sections += sections_of(DOCS / "guide.md", "guide") + sections_of(DOCS / "reference.md", "reference")
     for path in [DOCS / "library" / "README.md", *sorted((DOCS / "library").glob("[a-z]*.md"))]:
         sections += sections_of(path, "library")
+    sections += sections_of(DOCS / "errors.md", "errors")
     broken = [f"{file}: nothing has the address '{address}'" for file, address in links if address not in known_ids]
     print("\n".join(broken + [f"{len(sections)} pages, {len(broken)} broken links"]))
     names = [{"id": each["id"], "b": each["book"], "t": each["title"], "h": each["headings"], "top": each["isTop"]} for each in sections]
