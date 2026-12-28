@@ -69,4 +69,42 @@ menu tools
 press Close this project
 wait 300
 expectGone tools
+
+# A program in C++, which needs nothing but the compiler either.
+press File
+press New project…
+type inCpp
+press Program
+press C++
+picture newProject.png
+press Create
+expectFile inCpp/source/main.cpp
+press The project for Run, Debug, Test and Build
+press inCpp
+press Run
+expectOutput Hello, world
+
+menu sample
+press Close this project
+wait 300
+expectGone sample
+
+# A new file belongs to the project by itself.
+menu source
+press New file…
+type greeting
+press Create
+expectFile inCpp/source/greeting.cpp
+type const char* greeting() { return "Hello from C++"; }
+key ctrl+s
+press main.cpp
+key ctrl+a
+type #include <cstdio>
+key enter
+type const char* greeting();
+key enter
+type int main() { std::puts(greeting()); }
+press Run
+expectOutput Hello from C++
+picture inCpp.png
 close

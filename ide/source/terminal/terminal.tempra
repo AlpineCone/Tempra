@@ -1,0 +1,223 @@
+// A terminal of the editor: a shell, what it shows, and what is selected in that.
+import terminal.screen;
+import terminal.shell;
+import window;
+
+public struct Terminal
+{
+    public screen.Screen screen;
+    public string folder; // Where the shell has started.
+    public ?screen.Stretch selection = null;
+    public ?screen.Spot pressedAt = null; // Where a selection with the mouse starts.
+    /// The first line that is visible, or null for the end, which then stays visible.
+    public ?usize firstShown = null;
+    /// Parts of lines that the wheel has gone.
+    public float32 wheelRest = 0;
+    shell.Shell shell;
+    ?int32 code = null;
+
+    public shell.StartError!this(str folder, usize columns, usize rows, str compiler)
+    {
+        screen = screen.Screen(columns, rows);
+        this.folder = string(folder);
+        shell = try shell.Shell(folder, columns, rows, compiler);
+    }
+
+    /// What the shell has ended with.
+    public ?int32 endedWith => code;
+
+    /// Takes over what the shell and its programs have written. Returns whether there was something.
+    public bool takeNews() var
+    {
+        var bool hasNews = false;
+        val until = window.now() + 10;
+        while (window.now() <= until)
+        {
+            val news = shell.next() ?? break;
+            hasNews = true;
+            switch (news)
+            {
+                .Written(bytes) =>
+                {
+                    screen.write(bytes);
+                    val answers = exchange(var screen.answers, string(""));
+                    shell.write(answers);
+                }
+                .Ended(result) =>
+                {
+                    code = result;
+                    shell.hasEnded();
+                }
+            }
+        }
+        shell.send();
+        forgetSelection();
+        return hasNews;
+    }
+
+    /// Whether a program has not read yet what was typed for it.
+    public bool isWaiting => code == null && shell.isWaiting;
+
+    /// Gives the program what was typed, and goes to the end.
+    public void send(str text) var
+    {
+        if (code != null || text.isEmpty)
+        {
+            return;
+        }
+        firstShown = null;
+        selection = null;
+        shell.write(text);
+    }
+
+    public void paste(str text) var
+    {
+        // Enter is another letter than the end of a line. Nothing in the text may end the mark behind it.
+        val typed = text.replace("\r\n", "\r").replace("\n", "\r").replace("\x1b", "");
+        val marked = if (screen.marksPasted) "\x1b[200~{typed}\x1b[201~" else typed;
+        send(marked);
+    }
+
+    public string selectedText()
+    {
+        return if (selection != null) screen.textOf(selection) else string("");
+    }
+
+    public void selectAll() var
+    {
+        val last = screen.forgotten + screen.lines.length - 1;
+        selection = screen.Stretch { start = screen.Spot { line = screen.forgotten, column = 0 }, end = screen.Spot { line = last, column = screen.columns } };
+    }
+
+    public void resize(usize columns, usize rows) var
+    {
+        if (columns == screen.columns && rows == screen.rows)
+        {
+            return;
+        }
+        screen.resize(columns, rows);
+        selection = null;
+        if (code == null)
+        {
+            shell.resize(columns, rows);
+        }
+    }
+
+    /// The number of the first line that is visible.
+    public usize firstLine()
+    {
+        val end = screen.forgotten + screen.first;
+        return if (firstShown != null) max(min(firstShown, end), screen.forgotten) else end;
+    }
+
+    /// Goes to a line, so that it is the first one.
+    public void showFrom(usize line) var
+    {
+        firstShown = if (line >= screen.forgotten + screen.first) null else max(line, screen.forgotten);
+    }
+
+    void forgetSelection() var
+    {
+        if (selection != null && selection.start.line < screen.forgotten)
+        {
+            selection = null;
+        }
+    }
+}
+
+/// What a key sends to the program, or an empty text if it sends nothing by itself. Then its letter does.
+public string textOfKey(window.Key key, window.Modifiers modifiers, bool hasOtherArrows)
+{
+    val alt = if (modifiers.alt) "\x1b" else "";
+    val number = 1 + (if (modifiers.shift) 1 else 0) + (if (modifiers.alt) 2 else 0) + (if (modifiers.control) 4 else 0);
+    return switch (key)
+    {
+        .Enter => "{alt}\r",
+        .Escape => string("\x1b"),
+        .Backspace => if (modifiers.control) string("\x08") else "{alt}\x7f",
+        .Tab => string(if (modifiers.shift) "\x1b[Z" else "\t"),
+        .Up => arrow('A', number, hasOtherArrows),
+        .Down => arrow('B', number, hasOtherArrows),
+        .Right => arrow('C', number, hasOtherArrows),
+        .Left => arrow('D', number, hasOtherArrows),
+        .Home => arrow('H', number, hasOtherArrows),
+        .End => arrow('F', number, hasOtherArrows),
+        .Delete => withNumber(3, number),
+        .PageUp => withNumber(5, number),
+        .PageDown => withNumber(6, number),
+        .Function(which) =>
+        {
+            if (which == 0 || which > 12)
+            {
+                return string("");
+            }
+            if (which <= 4)
+            {
+                val letter = "PQRS"[which - 1];
+                return if (number == 1) "\x1bO{letter}" else "\x1b[1;{number}{letter}";
+            }
+            return withNumber(functionNumbers[which - 5], number);
+        }
+        .Letter(letter) => if (modifiers.control) withControl(letter, alt) else if (modifiers.alt) "\x1b{if (modifiers.shift) letter.toUpper() else letter}" else string(""),
+        .Other => string(""),
+    };
+}
+
+/// What F5 to F12 have in place of a letter.
+[]int32 functionNumbers = [15, 17, 18, 19, 20, 21, 23, 24];
+
+string arrow(char8 letter, int32 number, bool isOther)
+{
+    return if (number > 1) "\x1b[1;{number}{letter}" else if (isOther) "\x1bO{letter}" else "\x1b[{letter}";
+}
+
+string withNumber(int32 which, int32 number)
+{
+    return if (number > 1) "\x1b[{which};{number}~" else "\x1b[{which}~";
+}
+
+string withControl(char8 letter, str alt)
+{
+    val code = switch (letter)
+    {
+        ' ', '2' => 0,
+        '/', '-' => 31,
+        '6' => 30,
+        else => if (letter.isLetter() || letter == '[' || letter == '\\' || letter == ']') cast<uint8>(letter) & 31 else return string(""),
+    };
+    var text = string(alt);
+    text.appendCharacter(cast<char32>(code));
+    return text;
+}
+
+/// The path in a word such as '(source/main.tempra:3:5)', and what follows it.
+public str withoutBrackets(str word)
+{
+    var rest = word;
+    while (!rest.isEmpty && "([<'\"`".contains(rest[..1]))
+    {
+        rest = rest[1..];
+    }
+    while (!rest.isEmpty && ")]>'\"`,;.:".contains(rest[rest.length - 1..]))
+    {
+        rest = rest[..rest.length - 1];
+    }
+    return rest;
+}
+
+test "what keys send"
+{
+    val none = window.Modifiers {};
+    val control = window.Modifiers { control = true };
+    val alt = window.Modifiers { alt = true };
+    expect(textOfKey(.Up, none, false) == "\x1b[A" && textOfKey(.Up, none, true) == "\x1bOA" && textOfKey(.Left, control, true) == "\x1b[1;5D");
+    expect(textOfKey(.Letter('c'), control, false) == "\x03" && textOfKey(.Letter(' '), control, false).length == 1 && textOfKey(.Letter('c'), none, false) == "");
+    expect(textOfKey(.Letter('b'), alt, false) == "\x1bb" && textOfKey(.Backspace, alt, false) == "\x1b\x7f" && textOfKey(.Letter('['), control, false) == "\x1b");
+    expect(textOfKey(.Function(1), none, false) == "\x1bOP" && textOfKey(.Function(5), none, false) == "\x1b[15~" && textOfKey(.Function(12), control, false) == "\x1b[24;5~");
+    expect(textOfKey(.Delete, none, false) == "\x1b[3~" && textOfKey(.Tab, window.Modifiers { shift = true }, false) == "\x1b[Z");
+}
+
+test "paths in brackets"
+{
+    expect(withoutBrackets("(source/main.tempra:3:5):") == "source/main.tempra:3:5" && withoutBrackets("''") == "");
+}

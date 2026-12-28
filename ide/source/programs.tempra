@@ -1,10 +1,14 @@
 // How the editor works with the compiler, and with a program that runs or is in the debugger.
 import app;
+import building.cmake;
+import building.make;
+import building.tools;
 import commands;
 import debugging.messages;
 import debugging.session;
 import jobs;
 import pages.dialogs;
+import projectFiles;
 import remembered.starts;
 import std.files;
 import std.paths;
@@ -33,8 +37,14 @@ internal void start(this var app.App editor, str what, str about, str title = ""
     editor.panel.clearOutput();
     editor.openPage(.Output);
     editor.jobTitle = string(about);
-    val compiler = editor.compiler.clone();
     val folder = editor.runsIn.clone();
+    val builder = tools.builderOf(folder);
+    if (builder != .Tempra)
+    {
+        editor.startOther(builder, folder, what == "test");
+        return;
+    }
+    val compiler = editor.compiler.clone();
     val mode = editor.mode;
     var List<str> command = [compiler, what];
     if (what != "test")
@@ -53,6 +63,101 @@ internal void start(this var app.App editor, str what, str about, str title = ""
     };
 }
 
+/// Builds a project with CMake or Make, and runs its tests if 'tests' is true.
+void startOther(this var app.App editor, tools.Builder builder, str folder, bool tests)
+{
+    val isCMake = builder == .CMake;
+    val tool = tools.findTool(if (isCMake) ["cmake"] else make.names[..]);
+    if (tool == null)
+    {
+        editor.panel.addEnd(if (isCMake) "This project needs CMake, which is not here. It comes from https://cmake.org/download, or with the packages of the system"
+                else "This project needs Make, which is not here. It comes with the packages of the system, and with MSYS2 on Windows", false);
+        return;
+    }
+    if (isCMake)
+    {
+        editor.nextSteps = cmake.commandsFor(tool, folder, editor.mode.nameInCMake(), tests);
+    }
+    else
+    {
+        var wanted = editor.targetOf(folder);
+        if (tests)
+        {
+            val known = editor.targetsIn(folder);
+            wanted = if (known.contains("test")) string("test") else string("check");
+            if (!known.contains(wanted))
+            {
+                editor.panel.addEnd("The makefile has no target 'test' or 'check'", false);
+                return;
+            }
+        }
+        editor.nextSteps = make.commandsFor(tool, wanted);
+    }
+    // Reading how files are compiled can start programs of the project, so that waits until somebody builds it.
+    if (!editor.builtFolders.contains(folder))
+    {
+        editor.builtFolders.add(string(folder));
+    }
+    editor.startNextStep();
+}
+
+/// Starts the next command that a build needs.
+void startNextStep(this var app.App editor)
+{
+    val command = if (editor.nextSteps.isEmpty) return else editor.nextSteps.removeAt(0);
+    var words = List<str>();
+    for (word in command)
+    {
+        words.add(word);
+    }
+    editor.panel.addOutput("> {paths.fileName(command[0])} {joined(command[1..])}\n", editor.runsIn);
+    editor.job = jobs.Job(words, editor.runsIn, Map<string, string>()) catch (error)
+    {
+        editor.nextSteps.clear();
+        editor.panel.addEnd("{command[0]} did not start: {error}", false);
+        return;
+    };
+}
+
+string joined([]string words)
+{
+    var text = string("");
+    for (word in words)
+    {
+        text.append(if (text.isEmpty) "" else " ");
+        text.append(if (word.contains(" ")) "\"{word}\"" else word.clone());
+    }
+    return text;
+}
+
+/// The target of the makefile that Build makes, or an empty text for the first one.
+internal string targetOf(this app.App editor, str folder)
+{
+    val known = editor.targets.get(folder);
+    return if (known != null) known.clone() else string("");
+}
+
+internal List<string> targetsIn(this app.App editor, str folder)
+{
+    val path = tools.makefileIn(folder) ?? return List<string>();
+    return make.targetsIn(files.readText(path) catch (_) return List<string>());
+}
+
+/// Lists the targets of the makefile, to choose what Build makes.
+internal void showTargets(this var app.App editor)
+{
+    val folder = string(editor.folder());
+    val chosen = editor.targetOf(folder);
+    val usual = string("");
+    var items = List<picker.Item>();
+    items.add(picker.Item { name = string("Usual target"), about = string("The first one of the makefile"), icon = if (chosen == usual) .Check else .Hammer, choice = .Target(usual) });
+    for (each in editor.targetsIn(folder))
+    {
+        items.add(picker.Item { name = each.clone(), icon = if (chosen == each) .Check else .Hammer, choice = .Target(each.clone()) });
+    }
+    editor.picker = picker.Picker(.Targets, items);
+}
+
 /// Takes over what a program writes.
 internal void takeOutput(this var app.App editor)
 {
@@ -67,6 +172,17 @@ internal void takeOutput(this var app.App editor)
             {
                 editor.panel.finishOutput(editor.runsIn);
                 val code = editor.job.result();
+                if (tools.builderOf(editor.runsIn) != .Tempra && editor.jobTitle != "Running")
+                {
+                    editor.prepareC(); // What was built can say more about its files.
+                }
+                if (code == 0 && !editor.nextSteps.isEmpty)
+                {
+                    editor.job = null;
+                    editor.startNextStep();
+                    continue;
+                }
+                editor.nextSteps.clear();
                 val next = exchange(var editor.afterBuild, .Nothing);
                 if (code == 0 && next != .Nothing)
                 {
@@ -86,6 +202,7 @@ internal void takeOutput(this var app.App editor)
 internal void stopPrograms(this var app.App editor)
 {
     editor.afterBuild = .Nothing;
+    editor.nextSteps.clear();
     if (editor.job != null)
     {
         editor.job = null;
@@ -189,13 +306,19 @@ internal void watch(this var app.App editor, str expression)
 /// Starts the program that a build has made, or asks which one if there are several.
 void startAfterBuild(this var app.App editor, app.AfterBuild next)
 {
-    var programs = List<string>();
+    val builder = tools.builderOf(editor.runsIn);
+    var programs = switch (builder)
+    {
+        .Tempra => List<string>(),
+        .CMake => cmake.programsOf(editor.runsIn, editor.mode.nameInCMake()),
+        .Make => make.programsIn(editor.runsIn),
+    };
     for (row in editor.panel.output.items)
     {
         val made = row.content.cut("built ") ?? continue;
         val name = made.after.trim();
         val isLibrary = name.endsWith(".a") || name.endsWith(".so") || name.endsWith(".lib") || name.endsWith(".dll") || name.endsWith(".dylib");
-        if (made.before.isEmpty && !isLibrary)
+        if (builder == .Tempra && made.before.isEmpty && !isLibrary)
         {
             programs.add(paths.join(editor.runsIn, name));
         }
@@ -211,10 +334,20 @@ void startAfterBuild(this var app.App editor, app.AfterBuild next)
         editor.startBuilt(programs[0]);
         return;
     }
+    // The one from the last time comes first, so that Enter takes it again.
+    val last = programs.findWhere((program) => editor.lastPrograms.contains(program));
+    if (last != null)
+    {
+        val program = programs.removeAt(last);
+        programs.insert(0, program);
+    }
     var items = List<picker.Item>();
     for (program in programs)
     {
-        items.add(picker.Item { name = string(paths.fileName(program)), icon = if (next == .Debug) .Bug else .Play, choice = .Program(program.clone()) });
+        val about = if (builder == .Tempra) string("") else string(projectFiles.innerPath(paths.folder(program), editor.runsIn));
+        val file = paths.fileName(program);
+        val name = if (file.endsWith(".exe")) file[..file.length - 4] else file;
+        items.add(picker.Item { name = string(name), about = about, icon = if (next == .Debug) .Bug else .Play, choice = .Program(program.clone()) });
     }
     editor.picker = picker.Picker(.Programs, items);
 }
@@ -222,6 +355,9 @@ void startAfterBuild(this var app.App editor, app.AfterBuild next)
 /// Starts a program that was built, with the arguments, folder and environment of the project.
 internal void startBuilt(this var app.App editor, str program)
 {
+    val project = editor.runsIn.clone();
+    editor.lastPrograms.removeWhere((each) => projectFiles.isInside(each, project));
+    editor.lastPrograms.add(string(program));
     if (editor.startsForDebugger)
     {
         editor.debugProgram(program);
@@ -232,7 +368,6 @@ internal void startBuilt(this var app.App editor, str program)
     {
         editor.panel.clearOutput();
     }
-    val project = editor.runsIn.clone();
     val start = editor.startOf(project);
     val given = starts.splitWords(start.arguments);
     val compiler = editor.compiler.clone();

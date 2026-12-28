@@ -129,15 +129,11 @@ SourceCompiler sourcesOf(const Options& options)
     size_t at = sources.size();
     for (const SourceGroup& group : std::views::reverse(options.groups))
     {
-        COptions own = all[0];
-        own.includePaths.insert(own.includePaths.begin(), group.includePaths.begin(), group.includePaths.end());
-        own.defines.insert(own.defines.end(), group.defines.begin(), group.defines.end());
-        own.flags = group.flags;
         for (size_t i = 0; i < group.files.size(); ++i)
         {
             sources[--at].options = all.size();
         }
-        all.push_back(std::move(own));
+        all.push_back(cOptions(options, group));
     }
     return SourceCompiler(std::move(sources), options.quietSources, std::move(all), options.target);
 }
@@ -829,7 +825,8 @@ bool listOutputs()
     for (const ProjectOutput& output : graph.project.outputs)
     {
         const char* const kind = output.kind == OutputKind::Executable ? "program" : "library";
-        std::cout << output.name << "\t" << kind << "\t" << std::filesystem::path(output.source).lexically_relative(graph.project.folder).generic_string() << "\n";
+        std::cout << output.name << "\t" << kind << "\t"
+                  << std::filesystem::path(output.source).lexically_relative(graph.project.folder).generic_string() << "\n";
     }
     return true;
 }
@@ -902,9 +899,7 @@ int buildAndRun(Options& options, bool isDebugged)
                 removeProgram(options);
             }
         });
-    const bool isBuilt = isTemporary
-        ? makeTemporaryProgram(options) && compile(options)
-        : buildProgram(options);
+    const bool isBuilt = isTemporary ? makeTemporaryProgram(options) && compile(options) : buildProgram(options);
     std::string program;
     std::vector<llvm::StringRef> command;
     if (!isBuilt || !findRunner(options, program, command))

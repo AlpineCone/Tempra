@@ -1,0 +1,258 @@
+// Projects with a makefile. Make knows nothing about programs or about how files are compiled, so the
+// editor looks at what it would do and at what is there afterwards.
+import building.cmake;
+import building.tools;
+import std.files;
+import std.json;
+import std.paths;
+import std.processes;
+import std.threads;
+
+/// The programs that are called Make on some system.
+public []str names = ["make", "gmake", "mingw32-make"];
+
+/// The commands that build a target, or the first one of the makefile if it is empty.
+public List<List<string>> commandsFor(str make, str wanted)
+{
+    var List<string> command = [string(make), "-j{threads.processorCount()}"];
+    if (wanted != "")
+    {
+        command.add(string(wanted));
+    }
+    var all = List<List<string>>();
+    all.add(command);
+    return all;
+}
+
+/// The targets that stand in a makefile, without those that are files made of others with the same rule.
+public List<string> targetsIn(str text)
+{
+    var found = List<string>();
+    var usize depth = 0; // Of 'define', whose lines are no rules.
+    for (line in text.lines())
+    {
+        depth = if (line.startsWith("define ")) depth + 1 else if (line.startsWith("endef") && depth > 0) depth - 1 else depth;
+        val colon = line.find(":") ?? continue;
+        val before = line[..colon];
+        val after = line[colon + 1..];
+        // 'name := value' and lines of a recipe are something else.
+        if (depth > 0 || before.isEmpty || line.startsWith("\t") || line.startsWith("#") || before.contains("=") || after.startsWith("=") || after.startsWith(":="))
+        {
+            continue;
+        }
+        for (name in before.words())
+        {
+            if (!name.startsWith(".") && !name.contains("%") && !name.contains("$") && !found.contains(name))
+            {
+                found.add(string(name));
+            }
+        }
+    }
+    return found;
+}
+
+/// The programs in a folder and those in it, the newest one first.
+public List<string> programsIn(str folder)
+{
+    var found = List<Program>();
+    var usize left = 20000; // Large folders have to end at some time.
+    collect(folder, 4, var found, var left);
+    found.sortBy((a, b) => a.changedAt > b.changedAt);
+    var programs = List<string>();
+    for (each in found)
+    {
+        programs.add(each.path.clone());
+    }
+    return programs;
+}
+
+struct Program
+{
+    string path;
+    int64 changedAt;
+}
+
+void collect(str folder, usize depth, var List<Program> found, var usize left)
+{
+    val entries = files.entries(folder) catch (_) return;
+    for (entry in entries)
+    {
+        if (left == 0)
+        {
+            return;
+        }
+        left -= 1;
+        val path = paths.join(folder, entry.name);
+        if (entry.name.startsWith("."))
+        {
+            continue;
+        }
+        if (entry.kind == .Folder)
+        {
+            if (depth > 0 && entry.name != "node_modules")
+            {
+                collect(path, depth - 1, var found, var left);
+            }
+        }
+        else if (isProgram(path))
+        {
+            val about = files.information(path) catch (_) continue;
+            found.add(Program { path = path, changedAt = about.changedAt.nanoseconds });
+        }
+    }
+}
+
+/// Whether the system can start a file, going by its first bytes.
+bool isProgram(str path)
+{
+    val name = paths.fileName(path);
+    if (target.system == .Windows)
+    {
+        return name.endsWith(".exe");
+    }
+    for (ending in [".o", ".a", ".so", ".dylib", ".c", ".cpp", ".h", ".hpp"])
+    {
+        if (name.endsWith(ending))
+        {
+            return false;
+        }
+    }
+    if (name.contains(".so."))
+    {
+        return false;
+    }
+    var file = files.open(path) catch (_) return false;
+    var [4]uint8 start = [0; 4];
+    val count = file.read(&var start[..]) catch (_) 0;
+    val number = cast<uint32>(start[0]) << 24 | cast<uint32>(start[1]) << 16 | cast<uint32>(start[2]) << 8 | cast<uint32>(start[3]);
+    // ELF of Linux, and Mach-O of macOS for one processor or for several.
+    return count == 4 && (number == 0x7F45_4C46 || number == 0xCFFA_EDFE || number == 0xCAFE_BABE);
+}
+
+/// Gives clangd the commands that Make would run to build everything again.
+public void updateCommands(str make, str folder, str wanted)
+{
+    var List<str> command = [make, "-Bnwk"];
+    if (wanted != "")
+    {
+        command.add(wanted);
+    }
+    val options = processes.StartOptions { folder = string(folder), connectsOutput = true, environment = ["LC_ALL": string("C")] };
+    var started = processes.start(command, options) catch (_) return;
+    var output = exchange(var started.output, null) ?? return;
+    val text = output.readText() catch (_) return;
+    _ = started.wait() catch (_) 0;
+    val commands = commandsIn(text, folder);
+    if (!commands.isEmpty)
+    {
+        tools.writeCommands(folder, json.write<List<tools.FileCommand>>(commands, 2));
+    }
+}
+
+/// Finds the commands that compile something in what Make writes.
+List<tools.FileCommand> commandsIn(str text, str folder)
+{
+    var commands = List<tools.FileCommand>();
+    var List<string> folders = [string(folder)];
+    for (line in text.replace("\\\n", " ").lines())
+    {
+        val entered = line.cut("Entering directory ");
+        if (entered != null)
+        {
+            folders.add(string(withoutQuotes(entered.after)));
+            continue;
+        }
+        if (line.contains("Leaving directory "))
+        {
+            if (folders.length > 1)
+            {
+                _ = folders.removeLast();
+            }
+            continue;
+        }
+        for (part in line.replace("&&", ";").split(";"))
+        {
+            val words = cmake.splitCommand(part);
+            var usize first = 0;
+            // Something like 'ccache' or 'NAME=value' can stand in front.
+            while (first < words.length && !isCompiler(words[first]) && (words[first].contains("=") || words[first].endsWith("ccache") || words[first].startsWith("@")))
+            {
+                first += 1;
+            }
+            if (first >= words.length || !isCompiler(words[first]))
+            {
+                continue;
+            }
+            val here = &folders[folders.length - 1];
+            for (word in words[first + 1..])
+            {
+                if (isSource(word))
+                {
+                    commands.add(tools.FileCommand { directory = here.clone(), file = paths.join(*here, word), arguments = onlyFor(words[first..], word) });
+                }
+            }
+        }
+    }
+    return commands;
+}
+
+/// The command without the other files, because one command can compile several.
+List<string> onlyFor([]string words, str source)
+{
+    var result = List<string>();
+    for (word in words)
+    {
+        if (!isSource(word) || word == source)
+        {
+            result.add(word.clone());
+        }
+    }
+    return result;
+}
+
+str withoutQuotes(str text)
+{
+    val inner = text.trim();
+    return if (inner.length > 2) inner[1..inner.length - 1] else inner;
+}
+
+bool isSource(str word)
+{
+    return !word.startsWith("-") && [".c", ".cc", ".cpp", ".cxx", ".C", ".m", ".mm"].any((ending) => word.endsWith(ending));
+}
+
+/// Whether a word is a compiler, such as 'cc', '/usr/bin/x86_64-linux-gnu-g++-13' or 'clang.exe'.
+public bool isCompiler(str word)
+{
+    var name = paths.fileName(word);
+    name = if (name.endsWith(".exe")) name[..name.length - 4] else name;
+    // A version can stand behind it.
+    val dash = name.findLast("-");
+    if (dash != null && !name[dash + 1..].isEmpty && name[dash + 1..].bytes().all((byte) => byte >= 48 && byte <= 57 || byte == 46))
+    {
+        name = name[..dash];
+    }
+    return ["cc", "c++", "gcc", "g++", "clang", "clang++", "icx", "icpx", "tcc"].any((each) => name == each || name.endsWith("-{each}"));
+}
+
+test "targets of a makefile"
+{
+    val text = "CC := gcc\nURL = http://a\n.PHONY: all clean\nall: app tool\n\napp: main.o\n\tgcc -o app main.o # a: b\n%.o: %.c\n$(X): y\nclean:\n\trm app\nQ ::= 1\n";
+    val found = targetsIn(text);
+    expect(found.length == 3 && found[0] == "all" && found[1] == "app" && found[2] == "clean");
+}
+
+test "compilers"
+{
+    expect(isCompiler("cc") && isCompiler("/usr/bin/x86_64-linux-gnu-g++-13") && isCompiler("clang.exe") && isCompiler("clang++-18"));
+    expect(!isCompiler("gcc-ar") && !isCompiler("ld") && !isCompiler("abcc"));
+}
+
+test "commands of a makefile"
+{
+    val text = "make: Entering directory '/p'\ngcc -O2 -Iinclude -c -o main.o main.c\nmkdir -p a && ccache g++ -c \\\n  a/x.cpp -o a/x.o\nmake[1]: Entering directory '/p/lib'\ncc -o tool one.c two.c\nmake[1]: Leaving directory '/p/lib'\necho main.c\nmake: Leaving directory '/p'\n";
+    val found = commandsIn(text, "/p");
+    expect(found.length == 4 && found[0].file == "/p/main.c" && found[0].arguments[0] == "gcc" && found[0].arguments[2] == "-Iinclude");
+    expect(found[1].file == "/p/a/x.cpp" && found[1].arguments[0] == "g++" && found[2].directory == "/p/lib" && found[2].file == "/p/lib/one.c");
+    expect(!found[2].arguments.contains("two.c") && found[3].arguments.contains("two.c"));
+}

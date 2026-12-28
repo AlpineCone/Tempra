@@ -1,4 +1,5 @@
 // The editor as a whole: what is open, and what each command does.
+import building.tools;
 import commands;
 import compilers;
 import debugging.session;
@@ -12,6 +13,7 @@ import language.messages;
 import packages;
 import pages.dialogs;
 import pages.outputPage;
+import pages.terminalPage;
 import pages.popups;
 import pages.settingsPage;
 import programs;
@@ -28,6 +30,7 @@ import text.merging;
 import text.places;
 import text.searching;
 import text.snippets;
+import terminal.terminal;
 import theme;
 import views.field;
 import views.fileTree;
@@ -131,6 +134,18 @@ internal enum Mode
         };
     }
 
+    /// What CMake calls it.
+    internal str nameInCMake()
+    {
+        return switch (this)
+        {
+            .Debug => "Debug",
+            .Fast => "RelWithDebInfo",
+            .Fastest => "Release",
+            .Smallest => "MinSizeRel",
+        };
+    }
+
     internal str option()
     {
         return switch (this)
@@ -207,6 +222,9 @@ public struct App
     internal bool showsTree = true;
     internal bool needsReveal = false; // Whether the file that is visible has to be visible in the tree.
     internal panel.Panel panel = panel.Panel {};
+    internal ?terminal.Terminal terminal = null;
+    internal string terminalProblem = ""; // Why the shell could not start.
+    internal bool skipsLetter = false; // The terminal has got the letter that comes next, because it was a key with Alt.
     internal bool showsPanel = false;
     internal outputPage.State outputState = outputPage.State {};
     internal Map<string, List<messages.Problem>> problems = Map<string, List<messages.Problem>>();
@@ -262,6 +280,10 @@ public struct App
     internal rows.Rows breakpointRows = rows.Rows {};
     internal field.Field newValue = field.Field {};
     internal AfterBuild afterBuild = .Nothing;
+    internal List<List<string>> nextSteps = []; // The commands that a build with CMake still needs.
+    internal List<string> builtFolders = []; // The projects that were built with CMake or Make.
+    internal List<string> lastPrograms = []; // The one that ran last in each project.
+    internal Map<string, string> targets = Map<string, string>(); // Of makefiles, by the folder of the project.
     internal bool startsForDebugger = false; // The program that is chosen in a list.
     /// How the programs of the projects are started, by the folders of the projects.
     internal Map<string, starts.Start> starts = Map<string, starts.Start>();
@@ -360,7 +382,12 @@ public struct App
             return;
         }
         isPreparing = true;
-        clangd.prepare(compiler, folders);
+        var made = List<clangd.Built>();
+        for (each in builtFolders)
+        {
+            made.add(clangd.Built { folder = each.clone(), target = this.targetOf(each) });
+        }
+        clangd.prepare(compiler, folders, made);
     }
 
     /// Starts clangd when the compiler has said how the files are compiled, or again after that has changed.
@@ -368,7 +395,7 @@ public struct App
     {
         val news = clangd.prepared.tryTake() ?? return;
         isPreparing = false;
-        val hasChanged = news.hasChanged;
+        val hasChanged = news.hasChanged || prepared != null && prepared.compilers != news.compilers;
         prepared = news;
         if (exchange(var mustPrepareAgain, false))
         {
@@ -387,7 +414,7 @@ public struct App
         {
             return;
         }
-        val command = clangd.commandToStart(compiler);
+        val command = clangd.commandToStart(compiler, if (prepared != null) prepared.compilers[..] else []);
         if (command.isEmpty)
         {
             return; // The editor has said already that there is no compiler.
@@ -791,7 +818,7 @@ public struct App
         {
             known.save(path);
         }
-        if (paths.fileName(path) == "project.tempra")
+        if (paths.fileName(path) == "project.tempra" || paths.fileName(path) == "CMakeLists.txt")
         {
             prepareC();
         }
@@ -897,7 +924,7 @@ public struct App
     {
         needsPicture = true;
         hover = null;
-        if (!canDo(command) || this.hasOutputFocus() && this.runInOutput(command))
+        if (!canDo(command) || this.hasOutputFocus() && this.runInOutput(command) || this.runInTerminal(command))
         {
             return;
         }
@@ -1017,6 +1044,7 @@ public struct App
                 showsPanel = !showsPanel;
                 settings.folded.panel = false;
             }
+            .Terminal => this.toggleTerminal(),
             .FoldFiles =>
             {
                 settings.folded.files = !showsTree || !settings.folded.files;
@@ -1085,6 +1113,17 @@ public struct App
         val hasHelp = hasFile && hasServerFor(views[current].file.language);
         val hasProject = !folders.isEmpty;
         val isStopped = session != null && session.isStopped;
+        if (this.isInTerminal() && terminal != null)
+        {
+            switch (command)
+            {
+                .Copy => return terminal.selection != null,
+                .Paste, .SelectAll => return true,
+                else =>
+                {
+                }
+            }
+        }
         return switch (command)
         {
             .Undo => isWritable && views[current].file.document.canUndo,
@@ -1110,7 +1149,8 @@ public struct App
             .RunToLine => hasFile && hasProject && (isStopped || job == null && session == null),
             .Watch => hasFile,
             .RemoveBreakpoints => !closedBreakpoints.isEmpty || views.any((each) => !each.file.breakpoints.isEmpty),
-            .Packages, .StartOptions => hasProject,
+            .Packages => hasProject && tools.builderOf(folder()) == .Tempra,
+            .StartOptions => hasProject,
             else => true,
         };
     }
@@ -1122,6 +1162,7 @@ public struct App
         {
             .ToggleFiles => showsTree,
             .TogglePanel => showsPanel,
+            .Terminal => showsPanel && panel.page == .Terminal,
             .FoldFiles => showsTree && settings.folded.files,
             .FoldPanel => showsPanel && settings.folded.panel,
             .OnlyCode => (!showsTree || settings.folded.files) && (!showsPanel || settings.folded.panel),
@@ -1203,6 +1244,7 @@ public struct App
         {
             .Command(command) => run(command),
             .Program(path) => this.startBuilt(path),
+            .Target(name) => targets.set(string(folder()), name.clone()),
             .File(path) => goTo(path, places.Span { start = places.Place { line = 0, column = 0 }, end = places.Place { line = 0, column = 0 } }),
             .Place(path, span) => goTo(path, span),
             .Fix(index) =>

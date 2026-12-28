@@ -7,6 +7,7 @@ import pages.bars;
 import pages.filesPage;
 import pages.outputPage;
 import pages.popups;
+import pages.terminalPage;
 import std.files;
 import text.coloring;
 import text.editing;
@@ -119,6 +120,12 @@ void press(this var app.App editor, window.Key key, window.Modifiers modifiers)
         return;
     }
     editor.popup = .Nothing;
+    if (target.system == .MacOs && key == .Letter('`') && window.holdsControl())
+    {
+        // The system can have the command key with this one for itself.
+        editor.run(.Terminal);
+        return;
+    }
     if (editor.ui.focused == filesPage.filesFocus)
     {
         if (key == .Other || editor.pressInFiles(key, modifiers))
@@ -134,6 +141,10 @@ void press(this var app.App editor, window.Key key, window.Modifiers modifiers)
             return;
         }
         editor.leaveOutput();
+    }
+    if (editor.isInTerminal() && editor.pressInTerminal(key, modifiers))
+    {
+        return;
     }
     if (editor.suggestions.isOpen && editor.pressInSuggestions(key, modifiers))
     {
@@ -328,6 +339,11 @@ void typeText(this var app.App editor, own string typed)
     else if (editor.ui.focused == outputPage.outputFocus)
     {
         editor.leaveOutput();
+    }
+    if (!editor.hasKeysAbove() && editor.isInTerminal())
+    {
+        editor.typeInTerminal(typed);
+        return;
     }
     if (editor.hasKeysAbove() || editor.ui.focused != 0)
     {

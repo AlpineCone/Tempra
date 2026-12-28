@@ -282,7 +282,15 @@ public struct TextView
     public bool isRunnable(usize line)
     {
         val letters = file.document.lineAt(line);
-        if (file.language != .Tempra || letters.startsWith(" ") || letters.startsWith("/"))
+        if (letters.startsWith(" ") || letters.startsWith("/"))
+        {
+            return false;
+        }
+        if (file.language == .C)
+        {
+            return letters.startsWith("int main(") && !letters.trimEnd().endsWith(";");
+        }
+        if (file.language != .Tempra)
         {
             return false;
         }

@@ -111,6 +111,7 @@ public struct State
     public field.Field folder = field.Field {}; // Where the program starts.
     public field.Field environment = field.Field {};
     public bool isLibrary = false; // The new project.
+    public workspace.CodeKind kind = .Tempra; // The same.
     public bool keepsProjects = true;
     public rows.Rows packageRows = rows.Rows {};
     /// Whether the keys go back to the list of files afterwards.
@@ -227,7 +228,7 @@ void answer(this var app.App editor)
     var ?string opened = null;
     if (dialog == .NewProject)
     {
-        opened = editor.makeProject(editor.asked.browser.folder.clone(), typed, editor.asked.isLibrary);
+        opened = editor.makeProject(editor.asked.browser.folder.clone(), typed, editor.asked.isLibrary, editor.asked.kind);
         if (opened == null)
         {
             return;
@@ -492,6 +493,15 @@ void showKinds(this var app.App editor, shapes.Area area)
     if (editor.ui.buttonAtLeft(var rest, "Library", null, widgets.ButtonLook { isStrong = editor.asked.isLibrary, isSolid = true, hint = "Code that other projects can use" }))
     {
         editor.asked.isLibrary = true;
+    }
+    _ = rest.takeLeft(editor.ui.of(24));
+    for (kind in [workspace.CodeKind.Tempra, .Cpp, .C])
+    {
+        val hint = if (kind == .Tempra) "Written in Tempra, and in C and C++ where you want that" else "Without any Tempra, but built in the same way";
+        if (editor.ui.buttonAtLeft(var rest, kind.title(), null, widgets.ButtonLook { isStrong = editor.asked.kind == kind, isSolid = true, hint = hint }))
+        {
+            editor.asked.kind = kind;
+        }
     }
 }
 

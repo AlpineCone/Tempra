@@ -1,0 +1,25 @@
+# A project with a makefile. Run it with tests/editor.sh.
+expect int main(void)
+
+# Make builds the first target, and the editor finds the program.
+press Run
+expectOutput The area is 24
+expectProblems 0
+expectHint radius:
+rest areaOf
+expectHover How large a circle is
+picture make.png
+hold 5 5
+key escape
+press Run all tests
+expectOutput Testing: done
+
+# Another target.
+press What Make builds
+type clean
+key enter
+expectSeen What Make builds
+press Run
+expectMessage no program
+picture makeTargets.png
+close

@@ -1,5 +1,8 @@
 // clangd, which knows C and C++ as the compiler knows Tempra: how it starts, how the files of a project
 // are compiled, and its answers in the shape that this editor uses.
+import building.cmake;
+import building.make;
+import building.tools;
 import language.messages;
 import std.files;
 import std.json;
@@ -9,8 +12,8 @@ import std.threads;
 import window;
 
 /// The command that starts clangd, which is a part of the compiler. 'CLANGD' can name another one.
-/// Empty without a compiler.
-public List<string> commandToStart(str compiler)
+/// Empty without a compiler. It may ask 'compilers' where their headers are.
+public List<string> commandToStart(str compiler, []string compilers)
 {
     val named = processes.environment("CLANGD") ?? string("");
     var command = List<string>();
@@ -32,6 +35,10 @@ public List<string> commandToStart(str compiler)
     {
         command.add(string(option));
     }
+    if (!compilers.isEmpty)
+    {
+        command.add("--query-driver={compilers.join(",")}");
+    }
     return command;
 }
 
@@ -44,36 +51,67 @@ public struct Prepared
     /// The commands for a file that belongs to no project, up to its name.
     public List<string> forC;
     public List<string> forCpp;
+    /// The compilers of projects that were built here, if clangd cannot know where their headers are.
+    public List<string> compilers;
 }
 
 public threads.Queue<Prepared> prepared = threads.Queue<Prepared>();
 
+/// A project that was built with CMake or Make.
+public struct Built
+{
+    public string folder;
+    public string target; // Of a makefile.
+}
+
 /// Lets the compiler write down how the files of the projects are compiled, on a thread of its own.
-public void prepare(str compiler, []string folders)
+public void prepare(str compiler, []string folders, own List<Built> built)
 {
     val ownCompiler = string(compiler);
     var ownFolders = List<string>();
     for (folder in folders)
     {
-        if (files.isFile(paths.join(folder, "project.tempra")))
-        {
-            ownFolders.add(folder.clone());
-        }
+        ownFolders.add(folder.clone());
     }
     val thread = threads.start(own () =>
     {
         var bool hasChanged = false;
+        var compilers = List<string>();
         for (folder in ownFolders)
         {
             val path = paths.join(folder, "build/compile_commands.json");
             val before = files.readText(path) catch (_) string("");
-            _ = outputOf([ownCompiler, "compile-commands"], folder);
+            switch (tools.builderOf(folder))
+            {
+                .Tempra =>
+                {
+                    if (files.isFile(paths.join(folder, "project.tempra")))
+                    {
+                        _ = outputOf([ownCompiler, "compile-commands"], folder);
+                    }
+                }
+                .CMake => cmake.updateCommands(folder),
+                .Make =>
+                {
+                    val index = built.findWhere((each) => each.folder == folder);
+                    val program = tools.findTool(make.names);
+                    if (index != null && program != null)
+                    {
+                        make.updateCommands(program, folder, built[index].target);
+                    }
+                }
+            }
             val after = files.readText(path) catch (_) string("");
             hasChanged = hasChanged || before != after;
+            // Asking a compiler starts it, so that is only done with those that have just built something.
+            if (built.any((each) => each.folder == folder))
+            {
+                addCompilers(after, var compilers);
+            }
         }
         val written = if (ownCompiler == "") string("") else outputOf([ownCompiler, "compile-commands", "file.c", "file.cpp"], "");
         val commands = json.read<List<FileCommand>>(written) catch (_) List<FileCommand>();
-        prepared.add(Prepared { hasChanged = hasChanged, forC = startOf(commands, 0), forCpp = startOf(commands, 1) });
+        prepared.add(Prepared { hasChanged = hasChanged, forC = startOf(commands, 0), forCpp = startOf(commands, 1), compilers = compilers });
         window.wake();
     }) catch (_) return;
     thread.detach();
@@ -82,6 +120,44 @@ public void prepare(str compiler, []string folders)
 struct FileCommand
 {
     public List<string> arguments = [];
+    public string command = ""; // The same in one text, as CMake writes it.
+}
+
+/// Finds the compilers in 'compile_commands.json' whose headers clangd does not find by itself: MinGW, and
+/// those for other systems, such as 'arm-none-eabi-gcc'.
+void addCompilers(str text, var List<string> compilers)
+{
+    val commands = json.read<List<FileCommand>>(text) catch (_) return;
+    for (each in commands)
+    {
+        val words = cmake.splitCommand(each.command);
+        val program = if (!each.arguments.isEmpty) each.arguments[0].view() else if (!words.isEmpty) words[0].view() else "";
+        val whole = program.replace("\\", "/");
+        val file = paths.fileName(whole);
+        if (!make.isCompiler(file) || file.contains("clang"))
+        {
+            continue;
+        }
+        val name = if (file.endsWith(".exe")) file[..file.length - 4] else file;
+        val isUsual = target.system != .Windows && (["cc", "c++", "gcc", "g++"].any((usual) => name == usual));
+        val isWhole = program.startsWith("/") || program.length > 1 && program[1] == ':';
+        val path = if (isWhole) string(program) else tools.findTool([name]) ?? continue;
+        if (!isUsual && !path.contains(",") && !compilers.contains(path))
+        {
+            compilers.add(path);
+        }
+    }
+}
+
+test "compilers that clangd has to ask"
+{
+    var found = List<string>();
+    addCompilers("""
+        [{{ "directory": "/p", "file": "a.c", "command": "/opt/arm/bin/arm-none-eabi-gcc -c a.c" }},
+         {{ "directory": "/p", "file": "b.c", "arguments": ["/opt/arm/bin/arm-none-eabi-gcc", "-c", "b.c"] }},
+         {{ "directory": "/p", "file": "c.c", "command": "/usr/bin/clang -c c.c" }}]
+        """, var found);
+    expect(found.length == 1 && found[0] == "/opt/arm/bin/arm-none-eabi-gcc");
 }
 
 /// A command without the name of the file, which is at its end.
@@ -110,10 +186,7 @@ string outputOf([]str command, str folder)
 }
 
 /// Files that say how what is around them is built.
-[]str buildFiles = [
-    "compile_commands.json", "build/compile_commands.json", "compile_flags.txt", ".clangd", "CMakeLists.txt", "Makefile", "makefile", "GNUmakefile",
-    "meson.build",
-];
+[]str buildFiles = ["compile_commands.json", "build/compile_commands.json", "compile_flags.txt", ".clangd"];
 
 /// Whether clangd has to be told how a file is compiled, because nothing around it says so.
 public bool isLoose(str path)

@@ -120,6 +120,7 @@ def main() -> int:
         test_packages(folder, expect, change, problems)
         test_clangd(folder, expect, change, problems)
         test_prebuilt(folder / "ready", expect, change, problems)
+        test_projects_in_c(folder, expect, change, problems)
 
         # What is kept of C++ headers must follow them when they change.
         headers = folder / "headers"
@@ -219,6 +220,52 @@ def test_parts(folder, expect, change, problems) -> None:
     expect(app, ["run"], "11 26")
     change(package / "project.tempra", "-std=c++17", "-fplugin=other.so")
     expect(app, ["run"], "a part cannot have the option '-fplugin=other.so'", 1)
+
+
+def test_projects_in_c(folder, expect, change, problems):
+    """Projects without any Tempra in them, and the versions of C and C++."""
+    expect(folder, ["new", "--cpp", "inCpp"], "made 'inCpp'; go there and use 'tempra run'")
+    app = folder / "inCpp"
+    expect(app, ["run"], "Hello, world\n")
+    expect(app, ["outputs"], "inCpp\tprogram\tsource/main.cpp\n")
+    # A new file belongs to the project by itself, also in a folder.
+    (app / "source" / "deep").mkdir()
+    (app / "source" / "deep" / "version.cpp").write_text("long version() { return __cplusplus; }\n", encoding="utf-8")
+    change(app / "source" / "main.cpp", "int main()", "long version();\n\nint main()")
+    change(app / "source" / "main.cpp", '"Hello, world\\n"', "version() << ' ' << __cplusplus << '\\n'")
+    expect(app, ["run"], "202302 202302\n")
+    change(app / "project.tempra", '"c++23"', '"c++20"')
+    expect(app, ["run"], "202002 202002\n")
+    expect(app, ["build", "-O2"], "built build/O2/inCpp")
+    expect(app, ["compile-commands"], "")
+    if "-std=c++20" not in (app / "build" / "compile_commands.json").read_text(encoding="utf-8"):
+        problems.append("clangd does not know the version of C++")
+    change(app / "project.tempra", '"c++20"', '"c++21"')
+    expect(app, ["build"], "there is no version 'c++21' of C++", 1)
+
+    # Libraries keep their own version.
+    expect(folder, ["new", "--library", "--c", "inC"], "made 'inC'; go there and use 'tempra build'")
+    expect(folder / "inC", ["build"], "built build/O0/")
+    change(folder / "inC" / "source" / "inC.c", "first + second", "first + second + (int)(__STDC_VERSION__ - 201710L)")
+    change(app / "project.tempra", '"c++21"', '"c++20"')
+    change(app / "project.tempra", "    includeFolders", '    packages = [Package { name = "inC", path = "../inC" }],\n    cStandard = "c11",\n    includeFolders')
+    change(app / "source" / "main.cpp", "#include <iostream>", '#include <iostream>\n#include "inC.h"')
+    change(app / "source" / "main.cpp", "version() <<", "addNumbers(2, 3) <<")
+    expect(app, ["run"], "5 202002\n")
+    # A library in C that is compiled already, whose only file is the one of its output.
+    change(folder / "inC" / "project.tempra", 'kind = .StaticLibrary', 'kind = .StaticLibrary, source = "source/inC.c"')
+    change(folder / "inC" / "project.tempra", '    files = ["source/**/*.c"],\n', "")
+    expect(folder / "inC", ["pack"], "packed 'inC'")
+    change(app / "project.tempra", '"../inC"', '"../inC/build/pack"')
+    expect(app, ["run"], "5 202002\n")
+    expect(folder, ["new", "--library", "--cpp", "libraryInCpp"], "made 'libraryInCpp'")
+    expect(folder / "libraryInCpp", ["build"], "built build/O0/")
+    expect(folder, ["new", "--c", "programInC"], "made 'programInC'")
+    expect(folder / "programInC", ["run"], "Hello, world\n")
+    expect(folder, ["new", "--c", "--cpp", "both"], "'tempra new' needs the name of a new folder", 2)
+    (folder / "one.cpp").write_text('#include <cstdio>\nint main() { std::printf("%ld\\n", __cplusplus); }\n', encoding="utf-8")
+    expect(folder, ["run", "-std=c++17", "one.cpp"], "201703\n")
+    expect(folder, ["run", "-std=c++18", "one.cpp"], "there is no version 'c++18' of C or C++", 2)
 
 
 def test_clangd(folder, expect, change, problems) -> None:

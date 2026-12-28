@@ -52,8 +52,8 @@ public:
         }
         for (ProjectOutput& output : project.outputs)
         {
-            const std::string own = output.kind == OutputKind::Executable ? "main.tempra" : output.name + ".tempra";
-            output.source = output.source.empty() ? (project.sourceFolder / own).generic_string() : inFolder(output.source);
+            output.source =
+                output.source.empty() ? usualSource(output.kind == OutputKind::Executable ? "main" : output.name) : inFolder(output.source);
         }
         return true;
     }
@@ -79,6 +79,21 @@ private:
     {
         const std::string whole = (folder / path).lexically_normal().generic_string();
         return whole.ends_with('/') && whole.size() > 1 ? whole.substr(0, whole.size() - 1) : whole;
+    }
+
+    /// The file with this name in the folder for the code. It is one in Tempra, unless there is only one in C or C++.
+    std::string usualSource(const std::string& name) const
+    {
+        const std::string start = (project.sourceFolder / name).generic_string();
+        for (const char* const ending : {".tempra", ".cpp", ".cc", ".cxx", ".c", ".mm", ".m"})
+        {
+            std::error_code failure;
+            if (fs::is_regular_file(start + ending, failure))
+            {
+                return start + ending;
+            }
+        }
+        return start + ".tempra";
     }
 
     bool accept(std::string_view name, std::string value)
@@ -178,9 +193,19 @@ private:
         {
             project.definitions.push_back(value);
         }
+        else if (name == "cStandard" || name == "cppStandard")
+        {
+            const bool isCpp = name == "cppStandard";
+            if (!value.empty() && !isStandard(value, isCpp))
+            {
+                return wrong(std::format("there is no version '{}' of {}", value, isCpp ? "C++" : "C"),
+                    std::format("write '{} = \"{}\"', for example", name, isCpp ? "c++20" : "c17"));
+            }
+            (isCpp ? project.standards.cpp : project.standards.c) = value;
+        }
         else if (name == "part")
         {
-            project.groups.emplace_back();
+            project.groups.emplace_back().standards = project.standards;
         }
         else if (name == "partFile")
         {
@@ -246,9 +271,12 @@ private:
         const std::string pattern = whole.filename().string();
         // Most of them are in the library, and not here.
         const bool isPrebuilt = !project.prebuilts.empty();
-        if (whole.parent_path().generic_string().contains('*'))
+        const bool isDeep = whole.parent_path().filename() == "**";
+        const fs::path start = isDeep ? whole.parent_path().parent_path() : whole.parent_path();
+        if (start.generic_string().contains('*'))
         {
-            return wrong("only the last part of '" + path + "' can have a '*'", "write one pattern for each folder, as in 'source/*.c'");
+            return wrong("only the last part of '" + path + "' can have a '*'",
+                "write one pattern for each folder, as in 'source/*.c', or 'source/**/*.c' for all folders in it");
         }
         if (!pattern.contains('*'))
         {
@@ -265,16 +293,27 @@ private:
         }
         std::vector<std::string> found;
         std::error_code failure;
-        for (fs::directory_iterator at(whole.parent_path(), failure), end; !failure && at != end; at.increment(failure))
+        const auto look = [&](auto at)
         {
-            // Headers are only read by the others, and macOS would refuse them.
-            const std::string ending = at->path().extension().string();
-            const bool isHeader = ending == ".h" || ending == ".hh" || ending == ".hpp";
-            if (!isHeader && !(isPrebuilt && isInPrebuilt(at->path().generic_string())) && at->is_regular_file(failure) &&
-                glob->match(at->path().filename().string()))
+            for (; !failure && at != decltype(at)(); at.increment(failure))
             {
-                found.push_back(at->path().generic_string());
+                // Headers are only read by the others, and macOS would refuse them.
+                const std::string ending = at->path().extension().string();
+                const bool isHeader = ending == ".h" || ending == ".hh" || ending == ".hpp" || ending == ".hxx" || ending == ".inl";
+                if (!isHeader && !(isPrebuilt && isInPrebuilt(at->path().generic_string())) && at->is_regular_file(failure) &&
+                    glob->match(at->path().filename().string()))
+                {
+                    found.push_back(at->path().generic_string());
+                }
             }
+        };
+        if (isDeep)
+        {
+            look(fs::recursive_directory_iterator(start, failure));
+        }
+        else
+        {
+            look(fs::directory_iterator(start, failure));
         }
         if (found.empty() && !isPrebuilt)
         {
@@ -311,7 +350,8 @@ public:
         for (const Known& each : all)
         {
             addParts(each.project);
-            graph.used.push_back({.name = each.package->name, .version = each.project.version, .path = each.project.folder.generic_string()});
+            graph.used.push_back(
+                {.name = each.package->name, .version = each.project.version, .path = each.project.folder.generic_string()});
         }
         return true;
     }
@@ -348,8 +388,8 @@ private:
     {
         std::error_code failure;
         const bool isOfProject = &user == &graph.packages.front();
-        const auto chosen = isOfProject ? all.end()
-                                        : std::ranges::find_if(all, [&](const Known& each) { return each.package->name == listed.name; });
+        const auto chosen =
+            isOfProject ? all.end() : std::ranges::find_if(all, [&](const Known& each) { return each.package->name == listed.name; });
         if (!fs::is_regular_file(fs::path(listed.path) / "project.tempra", failure))
         {
             if (chosen != all.end())
@@ -419,23 +459,42 @@ private:
     static bool hasFiles(const Project& project)
     {
         const ProjectOutput* const library = libraryOf(project);
-        return !project.prebuilts.empty() || !project.files.empty() || (library != nullptr && !library->files.empty());
+        return !project.prebuilts.empty() || !project.files.empty() ||
+            (library != nullptr && (!library->files.empty() || isCSource(library->source)));
     }
 
     void addParts(const Project& package)
     {
         Project& project = graph.project;
-        const auto append = [](std::vector<std::string>& list, const std::vector<std::string>& more)
-        { std::ranges::copy_if(more, std::back_inserter(list), [&](const std::string& each) { return !std::ranges::contains(list, each); }); };
-        for (const ProjectParts* parts : {static_cast<const ProjectParts*>(&package), static_cast<const ProjectParts*>(libraryOf(package))})
+        const auto append = [](std::vector<std::string>& list, const std::vector<std::string>& more) {
+            std::ranges::copy_if(
+                more, std::back_inserter(list), [&](const std::string& each) { return !std::ranges::contains(list, each); });
+        };
+        const ProjectOutput* const library = libraryOf(package);
+        std::vector<std::string> files;
+        if (library != nullptr && isCSource(library->source) && package.prebuilts.empty())
+        {
+            append(files, {library->source});
+        }
+        for (const ProjectParts* parts : {static_cast<const ProjectParts*>(&package), static_cast<const ProjectParts*>(library)})
         {
             if (parts != nullptr)
             {
-                append(project.files, parts->files);
-                project.packageFiles.insert(parts->files.begin(), parts->files.end());
+                append(files, parts->files);
                 append(project.libraries, parts->libraries);
                 append(project.frameworks, parts->frameworks);
             }
+        }
+        project.packageFiles.insert(files.begin(), files.end());
+        if (package.standards == project.standards)
+        {
+            append(project.files, files);
+        }
+        else if (!files.empty())
+        {
+            SourceGroup& group = project.groups.emplace_back();
+            group.files = std::move(files);
+            group.standards = package.standards;
         }
         append(project.includeFolders, package.includeFolders);
         append(project.definitions, package.definitions);
@@ -552,6 +611,14 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
     { all.insert(all.end(), more.begin(), more.end()); };
     append(made.includePaths, project.includeFolders);
     append(made.defines, project.definitions);
+    if (made.standards.c.empty())
+    {
+        made.standards.c = project.standards.c;
+    }
+    if (made.standards.cpp.empty())
+    {
+        made.standards.cpp = project.standards.cpp;
+    }
     if (isCSource(output.source))
     {
         made.cSources.push_back(output.source);
@@ -589,15 +656,78 @@ Options optionsFor(const Options& options, const ProjectGraph& graph, const Proj
     return made;
 }
 
+namespace
+{
+
+/// The files of a new project, by their paths in its folder.
+using NewFiles = std::vector<std::pair<std::string, std::string>>;
+
+NewFiles filesInTempra(const std::string& name, bool isLibrary)
+{
+    if (!isLibrary)
+    {
+        return {{"project.tempra", std::format("Project project = Project\n{{\n    name = \"{}\",\n}};\n", name)},
+            {"source/main.tempra", "import std.console;\n\nvoid main()\n{\n    console.printLine(\"Hello, world\");\n}\n"}};
+    }
+    return {{"project.tempra",
+                std::format(
+                    "Project project = Project\n{{\n    name = \"{0}\",\n    outputs = [Output {{ name = \"{0}\", kind = .StaticLibrary "
+                    "}}],\n}};\n",
+                    name)},
+        {"source/" + name + ".tempra",
+            "/// Adds two numbers.\npublic int32 addNumbers(int32 first, int32 second)\n{\n    return first + second;\n}\n\n"
+            "test \"adding numbers\"\n{\n    expect(addNumbers(2, 3) == 5);\n}\n"}};
+}
+
+NewFiles filesInC(const std::string& name, bool isLibrary, bool isCpp)
+{
+    const std::string ending = isCpp ? "cpp" : "c";
+    const std::string outputs = isLibrary ? std::format("    outputs = [Output {{ name = \"{}\", kind = .StaticLibrary }}],\n", name) : "";
+    const std::string project = std::format(
+        "Project project = Project\n{{\n    name = \"{}\",\n{}    {} = \"{}\",\n    files = [\"source/**/*.{}\"],\n    includeFolders = "
+        "[\"source\"],\n}};\n",
+        name, outputs, isCpp ? "cppStandard" : "cStandard", isCpp ? "c++23" : "c17", ending);
+    if (isLibrary)
+    {
+        const std::string header = isCpp ? "#pragma once\n\n/// Adds two numbers.\nint addNumbers(int first, int second);\n"
+                                         : "#pragma once\n\n#ifdef __cplusplus\nextern \"C\"\n{\n#endif\n\n/// Adds two numbers.\nint "
+                                           "addNumbers(int first, int second);\n\n#ifdef __cplusplus\n}\n#endif\n";
+        const std::string headerName = name + (isCpp ? ".hpp" : ".h");
+        return {{"project.tempra", project}, {"source/" + headerName, header},
+            {"source/" + name + "." + ending,
+                std::format("#include \"{}\"\n\nint addNumbers(int first, int second)\n{{\n    return first + second;\n}}\n", headerName)}};
+    }
+    return {{"project.tempra", project},
+        {"source/main." + ending,
+            isCpp ? "#include <iostream>\n\nint main()\n{\n    std::cout << \"Hello, world\\n\";\n    return 0;\n}\n"
+                  : "#include <stdio.h>\n\nint main(void)\n{\n    printf(\"Hello, world\\n\");\n    return 0;\n}\n"}};
+}
+
+} // namespace
+
 int createProject(const std::vector<std::string>& arguments)
 {
-    const bool isLibrary = arguments.size() == 2 && arguments[0] == "--library";
-    if (arguments.size() != (isLibrary ? 2u : 1u) || arguments.back().starts_with("-"))
+    bool isLibrary = false;
+    bool isC = false;
+    bool isCpp = false;
+    std::vector<std::string> names;
+    for (const std::string& argument : arguments)
     {
-        fail("'tempra new' needs the name of a new folder", "write 'tempra new <folder>', or 'tempra new --library <folder>'");
+        isLibrary |= argument == "--library";
+        isC |= argument == "--c";
+        isCpp |= argument == "--cpp";
+        if (argument != "--library" && argument != "--c" && argument != "--cpp")
+        {
+            names.push_back(argument);
+        }
+    }
+    if (names.size() != 1 || names[0].starts_with("-") || (isC && isCpp))
+    {
+        fail("'tempra new' needs the name of a new folder",
+            "write 'tempra new <folder>', with '--library' in front of the folder for a library, and '--c' or '--cpp' for one in C or C++");
         return 2;
     }
-    const fs::path folder(arguments.back());
+    const fs::path folder(names[0]);
     const std::string name = folder.filename().string();
     if (isLibrary ? !isImportName(name) : !isPlainName(name))
     {
@@ -613,20 +743,15 @@ int createProject(const std::vector<std::string>& arguments)
         return 1;
     }
     fs::create_directories(folder / "source", failure);
-    const std::string outputs = isLibrary ? std::format("    outputs = [Output {{ name = \"{}\", kind = .StaticLibrary }}],\n", name) : "";
-    const std::string_view program = "import std.console;\n\nvoid main()\n{\n    console.printLine(\"Hello, world\");\n}\n";
-    const std::string_view library =
-        "/// Adds two numbers.\npublic int32 addNumbers(int32 first, int32 second)\n{\n    return first + second;\n}\n\n"
-        "test \"adding numbers\"\n{\n    expect(addNumbers(2, 3) == 5);\n}\n";
-    const bool isWritten =
-        writeFile(folder / "project.tempra", std::format("Project project = Project\n{{\n    name = \"{}\",\n{}}};\n", name, outputs)) &&
-        writeFile(folder / "source" / (isLibrary ? name + ".tempra" : "main.tempra"), isLibrary ? library : program) &&
-        writeFile(folder / ".gitignore", "/build/\n");
-    if (isWritten)
+    NewFiles files = isC || isCpp ? filesInC(name, isLibrary, isCpp) : filesInTempra(name, isLibrary);
+    files.emplace_back(".gitignore", isC || isCpp ? "/build/\n/.cache/\n" : "/build/\n");
+    if (!std::ranges::all_of(files, [&](const auto& file) { return writeFile(folder / file.first, file.second); }))
     {
-        std::cout << std::format("made '{}'; go there and use 'tempra {}'\n", folder.generic_string(), isLibrary ? "test" : "run");
+        return 1;
     }
-    return isWritten ? 0 : 1;
+    const std::string_view next = !isLibrary ? "run" : isC || isCpp ? "build" : "test";
+    std::cout << std::format("made '{}'; go there and use 'tempra {}'\n", folder.generic_string(), next);
+    return 0;
 }
 
 } // namespace tempra

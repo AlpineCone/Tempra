@@ -55,6 +55,7 @@ struct Project : ProjectParts
     std::vector<std::string> targets;
     std::vector<std::string> includeFolders;
     std::vector<std::string> definitions;
+    CStandards standards;
     std::vector<SourceGroup> groups; ///< Also those of the packages.
     std::vector<Prebuilt> prebuilts; ///< Its own, or those of the packages.
     bool loadsLibraries = false;

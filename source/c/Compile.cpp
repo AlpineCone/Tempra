@@ -92,6 +92,7 @@ public:
                 usesTime |= text == "__DATE__" || text == "__TIME__" || text == "__TIMESTAMP__";
             }
         };
+
         DependencyCollector::attachToPreprocessor(preprocessor);
         preprocessor.addPPCallbacks(std::make_unique<Macros>(usesTime));
     }
@@ -104,7 +105,12 @@ std::vector<std::string> argumentsFor(const std::string& source, const COptions&
     arguments.insert(arguments.end(), flags.begin(), flags.end());
     if (options.isCpp && !options.isLibraryItself)
     {
-        arguments.push_back("-std=c++23"); // The default is older for Windows.
+        arguments.push_back(
+            "-std=" + (options.standards.cpp.empty() ? "c++23" : options.standards.cpp)); // The default is older for Windows.
+    }
+    else if (!options.isLibraryItself && !options.standards.c.empty() && !isAssembly(source))
+    {
+        arguments.push_back("-std=" + options.standards.c);
     }
     arguments.insert(arguments.end(), options.flags.begin(), options.flags.end());
     if (isObjectiveC(source) && llvm::Triple(options.triple).isOSDarwin())
@@ -335,6 +341,7 @@ bool compileRuntime(const COptions& options, const TargetOptions& target, bool h
         std::string text;
         std::vector<std::string> flags;
     };
+
     const llvm::Triple triple(options.triple);
     std::vector<Part> parts;
     if (hasNoSystem(triple))
@@ -358,7 +365,11 @@ bool compileRuntime(const COptions& options, const TargetOptions& target, bool h
             parts.back().flags.emplace_back("-fPIC");
         }
     }
-    COptions plain{.triple = options.triple, .sysroot = options.sysroot, .includePaths = {}, .defines = {}, .isSelfContained = options.isSelfContained};
+    COptions plain{.triple = options.triple,
+        .sysroot = options.sysroot,
+        .includePaths = {},
+        .defines = {},
+        .isSelfContained = options.isSelfContained};
     const std::string folder = findCacheFolder("runtime");
     if (folder.empty())
     {

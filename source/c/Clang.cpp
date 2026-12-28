@@ -8,6 +8,7 @@
 #include <clang/Basic/Diagnostic.h>
 #include <clang/Basic/DiagnosticIDs.h>
 #include <clang/Basic/DiagnosticOptions.h>
+#include <clang/Basic/LangStandard.h>
 #include <clang/Driver/CreateInvocationFromArgs.h>
 #include <clang/Frontend/CompilerInvocation.h>
 #include <llvm/ADT/ScopeExit.h>
@@ -168,7 +169,8 @@ llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> createFileSystem(
     // There are thousands of files, and many programs compile more than one.
     static std::mutex lock;
     static std::map<std::tuple<std::string, bool, bool, bool>, llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem>> known;
-    auto result = llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(llvm::makeIntrusiveRefCnt<WatchedFiles>(llvm::vfs::getRealFileSystem()));
+    auto result =
+        llvm::makeIntrusiveRefCnt<llvm::vfs::OverlayFileSystem>(llvm::makeIntrusiveRefCnt<WatchedFiles>(llvm::vfs::getRealFileSystem()));
     {
         const std::scoped_lock guard(lock);
         auto& own = known[{options.triple, options.isSelfContained, options.isLibraryItself, options.isCpp}];
@@ -248,6 +250,13 @@ std::string writeOwnFiles(const COptions& options)
     }
     removeUnused(all);
     return made = folder.generic_string();
+}
+
+bool isStandard(const std::string& name, bool isCpp)
+{
+    const clang::LangStandard::Kind kind = clang::LangStandard::getLangKind(name);
+    return kind != clang::LangStandard::lang_unspecified &&
+        clang::LangStandard::getLangStandardForKind(kind).getLanguage() == (isCpp ? clang::Language::CXX : clang::Language::C);
 }
 
 std::vector<std::string> clangCommand(const COptions& options)
