@@ -2,7 +2,9 @@
 
 # What is new
 
-## Next
+## 0.1.2
+
+C and C++ in the editor with the same help as Tempra, projects with CMake and makefiles, a terminal, packages that are compiled already, and values without the name of their type. `tempra upgrade` gets this version.
 
 **Language**
 
@@ -43,6 +45,17 @@
 - Projects with CMake and with makefiles can be opened, built, run, tested and debugged, with the same buttons as those in Tempra. clangd learns from them how the files are compiled.
 - *New project…* also makes programs and libraries in C++ and C.
 - A terminal: *View > Terminal*, or `` Ctrl+` ``, opens a shell in the folder of the project. Programs with colors and those that need the whole screen work in it, and a click with `Ctrl` on a path in it opens the file.
+- Tempra has a logo. It is on the start page, on the icon of the window and next to files in Tempra.
+
+**Extension for Visual Studio Code**
+
+- It has the logo as its icon and next to files in Tempra.
+
+**Known limits**
+
+- Projects with makefiles were not tested on Windows. They need Make to be installed there.
+- In CMake projects that use MinGW on Windows, the help with C++ was only tested with a MinGW compiler on Linux.
+- Programs for macOS that calculate with `float33` to `float63` while they run do not link yet.
 
 ## 0.1.1
 
