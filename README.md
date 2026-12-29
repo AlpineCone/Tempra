@@ -2,6 +2,8 @@
 
 Tempra is a programming language with the look of C++ and C#, and the memory safety of Rust without lifetime names. Its compiler is one program that needs nothing else: it brings along LLVM, Clang for C and C++ code, and the linker.
 
+Claude did a majority of the work on this while I fixed many bugs, and did some internal modifications.
+
 > Tempra is still in the beginning stages, so expect things to change and to find bugs. If you happen upon a bug or a problem of some kind please do report it so that it can be fixed. The compiler builds programs for Linux, Windows, macOS and Android on x64 and ARM64, and for the web. Headers of C and C++ can be imported directly, and a language server is built in. An editor written in Tempra is in [ide](ide), and an extension for Visual Studio Code in [extensions/vscode](extensions/vscode).
 
 ```tempra
