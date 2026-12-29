@@ -1,9 +1,12 @@
 // This program starts itself with different arguments, so that it needs no others.
 // not on the web: there are no other programs
 
+import std.atomics;
 import std.console;
 import std.files;
 import std.processes;
+import std.threads;
+import std.time;
 
 int32 main([]string arguments)
 {
@@ -75,6 +78,8 @@ int32 waitForever()
     }
 }
 
+atomics.Atomic<bool> areNeeded = atomics.Atomic<bool>(true);
+
 processes.ProcessError!void testAll()
 {
     val program = processes.programPath() ?? fail .NotFound;
@@ -131,6 +136,37 @@ processes.ProcessError!void testAll()
         console.printLine("stopped: {try endless.wait()}");
     }
 
+    // Programs that start at the same time do not get the pipes of each other. Otherwise, reading here
+    // would wait for those that never end.
+    val name = program.clone();
+    val others = threads.start(own () =>
+    {
+        var started = List<processes.Process>();
+        for (_ in 0..20)
+        {
+            started.add(processes.start([name, "wait"], processes.StartOptions { connectsInput = true, isSeparate = true }) catch (_) break);
+        }
+        while (areNeeded.load())
+        {
+            time.sleep(time.milliseconds(5));
+        }
+        while (!started.isEmpty)
+        {
+            var each = started.removeAt(0);
+            each.stop();
+            _ = each.wait() catch (_) 0;
+        }
+    }) catch (_) fail .NotFound;
+    var right = 0;
+    for (_ in 0..20)
+    {
+        val each = try processes.runForOutput([program, "show", "x"]);
+        right += if (each.output == "<x>") 1 else 0;
+    }
+    areNeeded.store(false);
+    others.wait();
+    console.printLine("at the same time: {right}");
+
     // What cannot be started
     _ = processes.run(["there-is-no-such-program"]) catch (error)
     {
@@ -152,4 +188,5 @@ processes.ProcessError!void testAll()
 // variables: 1 = one zwei 🙂 true
 // stopped: 137
 // stopped: 137
+// at the same time: 20
 // no program: it does not exist
