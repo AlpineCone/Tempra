@@ -2,6 +2,12 @@
 
 # What is new
 
+## Next
+
+**Editor**
+
+- Going to a declaration from the declaration itself no longer adds a step to *Back* that leads nowhere.
+
 ## 0.1.2
 
 C and C++ in the editor with the same help as Tempra, projects with CMake and makefiles, a terminal, packages that are compiled already, and values without the name of their type. `tempra upgrade` gets this version.

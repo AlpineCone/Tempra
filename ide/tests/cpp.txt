@@ -67,13 +67,13 @@ press Change '.' to '->'
 expect     return shape->area() > 1;
 expectProblems 0
 
-# The header has the class, and from there it goes to where the function is written.
+# The header has the class, and from there it goes to where the function is written. clangd only knows
+# that when it has read all files of the project, which can take a while. Before, it stays in the header.
 click Circle(3)
 key f12
 expectFile include/shapes.h
 click area() const override
-key f12
-expectFile source/shapes.cpp
+until source/shapes.cpp f12
 expect Circle::area() const
 key alt+left
 key alt+left

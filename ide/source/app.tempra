@@ -655,11 +655,15 @@ public struct App
         needsPicture = true;
     }
 
-    /// Goes to a place in a file, and remembers where the person was.
+    /// Goes to a place in a file, and remembers where the person was, unless it is the same place.
     internal void goTo(str path, places.Span span) var
     {
-        rememberPlace();
-        future.clear();
+        val place = here();
+        if (place == null || place.path != path || place.span != span)
+        {
+            rememberPlace();
+            future.clear();
+        }
         visit(path, span);
     }
 
