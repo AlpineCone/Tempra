@@ -44,7 +44,12 @@ extern "C"
     isize read(int32 file, raw *var void buffer, usize size);
     isize write(int32 file, raw *void data, usize size);
 
+    // Of Linux
+    int32 pipe2(raw *var int32 ends, int32 flags);
+
     // Of macOS
+    void os_unfair_lock_lock(raw *var uint32 lock);
+    void os_unfair_lock_unlock(raw *var uint32 lock);
     int32 _NSGetExecutablePath(raw *var char8 buffer, raw *var uint32 size);
 
     // Of Windows
@@ -335,6 +340,26 @@ struct Pipe
     ?files.File writeEnd = null;
 }
 
+/// On macOS, a pipe is there for a moment before it can be said that other programs do not get it.
+/// No program may start in that moment, so both take this lock.
+var uint32 startLock = 0;
+
+void takeStartLock()
+{
+    comptime if (target.system == .MacOs)
+    {
+        unsafe os_unfair_lock_lock(&var startLock);
+    }
+}
+
+void giveStartLockBack()
+{
+    comptime if (target.system == .MacOs)
+    {
+        unsafe os_unfair_lock_unlock(&var startLock);
+    }
+}
+
 ProcessError!Pipe openPipe()
 {
     comptime if (target.system == .Windows)
@@ -350,13 +375,26 @@ ProcessError!Pipe openPipe()
     else
     {
         var [2]int32 ends = [0; 2];
-        if (unsafe pipe(&var ends[0]) != 0)
+        comptime if (target.system == .MacOs)
         {
-            fail system.lastError();
+            takeStartLock();
+            defer giveStartLockBack();
+            if (unsafe pipe(&var ends[0]) != 0)
+            {
+                fail system.lastError();
+            }
+            for (end in ends)
+            {
+                _ = unsafe fcntl(end, 2, cast<int32>(1));
+            }
         }
-        for (end in ends)
+        else
         {
-            _ = unsafe fcntl(end, 2, cast<int32>(1));
+            // Another thread may start a program at any time, so the pipe is closed for others from the beginning.
+            if (unsafe pipe2(&var ends[0], 0x80000) != 0)
+            {
+                fail system.lastError();
+            }
         }
         return Pipe { readEnd = unsafe files.File(ends[0]), writeEnd = unsafe files.File(ends[1]) };
     }
@@ -411,7 +449,12 @@ ProcessError!Process startWithFork([]str command, StartOptions options)
         // Writing to a program that has ended fails, instead of ending this one.
         _ = unsafe signal(13, 1);
     }
+    takeStartLock();
     val process = unsafe fork();
+    if (process != 0)
+    {
+        giveStartLockBack();
+    }
     if (process == 0)
     {
         unsafe
