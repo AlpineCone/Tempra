@@ -64,6 +64,9 @@ extern "C"
     int32 TerminateJobObject(isize job, uint32 exitCode);
     int32 TerminateProcess(isize process, uint32 exitCode);
     uint32 ResumeThread(isize thread);
+    int32 InitializeProcThreadAttributeList(?raw *var void list, uint32 count, uint32 flags, raw *var usize size);
+    int32 UpdateProcThreadAttribute(raw *var void list, uint32 flags, usize attribute, raw *void value, usize size, ?raw *void before,
+        ?raw *void given);
 }
 
 // ------------------------------------------------------------ this program
@@ -549,6 +552,13 @@ ProcessError!List<char16> changedEnvironment(Map<string, string> changes)
     return result;
 }
 
+/// STARTUPINFOEXW: the numbers of STARTUPINFOW, and a list of what else there is to say.
+extern struct StartOnWindows
+{
+    [13]uint64 numbers = [0; 13];
+    raw *void list;
+}
+
 ProcessError!Process startOnWindows([]str command, StartOptions options)
 {
     var string quoted = "";
@@ -561,26 +571,47 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
     var input = if (options.connectsInput) try openPipe() else Pipe {};
     var output = if (options.connectsOutput) try openPipe() else Pipe {};
 
-    // STARTUPINFOW, with its size first.
-    var [13]uint64 start = [0; 13];
-    start[0] = 104;
-    val usesHandles = options.connectsInput || options.connectsOutput || options.joinsErrors;
-    if (usesHandles)
+    var [16]uint64 list = [0; 16];
+    var start = StartOnWindows { list = &list };
+    start.numbers[0] = 104; // The size of the numbers.
+    var [3]isize given = [0; 3];
+    var usize givenCount = 0;
+    if (options.connectsInput || options.connectsOutput || options.joinsErrors)
     {
         val inputHandle = if (options.connectsInput) handleOf(input.readEnd) else system.standardHandle(0);
         val outputHandle = if (options.connectsOutput) handleOf(output.writeEnd) else system.standardHandle(1);
         val errorHandle = if (options.joinsErrors) outputHandle else system.standardHandle(2);
         for (i, handle in [inputHandle, outputHandle, errorHandle])
         {
-            // The other program gets only what is marked like this.
-            _ = unsafe SetHandleInformation(handle, 1, 1);
-            start[10 + i] = truncate<uint64>(cast<int128>(handle));
+            start.numbers[10 + i] = truncate<uint64>(cast<int128>(handle));
+            // A program without a console may have none of its own.
+            if (!given[..givenCount].contains(handle) && unsafe SetHandleInformation(handle, 1, 1) != 0)
+            {
+                given[givenCount] = handle;
+                givenCount += 1;
+            }
         }
-        start[7] = cast<uint64>(0x100) << 32; // Uses the three handles.
+        start.numbers[7] = cast<uint64>(0x100) << 32; // Uses the three handles.
+    }
+    if (givenCount > 0)
+    {
+        // Without this list, it would also get the pipes of a program that another thread starts right now.
+        // Whoever reads from them would then wait until both programs have ended.
+        var usize listSize = 128;
+        if (unsafe InitializeProcThreadAttributeList(&var list, 1, 0, &var listSize) == 0
+            || unsafe UpdateProcThreadAttribute(&var list, 0, 0x20002, &given, givenCount * 8, null, null) == 0)
+        {
+            fail system.lastError();
+        }
     }
     var uint32 flags = 0x400; // The environment is in UTF-16.
     val variables = try changedEnvironment(options.environment);
     ?raw *void environment = if (options.environment.isEmpty) null else variables.view().pointer;
+    if (givenCount > 0)
+    {
+        start.numbers[0] = 112;
+        flags |= 0x80000; // The list belongs to 'start'.
+    }
     if (options.isSeparate)
     {
         flags |= 0x4; // Does not run before it is in the job.
@@ -591,7 +622,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
     }
     ?raw *char16 startFolder = if (options.folder.length > 0) folder.pointer else null;
     var [3]isize result = [0; 3];
-    if (unsafe CreateProcessW(null, wideCommand.varPointer(), null, null, if (usesHandles) 1 else 0, flags, environment,
+    if (unsafe CreateProcessW(null, wideCommand.varPointer(), null, null, if (givenCount > 0) 1 else 0, flags, environment,
         startFolder, &start, &var result) == 0)
     {
         val startError = system.lastError();

@@ -28,6 +28,7 @@
 **Library**
 
 - `float24`, `bfloat16` and other unusual sizes are written with only as many digits as they need, such as `0.333334`, and `parse` rounds to them once and says when a number is too large.
+- On Windows, programs that several threads start at the same time no longer get the pipes of each other. Reading what one of them wrote could take until the others had ended.
 
 **Editor**
 
