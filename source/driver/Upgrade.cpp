@@ -126,7 +126,7 @@ int upgrade(const std::vector<std::string>& arguments)
         std::cout << "Tempra " << TEMPRA_VERSION << " is the newest version\n";
         return 0;
     }
-    std::cout << "Tempra " << newest.str() << " is there, and this is " << TEMPRA_VERSION << "\n";
+    std::cout << "Tempra " << newest.str() << " is available. The currently installed version is " << TEMPRA_VERSION << "\n";
     if (onlyLooks)
     {
         std::cout << "'tempra upgrade' gets it\n";
