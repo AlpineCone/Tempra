@@ -1,0 +1,149 @@
+// What a pointer that can only read leads to can only be read as well, and what the compiler forgets
+// about null when something in between may change it.
+import std.threads;
+
+enum Choice
+{
+    Some(*var List<int32> list),
+    None,
+}
+
+ref struct Runs
+{
+    public void() work;
+}
+
+ref struct Pieces
+{
+    public []var int32 items;
+    public *var int32 number;
+}
+
+struct Box
+{
+    public ?own *int32 value;
+    public int32 other;
+
+    public int32 emptied() var
+    {
+        value = null;
+        return 1;
+    }
+}
+
+bool reset(var ?own *int32 number)
+{
+    number = null;
+    return true;
+}
+
+int32 fromVariant()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val holder = Choice.Some(&var numbers);
+    val left = &holder;
+    val right = &holder;
+    if (*left is .Some(a) && *right is .Some(b))
+    {
+        val item = &a[0];
+        b.clear(); //! cannot call 'clear' on 'b', because it is reached through a pointer that can only read
+        b.reserve(1000); //! cannot call 'reserve' on 'b', because it is reached through a pointer that can only read
+        return *item;
+    }
+    return 0;
+}
+
+int32 sliceInside()
+{
+    var n = 3;
+    var List<int32> items = [1, 2, 3];
+    val part = Pieces { items = items.varView(), number = &var n };
+    val a = &part;
+    a.items[0] = 5; //! cannot assign to 'a.items[0]', because it is reached through a pointer that can only read
+    return 1;
+}
+
+int32 functionInside()
+{
+    var n = 0;
+    val runs = Runs { work = () => { n += 1; } };
+    val a = &runs;
+    threads.forEachIndex(3, (index) => { val f = a.work; f(); }); //! 'a' cannot be used by another thread, because 'Runs.work' has a function, whose type does not show which variables it uses
+    return n;
+}
+
+int32 calledInside()
+{
+    var List<int32> list = [1, 2, 3];
+    var n = 0;
+    val runs = Runs { work = () => { n += 1; } };
+    val a = &runs;
+    a.work(); //! this function can change its variables, but it can only be read here
+    return n;
+}
+
+int32 deferInLoop()
+{
+    var ?own *int32 number = new int32(5);
+    if (number == null)
+    {
+        return 0;
+    }
+    while (true)
+    {
+        defer number = null;
+        break;
+    }
+    return *number; //! '*' needs a pointer, found '?own *int32'
+}
+
+int32 throughPointer()
+{
+    var box = Box { value = new int32(4), other = 2 };
+    if (box.value != null)
+    {
+        val p = &var box;
+        p.value = null;
+        return *box.value; //! '*' needs a pointer, found '?own *int32'
+    }
+    return 0;
+}
+
+int32 byMethod()
+{
+    var box = Box { value = new int32(4), other = 2 };
+    if (box.value != null)
+    {
+        _ = box.emptied();
+        return *box.value; //! '*' needs a pointer, found '?own *int32'
+    }
+    return 0;
+}
+
+int32 clearedInLoop()
+{
+    var ?own *int32 number = new int32(5);
+    if (number != null)
+    {
+        for (i in 0..3)
+        {
+            val clear = () => { number = null; };
+            clear();
+        }
+        return *number; //! '*' needs a pointer, found '?own *int32'
+    }
+    return 0;
+}
+
+int32 inIf()
+{
+    var ?own *int32 number = new int32(5);
+    if (number == null)
+    {
+        return 0;
+    }
+    val x = if (reset(var number)) 1 else 2;
+    return *number; //! '*' needs a pointer, found '?own *int32'
+}
+
+// options: --warnings none

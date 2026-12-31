@@ -675,6 +675,8 @@ void main()
 Red has 3 points.
 ```
 
+The check counts until something may have changed the value, such as a method with `var` or a short function that uses it. Then the compiler asks for another one.
+
 `a ?? b` is `a` if there is something, and `b` otherwise. `b` can also be `return`, `fail`, `break`, `continue`, or a function that never comes back. That is the usual way to deal with nothing at the start of a function, and the rest of it can forget about `null`:
 
 ```tempra
@@ -2565,6 +2567,7 @@ A pointer, a slice, a `str` or a `ref struct` borrows what it points to. A borro
 - A value that is borrowed to read can be read by all, and nobody can change, move or end it.
 - A value that is borrowed to change can be used by nobody else.
 - What it points to has to exist at least as long.
+- What is reached through a pointer that can only read can only be read, even if there is a `*var T` on the way.
 
 ```tempra
 var List<int32> numbers = [1, 2, 3];
@@ -3007,7 +3010,8 @@ Only types that C knows can be in there: numbers, raw pointers, `extern struct`,
 - `const T&` is a parameter to read, `T&` one with `var`. A `const std::string&` takes any `str`.
 - Overloads, operators and defaults work. `clone()` is the copy constructor, `value()` is `*x`, `call()` is `x()`, and `assign()` is `=`.
 - A container with its items in a row has checked indexes, slices and loops. Maps and sets work in loops.
-- A call needs `unsafe` if a raw pointer goes in, or if C++ gives back an address whose owner nobody knows.
+- A call needs `unsafe` if a raw pointer goes in, if C++ gives back an address whose owner nobody knows, or if an object may keep the address of what it gets by reference. The class shows that: it has a pointer, a reference or a view of this type. The compiler cannot see it if a function keeps the address in a variable of its own, or in a class that the header only mentions.
+- A variable that can change needs `unsafe` as well. An object that has a pointer in it cannot go to other threads, unless a struct around it says `unsafe Sendable`.
 - An exception ends the program. After `import cpp "..." as x throws;` calls give a [`CppError`](library/core.basics.md#cpperror) instead.
 
 The compiler brings the library of C++ along for Linux, Windows, Android and the web, so nothing has to be installed. It is the one of LLVM, and is compiled the first time that a program needs it. On macOS, in a developer prompt of Visual Studio, and for static libraries, it is the one of the system.

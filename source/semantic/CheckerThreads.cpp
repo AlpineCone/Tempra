@@ -77,6 +77,10 @@ std::string Checker::whyNotSendable(const Type* type, const std::string& subject
         {
             return reason;
         }
+        if (info.hidesRawPointer)
+        {
+            return std::format("'{}' of C++ may have a pointer, and the compiler cannot know who else uses what it leads to", info.name);
+        }
         return whyNotSendable(info, visited);
     }
     case TypeKind::Enum:

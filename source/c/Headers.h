@@ -33,7 +33,8 @@ struct CSymbol
     const Type* type = nullptr;
     std::vector<Function*> functions{}; ///< C++ can have several with one name.
     Global* global = nullptr;
-    Expr* value = nullptr; ///< A constant.
+    Expr* value = nullptr; ///< A constant, or a variable of C++.
+    bool isChangeable = false; ///< Whether that is a variable that every thread can change.
     const Module* scope = nullptr; ///< A namespace, a class or an enum of C++, where more names are.
     const clang::NamedDecl* generic = nullptr; ///< A template of C++.
     std::string problem{}; ///< Why the name cannot be used, when all others are null.

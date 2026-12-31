@@ -161,7 +161,16 @@ private:
     void fillClass(StructInfo& info, const clang::CXXRecordDecl& record);
     void addPublicFields(StructInfo& info, const clang::CXXRecordDecl& record, uint64_t start, std::vector<Field>& fields);
     bool mayHoldPointer(clang::QualType type, int depth = 0);
+    /// Whether an object may share something with others that is not part of it, as far as its class tells.
+    bool mayShare(clang::QualType type, std::set<const clang::Type*>& seen);
+    static bool isInLibrary(const clang::Decl& declaration);
     bool isCopied(const clang::CXXRecordDecl& record);
+
+    bool holds(const clang::CXXRecordDecl& whole, const clang::CXXRecordDecl& part, int depth = 0);
+    /// Whether a value of a type has room for the address of what a reference leads to.
+    bool canKeep(clang::QualType keeper, clang::QualType referred, std::set<const clang::Type*>& seen);
+    /// Whether what a call gets by reference may be used after the call, as far as its declaration tells.
+    bool mayKeep(const Callee& callee, size_t count, bool isReading, Giving giving);
 
     std::optional<View> viewOf(clang::QualType type);
     std::optional<Passed> pass(clang::QualType type, const std::string& name, bool takesText, std::string& problem);

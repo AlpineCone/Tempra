@@ -148,6 +148,13 @@ private:
 
     const SCEV* widen(const SCEV* number) { return numbers.getNoopOrZeroExtend(number, wide); }
 
+    /// Whether a number of rounds is known and has no more bits. With 64, a step times the rounds and
+    /// the index at the start still fit into 128 bits.
+    bool isNumber(const SCEV* count, unsigned most) const
+    {
+        return !isa<SCEVCouldNotCompute>(count) && count->getType()->isIntegerTy() && numbers.getTypeSizeInBits(count->getType()) <= most;
+    }
+
     /// Finds the end of the loop whose number of rounds is known in front of it.
     bool findEnd()
     {
@@ -161,7 +168,7 @@ private:
                 continue;
             }
             const SCEV* count = numbers.getExitCount(&loop, block);
-            if (!isa<SCEVCouldNotCompute>(count) && count->getType()->isIntegerTy())
+            if (isNumber(count, 64))
             {
                 endBlock = block;
                 rounds = count;
@@ -192,7 +199,7 @@ private:
         ranges = before;
         // LLVM may know another way to say when it stops.
         const SCEV* end = numbers.getExitCount(&loop, block);
-        if (isa<SCEVCouldNotCompute>(end) || !end->getType()->isIntegerTy())
+        if (!isNumber(end, 128))
         {
             return false;
         }
@@ -317,6 +324,8 @@ private:
             Value* const isLess = builder.CreateICmpULT(first, second);
             isGood = isGood == nullptr ? isLess : builder.CreateAnd(isGood, isLess);
         }
+        // In the loop, a check may stand behind a condition that is false when its limit has no value.
+        isGood = builder.CreateFreeze(isGood);
         BasicBlock* const start = SplitBlock(before, before->getTerminator()->getIterator(), &tree, &loops);
         ValueToValueMapTy made;
         SmallVector<BasicBlock*> blocks;
@@ -429,6 +438,11 @@ private:
                 auto* const load = dyn_cast<LoadInst>(&each);
                 if (isAlways)
                 {
+                    // What stands behind a call that may not come back does not always run.
+                    if (!isGuaranteedToTransferExecutionToSuccessor(&each))
+                    {
+                        return false;
+                    }
                     if (Value* const address = const_cast<Value*>(getLoadStorePointerOperand(&each)))
                     {
                         if (const Value* object = objectOf(address))

@@ -1,6 +1,7 @@
 // Objects of C++ are borrowed and given away like others.
 import std.console as c;
 import cpp "../run/cpp/shapes.hpp" as x;
+import cpp "cpp/keeps.hpp" as k;
 import cpp "vector" as v;
 import cpp "string" as s;
 import cpp "set" as t;
@@ -13,20 +14,31 @@ str escaping()
 
 void take(own *x.shapes.Square square) {}
 
+void larger()
+{
+    var first = new k.Box(1);
+    var *k.Box most = first;
+    {
+        var second = new k.Box(7);
+        most = first.larger(second); //! 'second' ends before the last use of a pointer to it
+    }
+    c.printLine("{most.value}");
+}
+
 void main()
 {
     val q = new x.shapes.Square(3);
     var numbers = new v.std.vector<int32>();
     numbers.push_back(1);
     []int32 part = numbers[0..];
-    numbers.push_back(2); //! 'numbers' cannot be changed here, because it is borrowed in line 21
+    numbers.push_back(2); //! 'numbers' cannot be changed here, because it is borrowed in line 33
     c.printLine("{part.length}");
     take(q);
-    c.printLine("{q.area()}"); //! 'q' was moved in line 24
+    c.printLine("{q.area()}"); //! 'q' was moved in line 36
     val w = new v.std.vector<int32>();
     for (n in numbers)
     {
-        numbers.push_back(n); //! 'numbers' cannot be changed here, because it is borrowed in line 27
+        numbers.push_back(n); //! 'numbers' cannot be changed here, because it is borrowed in line 39
     }
     var names = new v.std.vector<s.std.string>();
     names.push_back("a");
@@ -36,7 +48,7 @@ void main()
     var all = new t.std.set<int32>();
     for (n in all)
     {
-        all.clear(); //! 'all' cannot be changed here, because it is borrowed in line 37
+        all.clear(); //! 'all' cannot be changed here, because it is borrowed in line 49
     }
 }
 

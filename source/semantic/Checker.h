@@ -101,7 +101,8 @@ private:
         const AliasDecl* alias = nullptr;
         struct Template* generic = nullptr; ///< A type with parameters.
         const Node* import = nullptr;
-        Expr* value = nullptr; ///< A constant from a C header.
+        Expr* value = nullptr; ///< A constant from a C header, or a variable of C++.
+        bool isChangeable = false; ///< Whether that is a variable that every thread can change.
         const clang::NamedDecl* genericInCpp = nullptr;
         const Module* scope = nullptr; ///< A namespace, class or enum of C++, which has more names.
         std::string problem{}; ///< Why a name from a C header cannot be used.

@@ -381,9 +381,14 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
     Expr* again = value;
     if (value->kind != ExprKind::Local)
     {
-        kept = temporary(value);
-        again = make(ExprKind::Local, type, range);
-        again->local = kept->local;
+        // What has a place stays there, because it may not be possible to copy it.
+        const bool isBehind = isPlace(value) && isAlignedPlace(value);
+        const Type* const address = types.pointer(type, false);
+        Expr* once = temporary(isBehind ? make(ExprKind::Address, address, range, value) : value);
+        Expr* local = make(ExprKind::Local, once->type, range);
+        local->local = once->local;
+        kept = isBehind ? make(ExprKind::Dereference, type, range, once) : once;
+        again = isBehind ? make(ExprKind::Dereference, type, range, local) : local;
     }
     Expr* part = formatPart(convert(again, Conversion::Unwrap, type->element), options);
     if (part == nullptr)

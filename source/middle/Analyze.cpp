@@ -2,6 +2,7 @@
 
 #include "middle/Loans.h"
 #include "middle/Moves.h"
+#include "middle/Nulls.h"
 
 namespace tempra
 {
@@ -35,10 +36,38 @@ void analyze(Program& program, Middle& middle)
     {
         methods.insert(table.methods.begin(), table.methods.end());
     }
+    checkNulls(middle.graphs);
     for (auto& [function, graph] : middle.graphs)
     {
         checkMoves(program, middle.properties, *graph);
-        checkLoans(middle.properties, *graph, methods);
+    }
+    std::set<const Graph*> checked;
+    const auto check = [&](const auto& self, Graph& graph) -> void
+    {
+        if (!checked.insert(&graph).second)
+        {
+            return;
+        }
+        // What a short function does with the variables around it counts where it is made.
+        for (const GraphBlock& block : graph.blocks)
+        {
+            for (const Action& action : block.actions)
+            {
+                if (action.value.kind != ValueKind::Closure)
+                {
+                    continue;
+                }
+                if (const auto inner = middle.graphs.find(action.value.function); inner != middle.graphs.end())
+                {
+                    self(self, *inner->second);
+                }
+            }
+        }
+        checkLoans(middle.properties, graph, middle.graphs, methods);
+    };
+    for (auto& [function, graph] : middle.graphs)
+    {
+        check(check, *graph);
     }
 }
 

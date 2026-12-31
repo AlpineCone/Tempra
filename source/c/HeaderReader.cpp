@@ -723,7 +723,16 @@ CSymbol HeaderReader::computed(std::string_view macro, const clang::Expr& expres
     }
     Expr* place = make(ExprKind::Dereference, value);
     place->a = call;
-    return {.value = place};
+    // A name for a variable, and not a call that finds the one of this thread like `errno`.
+    const clang::Expr* root = expression.IgnoreParenCasts();
+    while (llvm::isa<clang::MemberExpr>(root) && !llvm::cast<clang::MemberExpr>(root)->isArrow())
+    {
+        root = llvm::cast<clang::MemberExpr>(root)->getBase()->IgnoreParenCasts();
+    }
+    const auto* named = llvm::dyn_cast<clang::DeclRefExpr>(root);
+    const auto* variable = named != nullptr ? llvm::dyn_cast<clang::VarDecl>(named->getDecl()) : nullptr;
+    const bool isShared = variable != nullptr && variable->getTLSKind() == clang::VarDecl::TLS_None;
+    return {.value = place, .isChangeable = isShared && !type.isConstQualified()};
 }
 
 CSymbol HeaderReader::constant(const clang::Expr& expression, std::string_view otherwise)

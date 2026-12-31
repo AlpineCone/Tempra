@@ -226,6 +226,9 @@ struct Graph
     std::vector<bool> changedCaptures; ///< Which of the captures the short function changes.
     const Type* captures = nullptr; ///< A struct with the variables that a short function uses.
     bool ownsCaptures = false;
+    /// Whether the short function may put something that one of the variables from outside points
+    /// to into another one of them. Known once its loans are checked.
+    bool mixesCaptures = false;
 };
 
 const Type* typeOf(const Graph& graph, const Place& place);

@@ -1,0 +1,731 @@
+// Pointers that are reached through other pointers, objects and short functions. Each function
+// with an error once compiled, and used memory that was gone.
+import std.threads;
+
+ref struct Holder
+{
+    public *var List<int32> list;
+
+    public *var List<int32> get() from this
+    {
+        return list; //! 'list' can only be read here, because it is reached through a pointer that can only read
+    }
+}
+
+ref struct Outer
+{
+    public *var Holder holder;
+}
+
+ref struct Maybe
+{
+    public ?*var List<int32> list;
+}
+
+ref struct Cell
+{
+    public *var str slot;
+
+    public void put(str text) var
+    {
+        *slot = text;
+    }
+}
+
+ref struct OuterCell
+{
+    public *var Cell cell;
+
+    public void put(str text) var
+    {
+        *cell.slot = text;
+    }
+
+    public void putDeep(str text) var
+    {
+        cell.put(text);
+    }
+}
+
+interface Keeper
+{
+    void keep(str text) var;
+}
+
+ref struct Keeping : Keeper
+{
+    public *var str slot;
+
+    public void keep(str text) var
+    {
+        *slot = text; //! 'text' cannot be kept here, because this method belongs to an interface
+    }
+}
+
+void fillWith(void(var str) work, var str place)
+{
+    work(var place);
+}
+
+void run(void() work)
+{
+    work();
+}
+
+usize code(str text)
+{
+    return cast<usize>(text[0]);
+}
+
+enum View
+{
+    Text(str text),
+    Empty,
+}
+
+void push(Holder holder)
+{
+    val list = holder.list; //! 'holder.list' can only be read here, because it is reached through a pointer that can only read
+    list.add(1);
+}
+
+enum Expression
+{
+    Block(own *Statement body),
+    Text(str text),
+}
+
+enum Statement
+{
+    Print(own *Expression value),
+    Empty,
+}
+
+interface Flusher
+{
+    void flush() var;
+}
+
+ref struct Both : Flusher
+{
+    public *var str slot;
+    public str text;
+
+    public void flush() var
+    {
+        *slot = text;
+    }
+}
+
+ref struct Around
+{
+    public *var Both both;
+
+    public void go() var
+    {
+        both.flush();
+    }
+}
+
+ref struct Knot
+{
+    public ?*Knot next;
+    public int32 number;
+}
+
+ref struct Named
+{
+    public string name;
+    public str part;
+}
+
+ref struct Pusher
+{
+    public *var List<str> list;
+
+    public void push(str text) var
+    {
+        list.add(text);
+    }
+}
+
+void pushAll(var List<str> list, str text)
+{
+    var pusher = Pusher { list = &var list };
+    pusher.push(text);
+}
+
+ref struct Reader
+{
+    public str rest;
+    public *var List<string> errors;
+
+    public str next() var from this
+    {
+        val word = rest;
+        errors.add(string("x"));
+        return word;
+    }
+}
+
+ref struct Ender
+{
+    public *var str slot;
+    public str text;
+
+    ~this()
+    {
+        *slot = text;
+    }
+}
+
+struct Command
+{
+    public own int32(Command, int32) run;
+}
+
+int32 both(var int32 a, int32 b)
+{
+    a = b;
+    return a;
+}
+
+void putInto(own Cell cell, str text)
+{
+    var mine = cell;
+    mine.put(text);
+}
+
+void putOwned(own *Cell cell, str text)
+{
+    var mine = cell;
+    mine.put(text);
+}
+
+int32 call(int32(Command, int32) run, Command b, int32 depth)
+{
+    return run(b, depth);
+}
+
+int32 again(Command a, Command b, int32 depth)
+{
+    return call(a.run, b, depth); //! 'a.run' can change its variables, but it can only be read here
+}
+
+int32 firstOf(*List<int32> list)
+{
+    return list[0];
+}
+
+int32 twoFromMethod()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val holder = Holder { list = &var numbers };
+    val left = holder.get();
+    val right = holder.get();
+    val item = &left[0];
+    right.clear();
+    right.reserve(1000);
+    return *item;
+}
+
+int32 twoFromOne()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val holder = Holder { list = &var numbers };
+    val left = &holder;
+    val right = &holder;
+    val a = left.list; //! 'left.list' can only be read here, because it is reached through a pointer that can only read
+    val b = right.list; //! 'right.list' can only be read here, because it is reached through a pointer that can only read
+    val item = &a[0];
+    b.clear();
+    b.reserve(1000);
+    return *item;
+}
+
+void twoThreads()
+{
+    var List<int32> numbers = [];
+    val holder = Holder { list = &var numbers };
+    threads.together(() => push(holder), () => push(holder));
+}
+
+usize throughTwoLevels()
+{
+    var str kept = "static";
+    var cell = Cell { slot = &var kept };
+    {
+        val text = string("this text is on the heap");
+        cell.put(text); //! 'text' ends before the last use of a pointer to it
+    }
+    return cast<usize>(kept[0]);
+}
+
+usize intoCaptured()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        val view = text.view(); //! 'text' ends before the last use of a pointer to it
+        val store = () => { kept = view; };
+        store();
+    }
+    return cast<usize>(kept[0]);
+}
+
+usize enumsInEachOther()
+{
+    Expression first = .Text("static");
+    var Statement kept = .Empty;
+    {
+        val text = string("this text is on the heap");
+        kept = .Print(moveToHeap<Expression>(.Text(text))); //! 'text' ends before the last use of a pointer to it
+    }
+    if (kept is .Print(value))
+    {
+        if (*value is .Text(text))
+        {
+            return cast<usize>(text[0]);
+        }
+    }
+    return 0;
+}
+
+int32 twoLevels()
+{
+    var List<int32> numbers = [1, 2, 3];
+    var holder = Holder { list = &var numbers };
+    val outer = Outer { holder = &var holder };
+    val left = &outer;
+    val right = &outer;
+    val a = left.holder.list; //! 'left.holder.list' can only be read here, because it is reached through a pointer that can only read
+    val b = right.holder.list; //! 'right.holder.list' can only be read here, because it is reached through a pointer that can only read
+    val item = &a[0];
+    b.clear();
+    b.reserve(1000);
+    return *item;
+}
+
+int32 optional()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val holder = Maybe { list = &var numbers };
+    val left = &holder;
+    val right = &holder;
+    val a = left.list ?? return 0; //! 'left.list' can only be read here, because it is reached through a pointer that can only read
+    val b = right.list ?? return 0; //! 'right.list' can only be read here, because it is reached through a pointer that can only read
+    val item = &a[0];
+    b.clear();
+    b.reserve(1000);
+    return *item;
+}
+
+int32 inArray()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val one = [Holder { list = &var numbers }];
+    val a = one[0].list;
+    val b = one[0].list; //! 'one.list' cannot be changed here, because it is borrowed with 'var'
+    val item = &a[0];
+    b.clear();
+    b.reserve(1000);
+    return *item;
+}
+
+int32 capturedHolder()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val holder = Holder { list = &var numbers };
+    val read = () => holder.list; //! the result of this short function would point to its own variables
+    val a = read();
+    val b = read();
+    val item = &a[0];
+    b.clear();
+    b.reserve(1000);
+    return *item;
+}
+
+int32 givenByFunction()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val more = () => &var numbers; //! the result of this short function would point to its own variables
+    val a = more();
+    val b = more();
+    val item = &a[0];
+    b.clear();
+    b.reserve(1000);
+    return *item;
+}
+
+int32 resultOfClosure()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val change = (bool isClear) =>
+    {
+        if (isClear)
+        {
+            numbers.clear();
+            numbers.reserve(1000);
+        }
+        return &numbers; //! the result of this short function would point to its own variables
+    };
+    val a = change(false);
+    val item = &a[0];
+    _ = change(true);
+    return *item;
+}
+
+int32 givenPointer()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val p = &var numbers;
+    val more = () => p; //! the result of this short function would point to its own variables
+    val a = more();
+    val b = more();
+    val item = &a[0];
+    b.clear();
+    b.reserve(1000);
+    return *item;
+}
+
+int32 entersItself()
+{
+    var List<int32> list = [1, 2, 3];
+    var count = 0;
+    val command = Command
+    {
+        run = own (other, depth) =>
+        {
+            val item = &list[0];
+            if (depth == 0)
+            {
+                list.clear();
+                list.reserve(1000);
+                return 0;
+            }
+            return again(other, other, depth - 1) + *item;
+        },
+    };
+    return again(command, command, 1);
+}
+
+usize objectInObject()
+{
+    var str kept = "static";
+    var cell = Cell { slot = &var kept };
+    var outer = OuterCell { cell = &var cell };
+    {
+        val text = string("this text is on the heap");
+        outer.putDeep(text); //! 'text' ends before the last use of a pointer to it
+    }
+    return code(kept);
+}
+
+usize throughInterface()
+{
+    var str kept = "static";
+    var keeping = Keeping { slot = &var kept };
+    *var Keeper keeper = &var keeping;
+    {
+        val text = string("this text is on the heap");
+        keeper.keep(text);
+    }
+    return code(kept);
+}
+
+usize intoArgument()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        val view = text.view(); //! 'text' ends before the last use of a pointer to it
+        fillWith((place) => { place = view; }, var kept); //! this points to a value that ends with this statement
+    }
+    return code(kept);
+}
+
+usize throughRun()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        val view = text.view(); //! 'text' ends before the last use of a pointer to it
+        run(() => { kept = view; });
+    }
+    return code(kept);
+}
+
+usize nestedFunctions()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        val view = text.view(); //! 'text' ends before the last use of a pointer to it
+        val outer = () =>
+        {
+            val inner = () => { kept = view; };
+            inner();
+        };
+        outer();
+    }
+    return code(kept);
+}
+
+usize listOfAnother()
+{
+    var List<str> list = [];
+    val p = &var list;
+    val add = (str text) => p.add(text); //! 'text' may point to something that ends before the variables of this short function
+    {
+        val text = string("this text is on the heap");
+        add(text);
+    }
+    return code(list[0]);
+}
+
+usize intoVariant()
+{
+    var View kept = .Empty;
+    {
+        val text = string("this text is on the heap");
+        val view = text.view(); //! 'text' ends before the last use of a pointer to it
+        val store = () => { kept = .Text(view); };
+        store();
+    }
+    if (kept is .Text(text))
+    {
+        return code(text);
+    }
+    return 0;
+}
+
+usize otherPlace()
+{
+    var str first = "static";
+    var str second = "static";
+    var cell = Cell { slot = &var first };
+    val change = () => { cell = Cell { slot = &var second }; }; //! a variable from outside may end before another one, which would keep a pointer to it
+    change();
+    {
+        val text = string("this text is on the heap");
+        cell.put(text);
+    }
+    return code(second);
+}
+
+usize givenAway()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        putInto(Cell { slot = &var kept }, text); //! 'text' ends before the last use of a pointer to it
+    }
+    return code(kept);
+}
+
+usize onHeap()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        putOwned(new Cell { slot = &var kept }, text); //! 'text' ends before the last use of a pointer to it
+    }
+    return code(kept);
+}
+
+usize keptInside()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        var both = Both { slot = &var kept, text = text }; //! 'text' ends before the last use of a pointer to it
+        both.flush();
+    }
+    return code(kept);
+}
+
+usize atEnd()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        val both = Ender { slot = &var kept, text = text }; //! 'text' ends before the last use of a pointer to it
+    }
+    return code(kept);
+}
+
+usize interfaceFlush()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        var both = Both { slot = &var kept, text = text }; //! 'text' ends before the last use of a pointer to it
+        *var Flusher flusher = &var both;
+        flusher.flush();
+    }
+    return code(kept);
+}
+
+usize aroundIt()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        var both = Both { slot = &var kept, text = text }; //! 'text' ends before the last use of a pointer to it
+        var around = Around { both = &var both }; //! 'both' ends before the last use of a pointer to it
+        around.go();
+    }
+    return code(kept);
+}
+
+usize flushInClosure()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        var both = Both { slot = &var kept, text = text }; //! 'text' ends before the last use of a pointer to it
+        val go = () => both.flush();
+        go();
+    }
+    return code(kept);
+}
+
+usize intoItself()
+{
+    var named = Named { name = string("this text is on the heap"), part = "static" };
+    val fill = (var Named other) => { other.part = other.name; }; //! an object cannot point into itself, because it may move
+    fill(var named);
+    named.name = string("");
+    return code(named.part);
+}
+
+usize movedIntoItself()
+{
+    var named = Named { name = string("this text is on the heap"), part = "static" };
+    named.part = named.name;
+    var other = named; //! 'named' cannot be moved, because it points into itself
+    other.name = string("");
+    return code(other.part);
+}
+
+int32 tied()
+{
+    var knot = Knot { next = null, number = 1 };
+    {
+        val inner = Knot { next = null, number = 2 };
+        val tie = (var Knot a, *Knot b) => { a.next = b; };
+        tie(var knot, &inner); //! 'inner' ends before the last use of a pointer to it
+    }
+    if (knot.next != null)
+    {
+        return knot.next.number;
+    }
+    return 0;
+}
+
+usize listOfPlaces()
+{
+    var str kept = "static";
+    var slots = List<*var str>();
+    slots.add(&var kept);
+    {
+        val text = string("this text is on the heap");
+        *slots[0] = text; //! 'text' ends before the last use of a pointer to it
+    }
+    return code(kept); //! 'kept' cannot be used here, because it is borrowed with 'var'
+}
+
+usize behindFunction()
+{
+    var List<str> kept = [];
+    {
+        val text = string("this text is on the heap");
+        pushAll(var kept, text); //! 'text' ends before the last use of a pointer to it
+    }
+    return code(kept[0]);
+}
+
+usize neverCalled()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        val view = text.view();
+        val outer = own () => //! this would hide that 'own (void())' points to something that may end
+        {
+            kept = view;
+        };
+    }
+    return code(kept);
+}
+
+usize deeper()
+{
+    var str kept = "static";
+    {
+        val text = string("this text is on the heap");
+        val view = text.view(); //! 'text' ends before the last use of a pointer to it
+        val p = &var kept;
+        for (i in 0..2)
+        {
+            val set = (int32 n) =>
+            {
+                val deeper = () => { if (n == 1) { *p = view; } };
+                deeper();
+            };
+            set(i);
+        }
+    }
+    return code(kept);
+}
+
+int32 reading()
+{
+    var List<int32> numbers = [1, 2, 3];
+    val holder = Holder { list = &var numbers };
+    val left = &holder;
+    *List<int32> a = left.list;
+    return firstOf(left.list) + a[0] + cast<int32>(left.list.length) + firstOf(&*left.list);
+}
+
+usize sameLife()
+{
+    val text = string("this text is on the heap");
+    var str kept = "static";
+    var cell = Cell { slot = &var kept };
+    cell.put(text);
+    cell.put("other");
+    return code(kept);
+}
+
+usize reader()
+{
+    var List<string> errors = [];
+    var List<str> words = [];
+    val text = string("this text is on the heap");
+    var usize count = 0;
+    {
+        var reader = Reader { rest = text, errors = &var errors };
+        words = [];
+        count += reader.next().length;
+        val again = () => { count += reader.next().length; };
+        again();
+        again();
+    }
+    return count + errors.length + words.length;
+}
+
+int32 counted()
+{
+    var count = 0;
+    var names = List<string>();
+    val pattern = string("abc");
+    val add = (var List<string> out) => { count += 1; out.add(pattern.clone()); };
+    add(var names);
+    add(var names);
+    val seen = count;
+    count += 1;
+    return seen + count + cast<int32>(names.length);
+}
+
+// options: --warnings none

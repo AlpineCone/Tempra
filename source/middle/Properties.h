@@ -32,12 +32,30 @@ public:
     bool needsDrop(const Type* type);
     /// Whether a value may point into memory that belongs to others.
     bool holdsBorrow(const Type* type);
+    /// Whether who has a value can put something borrowed into a place that belongs to others,
+    /// because a pointer in it leads there.
+    bool leadsToKeeper(const Type* type);
+    /// Whether the end of a value can do so, in a destructor.
+    bool keepsAtEnd(const Type* type);
 
 private:
-    using Known = std::map<const Type*, bool>;
+    /// What is known about types so far. While a type is looked at, it counts as one without
+    /// the property, which breaks circles.
+    struct Known
+    {
+        std::map<const Type*, bool> types;
+        std::vector<const Type*> without; ///< Found while another type was looked at, so it may depend on that one.
+        size_t depth = 0;
+    };
     Known copyable;
     Known dropped;
     Known borrowing;
+    Known leading;
+    Known keeping;
+
+    /// Whether something holds for any part of a type.
+    template <typename Test>
+    static bool anyPart(const Type* type, Known& known, const Test& test);
 
     void finish(const Type* type) const;
 };

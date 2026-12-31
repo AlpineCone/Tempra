@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(tempra VERSION 0.1.2 LANGUAGES C CXX)
+project(tempra VERSION 0.1.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -149,6 +149,7 @@ if(LLVMClangStatic_FOUND)
     source/middle/Graph.cpp
     source/middle/Loans.cpp
     source/middle/Moves.cpp
+    source/middle/Nulls.cpp
     source/middle/Properties.cpp
     source/middle/Report.cpp
     source/middle/Writer.cpp

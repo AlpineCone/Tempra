@@ -355,6 +355,7 @@ void CppReader::addDeclaration(CSymbol& symbol, clang::NamedDecl& found, bool is
     {
         symbol.type = other.type != nullptr ? other.type : symbol.type;
         symbol.value = other.value != nullptr ? other.value : symbol.value;
+        symbol.isChangeable |= other.isChangeable;
         symbol.global = other.global != nullptr ? other.global : symbol.global;
         symbol.functions.insert(symbol.functions.end(), other.functions.begin(), other.functions.end());
         symbol.problem = other.problem.empty() ? symbol.problem : other.problem;
@@ -518,7 +519,7 @@ CSymbol CppReader::variable(const clang::VarDecl& variable)
     call->a->function = &function;
     Expr* place = make(ExprKind::Dereference, target);
     place->a = call;
-    return symbols[variable.getCanonicalDecl()] = {.value = place};
+    return symbols[variable.getCanonicalDecl()] = {.value = place, .isChangeable = !type.isConstQualified() && !isInLibrary(variable)};
 }
 
 bool CppReader::declares(const Module& header, const Function& function)
@@ -680,6 +681,8 @@ void CppReader::fillClass(StructInfo& info, const clang::CXXRecordDecl& record)
         setResult(end, bridge, {Giving::Nothing, types.voidType}, false);
         info.destructor = &end;
     }
+    std::set<const clang::Type*> seen;
+    info.hidesRawPointer = mayShare(type, seen);
     std::vector<Field> fields;
     addPublicFields(info, record, 0, fields);
     info.fields = program.arena.copy(fields);
@@ -765,12 +768,215 @@ bool CppReader::mayHoldPointer(QualType type, int depth)
         std::ranges::any_of(record->fields(), [&](const auto* field) { return mayHoldPointer(field->getType(), depth + 1); });
 }
 
+bool CppReader::mayShare(QualType type, std::set<const clang::Type*>& seen)
+{
+    type = ast().getCanonicalType(ast().getBaseElementType(ast().getCanonicalType(type)));
+    if (type->isPointerType() || type->isReferenceType())
+    {
+        return !type->getPointeeType()->isFunctionType();
+    }
+    const auto* record = type->getAsCXXRecordDecl();
+    if (record == nullptr || !seen.insert(type.getTypePtr()).second)
+    {
+        return false;
+    }
+    if (record->getDefinition() == nullptr)
+    {
+        return true;
+    }
+    record = record->getDefinition();
+    if (isInLibrary(*record))
+    {
+        // Its lists and texts own their memory, so only their arguments matter.
+        const auto* special = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record);
+        const llvm::StringRef name = record->getIdentifier() != nullptr ? record->getName() : "";
+        const auto isShared = [&](const clang::TemplateArgument& each)
+        {
+            return each.getKind() == clang::TemplateArgument::Type ? mayShare(each.getAsType(), seen)
+                                                                   : each.getKind() == clang::TemplateArgument::Pack &&
+                    std::ranges::any_of(each.pack_elements(), [&](const clang::TemplateArgument& one)
+                        { return one.getKind() == clang::TemplateArgument::Type && mayShare(one.getAsType(), seen); });
+        };
+        return name == "function" || name == "move_only_function" || name == "reference_wrapper" || name == "span" ||
+            name == "basic_string_view" || (special != nullptr && std::ranges::any_of(special->getTemplateArgs().asArray(), isShared));
+    }
+    return (record->isPolymorphic() && !record->isEffectivelyFinal()) ||
+        std::ranges::any_of(record->bases(), [&](const auto& base) { return mayShare(base.getType(), seen); }) ||
+        std::ranges::any_of(record->fields(), [&](const auto* field) { return mayShare(field->getType(), seen); });
+}
+
+bool CppReader::isInLibrary(const clang::Decl& declaration)
+{
+    for (const clang::DeclContext* around = declaration.getDeclContext(); around != nullptr; around = around->getParent())
+    {
+        if (around->isStdNamespace())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Whether an object can be made from another one that stays as it is.
 bool CppReader::isCopied(const clang::CXXRecordDecl& record)
 {
     return record.getDefinition() != nullptr &&
         std::ranges::any_of(record.getDefinition()->ctors(), [](const clang::CXXConstructorDecl* each)
             { return each->isCopyConstructor() && !each->isDeleted() && each->getAccess() == clang::AS_public; });
+}
+
+/// Whether objects of a class consist of ones of the other class, among others.
+bool CppReader::holds(const clang::CXXRecordDecl& whole, const clang::CXXRecordDecl& part, int depth)
+{
+    if (whole.getCanonicalDecl() == part.getCanonicalDecl())
+    {
+        return true;
+    }
+    if (!whole.hasDefinition() || depth > 8)
+    {
+        return false;
+    }
+    const auto isIn = [&](QualType type)
+    {
+        const auto* record = ast().getBaseElementType(type)->getAsCXXRecordDecl();
+        return record != nullptr && holds(*record, part, depth + 1);
+    };
+    if (const auto* special = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(&whole); special && special->isInStdNamespace())
+    {
+        return std::ranges::any_of(special->getTemplateArgs().asArray(),
+            [&](const auto& each) { return each.getKind() == clang::TemplateArgument::Type && isIn(each.getAsType()); });
+    }
+    const clang::CXXRecordDecl& known = *whole.getDefinition();
+    return std::ranges::any_of(known.bases(), [&](const auto& base) { return isIn(base.getType()); }) ||
+        std::ranges::any_of(known.fields(), [&](const auto* field) { return isIn(field->getType()); });
+}
+
+bool CppReader::canKeep(QualType keeper, QualType referred, std::set<const clang::Type*>& seen)
+{
+    keeper = ast().getCanonicalType(ast().getBaseElementType(ast().getCanonicalType(keeper)));
+    if (keeper->isPointerType() || keeper->isReferenceType())
+    {
+        const QualType target = keeper->getPointeeType();
+        const auto isSame = [&](QualType type) { return ast().hasSameUnqualifiedType(target, type); };
+        // Without a cast, what may only be read is not kept by something that can change it.
+        if (target.isConstQualified() || !referred.isConstQualified())
+        {
+            const auto* record = referred->getAsCXXRecordDecl();
+            const auto* base = target->getAsCXXRecordDecl();
+            const auto* list = llvm::dyn_cast_or_null<clang::ClassTemplateSpecializationDecl>(record);
+            const bool hasItems = list != nullptr && list->isInStdNamespace() && list->getTemplateArgs().size() != 0 &&
+                list->getTemplateArgs()[0].getKind() == clang::TemplateArgument::Type;
+            if (isSame(referred) || (hasItems && target.isConstQualified() && isSame(list->getTemplateArgs()[0].getAsType())) ||
+                (record != nullptr && base != nullptr && holds(*record, *base)))
+            {
+                return true;
+            }
+        }
+        return canKeep(target, referred, seen);
+    }
+    const auto* record = keeper->getAsCXXRecordDecl();
+    if (record == nullptr || !record->hasDefinition() || !seen.insert(keeper.getTypePtr()).second)
+    {
+        return false;
+    }
+    record = record->getDefinition();
+    if (const auto* special = llvm::dyn_cast<clang::ClassTemplateSpecializationDecl>(record); special && special->isInStdNamespace())
+    {
+        // Its arguments say what it has. Lists have pointers to memory of their own.
+        const llvm::StringRef name = special->getIdentifier() != nullptr ? special->getName() : "";
+        const bool isPointer = name == "span" || name == "basic_string_view" || name == "reference_wrapper";
+        const auto argument = [&](const clang::TemplateArgument& each)
+        {
+            if (each.getKind() != clang::TemplateArgument::Type)
+            {
+                return false;
+            }
+            const QualType type = name == "basic_string_view" ? each.getAsType().withConst() : each.getAsType();
+            return canKeep(isPointer ? ast().getPointerType(type) : type, referred, seen);
+        };
+        for (const clang::TemplateArgument& each : special->getTemplateArgs().asArray())
+        {
+            if (argument(each) || (each.getKind() == clang::TemplateArgument::Pack && std::ranges::any_of(each.pack_elements(), argument)))
+            {
+                return true;
+            }
+        }
+        // A lock points to what it locks.
+        return name.ends_with("lock") || name.ends_with("lock_guard")
+            ? std::ranges::any_of(record->fields(), [&](const auto* field) { return canKeep(field->getType(), referred, seen); })
+            : false;
+    }
+    return std::ranges::any_of(record->bases(), [&](const auto& base) { return canKeep(base.getType(), referred, seen); }) ||
+        std::ranges::any_of(record->fields(), [&](const auto* field) { return canKeep(field->getType(), referred, seen); });
+}
+
+bool CppReader::mayKeep(const Callee& callee, size_t count, bool isReading, Giving giving)
+{
+    const clang::FunctionDecl& decl = *callee.function;
+    const auto* constructor = llvm::dyn_cast<clang::CXXConstructorDecl>(&decl);
+    const auto* method = llvm::dyn_cast<clang::CXXMethodDecl>(&decl);
+    if ((constructor != nullptr && constructor->isCopyOrMoveConstructor()) ||
+        (method != nullptr && (method->isCopyAssignmentOperator() || method->isMoveAssignmentOperator())))
+    {
+        return false; // They only take over what is kept already.
+    }
+    // With the number of the parameter. What an object does with its own address is its own business.
+    constexpr size_t OfSelf = SIZE_MAX;
+    constexpr size_t OfResult = SIZE_MAX - 1;
+    std::vector<std::pair<QualType, size_t>> referred;
+    std::vector<std::pair<QualType, size_t>> keepers;
+    const bool hasSelf = callee.owner != nullptr && !callee.isStatic;
+    const QualType self = hasSelf ? ast().getCanonicalTagType(classes.at(callee.owner)) : QualType();
+    if (hasSelf && !callee.isConstructor)
+    {
+        referred.emplace_back(isReading ? self.withConst() : self, OfSelf);
+    }
+    if (hasSelf && (callee.isConstructor || !isReading))
+    {
+        keepers.emplace_back(self, OfSelf);
+    }
+    if (giving == Giving::Object || giving == Giving::Value)
+    {
+        const QualType result = ast().getCanonicalType(decl.getReturnType());
+        keepers.emplace_back(result.getNonReferenceType(), OfResult);
+    }
+    for (size_t i = callee.skipped; i < count; ++i)
+    {
+        const clang::ParmVarDecl& parameter = *decl.getParamDecl(static_cast<unsigned>(i));
+        const QualType type = ast().getCanonicalType(parameter.getType());
+        if (!type->isLValueReferenceType())
+        {
+            continue;
+        }
+        if (parameter.hasAttr<clang::LifetimeCaptureByAttr>() || (parameter.hasAttr<clang::LifetimeBoundAttr>() && callee.isConstructor))
+        {
+            return true;
+        }
+        referred.emplace_back(type->getPointeeType(), i);
+        if (!type->getPointeeType().isConstQualified())
+        {
+            keepers.emplace_back(type->getPointeeType(), i);
+        }
+    }
+    // The library of C++ is known to keep nothing but copies, except what is made from a reference.
+    const bool isLibrary = isInLibrary(decl);
+    if (isLibrary && !callee.isConstructor)
+    {
+        return false;
+    }
+    for (const auto& [each, from] : referred)
+    {
+        for (const auto& [keeper, to] : keepers)
+        {
+            const bool isItself = from == to || (isLibrary && ast().hasSameUnqualifiedType(each, keeper));
+            std::set<const clang::Type*> seen;
+            if (!isItself && canKeep(keeper, each, seen))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /// The types of the C++ library that stand for texts and slices.
@@ -1213,15 +1419,17 @@ Function* CppReader::makeFunction(const Callee& callee, size_t count, std::strin
         arguments.push_back(passed->argument);
         isUnsafe |= passed->isUnsafe;
     }
+    const bool isReading = callee.skipped != 0
+        ? decl.getParamDecl(0)->getType().getNonReferenceType().isConstQualified() || !decl.getParamDecl(0)->getType()->isReferenceType()
+        : method != nullptr && method->isConst();
+    const auto canChange = [](const Result& given) { return given.how == Giving::Address && given.type->isMutable; };
+    isUnsafe |= mayKeep(callee, count, isReading, result->how) || (isReading && canChange(*result));
     Function& function = newFunction(callee.name, callee.owner, &decl);
     function.parameters = std::move(locals);
     function.isStatic = callee.isStatic;
     function.isUnsafe = isUnsafe;
     function.kind = callee.isConstructor ? FunctionKind::Constructor : FunctionKind::Plain;
     function.isResultOptional = !decl.hasAttr<clang::WarnUnusedResultAttr>();
-    const bool isReading = callee.skipped != 0
-        ? decl.getParamDecl(0)->getType().getNonReferenceType().isConstQualified() || !decl.getParamDecl(0)->getType()->isReferenceType()
-        : method != nullptr && method->isConst();
     if (hasSelf)
     {
         function.self = thisOf(program, *callee.owner, isReading ? PassMode::Read : PassMode::Change);
@@ -1229,7 +1437,23 @@ Function* CppReader::makeFunction(const Callee& callee, size_t count, std::strin
     }
     if (result->how == Giving::Address || result->how == Giving::View)
     {
-        function.sources = hasSelf ? std::vector<ResultSource>{{-1, true}} : std::move(sources);
+        if (hasSelf)
+        {
+            // An object that gives one of its own class may give the one that it got.
+            std::erase_if(sources,
+                [&](const ResultSource& source)
+                {
+                    const auto* type = decl.getParamDecl(static_cast<unsigned>(source.parameter + callee.skipped))
+                                           ->getType()
+                                           .getNonReferenceType()
+                                           ->getAsCXXRecordDecl();
+                    const auto* given = decl.getReturnType().getNonReferenceType()->getAsCXXRecordDecl();
+                    return type == nullptr || given == nullptr || !type->hasDefinition() || !given->hasDefinition() ||
+                        (type->getCanonicalDecl() != given->getCanonicalDecl() && !type->isDerivedFrom(given));
+                });
+            sources.push_back({-1, true});
+        }
+        function.sources = std::move(sources);
         if (function.sources.empty())
         {
             // Nobody knows how long it is there.
