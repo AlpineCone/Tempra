@@ -277,7 +277,10 @@ Checker::Symbol* Checker::findIn(Module& other, const Name& name)
     }
     if (other.isHeader && (vouchers.contains({module, &other}) || vouchers.contains({nullptr, &other})))
     {
-        vouchedFor.emplace(module, found->functions.empty() ? static_cast<const void*>(found->global) : found->functions[0]);
+        vouchedFor.emplace(module,
+            !found->functions.empty() ? found->functions[0]
+                : found->isChangeable ? static_cast<const void*>(found->value->a->a->function)
+                                      : found->global);
     }
     if (!isVisible(found->access, other))
     {
@@ -305,6 +308,7 @@ Checker::Symbol Checker::symbolFor(CSymbol found)
         .global = found.global,
         .type = found.type,
         .value = found.value,
+        .isChangeable = found.isChangeable,
         .genericInCpp = found.generic,
         .scope = found.scope,
         .problem = std::move(found.problem),

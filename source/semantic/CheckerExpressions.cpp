@@ -604,6 +604,12 @@ Expr* Checker::symbolValue(Symbol& symbol, const Name& name, const Node* node, L
     }
     if (symbol.value != nullptr)
     {
+        if (symbol.isChangeable && !body.inUnsafe && !isVouchedFor(*symbol.value->a->a->function))
+        {
+            errorWithHint(range, std::format("using '{}' is unsafe, because all threads can change it at once", name.text),
+                "write 'unsafe' before this, or before the import")
+                .explain("thread-safety");
+        }
         Expr* copy = program.arena.create<Expr>(*symbol.value);
         copy->range = range;
         return copy;

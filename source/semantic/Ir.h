@@ -165,6 +165,7 @@ struct StructInfo : TypeInfo
     bool isOpaque = false; ///< Only declared, so nothing is known about it.
     std::map<std::string_view, std::string> hidden; ///< Unusable fields, and why.
     bool hidesPointer = false; ///< Whether one of those may be a pointer.
+    bool hidesRawPointer = false; ///< Of C++: whether others may use what a private part leads to.
     bool isCpp = false; ///< From a C++ header. Its methods are looked for when they are needed.
     bool needsConstructor = false; ///< Whether C++ forbids to set its fields when it is made.
     bool endsVirtually = false; ///< Whether a pointer to it can own an object of a derived class.

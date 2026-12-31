@@ -1,0 +1,43 @@
+// A text shows values that can be null and own memory, without taking them away.
+import std.console;
+
+?string make(bool isThere)
+{
+    return if (isThere) string("a long text on the heap, longer than a short one") else null;
+}
+
+struct Point
+{
+    ?string name;
+    ?int32 height = 4;
+}
+
+*?string nameOf(*Point point)
+{
+    return &point.name;
+}
+
+void show<T>(T item)
+{
+    comptime for (field in typeInfo<T>().fields)
+    {
+        console.printLine("{*field.of(&item)}");
+    }
+}
+
+void main()
+{
+    console.printLine("{make(true)} {make(false)}");
+    val point = Point { name = string("the name of a point, which is long as well") };
+    console.printLine("{point.name} {point.height} {*nameOf(&point)}");
+    show(point);
+    val list = [point];
+    console.printLine("{list[0].name}");
+}
+
+// prints:
+// a long text on the heap, longer than a short one null
+// the name of a point, which is long as well 4 the name of a point, which is long as well
+// the name of a point, which is long as well
+// 4
+// the name of a point, which is long as well

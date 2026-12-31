@@ -2,7 +2,7 @@
     "name": "tempra",
     "displayName": "Tempra",
     "description": "Completion, errors while you type, refactoring, running and debugging for Tempra",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "publisher": "alpinecone",
     "license": "SEE LICENSE IN LICENSE",
     "private": true,

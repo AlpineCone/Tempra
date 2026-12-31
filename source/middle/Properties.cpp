@@ -17,16 +17,16 @@ bool promises(const Type* parameter, std::string_view interface)
         parameter->info->interfaces, [&](const TypeInfo* each) { return each->name == interface && each->module->isLibrary; });
 }
 
-/// Whether something holds for any part of a type. `known` breaks circles: while
-/// a type is looked at, it counts as one without the property.
+} // namespace
+
 template <typename Test>
-bool anyPart(const Type* type, std::map<const Type*, bool>& known, const Test& test)
+bool Properties::anyPart(const Type* type, Known& known, const Test& test)
 {
-    const auto [found, isNew] = known.try_emplace(type, false);
-    if (!isNew)
+    if (const auto [found, isNew] = known.types.try_emplace(type, false); !isNew)
     {
         return found->second;
     }
+    ++known.depth;
     bool result = false;
     switch (type->kind)
     {
@@ -42,11 +42,26 @@ bool anyPart(const Type* type, std::map<const Type*, bool>& known, const Test& t
         break;
     default: break;
     }
-    known[type] = result;
+    known.types[type] = result;
+    if (!result)
+    {
+        known.without.push_back(type);
+    }
+    if (--known.depth == 0)
+    {
+        if (result)
+        {
+            // Types that contain each other: those without the property may have met this one
+            // before it was known to have it. They are looked at again when somebody asks.
+            for (const Type* each : known.without)
+            {
+                known.types.erase(each);
+            }
+        }
+        known.without.clear();
+    }
     return result;
 }
-
-} // namespace
 
 void Properties::finish(const Type* type) const
 {
@@ -149,6 +164,51 @@ bool Properties::holdsBorrow(const Type* type)
                 [this](const GenericArgument& argument) { return argument.type != nullptr && holdsBorrow(argument.type); });
     default: return anyPart(type, borrowing, [this](const Type* part) { return holdsBorrow(part); });
     }
+}
+
+bool Properties::leadsToKeeper(const Type* type)
+{
+    finish(type);
+    switch (type->kind)
+    {
+    case TypeKind::Pointer:
+    case TypeKind::Slice:
+        return type->isOwned() ? leadsToKeeper(type->element)
+                               : type->ownership == Ownership::Borrowed && type->isMutable && holdsBorrow(type->element);
+    // Neither a method of an interface nor a short function may keep what it gets.
+    case TypeKind::InterfacePointer:
+    case TypeKind::Interface:
+    case TypeKind::Function: return false;
+    case TypeKind::Struct:
+        if (std::ranges::any_of(type->structure->arguments,
+                [this](const GenericArgument& argument) { return argument.type != nullptr && leadsToKeeper(argument.type); }))
+        {
+            return true;
+        }
+        break;
+    default: break;
+    }
+    return anyPart(type, leading, [this](const Type* part) { return leadsToKeeper(part); });
+}
+
+bool Properties::keepsAtEnd(const Type* type)
+{
+    finish(type);
+    switch (type->kind)
+    {
+    case TypeKind::Pointer:
+    case TypeKind::Slice: return type->isOwned() && keepsAtEnd(type->element);
+    case TypeKind::Struct:
+        if ((type->structure->destructor != nullptr && leadsToKeeper(type)) ||
+            std::ranges::any_of(type->structure->arguments,
+                [this](const GenericArgument& argument) { return argument.type != nullptr && keepsAtEnd(argument.type); }))
+        {
+            return true;
+        }
+        break;
+    default: break;
+    }
+    return anyPart(type, keeping, [this](const Type* part) { return keepsAtEnd(part); });
 }
 
 } // namespace tempra

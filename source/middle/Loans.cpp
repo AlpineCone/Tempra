@@ -76,6 +76,7 @@ struct Loan
     bool isMutable = false;
     SourceRange range;
     uint32_t parameter = None; ///< Its variable.
+    bool isCapture = false; ///< For a short function that uses the place.
 };
 
 /// The loans of all variables at one point.
@@ -84,8 +85,8 @@ using Known = std::map<uint32_t, Held>;
 class LoanCheck
 {
 public:
-    LoanCheck(Properties& properties, const Graph& graph, bool isMethodOfInterface)
-        : properties(properties), graph(graph), isMethodOfInterface(isMethodOfInterface)
+    LoanCheck(Properties& properties, Graph& graph, const Builder::Graphs& graphs, bool isMethodOfInterface)
+        : properties(properties), graph(graph), graphs(graphs), isMethodOfInterface(isMethodOfInterface)
     {
     }
 
@@ -99,7 +100,8 @@ public:
 
 private:
     Properties& properties;
-    const Graph& graph;
+    Graph& graph;
+    const Builder::Graphs& graphs;
     const bool isMethodOfInterface;
     std::vector<bool> isReachable;
     std::vector<Loan> loans;
@@ -222,6 +224,55 @@ private:
         return true;
     }
 
+    /// Whether the way to a place leads through a reference that others may have as well.
+    bool isThroughShared(const Place& place) const
+    {
+        if (place.global != nullptr)
+        {
+            return false;
+        }
+        bool isShared = false;
+        const Type* type = rootType(place);
+        for (const Step& step : place.steps)
+        {
+            if (step.kind == StepKind::Follow && !reference(type)->isOwned())
+            {
+                isShared = !reference(type)->isRaw() && (isShared || !reference(type)->isMutable);
+            }
+            type = step.type;
+        }
+        return isShared;
+    }
+
+    /// The part of a place that leads to the memory where it is, without the way inside of that.
+    /// Empty if it is in the variable itself.
+    std::vector<Step> wayTo(const Place& place) const
+    {
+        size_t count = 0;
+        const Type* type = rootType(place);
+        for (size_t i = 0; i < place.steps.size(); ++i)
+        {
+            count = leaves(place.steps[i], type) ? i + 1 : count;
+            type = place.steps[i].type;
+        }
+        return {place.steps.begin(), place.steps.begin() + static_cast<std::ptrdiff_t>(count)};
+    }
+
+    /// Whether a loan is on the same memory of a parameter as a place, so that a pointer to it
+    /// must not be stored there.
+    bool isInSameMemory(const Loan& loan, const Place& place) const
+    {
+        if (loan.kind != Loan::Kind::Place || loan.place.variable != place.variable || !graph.variables[place.variable].isParameter ||
+            isCapture(graph, place))
+        {
+            return false;
+        }
+        const std::vector<Step> way = wayTo(place);
+        return !way.empty() &&
+            std::ranges::equal(way, wayTo(loan.place), [](const Step& left, const Step& right)
+                { return left.kind == right.kind && (left.index == right.index || left.kind == StepKind::Index); });
+    }
+
     static Place placeOfLoan(const Value& value)
     {
         Place place = simple(value.place);
@@ -256,11 +307,43 @@ private:
             }
             const Type* followed = reference(type);
             const bool isSeen = followed->isReference() && followed->ownership == Ownership::Borrowed && followed->isMutable;
-            if (isSeen || variable.isPlaceOfCaller)
+            if (isSeen || variable.isPlaceOfCaller || (!variable.isAddress && properties.leadsToKeeper(type)))
             {
                 alwaysUsed.set(parameter);
             }
         }
+        // The structs with what short functions use, and the pointers in them.
+        std::set<uint32_t> forFunctions;
+        const auto forAssignments = [&](const auto& body)
+        {
+            for (const GraphBlock& block : graph.blocks)
+            {
+                for (const Action& action : block.actions)
+                {
+                    if (action.kind == ActionKind::Assign)
+                    {
+                        body(action);
+                    }
+                }
+            }
+        };
+        forAssignments(
+            [&](const Action& action)
+            {
+                if (action.value.kind == ValueKind::Closure && action.value.place.variable != None)
+                {
+                    forFunctions.insert(action.value.place.variable);
+                }
+            });
+        std::set<uint32_t> captures;
+        forAssignments(
+            [&](const Action& action)
+            {
+                if (action.value.kind == ValueKind::Struct && forFunctions.contains(action.place.variable))
+                {
+                    std::ranges::for_each(action.value.operands, [&](const Operand& operand) { captures.insert(operand.place.variable); });
+                }
+            });
         for (const GraphBlock& block : graph.blocks)
         {
             for (const Action& action : block.actions)
@@ -276,7 +359,12 @@ private:
                 if (needsLoan(place))
                 {
                     loanOf[&value] = static_cast<uint32_t>(loans.size());
-                    loans.push_back({.kind = Loan::Kind::Place, .place = place, .isMutable = value.isMutable, .range = action.range});
+                    loans.push_back({.kind = Loan::Kind::Place,
+                        .place = place,
+                        .isMutable = value.isMutable,
+                        .range = action.range,
+                        .isCapture =
+                            value.kind == ValueKind::Closure || (action.place.steps.empty() && captures.contains(action.place.variable))});
                 }
             }
         }
@@ -503,8 +591,15 @@ private:
             if (loan.kind != Loan::Kind::Place)
             {
                 checkKept(held, loan, range);
+                // The variable stands for what the caller sees, and may not outlive what is kept.
+                join(known[loan.parameter].inner, held.all());
                 continue;
             }
+            if (isCapture(graph, loan.place))
+            {
+                noteMixed(held);
+            }
+            checkSelf(held, loan.place, range);
             const Type* type = rootType(loan.place);
             Held& root = known[loan.place.variable];
             root.add(held);
@@ -517,6 +612,156 @@ private:
                 }
                 type = step.type;
             }
+        }
+    }
+
+    /// Whether something borrowed can be stored in what a loan is on.
+    bool canKeep(const Loan& loan) const
+    {
+        if (loan.kind == Loan::Kind::Place)
+        {
+            return loan.isMutable && properties.holdsBorrow(typeOf(graph, loan.place));
+        }
+        const Variable& variable = graph.variables[loan.parameter];
+        const Type* type = reference(variable.type);
+        if (loan.kind == Loan::Kind::Parameter)
+        {
+            return type->isMutable && properties.holdsBorrow(type->element);
+        }
+        return variable.isAddress && !type->isOwned() ? type->isMutable && properties.leadsToKeeper(type->element)
+                                                      : properties.leadsToKeeper(type);
+    }
+
+    /// What the places behind some loans hold themselves.
+    Set reachedFrom(const Known& known, const Set& first) const
+    {
+        Set result;
+        for (const uint32_t number : first)
+        {
+            if (const auto found = known.find(variableOf(loans[number])); found != known.end())
+            {
+                join(result, found->second.all());
+            }
+        }
+        return result;
+    }
+
+    static uint32_t variableOf(const Loan& loan) { return loan.kind == Loan::Kind::Place ? loan.place.variable : loan.parameter; }
+
+    /// Who can change a value can also put what it holds into the places that it leads to. That
+    /// goes for everything that can be changed through these loans.
+    void mix(Known& known, const Set& first, SourceRange range)
+    {
+        std::vector<uint32_t> variables;
+        const auto add = [&](const Set& more)
+        {
+            for (const uint32_t number : more)
+            {
+                const Loan& loan = loans[number];
+                if (loan.kind == Loan::Kind::Place && loan.isMutable && !std::ranges::contains(variables, loan.place.variable))
+                {
+                    variables.push_back(loan.place.variable);
+                }
+            }
+        };
+        add(first);
+        for (size_t i = 0; i < variables.size(); ++i)
+        {
+            const auto found = known.find(variables[i]);
+            if (found == known.end())
+            {
+                continue;
+            }
+            Held held = found->second;
+            add(held.all());
+            const Type* type = reference(graph.variables[variables[i]].type);
+            const bool isWhole = graph.captures == nullptr || variables[i] != graph.parameters[0];
+            if (isWhole && properties.leadsToKeeper(type))
+            {
+                if (type->isReference() && !type->isOwned())
+                {
+                    held.outer = held.inner; // Only what is there, and not the pointer itself.
+                }
+                mix(known, held, range);
+            }
+        }
+    }
+
+    /// The same for one value and what it holds.
+    void mix(Known& known, const Held& held, SourceRange range)
+    {
+        spread(known, keepers(known, held.all()), {held.all(), held.inner}, range);
+    }
+
+    bool isFunction(const Place& place) const { return reference(rootType(place))->is(TypeKind::Function); }
+
+    /// All loans on places that can be changed through some references, and through what those
+    /// lead to, however far.
+    Set keepers(const Known& known, const Set& first) const
+    {
+        Set result;
+        const auto add = [&](const Set& more)
+        {
+            for (const uint32_t number : more)
+            {
+                if (canKeep(loans[number]) && !std::ranges::contains(result, number))
+                {
+                    result.push_back(number);
+                }
+            }
+        };
+        add(first);
+        for (size_t i = 0; i < result.size(); ++i)
+        {
+            const Loan& loan = loans[result[i]];
+            if (const auto found = known.find(variableOf(loan)); found != known.end())
+            {
+                add(found->second.all());
+            }
+        }
+        return result;
+    }
+
+    /// Puts loans into the places that belong to the loans in `targets`, but no pointer to a place
+    /// into itself: that place cannot be used while there is a pointer that can change it.
+    void spread(Known& known, const Set& targets, const Held& held, SourceRange range)
+    {
+        for (const uint32_t number : targets)
+        {
+            Held others = held;
+            const auto isSelf = [&](uint32_t each)
+            {
+                return each == number ||
+                    (loans[each].kind == Loan::Kind::Place && loans[number].kind == Loan::Kind::Place &&
+                        loans[each].place.variable == loans[number].place.variable);
+            };
+            std::erase_if(others.outer, isSelf);
+            std::erase_if(others.inner, isSelf);
+            if (!others.empty())
+            {
+                store(known, {number}, others, range);
+            }
+        }
+    }
+
+    /// Remembers that a short function puts what one variable from outside points to into another.
+    void noteMixed(const Held& held)
+    {
+        for (const uint32_t number : held.all())
+        {
+            const Loan& loan = loans[number];
+            graph.mixesCaptures |= loan.kind == Loan::Kind::Place ? isCapture(graph, loan.place)
+                                                                  : graph.captures != nullptr && loan.parameter == graph.parameters[0];
+        }
+    }
+
+    /// Nothing in the memory of a parameter can point into the same memory.
+    void checkSelf(const Held& held, const Place& target, SourceRange range)
+    {
+        if (isReporting && std::ranges::any_of(held.outer, [&](uint32_t number) { return isInSameMemory(loans[number], target); }))
+        {
+            complain(range, "an object cannot point into itself, because it may move", "store the index instead")
+                .explain("dangling-pointer");
         }
     }
 
@@ -563,6 +808,11 @@ private:
             }
             if (!isIn)
             {
+                if (isCapture(graph, target))
+                {
+                    noteMixed(held);
+                }
+                checkSelf(held, target, range);
                 Set followed;
                 read(known, target, &followed);
                 store(known, followed, held, range);
@@ -578,6 +828,10 @@ private:
         if (!isReporting)
         {
             return;
+        }
+        if (graph.captures != nullptr && target.parameter == graph.parameters[0])
+        {
+            noteMixed(held);
         }
         for (const uint32_t number : held.all())
         {
@@ -599,7 +853,9 @@ private:
                 }
                 else
                 {
-                    complain(range, std::format("{} may end before {}, which would keep a pointer to it", name, describe(target.parameter)),
+                    const std::string other = describe(target.parameter);
+                    complain(range,
+                        std::format("{} may end before {}, which would keep a pointer to it", name, other == name ? "another one" : other),
                         std::format("make the parameter a pointer, as in '*{} {}'", toString(variable.type->element), variable.name))
                         .explain("dangling-pointer");
                 }
@@ -813,6 +1069,16 @@ private:
                 access(known, later, place, isLoan && value.isMutable ? Access::Lend : Access::Read, action.range);
             }
             const Held held = compute(known, value);
+            if (value.kind == ValueKind::Reborrow && value.isMutable && isThroughShared(value.place))
+            {
+                checkShared(value, action.range);
+            }
+            if (value.kind == ValueKind::Closure && value.place.variable != None && mixesCaptures(*value.function))
+            {
+                // It does so when it is called, which can be at any time from here on.
+                const Held captured = read(known, Place{value.place.variable, nullptr, {}});
+                spread(known, keepers(known, captured.all()), {captured.inner, captured.inner}, action.range);
+            }
             const Type* type = typeOf(graph, action.place);
             const bool isHidden =
                 value.kind == ValueKind::Closure || (value.kind == ValueKind::Convert && value.conversion == Conversion::Implement);
@@ -833,6 +1099,12 @@ private:
             }
             break;
         case ActionKind::Drop:
+            access(known, later, action.place, action.isLast ? Access::End : Access::Drop, action.range);
+            if (action.place.variable != None && properties.keepsAtEnd(typeOf(graph, action.place)))
+            {
+                mix(known, read(known, action.place), action.range);
+            }
+            break;
         case ActionKind::ReleaseMemory: access(known, later, action.place, action.isLast ? Access::End : Access::Drop, action.range); break;
         case ActionKind::Begin: known.erase(action.place.variable); break;
         case ActionKind::End:
@@ -841,6 +1113,29 @@ private:
             break;
         default: break;
         }
+    }
+
+    bool mixesCaptures(const Function& function) const
+    {
+        const auto found = graphs.find(&function);
+        return found == graphs.end() || found->second == nullptr || found->second->mixesCaptures;
+    }
+
+    /// Reports a second reference that could change something, next to the one that is shared.
+    void checkShared(const Value& value, SourceRange range) const
+    {
+        const std::string name = quotedName(graph, value.place);
+        if (reference(value.type)->is(TypeKind::Function))
+        {
+            complain(range, std::format("{} can change its variables, but it can only be read here", name),
+                "reach it through something that can be changed, such as a parameter with 'var' or a method that ends with 'var'")
+                .explain("immutable");
+            return;
+        }
+        complain(range, std::format("{} can only be read here, because it is reached through a pointer that can only read", name),
+            "reach it through something that can be changed, such as a parameter with 'var' or a method that ends with 'var'")
+            .note("others may reach it in the same way, and then two pointers could change the same value")
+            .explain("immutable");
     }
 
     /// A place gets a new value.
@@ -886,8 +1181,29 @@ private:
                     llvm::BitVector others = isPlain ? later : together;
                     others.reset(operand.place.variable);
                     access(known, others, operand.place, Access::Move, action.range);
+                    checkMove(known, operand.place, action.range);
                 }
             });
+    }
+
+    /// What a variable points to in itself does not move along with it.
+    void checkMove(const Known& known, const Place& place, SourceRange range) const
+    {
+        const auto found = known.find(place.variable);
+        if (found == known.end() || !place.steps.empty())
+        {
+            return;
+        }
+        const auto isSelf = [&](uint32_t number) {
+            return loans[number].kind == Loan::Kind::Place && loans[number].place.variable == place.variable &&
+                isInside(loans[number].place);
+        };
+        if (std::ranges::any_of(found->second.outer, isSelf) || std::ranges::any_of(found->second.inner, isSelf))
+        {
+            complain(range, std::format("{} cannot be moved, because it points into itself", quotedName(graph, place)),
+                "store the index instead of the pointer")
+                .explain("dangling-pointer");
+        }
     }
 
     void apply(Known& known, const Action& action, const Call& call, const llvm::BitVector& later)
@@ -943,18 +1259,47 @@ private:
             join(result.outer, callee.all());
             join(result.inner, callee.inner);
         }
+        // A short function may put what it uses into its arguments, but no pointer to its own variables.
+        Held callee;
+        if (call.kind == CallKind::Pointer)
+        {
+            callee = read(known, call.callee);
+            const auto isOwn = [&](uint32_t number)
+            { return loans[number].isCapture || (loans[number].kind == Loan::Kind::Place && isFunction(loans[number].place)); };
+            std::erase_if(callee.outer, isOwn);
+            std::erase_if(callee.inner, isOwn);
+        }
         // Whatever can keep references may keep those of all other arguments.
         for (size_t i = 0; i < held.size() && call.kind != CallKind::Glue; ++i)
         {
             const Type* type = call.arguments[i].type;
-            type = type != nullptr ? reference(type) : nullptr;
-            const bool isMutable =
-                type != nullptr && type->isReference() && type->isMutable && !type->is(TypeKind::Function) && !type->isRaw();
-            if (!isMutable || type->element == nullptr || !properties.holdsBorrow(type->element))
+            if (type == nullptr)
             {
                 continue;
             }
-            Held more;
+            const Type* followed = reference(type);
+            const bool isBorrowed = followed->isReference() && !followed->isOwned();
+            if (isBorrowed &&
+                (!followed->isMutable || followed->is(TypeKind::Function) || followed->isRaw() || followed->element == nullptr))
+            {
+                continue;
+            }
+            mix(known, held[i].all(), action.range);
+            const bool isKeeper = isBorrowed && properties.holdsBorrow(followed->element);
+            const bool isLeading = properties.leadsToKeeper(isBorrowed ? followed->element : type);
+            if (isLeading)
+            {
+                noteMixed(held[i]);
+            }
+            if (!isBorrowed && isLeading)
+            {
+                mix(known, held[i], action.range);
+            }
+            if (!isKeeper && !isLeading)
+            {
+                continue;
+            }
+            Held more = callee;
             for (size_t k = 0; k < held.size(); ++k)
             {
                 if (k != i)
@@ -963,10 +1308,12 @@ private:
                     join(more.inner, held[k].inner);
                 }
             }
-            if (!more.empty())
+            const Set behind = !isLeading ? Set() : keepers(known, isBorrowed ? reachedFrom(known, held[i].outer) : held[i].all());
+            if (isKeeper && !more.empty())
             {
                 store(known, held[i].outer, more, action.range);
             }
+            spread(known, behind, more, action.range);
         }
         const bool holds = action.place.variable != None && properties.holdsBorrow(typeOf(graph, action.place));
         change(known, later, action, holds ? result : Held());
@@ -1122,9 +1469,9 @@ private:
 
 } // namespace
 
-void checkLoans(Properties& properties, const Graph& graph, const std::set<const Function*>& methods)
+void checkLoans(Properties& properties, Graph& graph, const Builder::Graphs& graphs, const std::set<const Function*>& methods)
 {
-    LoanCheck(properties, graph, methods.contains(graph.function)).run();
+    LoanCheck(properties, graph, graphs, methods.contains(graph.function)).run();
 }
 
 } // namespace tempra

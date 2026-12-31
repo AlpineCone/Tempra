@@ -55,6 +55,26 @@ struct Counter
 }
 ```
 
+The same goes for what is behind a pointer that can only read. Others may have the same pointer, so a `*var` that is reached through it cannot change anything.
+
+```tempra
+ref struct Writer
+{
+    *var List<int32> out;
+
+    void write(int32 number) { out.add(number); } // Error: cannot call 'add' on 'out', because it is reached through a pointer that can only read
+}
+```
+
+```tempra
+ref struct Writer
+{
+    *var List<int32> out;
+
+    void write(int32 number) var { out.add(number); }
+}
+```
+
 ### uninitialized
 
 A variable needs a value before it is read, on every way that leads there. There is no hidden 0.
@@ -642,6 +662,29 @@ val next = (found ?? 0) + 1;
 if (found != null)
 {
     val more = found + 1;
+}
+```
+
+What the compiler knows about a value ends when something may have changed it. A short function can do that too.
+
+```tempra
+var ?int32 found = 5;
+if (found != null)
+{
+    val forget = () => { found = null; };
+    forget();
+    val more = found + 1; // Error: 'found' may be null here, because it can change after it was compared with null
+}
+```
+
+```tempra
+var ?int32 found = 5;
+if (found != null)
+{
+    val number = found;
+    val forget = () => { found = null; };
+    forget();
+    val more = number + 1;
 }
 ```
 

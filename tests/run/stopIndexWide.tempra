@@ -1,0 +1,30 @@
+// A counter with 128 bits can go on for so long that 4 times its rounds do not fit into 128 bits.
+import std.console as c;
+
+int64 sumAt([]int64 numbers, int128 rounds)
+{
+    var int64 sum = 0;
+    var usize at = 0;
+    for (_ in 0..rounds)
+    {
+        sum += numbers[at];
+        at += 4;
+    }
+    return sum;
+}
+
+void main()
+{
+    var numbers = List<int64>();
+    for (i in 0..100)
+    {
+        numbers.add(i);
+    }
+    c.printLine("{sumAt(numbers, 25)}");
+    int128 most = 1;
+    c.printLine("{sumAt(numbers, (most << 126) + 1)}");
+}
+
+// prints:
+// 1200
+// stops: 10: the index is out of range

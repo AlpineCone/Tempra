@@ -2,7 +2,26 @@
 
 # What is new
 
-## Next
+## 0.1.3
+
+The compiler finds mistakes with memory that it missed before. Some programs that compiled have to be changed a little, and the errors say how. `tempra upgrade` gets this version.
+
+**Memory safety**
+
+Each of these could use memory that was gone, or let two threads change one value, without `unsafe` in the program:
+
+- A `*var T`, a `[]var T` or a short function that is reached through a pointer that can only read can only be read as well. A method that gives such a pointer to others or changes something through it ends with `var`.
+- A pointer that is stored through several others, by a method, a destructor or a short function, is noted in every place where it may be.
+- After a comparison with `null`, the compiler notices everything that can make the value null again: a short function, `defer`, the right side of `&&` and `||`, and later arguments of the same call.
+- Enums and structs that contain each other always count as borrowing if one of them does.
+- An object can no longer be made to point into itself, and then move.
+- An object of C++ that keeps the address of what it gets by reference needs `unsafe`, as far as its class shows that. So do variables of C++ that can change.
+- An object of a class of C++ with a pointer in it no longer goes to other threads, unless a struct around it says `unsafe Sendable`.
+- In optimized programs, loops with a counter of 128 bits check their indexes also when they run for more than 2^64 rounds.
+
+**Compiler**
+
+- `"{maybe()}"` works for functions whose result can be null and owns memory, such as `?string`.
 
 **Editor**
 

@@ -604,6 +604,15 @@ void Builder::compute(const Place& target, const Expr& expr)
     }
     case ExprKind::If:
     {
+        // The branches of a text with an optional look at the same value as the condition.
+        for (const Expr* tested = expr.a->kind == ExprKind::Binary ? expr.a->a : nullptr; tested != nullptr;
+             tested = tested->kind == ExprKind::Dereference ? tested->a : nullptr)
+        {
+            if (tested->kind == ExprKind::Temporary)
+            {
+                place(*tested);
+            }
+        }
         const uint32_t yes = newBlock();
         const uint32_t no = newBlock();
         const uint32_t after = newBlock();
@@ -770,7 +779,9 @@ void Builder::convert(const Place& target, const Expr& expr)
     if (expr.conversion == Conversion::Lend)
     {
         const Type* type = expr.type->isNullable() ? expr.type->element : expr.type;
-        assign(target, value(ValueKind::Use, expr.type, {lend(*expr.a, type->isMutable, expr.type)}));
+        // A function may change the variables that it uses.
+        const bool isMutable = type->isMutable || (type->is(TypeKind::Function) && !type->isRaw());
+        assign(target, value(ValueKind::Use, expr.type, {lend(*expr.a, isMutable, expr.type)}));
         return;
     }
     if (expr.conversion == Conversion::Unwrap)

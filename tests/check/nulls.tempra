@@ -1,0 +1,253 @@
+// A value that was compared with null, and may be null again before it is used.
+
+struct Crate
+{
+    public ?own *int32 value;
+    public int32 other;
+    public List<int32> list;
+
+    public int32 more(int32 by) var
+    {
+        other += by;
+        return other;
+    }
+}
+
+int32 resetCrate(var ?own *Crate crate)
+{
+    crate = null;
+    return 1;
+}
+
+int32 both(var int32 a, int32 b)
+{
+    a = b;
+    return a;
+}
+
+struct Box
+{
+    public ?own *int32 value;
+    public int32 other;
+
+    public int32 emptied() var
+    {
+        value = null;
+        return 1;
+    }
+}
+
+bool reset(var ?own *int32 number)
+{
+    number = null;
+    return true;
+}
+
+int32 resetBox(var ?own *Box box)
+{
+    box = null;
+    return 1;
+}
+
+struct Thing
+{
+    public ?own *int32 value;
+    public int32 n;
+    int32 inside()
+    {
+        if (value != null)
+        {
+            val get = () => *value;
+            return get();
+        }
+        return 0;
+    }
+}
+
+int32 clearedByFunction()
+{
+    var ?own *int32 number = moveToHeap<int32>(5);
+    if (number != null)
+    {
+        val clear = () => { number = null; };
+        clear();
+        return *number; //! 'number' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 behindAnd()
+{
+    var flag = true;
+    var ?own *int32 number = new int32(5);
+    if (number != null)
+    {
+        val r = flag && reset(var number);
+        return *number; //! 'number' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 inCondition()
+{
+    var ?own *int32 number = new int32(5);
+    if (number != null && reset(var number))
+    {
+        return *number; //! 'number' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 behindOr()
+{
+    var ?own *int32 number = new int32(5);
+    if (number == null || !reset(var number))
+    {
+        return 0;
+    }
+    return *number; //! 'number' may be null here, because it can change after it was compared with null
+}
+
+int32 deferred()
+{
+    var ?own *int32 number = new int32(5);
+    if (number != null)
+    {
+        {
+        defer number = null;
+    }
+        return *number; //! 'number' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 usedByDefer()
+{
+    var ?own *int32 number = new int32(5);
+    var int32 seen = 0;
+    if (number != null)
+    {
+        defer seen = *number; //! 'number' may be null here, because it can change after it was compared with null
+        number = null;
+    }
+    return seen;
+}
+
+int32 deferAfterCheck()
+{
+    var ?own *int32 number = new int32(5);
+    {
+        defer number = null;
+        if (number == null)
+        {
+            return 0;
+        }
+    }
+    return *number; //! 'number' may be null here, because it can change after it was compared with null
+}
+
+int32 leftSide()
+{
+    var ?own *Box box = new Box { value = null, other = 1 };
+    if (box != null)
+    {
+        box.other = resetBox(var box); //! 'box' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 leftSideOfSum()
+{
+    var ?own *Box box = new Box { value = null, other = 1 };
+    if (box != null)
+    {
+        box.other += resetBox(var box); //! 'box' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 unrolled()
+{
+    var ?own *int32 number = new int32(5);
+    if (number != null)
+    {
+        comptime for (i in [1, 2])
+        {
+            number = null;
+        }
+        return *number; //! 'number' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 byLaterArgument()
+{
+    var ?own *Crate crate = new Crate { value = null, other = 1, list = [1, 2, 3] };
+    if (crate != null)
+    {
+        return both(var crate.other, resetCrate(var crate)); //! 'crate' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 objectOfCall()
+{
+    var ?own *Crate crate = new Crate { value = null, other = 1, list = [1, 2, 3] };
+    if (crate != null)
+    {
+        return crate.more(resetCrate(var crate)); //! 'crate' may be null here, because it can change after it was compared with null
+    }
+    return 0;
+}
+
+int32 rightSide()
+{
+    var ?own *Crate crate = new Crate { value = null, other = 1, list = [1, 2, 3] };
+    if (crate != null)
+    {
+        return crate.other + resetCrate(var crate);
+    }
+    return 0;
+}
+
+int32 owned()
+{
+    var thing = Thing { value = new int32(3), n = 1 };
+    if (thing.value != null)
+    {
+        val get = own () => *thing.value;
+        return get();
+    }
+    return thing.inside();
+}
+
+int32 stillThere()
+{
+    var ?own *Crate crate = new Crate { value = null, other = 1, list = [1, 2, 3] };
+    var sum = 0;
+    for (i in 0..3)
+    {
+        if (crate != null && crate.other > 0)
+        {
+            sum += crate.other;
+            crate.other += 1;
+            crate.value = new int32(3);
+            sum += *crate.value;
+        }
+    }
+    if (crate == null)
+    {
+        return 0;
+    }
+    while (crate.other > 3)
+    {
+        crate.other -= 1;
+    }
+    if (crate.value == null)
+    {
+        return 1;
+    }
+    return sum + crate.other + *crate.value;
+}
+
+// options: --warnings none
