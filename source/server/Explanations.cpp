@@ -203,7 +203,11 @@ std::optional<Definition> meaningOf(const View& view, const Module* module, cons
         for (const auto& [node, target] : module->imports)
         {
             const auto* import = as<ImportDecl>(node);
-            if (import == nullptr || target == nullptr || (import->alias ? import->alias.text : import->path.back().text) != first)
+            if (import != nullptr && target != nullptr && std::ranges::contains(import->names, first, &Name::text))
+            { // `import std.threads { Locked };`
+                return meaningOf(view, target, nullptr, path);
+            }
+            if (import == nullptr || target == nullptr || !import->names.empty() || (import->alias ? import->alias.text : import->path.back().text) != first)
             {
                 continue;
             }

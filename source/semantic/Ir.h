@@ -43,6 +43,7 @@ struct Local
     bool isShared = false; ///< A parameter that several threads call at once.
     bool isAlias = false; ///< Another name for a place, which it does not own.
     bool isOfCase = false; ///< Stands for data of an enum in a `switch`, or behind `is`.
+    bool isOfGuard = false; ///< The same in the condition of a case, which can only read it.
     struct Global* constant = nullptr; ///< After `comptime val`, what holds the value.
 };
 
@@ -181,6 +182,7 @@ struct Variant
     /// only in a set of errors.
     const Type* origin = nullptr;
     uint32_t originIndex = 0;
+    const VariantDecl* declaration = nullptr;
 };
 
 /// An enum of the program, or a set of errors: all variants of several enums,
@@ -194,6 +196,17 @@ struct EnumInfo : TypeInfo
     List<const Type*> members; ///< The enums in a set.
 };
 
+/// An enum inside of another one that a pattern such as `.Group(.Circle(r))` looks at.
+struct SwitchPart
+{
+    uint32_t around = 0; ///< What it is in: 0 for the subject, or the number of an earlier part, from 1 on.
+    uint32_t variant = 0; ///< Which data of that it is.
+    uint32_t index = 0;
+    bool isBehindPointer = false; ///< Whether that data is a pointer to it.
+    const Type* type = nullptr;
+    const llvm::APSInt* tag = nullptr; ///< The value that it has to have.
+};
+
 /// Data of the matched variant that an arm of a `switch` gives a name to.
 struct SwitchBinding
 {
@@ -201,6 +214,7 @@ struct SwitchBinding
     uint32_t variant = 0;
     uint32_t index = 0;
     bool byPointer = false;
+    uint32_t part = 0; ///< Where the variant is: 0 for the subject, or the number of a part, from 1 on.
 };
 
 struct SwitchCase
@@ -208,12 +222,17 @@ struct SwitchCase
     const llvm::APSInt* low = nullptr; ///< For enums, the value of the tag.
     const llvm::APSInt* high = nullptr;
     Expr* text = nullptr; ///< Instead of numbers, when strings are compared.
+    List<SwitchPart> parts{}; ///< What else has to match, from the outside to the inside.
 };
 
 struct SwitchBranch
 {
     List<SwitchCase> cases; ///< Empty for `else`.
-    List<SwitchBinding> bindings;
+    List<SwitchBinding> bindings; ///< With names, there is only one case.
+    /// A condition that has to hold as well. It sees the same data through `guardBindings`, which
+    /// only read it: the names in `bindings` start after it. May be null.
+    Expr* guard = nullptr;
+    List<SwitchBinding> guardBindings;
     Expr* value = nullptr; ///< Null when `body` is set.
     Stmt* body = nullptr;
 };
@@ -265,6 +284,8 @@ enum class ExprKind : uint8_t
     Never, ///< a, which never finishes, where a value of another type is wanted
     Variant, ///< The variant `index` of an enum, with items as its data
     Is, ///< Whether the value of a is the case of the only one of `branches`, whose names count from then on
+    NamedValue, ///< Whether the optional a has a value, which is then in `local`
+    InRange, ///< Whether a is between b and c, which are computed once each, from left to right
     Switch, ///< Picks one of `branches` by the value of a
     Try, ///< The value of result a, or leaves the function with its error
     Catch, ///< The value of result a; or with its error in `local`, b or `body`
@@ -329,6 +350,7 @@ struct Expr
     Conversion conversion = Conversion::Widen;
     bool inUnsafe = false;
     bool isChecked = false; ///< New
+    bool isInclusive = false; ///< InRange
     /// A literal, or arithmetic on literals, that has not got its type yet.
     /// Only the checker sees these.
     bool isUntyped = false;
@@ -352,6 +374,7 @@ enum class StmtKind : uint8_t
     Fail, ///< Leaves the function with the error `value`.
     Break, ///< Leaves `loop`
     Continue, ///< Goes on with `loop`
+    Unpack, ///< Names the data in the `is` of value until the block around it ends, or runs elseBody, which leaves.
     Defer, ///< Runs body when the block ends, or only after an error
     Asm, ///< `code` of the processor, with `operands`
 };
@@ -497,6 +520,7 @@ struct Function
     bool isIdentity = false; ///< Its own parameters stand for themselves.
     bool isRequirement = false; ///< A method of an interface.
     bool isExtern = false;
+    bool isGenerated = false; ///< The compiler has written its code, which may use every field.
     bool isBridge = false; ///< Clang makes it, to help with a function of C.
     bool isVariadic = false;
     bool isResultOptional = false; ///< Whether a call may ignore the result, as most of C does.

@@ -45,7 +45,7 @@ std::span<const Token>::iterator afterValue(std::span<const Token> tokens, std::
     }
     int depth = 0;
     bool endsWithBlock = false;
-    for (; token != tokens.end() && depth >= 0 && (depth > 0 || token->kind != TokenKind::Semicolon); ++token)
+    for (; token != tokens.end() && depth >= 0 && (depth > 0 || (token->kind != TokenKind::Semicolon && token->kind != TokenKind::AndAnd)); ++token)
     {
         switch (token->kind)
         {
@@ -275,7 +275,7 @@ void Checker::reportUnusedNames()
         for (const auto& [name, symbol] : symbolsOf[&item])
         {
             const bool isFunction = !symbol.functions.empty();
-            const bool isKept = symbol.import != nullptr || symbol.access != Access::File || name == "main" ||
+            const bool isKept = symbol.import != nullptr || symbol.source != nullptr || symbol.access != Access::File || name == "main" ||
                 std::ranges::any_of(symbol.functions, [](const Function* each) { return each->isExported || each->isExtern; });
             if (isKept)
             {
@@ -317,7 +317,13 @@ void Checker::reportUnusedImports()
     {
         for (const auto& [name, symbol] : symbolsOf[&item])
         {
-            if (symbol.import != nullptr && !symbol.isUsed && symbol.access != Access::Public && isWatched(item) && !isMentioned(item, name))
+            if (symbol.access == Access::Public || !isWatched(item))
+            {
+                continue;
+            }
+            const auto isIt = [&](const Token& token) { return token.range.begin != symbol.range.begin && says(item, token, name); };
+            if (symbol.source != nullptr ? std::ranges::none_of(item.tree.source.tokens, isIt)
+                                         : symbol.import != nullptr && !symbol.isUsed && !isMentioned(item, name))
             {
                 item.diagnostics.warning(symbol.range, std::format("the import '{}' is not used", name), "remove it").explain("unused");
             }

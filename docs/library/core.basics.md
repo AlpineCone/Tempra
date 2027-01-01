@@ -38,6 +38,7 @@ true 7 b
 | [`Ordered`](#ordered) | Values with an order. |
 | [`Order`](#order) | Which of two values comes first. |
 | [`compare`](#compare) | Compares two values once, where `<` and `==` would do it twice. |
+| [`Cloneable`](#cloneable) | Values that can be copied with `clone`, even if they own something. |
 | [`Number`](#number) | Numbers. |
 | [`Integer`](#integer) | Numbers without a fraction. |
 | [`Real`](#real) | Numbers with a fraction. |
@@ -152,6 +153,28 @@ Order compare<T : Ordered>(T left, T right)
 ```
 
 Compares two values once, where `<` and `==` would do it twice.
+
+### Cloneable
+
+```tempra declaration
+interface Cloneable
+```
+
+Values that can be copied with `clone`, even if they own something. A struct or an enum
+that has no `clone` of its own gets one that copies all of its fields or data:
+
+    struct Person : Cloneable { string name; List<int32> marks; }
+
+    val first = Person { name = "Ada", marks = [1, 2] };
+    val second = first.clone(); // With a name and a list of its own.
+
+This works for everything that a plain copy copies, for [`string`](#string), [`List`](core.collections.md#list), [`Map`](core.collections.md#map), [`Set`](core.collections.md#set)
+and `own` pointers, and for other types with this interface. It does not for raw pointers,
+`*var` and types with a destructor, where only the program can know what a copy means.
+
+- `Self clone()`
+
+  A second value that shares nothing with this one that can change.
 
 ### Number
 
@@ -546,7 +569,7 @@ Puts two numbers into one. Every bit of the result depends on every bit of both.
 ### string
 
 ```tempra declaration
-struct string : unsafe Sendable, TextWriter, Formattable, Hashable, Ordered, VarSequence<char8>
+struct string : unsafe Sendable, TextWriter, Formattable, Cloneable, Hashable, Ordered, VarSequence<char8>
 ```
 
 Text that has its own memory and can grow. A literal needs none until the
@@ -649,12 +672,16 @@ interface Formattable
 
 Values that can stand in braces in a text. The built-in types can, too.
 
-A struct that has no `format` of its own gets one that writes its fields:
+A struct that has no `format` of its own gets one that writes its fields, and an enum
+one that writes its data:
 
     struct Point : Formattable { int32 x; int32 y; }
+    enum Shape : Formattable { Circle(float64 radius), Line(Point start, Point end), None }
 
     val point = Point { x = 1, y = 2 };
     string text = "{point}"; // Point { x = 1, y = 2 }
+    Shape shape = .Circle(1.5);
+    string other = "{shape}"; // Circle(radius = 1.5)
 
 - `void format(*var TextWriter writer, FormatOptions options)`
 

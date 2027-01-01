@@ -1,6 +1,7 @@
-// How a struct that only declares `Formattable` is written as text.
+// How a type that only declares `Formattable` is written as text, and how the parts of one that
+// only declares `Cloneable` are copied.
 
-/// Writes a struct like `Point { x = 1, y = 2 }`, and an enum like its name.
+/// Writes a struct like `Point { x = 1, y = 2 }`. For enums, the compiler writes the code.
 void formatFields<T>(*var TextWriter writer, *T value, FormatOptions options)
 {
     comptime val info = typeInfo<T>();
@@ -20,7 +21,7 @@ void formatFields<T>(*var TextWriter writer, *T value, FormatOptions options)
     }
     else
     {
-        compileError("'{info.name}' needs the method 'void format(*var TextWriter writer, FormatOptions options)', because only structs get one by themselves");
+        compileError("'{info.name}' needs the method 'void format(*var TextWriter writer, FormatOptions options)'");
     }
 }
 
@@ -53,13 +54,13 @@ void formatValue<T : Formattable>(*var TextWriter writer, *T value, FormatOption
 void formatValue<T>(*var TextWriter writer, *T value, FormatOptions options)
 {
     comptime val info = typeInfo<T>();
-    comptime if (info.kind == .Struct)
+    comptime if (info.kind == .Struct || info.kind == .Enum)
     {
-        compileError("'{info.name}' cannot be written as text, but a field of a struct with 'Formattable' has this type; write ': Formattable' behind '{info.name}' where it is declared");
+        compileError("'{info.name}' cannot be written as text, but a part of a type with 'Formattable' has this type; write ': Formattable' behind '{info.name}' where it is declared");
     }
     else
     {
-        compileError("'{info.name}' cannot be written as text, but a field of a struct with 'Formattable' has this type; give that struct a method 'void format(*var TextWriter writer, FormatOptions options)' of its own");
+        compileError("'{info.name}' cannot be written as text, but a part of a type with 'Formattable' has this type; give that type a method 'void format(*var TextWriter writer, FormatOptions options)' of its own");
     }
 }
 
@@ -159,4 +160,90 @@ void formatValue<K : Hashable, V>(*var TextWriter writer, *Map<K, V> value, Form
         formatValue(writer, &value.values()[i], options);
     }
     writer.writeText("]");
+}
+
+// --------------------------------------------------------------------- copies
+
+/// A copy of a part of a value with `Cloneable`.
+T cloneValue<T : Cloneable>(*T value)
+{
+    return value.clone();
+}
+
+T cloneValue<T>(*T value)
+{
+    comptime val info = typeInfo<T>();
+    comptime if (info.isCopyable)
+    {
+        unsafe
+        {
+            val result = uninitialized<T>();
+            copyMemory(bitCast<raw *var void>(&result), value, sizeOf<T>());
+            return result;
+        }
+    }
+    else
+    {
+        compileError("'{info.name}' cannot be copied; write ': Cloneable' behind its name where it is declared, or give it a method 'clone' of its own");
+    }
+}
+
+?T cloneValue<T>(*?T value)
+{
+    if (val inner = value)
+    {
+        return cloneValue(inner);
+    }
+    return null;
+}
+
+own *T cloneValue<T>(*own *T value)
+{
+    return moveToHeap(cloneValue(&**value));
+}
+
+List<T> cloneItems<T>([]T items)
+{
+    var copies = List<T>();
+    copies.reserve(items.length);
+    for (i in 0..items.length)
+    {
+        copies.add(cloneValue(&items[i]));
+    }
+    return copies;
+}
+
+own []T cloneValue<T>(*own []T value)
+{
+    return cloneItems((*value)[..]).toItems();
+}
+
+[N]T cloneValue<T, usize N>(*[N]T value)
+{
+    unsafe
+    {
+        var place = uninitialized<[N]T>();
+        raw *var [N]T whole = &var place;
+        val start = bitCast<raw *var T>(whole);
+        for (i in 0..N)
+        {
+            moveInto(offset(start, i), cloneValue(&(*value)[i]));
+        }
+        return place;
+    }
+}
+
+List<T> cloneValue<T>(*List<T> value)
+{
+    return value.clone();
+}
+
+Set<T> cloneValue<T : Hashable>(*Set<T> value)
+{
+    return value.clone();
+}
+
+Map<K, V> cloneValue<K : Hashable, V>(*Map<K, V> value)
+{
+    return value.clone();
 }

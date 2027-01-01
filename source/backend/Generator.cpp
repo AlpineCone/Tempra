@@ -1088,7 +1088,7 @@ llvm::Function* Generator::unpackerOf(const Function& method)
     const Type* type = method.owner->type;
     const bool isObject = type->is(TypeKind::Struct) && type->structure->isClass;
     const bool isTaken = method.self->mode == PassMode::Take && !isObject;
-    if (!isTaken && !method.isVirtual)
+    if (!isTaken && (!method.isVirtual || !Layouts::hasHeader(*type->structure)))
     {
         return codeOf(method);
     }

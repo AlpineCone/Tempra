@@ -51,6 +51,15 @@ uint32_t Builder::declareLocal(const Local& local)
 void Builder::pop()
 {
     leave(scopes.size() - 1, false);
+    // The code of a `defer` is written at every place where the function ends. Each time it needs
+    // values of its own.
+    for (const Entry& entry : scopes.back())
+    {
+        if (entry.value != nullptr)
+        {
+            variables.erase(entry.value);
+        }
+    }
     scopes.pop_back();
 }
 
@@ -151,6 +160,7 @@ bool Builder::isCalm(const Expr& expr)
     case ExprKind::Jump:
     case ExprKind::Never:
     case ExprKind::Is:
+    case ExprKind::NamedValue:
     case ExprKind::Switch:
     case ExprKind::Try:
     case ExprKind::Catch:
@@ -291,6 +301,7 @@ Place Builder::place(const Expr& expr)
         else
         {
             const Place made = temporary(expr.type);
+            scopes.back().back().value = expr.local;
             into(made, *expr.a);
             variables[expr.local] = made.variable;
             return made;
@@ -524,7 +535,23 @@ void Builder::compute(const Place& target, const Expr& expr)
         break;
     }
     case ExprKind::Binary: binary(target, expr); break;
+    case ExprKind::InRange:
+    {
+        const std::vector<Operand> parts = operands({expr.a, expr.b, expr.c});
+        const uint32_t after = newBlock();
+        const auto [second, outside] =
+            branch(calculate(BinaryOperator::GreaterEqual, program.types.boolean, parts[0], parts[1]));
+        enter(second);
+        use(read(calculate(expr.isInclusive ? BinaryOperator::LessEqual : BinaryOperator::Less, program.types.boolean, parts[0], parts[2])));
+        jump(after);
+        enter(outside);
+        use(number(0, expr.type));
+        jump(after);
+        enter(after);
+        break;
+    }
     case ExprKind::Is:
+    case ExprKind::NamedValue:
     case ExprKind::And:
     case ExprKind::Or:
     {
@@ -690,7 +717,7 @@ void Builder::compute(const Place& target, const Expr& expr)
 
 bool Builder::hasNames(const Expr& expr)
 {
-    return expr.kind == ExprKind::Is || (expr.kind == ExprKind::And && (hasNames(*expr.a) || hasNames(*expr.b)));
+    return expr.kind == ExprKind::Is || expr.kind == ExprKind::NamedValue || (expr.kind == ExprKind::And && (hasNames(*expr.a) || hasNames(*expr.b)));
 }
 
 void Builder::decide(const Expr& expr, uint32_t whenTrue, uint32_t whenFalse, size_t depth)
@@ -709,31 +736,72 @@ void Builder::decide(const Expr& expr, uint32_t whenTrue, uint32_t whenFalse, si
         return;
     }
     const uint32_t failed = newBlock();
-    if (expr.kind != ExprKind::Is)
+    const auto fail = [&]
     {
-        condition(expr, whenTrue, failed);
         enter(failed);
         leave(depth, false);
         jump(whenFalse);
+    };
+    if (expr.kind == ExprKind::NamedValue)
+    {
+        nameValue(expr, whenTrue, failed, fail);
+        return;
+    }
+    if (expr.kind != ExprKind::Is)
+    {
+        condition(expr, whenTrue, failed);
+        fail();
         return;
     }
     const Expr& subjectExpr = *expr.a;
     const SwitchBranch& branch = expr.branches[0];
     const Place subject = place(subjectExpr);
-    const Type* tagType = subjectExpr.type->enumeration->tag;
-    const Place number = fresh(tagType);
-    Value tag = value(ValueKind::Tag, tagType);
-    tag.place = subject;
-    assign(number, std::move(tag));
-    const uint32_t matched = newBlock();
     here = expr.range;
-    finish(ExitKind::Switch, {matched, failed}, read(number));
-    graph->blocks[current].exit.numbers = {*branch.cases[0].low};
-    enter(failed);
-    leave(depth, false);
-    jump(whenFalse);
+    testCase(subjectExpr, subject, branch.cases[0], failed);
+    const uint32_t matched = current;
+    fail();
     enter(matched);
-    bind(branch, subject, isPlace(subjectExpr) && subjectExpr.kind != ExprKind::Temporary);
+    bind(branch.bindings, branch.cases[0].parts, subject, isPlace(subjectExpr) && subjectExpr.kind != ExprKind::Temporary);
+    jump(whenTrue);
+}
+
+void Builder::nameValue(const Expr& expr, uint32_t whenTrue, uint32_t failed, llvm::function_ref<void()> fail)
+{
+    const Expr& optional = *expr.a;
+    const Type* type = optional.type;
+    Place source;
+    if (isPlace(optional) && !properties.isCopyable(type))
+    {
+        source = place(optional); // It loses its value only if there is one.
+    }
+    else
+    {
+        source = temporary(type);
+        // What was needed only to find the value ends before anything else runs.
+        const bool isExtended = properties.holdsBorrow(type);
+        if (!isExtended)
+        {
+            push();
+        }
+        into(source, optional);
+        if (!isExtended)
+        {
+            pop();
+        }
+    }
+    here = expr.range;
+    const Place isThere = ask(ValueKind::IsPresent, program.types.boolean, source);
+    const uint32_t present = newBlock();
+    finish(ExitKind::Branch, {present, failed}, read(isThere));
+    fail();
+    enter(present);
+    const Local& local = *expr.local;
+    here = local.range;
+    Operand content = read(with(source, {StepKind::Some, 0, 0, type->element}));
+    const uint32_t made = declareLocal(local);
+    begin(made);
+    assign(variablePlace(made), value(ValueKind::Use, local.type, {std::move(content)}));
+    endLater(made);
     jump(whenTrue);
 }
 
@@ -1329,50 +1397,280 @@ void Builder::closure(const Place& target, const Expr& expr)
     assign(target, std::move(result));
 }
 
-void Builder::bind(const SwitchBranch& branch, const Place& subject, bool isKept)
+uint32_t Builder::declareAlias(const Local& local, const Place& place)
 {
-    const Type* type = typeOf(subject);
-    const auto partOf = [&](uint32_t variant, uint32_t index)
-    { return with(subject, {StepKind::Data, index, variant, type->enumeration->variants[variant].payload[index]}); };
-    for (const SwitchBinding& binding : branch.bindings)
+    const Operand address = addressOf(place, local.isMutable);
+    const uint32_t made = declareLocal(local);
+    graph->variables[made].type = address.type;
+    graph->variables[made].isAddress = true;
+    begin(made);
+    assign(variablePlace(made), value(ValueKind::Use, address.type, {address}));
+    endLater(made);
+    return made;
+}
+
+Place Builder::dataOf(const Place& whole, uint32_t variant, uint32_t index)
+{
+    return with(whole, {StepKind::Data, index, variant, typeOf(whole)->enumeration->variants[variant].payload[index]});
+}
+
+Place Builder::partOf(const Place& place, List<SwitchPart> parts, uint32_t number, uint32_t from)
+{
+    if (number == from)
     {
-        const Place part = partOf(binding.variant, binding.index);
-        const Local& local = *binding.local;
-        here = local.range;
-        if (local.isAlias)
-        {
-            const Operand address = addressOf(part, local.isMutable);
-            const uint32_t made = declareLocal(local);
-            graph->variables[made].type = address.type;
-            graph->variables[made].isAddress = true;
-            begin(made);
-            assign(variablePlace(made), value(ValueKind::Use, address.type, {address}));
-            endLater(made);
-            continue;
-        }
-        Operand content = binding.byPointer ? addressOf(part, local.type->isMutable, local.type) : read(part);
-        const uint32_t made = declareLocal(local);
-        begin(made);
-        assign(variablePlace(made), value(ValueKind::Use, local.type, {std::move(content)}));
-        endLater(made);
+        return place;
     }
-    if (isKept || branch.cases.empty() || branch.bindings.empty())
+    const SwitchPart& part = parts[number - 1];
+    Place data = dataOf(partOf(place, parts, part.around, from), part.variant, part.index);
+    if (!part.isBehindPointer)
+    {
+        return data;
+    }
+    const Type* const pointer = typeOf(data);
+    return follow(std::move(data), pointer);
+}
+
+void Builder::bindOne(const SwitchBinding& binding, const Place& data)
+{
+    const Local& local = *binding.local;
+    here = local.range;
+    if (local.isAlias)
+    {
+        declareAlias(local, data);
+        return;
+    }
+    Operand content = binding.byPointer ? addressOf(data, local.type->isMutable, local.type) : read(data);
+    const uint32_t made = declareLocal(local);
+    begin(made);
+    assign(variablePlace(made), value(ValueKind::Use, local.type, {std::move(content)}));
+    endLater(made);
+}
+
+void Builder::bind(List<SwitchBinding> bindings, List<SwitchPart> parts, const Place& subject, bool isKept)
+{
+    if (bindings.empty())
     {
         return;
     }
+    if (!isKept)
+    {
+        takeData(bindings, parts, subject, 0);
+        return;
+    }
+    for (const SwitchBinding& binding : bindings)
+    {
+        bindOne(binding, dataOf(partOf(subject, parts, binding.part), binding.variant, binding.index));
+    }
+}
+
+void Builder::takeData(List<SwitchBinding> bindings, List<SwitchPart> parts, const Place& whole, uint32_t number)
+{
     // The value came only for this, so all of its data is taken out.
-    const uint32_t variant = branch.bindings[0].variant;
-    const List<const Type*> payload = type->enumeration->variants[variant].payload;
+    const auto named = std::ranges::find(bindings, number, &SwitchBinding::part);
+    const auto inner = std::ranges::find(parts, number, &SwitchPart::around);
+    if (named == bindings.end() && inner == parts.end())
+    {
+        return; // It ends as a whole.
+    }
+    const uint32_t variant = named != bindings.end() ? named->variant : inner->variant;
+    const List<const Type*> payload = typeOf(whole)->enumeration->variants[variant].payload;
+    std::vector<Place> unused; // What has no name ends first.
     for (uint32_t i = 0; i < payload.size(); ++i)
     {
-        const bool isBound = std::ranges::any_of(branch.bindings, [&](const SwitchBinding& each) { return each.index == i; });
-        if (!isBound && properties.needsDrop(payload[i]))
+        const Place data = dataOf(whole, variant, i);
+        const auto binding =
+            std::ranges::find_if(bindings, [&](const SwitchBinding& each) { return each.part == number && each.index == i; });
+        const auto part = std::ranges::find_if(parts, [&](const SwitchPart& each) { return each.around == number && each.index == i; });
+        if (binding != bindings.end())
         {
-            const Place unused = temporary(payload[i]);
-            assign(unused, value(ValueKind::Use, payload[i], {read(partOf(variant, i))}));
+            bindOne(*binding, data);
+        }
+        else if (part != parts.end() && (!part->isBehindPointer || payload[i]->isOwned()))
+        {
+            // It gets a place of its own, which ends what has no name, and the memory behind a pointer.
+            const Place own = temporary(payload[i]);
+            assign(own, value(ValueKind::Use, payload[i], {read(data)}));
+            takeData(bindings, parts, part->isBehindPointer ? follow(own, payload[i]) : own, static_cast<uint32_t>(part - parts.begin()) + 1);
+        }
+        else if (part != parts.end())
+        {
+            // A pointer leads to what belongs to somebody else, so it stays there.
+            const auto own = static_cast<uint32_t>(part - parts.begin()) + 1;
+            for (const SwitchBinding& each : bindings)
+            {
+                const auto isInside = [&]
+                {
+                    uint32_t at = each.part;
+                    while (at > own)
+                    {
+                        at = parts[at - 1].around;
+                    }
+                    return at == own;
+                };
+                if (isInside())
+                {
+                    bindOne(each, dataOf(partOf(follow(data, payload[i]), parts, each.part, own), each.variant, each.index));
+                }
+            }
+        }
+        else if (properties.needsDrop(payload[i]))
+        {
+            unused.push_back(data);
         }
     }
-    add(ActionKind::Forget, subject);
+    for (const Place& data : unused)
+    {
+        const Type* const type = typeOf(data);
+        assign(temporary(type), value(ValueKind::Use, type, {read(data)}));
+    }
+    add(ActionKind::Forget, whole);
+}
+
+Place Builder::askTag(const Place& place)
+{
+    return ask(ValueKind::Tag, typeOf(place)->enumeration->tag, place);
+}
+
+void Builder::testParts(const Place& subject, List<SwitchPart> parts, uint32_t whenOther)
+{
+    for (uint32_t i = 0; i < parts.size(); ++i)
+    {
+        const Place number = askTag(partOf(subject, parts, i + 1));
+        const uint32_t matched = newBlock();
+        finish(ExitKind::Switch, {matched, whenOther}, read(number));
+        graph->blocks[current].exit.numbers = {*parts[i].tag};
+        enter(matched);
+    }
+}
+
+Place Builder::compareNumber(const Place& number, const APSInt& bound, BinaryOperator op)
+{
+    Expr* limit = program.arena.create<Expr>();
+    limit->kind = ExprKind::Integer;
+    limit->type = typeOf(number);
+    limit->range = here;
+    limit->integer = &bound;
+    return calculate(op, program.types.boolean, read(number), constant(*limit));
+}
+
+Place Builder::compareText(const Expr& subject, const Place& place, Expr* text)
+{
+    const Place isSame = fresh(program.types.boolean);
+    Expr* test = program.arena.create<Expr>();
+    test->kind = ExprKind::Binary;
+    test->type = program.types.boolean;
+    test->range = here;
+    test->binary = BinaryOperator::Equal;
+    test->a = const_cast<Expr*>(&subject);
+    test->b = text;
+    knownPlaces[&subject] = place;
+    inScope([&] { into(isSame, *test); });
+    knownPlaces.erase(&subject);
+    return isSame;
+}
+
+void Builder::testCase(const Expr& subjectExpr, const Place& subject, const SwitchCase& tested, uint32_t whenOther)
+{
+    const uint32_t matched = newBlock();
+    if (tested.text != nullptr)
+    {
+        finish(ExitKind::Branch, {matched, whenOther}, read(compareText(subjectExpr, subject, tested.text)));
+        enter(matched);
+        return;
+    }
+    const Place number = subjectExpr.type->is(TypeKind::Enum) ? askTag(subject) : subject;
+    if (*tested.low == *tested.high)
+    {
+        finish(ExitKind::Switch, {matched, whenOther}, read(number));
+        graph->blocks[current].exit.numbers = {*tested.low};
+    }
+    else
+    {
+        const uint32_t second = newBlock();
+        finish(ExitKind::Branch, {second, whenOther}, read(compareNumber(number, *tested.low, BinaryOperator::GreaterEqual)));
+        enter(second);
+        finish(ExitKind::Branch, {matched, whenOther}, read(compareNumber(number, *tested.high, BinaryOperator::LessEqual)));
+    }
+    enter(matched);
+    testParts(subject, tested.parts, whenOther);
+}
+
+void Builder::runBranch(const Place& target, const Expr& expr, const SwitchBranch& branch, const Place& subject)
+{
+    const bool isKept = isPlace(*expr.a) && expr.a->kind != ExprKind::Temporary;
+    bind(branch.bindings, branch.cases.empty() ? List<SwitchPart>() : branch.cases[0].parts, subject, isKept);
+    if (branch.value != nullptr)
+    {
+        into(branch.value->type->is(TypeKind::Void) || branch.value->type->is(TypeKind::Never) ? Place() : target, *branch.value);
+    }
+    else
+    {
+        statement(*branch.body);
+    }
+}
+
+void Builder::switchInOrder(const Place& target, const Expr& expr, const Place& subject, uint32_t after)
+{
+    for (const SwitchBranch& branch : expr.branches)
+    {
+        const uint32_t outerEnd = std::exchange(partEnd, branch.value != nullptr ? branch.value->range.end : branch.body->range.end);
+        const uint32_t matched = newBlock();
+        const uint32_t next = newBlock();
+        for (const SwitchCase& each : branch.cases)
+        {
+            const uint32_t other = newBlock();
+            testCase(*expr.a, subject, each, other);
+            jump(matched);
+            enter(other);
+        }
+        jump(branch.cases.empty() ? matched : next);
+        enter(matched);
+        const size_t depth = scopes.size();
+        push();
+        if (branch.guard != nullptr)
+        {
+            // Nobody may change the value while the condition looks at it. It is lent until the
+            // condition is known.
+            here = expr.a->range;
+            const Operand lent = addressOf(subject, false);
+            const auto giveBack = [&] { assign(fresh(lent.type), value(ValueKind::Use, lent.type, {copy(lent.place, lent.type)})); };
+            const List<SwitchPart> parts = branch.cases.empty() ? List<SwitchPart>() : branch.cases[0].parts;
+            bind(branch.guardBindings, parts, subject, true);
+            const uint32_t passed = newBlock();
+            const uint32_t failed = newBlock();
+            decide(*branch.guard, passed, failed, depth);
+            enter(failed);
+            giveBack();
+            jump(next);
+            enter(passed);
+            giveBack();
+            if (!branch.bindings.empty() && !isCalm(*branch.guard))
+            {
+                // A function may have changed what a raw pointer or a global leads to. The names
+                // must not stand for data of another variant.
+                const uint32_t changed = newBlock();
+                testCase(*expr.a, subject, branch.cases[0], changed);
+                const uint32_t unchanged = current;
+                enter(changed);
+                leave(depth, false);
+                jump(next);
+                enter(unchanged);
+            }
+        }
+        runBranch(target, expr, branch, subject);
+        pop();
+        partEnd = outerEnd;
+        here = expr.range;
+        jump(after);
+        enter(next);
+    }
+    // The checker knows that one of them takes every value.
+    Expr* text = program.arena.create<Expr>();
+    text->kind = ExprKind::String;
+    text->type = program.types.text;
+    text->range = expr.range;
+    text->text = "no case of this 'switch' takes the value";
+    finish(ExitKind::Panic, {}, constant(*text));
 }
 
 void Builder::switchOver(const Place& target, const Expr& expr)
@@ -1380,9 +1678,17 @@ void Builder::switchOver(const Place& target, const Expr& expr)
     const Expr& subjectExpr = *expr.a;
     const Type* type = subjectExpr.type;
     const uint32_t after = newBlock();
-    const bool isKept = isPlace(subjectExpr) && subjectExpr.kind != ExprKind::Temporary;
     push();
     const Place subject = place(subjectExpr);
+    const auto needsOrder = [](const SwitchBranch& branch)
+    { return branch.guard != nullptr || std::ranges::any_of(branch.cases, [](const SwitchCase& each) { return !each.parts.empty(); }); };
+    if (std::ranges::any_of(expr.branches, needsOrder))
+    {
+        switchInOrder(target, expr, subject, after);
+        enter(after);
+        pop();
+        return;
+    }
     std::vector<uint32_t> blocks;
     for (size_t i = 0; i < expr.branches.size(); ++i)
     {
@@ -1400,17 +1706,7 @@ void Builder::switchOver(const Place& target, const Expr& expr)
         {
             for (const SwitchCase& each : expr.branches[i].cases)
             {
-                const Place isSame = fresh(program.types.boolean);
-                Expr* test = program.arena.create<Expr>();
-                test->kind = ExprKind::Binary;
-                test->type = program.types.boolean;
-                test->range = expr.range;
-                test->binary = BinaryOperator::Equal;
-                test->a = expr.a;
-                test->b = each.text;
-                knownPlaces[expr.a] = subject;
-                inScope([&] { into(isSame, *test); });
-                knownPlaces.erase(expr.a);
+                const Place isSame = compareText(subjectExpr, subject, each.text);
                 const uint32_t next = newBlock();
                 finish(ExitKind::Branch, {blocks[i], next}, read(isSame));
                 enter(next);
@@ -1423,31 +1719,14 @@ void Builder::switchOver(const Place& target, const Expr& expr)
         Place number = subject;
         if (type->is(TypeKind::Enum))
         {
-            number = fresh(type->enumeration->tag);
-            Value tag = value(ValueKind::Tag, type->enumeration->tag);
-            tag.place = subject;
-            assign(number, std::move(tag));
+            number = askTag(subject);
         }
-        const Type* numberType = typeOf(number);
         std::vector<APSInt> numbers;
         std::vector<uint32_t> targets;
         for (size_t i = 0; i < expr.branches.size(); ++i)
         {
             for (const SwitchCase& each : expr.branches[i].cases)
             {
-                const auto test = [&](const APSInt& bound, BinaryOperator op)
-                {
-                    Expr* limit = program.arena.create<Expr>();
-                    limit->kind = ExprKind::Integer;
-                    limit->type = numberType;
-                    limit->range = expr.range;
-                    limit->integer = &bound;
-                    const Place isInside = fresh(program.types.boolean);
-                    Value compared = value(ValueKind::Binary, program.types.boolean, {read(number), constant(*limit)});
-                    compared.binary = op;
-                    assign(isInside, std::move(compared));
-                    return isInside;
-                };
                 // Longer ranges are compared, so that the graph stays small.
                 APSInt distance = *each.high;
                 distance -= *each.low;
@@ -1455,9 +1734,9 @@ void Builder::switchOver(const Place& target, const Expr& expr)
                 {
                     const uint32_t second = newBlock();
                     const uint32_t next = newBlock();
-                    finish(ExitKind::Branch, {second, next}, read(test(*each.low, BinaryOperator::GreaterEqual)));
+                    finish(ExitKind::Branch, {second, next}, read(compareNumber(number, *each.low, BinaryOperator::GreaterEqual)));
                     enter(second);
-                    finish(ExitKind::Branch, {blocks[i], next}, read(test(*each.high, BinaryOperator::LessEqual)));
+                    finish(ExitKind::Branch, {blocks[i], next}, read(compareNumber(number, *each.high, BinaryOperator::LessEqual)));
                     enter(next);
                     continue;
                 }
@@ -1482,23 +1761,7 @@ void Builder::switchOver(const Place& target, const Expr& expr)
         const uint32_t outerEnd =
             std::exchange(partEnd, branch.value != nullptr ? branch.value->range.end : branch.body->range.end);
         enter(blocks[i]);
-        inScope(
-            [&]
-            {
-                if (type->is(TypeKind::Enum))
-                {
-                    bind(branch, subject, isKept);
-                }
-                if (branch.value != nullptr)
-                {
-                    into(branch.value->type->is(TypeKind::Void) || branch.value->type->is(TypeKind::Never) ? Place() : target,
-                        *branch.value);
-                }
-                else
-                {
-                    statement(*branch.body);
-                }
-            });
+        inScope([&] { runBranch(target, expr, branch, subject); });
         partEnd = outerEnd;
         here = expr.range;
         jump(after);
@@ -1587,7 +1850,7 @@ void Builder::statement(const Stmt& stmt)
 {
     const SourceRange outer = std::exchange(here, stmt.range);
     const uint32_t outerEnd = partEnd;
-    if (stmt.kind != StmtKind::Local && stmt.kind != StmtKind::Group)
+    if (stmt.kind != StmtKind::Local && stmt.kind != StmtKind::Group && stmt.kind != StmtKind::Unpack)
     {
         partEnd = stmt.range.end;
     }
@@ -1647,15 +1910,57 @@ void Builder::statement(const Stmt& stmt)
         scopes.back().push_back(
             {.kind = stmt.onErrorOnly ? Entry::Kind::ErrorDefer : Entry::Kind::Defer, .variable = None, .body = stmt.body});
         break;
+    case StmtKind::Unpack: unpack(stmt); break;
     case StmtKind::Asm: assembly(stmt); break;
     }
     here = outer;
     partEnd = outerEnd;
 }
 
+void Builder::unpack(const Stmt& stmt)
+{
+    const uint32_t yes = newBlock();
+    const uint32_t no = newBlock();
+    push();
+    decide(*stmt.value, yes, no, scopes.size() - 1);
+    std::vector<Entry> entries = std::move(scopes.back());
+    scopes.pop_back();
+    enter(no);
+    statement(*stmt.elseBody);
+    finish(ExitKind::Unreachable);
+    enter(yes);
+    const List<SwitchBinding> names = stmt.value->branches[0].bindings;
+    const auto isNamed = [&](const Entry& entry)
+    {
+        return std::ranges::any_of(names, [&](const SwitchBinding& each) { return variables.at(each.local) == entry.variable; });
+    };
+    const bool isExtended =
+        std::ranges::any_of(names, [&](const SwitchBinding& each) { return each.local->isAlias || properties.holdsBorrow(each.local->type); });
+    if (!isExtended)
+    {
+        // What was needed only to find the value ends here, as with any other variable.
+        for (const Entry& entry : entries | std::views::reverse)
+        {
+            if (!isNamed(entry))
+            {
+                end(entry, false);
+                variables.erase(entry.value);
+            }
+        }
+        std::erase_if(entries, [&](const Entry& entry) { return !isNamed(entry); });
+    }
+    scopes.back().insert(scopes.back().end(), entries.begin(), entries.end());
+}
+
 void Builder::localStatement(const Stmt& stmt)
 {
     const Local& local = *stmt.local;
+    if (local.isAlias)
+    {
+        const Place whole = place(*stmt.value);
+        graph->variables[declareAlias(local, whole)].scope.begin = stmt.range.end;
+        return;
+    }
     if (stmt.value == nullptr)
     {
         const uint32_t made = declareLocal(local);

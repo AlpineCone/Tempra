@@ -103,7 +103,7 @@ class Editor:
     def open(self, path, text):
         """Opens a file, and gives the places that are marked in it."""
         places = {}
-        while match := re.search(r"<(\d)>", text):
+        while match := re.search(r"<(\d+)>", text):
             places[match[1]] = self.position(text, match.start())
             text = text[: match.start()] + text[match.end() :]
         self.texts[path] = text
@@ -549,6 +549,8 @@ void change(var int32 a) { a += 1; }
         (inside("val b = 1\n    _ = b;"), "Write ';'", inside("val b = 1;\n    _ = b;")),
         (inside("var b = 1; change(var b;"), "Write ')'", inside("var b = 1; change(var b);")),
         (inside("if (a == 1) return;"), "Write braces around it", inside("if (a == 1) { return; }")),
+        ("int32 g(int32 a) => return a;\n", "Remove 'return'", "int32 g(int32 a) => a;\n"),
+        ("int32 g(int32 a) => { return a; }\n", "Remove '=>'", "int32 g(int32 a) { return a; }\n"),
         (inside("console.printline(\"\");"), "Change to 'printLine'", inside("console.printLine(\"\");")),
         (inside("console.printLine(\"{p.totl()}\");"), "Change to 'total'", inside("console.printLine(\"{p.total()}\");")),
         (inside("Color b = .Gren; _ = b;"), "Change to 'Green'", inside("Color b = .Green; _ = b;")),
@@ -920,7 +922,7 @@ def test_ahead(folder):
         ("void f()\n{\n    while (true) { br<1>; }\n}\n", "break", "break$0"),
         ("void f()\n{\n    while (true) { br<1> }\n}\n", "break", "break;$0"),
         ("void f()\n{\n    va<1> x = 3;\n}\n", "val", "val"),
-        ("enum E { A, B(int32 b) }\nvoid f(E e)\n{\n    switch (e)\n    {\n        <1> => {},\n    }\n}\n", ".B", ".B(${1:value})$0"),
+        ("enum E { A, B(int32 b) }\nvoid f(E e)\n{\n    switch (e)\n    {\n        <1> => {},\n    }\n}\n", ".B", ".B(${1:b})$0"),
         ("struct P { int32 x; }\nvoid f()\n{\n    val p = P { <1> = 3 };\n}\n", "x", "x"),
     ):
         found = suggestions(editor, path, text).get(name)
@@ -1009,6 +1011,77 @@ void main()
     places = editor.open(path, text.replace("height = 5", "height = <6>5"))
     found = editor.at("signatureHelp", path, places["6"])
     expect("the parameter of an argument with a name", found["activeParameter"] == 1, found)
+    expect("the server ends", editor.close() == 0)
+
+
+def test_convenience(folder):
+    """Names that stand in a condition, in a pattern, behind '=>' or in an import."""
+    editor = Editor()
+    path = folder / "convenience.tempra"
+    text = '''import std.console;
+import std.threads { <1>Locked };
+enum Shape { Circle(float64 radius), Box(int32 width, int32 <2>height), Empty }
+enum Group { One(Shape shape), None }
+struct Size { int32 width; int32 height = 2; }
+/// Halves.
+?int32 half(int32 a) => if (a % 2 == 0) a / 2 else null;
+void main()
+{
+    val locked = new <3>Locked<int32>(3);
+    _ = locked;
+    val group = Group.One(.Box(width = 1, <4>height = 2));
+    if (group is .One(.<5>Box(<6>w, _)) && w in 0..5) { console.printLine("{w}"); }
+    if (val <7>number = <8>half(4)) { console.printLine("{number=}"); }
+    val .One(<9>shape) = group else return;
+    switch (shape) { .Box(<10>a, b) if (a == <11>b) => console.printLine("{a}"), else => {} }
+    val size = Size { width = 1, ..Size { width = 3 } };
+    for ((<12>width, _) in [size]) { console.printLine("{width}"); }
+}
+'''
+    places = editor.open(path, text)
+    expect("the convenient forms have no problems", editor.problems_of(path) == [], editor.diagnostics)
+    for place, wanted in (("1", "Locked<T : Sendable>"), ("3", "Locked<T : Sendable>"), ("4", "height"), ("5", "Box(int32 width"), ("6", "int32 w"), ("7", "int32 number"),
+                          ("8", "?int32 half(int32 a)\n"), ("9", "Shape shape"), ("10", "int32 a"), ("11", "int32 b"), ("12", "int32 width")):
+        shown = editor.at("hover", path, places[place])
+        expect(f"hover over {wanted} in a convenient form", shown and wanted in shown["contents"]["value"], shown)
+        expect(f"the definition of {wanted}", editor.at("definition", path, places[place]))
+
+    def rename(place, name):
+        found = editor.ask("textDocument/rename", {"textDocument": {"uri": address(path)}, "position": places[place], "newName": name}, may_fail=True)
+        return found if isinstance(found, str) else applied(editor.texts[path], found["changes"][address(path)], editor)
+
+    for place, name, wanted in (("7", "many", ("val many = half", "{many=}")), ("6", "wide", ("Box(wide, _)) && wide in", "{wide}")),
+                                ("10", "one", (".Box(one, b) if (one == b)", "{one}")), ("9", "form", ("One(form) =", "switch (form)")),
+                                ("8", "divide", ("?int32 divide(", "= divide(4)"))):
+        changed = rename(place, name)
+        expect(f"rename to {name}", all(each in changed for each in wanted), changed)
+    changed = rename("2", "tall")
+    expect("rename the data of an enum", "int32 tall)" in changed and "tall = 2)" in changed and "int32 height = 2;" in changed, changed)
+
+    head = text[:text.index("void main")].replace("<1>", "").replace("<2>", "")
+    inside = lambda code: suggestions(editor, path, head + "void f(Shape shape, Group group, []Size sizes)\n{\n    " + code + "\n}\n")
+    for code, wanted, unwanted in (
+        ("if (val n = <1>) { }", {"half", "shape"}, {"return"}),
+        ("if (<1>", {"val", "shape"}, {"return"}),
+        ("if (val n = half(3)) { <1> }", {"n", "if val", "val else"}, set()),
+        ("val .Circle(r) = shape <1>", {"else"}, {"shape"}),
+        ("val .Circle(r) = shape else <1>", {"return", "shape"}, set()),
+        ("val .Circle(r) = shape else return;\n    <1>", {"r"}, set()),
+        ("switch (shape) { .Box(w, h) <1>", {"if"}, {"shape"}),
+        ("switch (shape) { .Box(w, h) if (<1>) => {} else => {} }", {"w", "h"}, {"return"}),
+        ("switch (group) { .One(.<1>) => {} else => {} }", {"Box", "Circle", "Empty"}, {"One", "shape"}),
+        ("for ((<1>) in sizes) { }", set(), {"shape", "if"}),
+        ("for ((a, _) in sizes) { <1> }", {"a"}, set()),
+        ("val s = Size { width = 1, ..<1> };", {"Size", "sizes"}, set()),
+    ):
+        found = inside(code)
+        expect(f"suggestions in {code!r}", wanted <= set(found) and not unwanted & set(found) and not any("#" in each for each in found), sorted(found))
+    found = suggestions(editor, path, "import std.threads { Locked, <1> };\n")
+    expect("suggestions for the names of a module", "Thread" in found and not {"Locked", "std"} & set(found), sorted(found))
+    for code in ("for (() in sizes) { }", "for ((1, a) in sizes) { }", "for ((a, ) in sizes) { }", "val .() = shape else return;", "val . = shape", "if (val = shape) { }",
+                 "switch (shape) { .Box(.) if => {} }", "val s = Size { .. };", "if (1 in ) { }"):
+        editor.open(path, head + "void f(Shape shape, []Size sizes)\n{\n    " + code + "\n}\n")
+        expect(f"problems in {code!r}", editor.at("documentSymbol", path, {"line": 0, "character": 0}))
     expect("the server ends", editor.close() == 0)
 
 
@@ -1171,7 +1244,7 @@ def broken(text, chance):
     at = chance.randrange(len(text))
     end = min(len(text), at + chance.choice([1, 1, 2, 5, 20, 80]))
     words = ["", " ", ".", "(", ")", "{", "}", "[", "]", ";", ",", "=", "*", "&", "?", "!", "<", ">", '"', "\\", "0", "val ", "if ", "try ", "type ", "struct ", "own ", "var ", "class ", "this", "new ", "~", "base",
-             "return ", "comptime ", "Self", "catch (e) ", "switch (", "=> ", "in ", "\n", "ä", "import ", "@escapes ", "(a) => "]
+             "return ", "comptime ", "Self", "catch (e) ", "switch (", "=> ", "in ", "\n", "ä", "import ", "@escapes ", "(a) => ", "val .A(b) = ", "else ", "if (val a = ", "..", "(a, b) in ", "._(."]
     kind = chance.randrange(4)
     if kind == 0:
         return text[:at] + text[end:]
@@ -1221,7 +1294,7 @@ def main():
     seed = int(sys.argv[3]) if len(sys.argv) > 3 else random.randrange(2**31)
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name).resolve()
-        for test in (test_names, test_suggestions, test_problems, test_fixes, test_overrides, test_casts, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_short, test_dots, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
+        for test in (test_names, test_suggestions, test_problems, test_fixes, test_overrides, test_casts, test_c, test_comments, test_ahead, test_cpp, test_keywords, test_short, test_convenience, test_dots, test_project, test_projects, test_packages, lambda each: test_broken(each, rounds, seed)):
             try:
                 test(folder)
             except (Failure, queue.Empty) as problem:

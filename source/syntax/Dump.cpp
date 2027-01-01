@@ -158,6 +158,11 @@ private:
 
     void binding(const Binding& item)
     {
+        if (item.inner != nullptr)
+        {
+            visit(*item.inner);
+            return;
+        }
         const char* prefix = item.kind == BindingKind::Value ? ""
             : item.kind == BindingKind::Change               ? "var "
             : item.kind == BindingKind::Pointer              ? "*"
@@ -194,6 +199,10 @@ private:
             optional(value.type);
             word(value.name.text);
             nodes(value.bounds);
+            if (value.defaultValue != nullptr)
+            {
+                wrap("=", value.defaultValue);
+            }
             close();
         }
     }
@@ -415,6 +424,23 @@ private:
         close();
     }
 
+    void visit(const NamedValue& n)
+    {
+        open("named-value");
+        flag(n.isMutable, "var");
+        word(n.name.text);
+        node(n.value);
+        close();
+    }
+
+    void visit(const InRange& n)
+    {
+        open("in");
+        node(n.value);
+        pair(n.isInclusive ? "..=" : "..", n.low, n.high);
+        close();
+    }
+
     void visit(const SwitchExpr& n)
     {
         open(n.isTaken ? "switch own" : "switch");
@@ -425,6 +451,10 @@ private:
             for (const Pattern& pattern : arm.patterns)
             {
                 visit(pattern);
+            }
+            if (arm.guard != nullptr)
+            {
+                wrap("if", arm.guard);
             }
             word("=>");
             node(arm.body);
@@ -484,6 +514,10 @@ private:
             }
             wrap(field.name.text, field.value);
         }
+        if (n.rest != nullptr)
+        {
+            wrap("..", n.rest);
+        }
         close();
     }
 
@@ -532,6 +566,15 @@ private:
         close();
     }
 
+    void visit(const UnpackStmt& n)
+    {
+        open(n.isTaken ? "unpack own" : "unpack");
+        visit(n.pattern);
+        node(n.value);
+        node(n.otherwise);
+        close();
+    }
+
     template <typename T>
     void variable(std::string_view kind, const T& n)
     {
@@ -574,7 +617,19 @@ private:
         open("for");
         flag(static_cast<bool>(n.label), std::format("{}:", n.label.text));
         flag(static_cast<bool>(n.index), std::format("{},", n.index.text));
-        binding(n.item);
+        if (n.names.empty())
+        {
+            binding(n.item);
+        }
+        else
+        {
+            open("apart");
+            for (const Name& name : n.names)
+            {
+                word(name.text);
+            }
+            close();
+        }
         if (n.isRange)
         {
             pair(n.isInclusive ? "..=" : "..", n.sequence, n.rangeEnd);
@@ -621,6 +676,15 @@ private:
         modifiers(n.modifiers);
         path(n.path);
         flag(static_cast<bool>(n.alias), n.alias.text);
+        if (!n.names.empty())
+        {
+            open("only");
+            for (const Name& name : n.names)
+            {
+                word(name.text);
+            }
+            close();
+        }
         close();
     }
 

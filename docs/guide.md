@@ -238,6 +238,8 @@ console.printLine("[{price:.2}] [{42:6}] [{"left":<8}] [{7:03}] [{255:x}]");
 [2.50] [    42] [left    ] [007] [ff]
 ```
 
+A `=` in front of the closing brace writes the calculation as well. That is handy for looking into a program: `"{apples * price=}"` gives `apples * price = 120`.
+
 `.2` is the number of digits after the point, a plain number is the width, `<` puts something to the left, a `0` in front fills up with zeros, and `x` writes a number in base 16.
 
 To write a brace itself, double it: `{{`. Some characters need a backslash: `\n` begins a new line, `\t` is a tab, `\"` a quote, and `\\` a backslash. A longer text goes between three quotes, and the spaces in front of the last three are removed from all lines:
@@ -331,6 +333,19 @@ It is hot.
 ```
 
 The parentheses and the braces are always there, also around a single line.
+
+`in` asks whether a value lies in a range. `..` leaves out the end, and `..=` takes it in:
+
+```tempra
+val letter = 'q';
+if (letter in 'a'..='z' && !(letter in 'a'..='e'))
+{
+    console.printLine("a small letter behind e");
+}
+```
+```text
+a small letter behind e
+```
 
 `if` can also choose one of two values. Then it always has an `else`:
 
@@ -487,6 +502,8 @@ void main()
 ```
 
 `return` ends the function and gives back a value. If the type is not `void`, every way through the function has to end with one, and the compiler checks that.
+
+If the whole function is one value, `=>` is shorter: `float64 areaOf(float64 width, float64 height) => width * height;` does the same as above.
 
 Parameters at the end can have a default, which is used if the call leaves them out:
 
@@ -707,7 +724,7 @@ void main()
 
 Every field that has no default must get a value. The compiler tells you if you forget one.
 
-Two things save some typing. If a variable is called like the field, its name is enough, and `val (x, y) = ...` puts the fields into variables. With `: Formattable`, a struct can also stand in a text:
+Three things save some typing. If a variable is called like the field, its name is enough. `val (x, y) = ...` puts the fields into variables, and `for ((x, y) in points)` does that for each item of a list. And `Point { x = 1, ..other }` takes all other fields from another value. With `: Formattable`, a struct can also stand in a text:
 
 ```tempra
 struct Point : Formattable
@@ -970,6 +987,47 @@ void show(Shape shape)
 }
 ```
 
+If nothing else is of use to the rest of the function, `val ... else` leaves with all others, and needs no braces around the rest:
+
+```tempra
+enum Shape
+{
+    Circle(float64 radius),
+    Box(int32 width, int32 height),
+    Point,
+}
+
+void roll(Shape shape)
+{
+    val .Circle(radius) = shape else return;
+    console.printLine("It rolls {radius * 6.28:.1} with each turn.");
+}
+
+str nameOf(Shape shape)
+{
+    return switch (shape)
+    {
+        .Box(width, height) if (width == height) => "square",
+        .Box => "box",
+        .Circle => "circle",
+        .Point => "point",
+    };
+}
+
+void main()
+{
+    roll(.Point);
+    roll(.Circle(2));
+    console.printLine(nameOf(.Box(width = 3, height = 3)));
+}
+```
+```text
+It rolls 12.6 with each turn.
+square
+```
+
+The first case of the `switch` has a condition. It only counts if the condition is true, and otherwise the next cases get their turn.
+
 > **C++:** This replaces `enum class`, `union` with a tag, and `std::variant` with `std::visit`.
 
 ## When there may be nothing
@@ -1011,6 +1069,21 @@ You cannot use such a value until you have checked it. After `if (place != null)
 ?int32 maybe = null;
 val next = maybe + 1; // Error: '+' does not work on '?int32'
 ```
+
+To check a value and give it a name in one step, put `val` into the condition:
+
+```tempra
+List<int32> numbers = [4, 8, 15];
+if (val last = numbers.last())
+{
+    console.printLine("The last one is {*last}.");
+}
+```
+```text
+The last one is 15.
+```
+
+`while (val line = lines.next())` goes on in the same way until there is nothing more.
 
 `??` is a short way to say what happens if there is nothing. That can be another value, or leaving the function:
 
@@ -1648,7 +1721,7 @@ void main()
 }
 ```
 
-A file `drawing/colors.tempra` in a folder is imported with `import drawing.colors;`, and then used as `colors`. Two modules may import each other.
+A file `drawing/colors.tempra` in a folder is imported with `import drawing.colors;`, and then used as `colors`. `import drawing.colors { mix };` makes only `mix` known, which then needs no `colors.` in front. Two modules may import each other.
 
 ### A project
 
@@ -2140,6 +2213,10 @@ struct WordCounter
 | `int x = 5;` | `var int32 x = 5;` or `var x = 5;` |
 | `int`, `unsigned`, `long long`, `size_t` | `int32`, `uint32`, `int64`, `usize` |
 | `float`, `double` | `float32`, `float64` |
+| `int twice(int x) { return 2 * x; }` | `int32 twice(int32 x) => 2 * x;` |
+| `if (auto x = find(y))` | `if (val x = find(y))` |
+| `auto [x, y] = point;` | `val (x, y) = point;` |
+| `x >= 0 && x < n` | `x in 0..n` |
 | `static_cast<int>(x)` | `cast<int32>(x)`, which checks the value |
 | `static_cast<uint8_t>(x)` to cut off bits | `truncate<uint8>(x)` |
 | `x++;` | `x += 1;` |
@@ -2185,7 +2262,7 @@ struct WordCounter
 
 ### What to watch out for
 
-- **Assigning moves.** `val b = a;` takes a list or a text away from `a`. In C++ it would copy. Write `a.clone()` for that if it is a text, and `a.toList()` if it is a list.
+- **Assigning moves.** `val b = a;` takes a list or a text away from `a`. In C++ it would copy. Write `a.clone()` for that. Your own types get it with `: Cloneable`.
 - **The order of the bit operators.** `flags & mask == 0` means `(flags & mask) == 0`, as it reads. In C++ it does not.
 - **Types read from left to right.** `?*[]int32` is an optional pointer to a slice of `int32`. The array length stands in front: `[4]int32 row`.
 - **Structs can change their layout.** The compiler sorts the fields to save space. If C has to read a struct, make it an `extern struct`.
@@ -2201,7 +2278,7 @@ struct WordCounter
 | Macros | `comptime`, and generic functions |
 | Exceptions | Errors are values that nobody can overlook |
 | `new` without an owner, `delete` | Owners free what they own |
-| Copy and move constructors, the rule of five | Moving is built in, and a copy is always written: `clone()` for a text, `toList()` for a list |
+| Copy and move constructors, the rule of five | Moving is built in, and a copy is always written: `clone()` |
 | Implicit conversions | Only those that lose nothing are left |
 | Multiple inheritance | Interfaces |
 | `goto` | Loops with names, `defer` and `errdefer` |
@@ -2210,7 +2287,7 @@ struct WordCounter
 ### What is new
 
 - The compiler proves that no pointer dangles and that no two threads race.
-- An `enum` with data, together with a `switch` that must know every case.
+- An `enum` with data, together with a `switch` that must know every case, also in data inside of data.
 - `null` only where a `?` says so.
 - Any size for a number: `uint3`, `int44`, `float24`.
 - The compiler brings a build system, a formatter, a test runner, a documentation tool and a language server, and builds for Windows, Linux, macOS, Android and the web from any of them.

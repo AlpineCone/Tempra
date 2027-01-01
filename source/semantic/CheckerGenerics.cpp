@@ -212,7 +212,9 @@ const Type* Checker::instantiate(Template& generic, List<Node*> nodes, SourceRan
 {
     GenericArguments arguments;
     const std::string_view name = nameOf(generic.node);
-    if (nodes.empty())
+    const bool isNeeded =
+        std::ranges::any_of(generic.parameters, [](const GenericParameter& parameter) { return parameter.defaultValue == nullptr; });
+    if (nodes.empty() && isNeeded)
     {
         errorWithHint(range, std::format("'{}' needs type arguments", name),
             std::format("write them, as in '{}<{}>'", name, parameterNames(generic.parameters)))
@@ -270,16 +272,19 @@ std::string Checker::parameterNames(List<GenericParameter> parameters)
 bool Checker::resolveArguments(List<GenericParameter> parameters, List<Node*> nodes, Module* home, TypeInfo* owner, std::string_view name,
     SourceRange range, GenericArguments& arguments)
 {
-    if (nodes.size() != parameters.size())
+    const auto least = static_cast<size_t>(
+        std::ranges::count_if(parameters, [](const GenericParameter& parameter) { return parameter.defaultValue == nullptr; }));
+    if (nodes.size() < least || nodes.size() > parameters.size())
     {
-        error(range, "'{}' takes {} type argument{}, but {} are given", name, parameters.size(), parameters.size() == 1 ? "" : "s",
-            nodes.size())
+        error(range, "'{}' takes {}{} type argument{}, but {} {} given", name, least < parameters.size() ? std::format("{} to ", least) : "",
+            parameters.size(), parameters.size() == 1 ? "" : "s", nodes.size(), nodes.size() == 1 ? "is" : "are")
             .explain("generic-arguments");
         return false;
     }
     for (size_t i = 0; i < parameters.size(); ++i)
     {
-        if (!resolveArgument(parameters[i], nodes[i], home, owner, arguments))
+        if (i < nodes.size() ? !resolveArgument(parameters[i], nodes[i], home, owner, arguments)
+                             : !addDefault(parameters[i], home, owner, arguments))
         {
             return false;
         }
@@ -320,6 +325,56 @@ bool Checker::resolveArgument(
     }
     arguments.push_back(argument);
     return true;
+}
+
+bool Checker::addDefault(const GenericParameter& parameter, Module* home, TypeInfo* owner, GenericArguments& arguments)
+{
+    const GenericArguments before = arguments;
+    const Visit visit(*this, home, owner, &before);
+    if (!busyDefaults.insert(&parameter).second)
+    {
+        error(rangeOf(parameter.name), "the default of '{}' needs itself", parameter.name.text)
+            .help("write the type arguments in the default")
+            .explain("generic-arguments");
+        return false;
+    }
+    const bool isGood = resolveArgument(parameter, parameter.defaultValue, home, owner, arguments);
+    busyDefaults.erase(&parameter);
+    return isGood;
+}
+
+void Checker::checkDefaults(const PendingDefaults& pending)
+{
+    GenericArguments arguments = pending.arguments;
+    const Visit visit(*this, pending.module, pending.owner);
+    for (size_t i = 0; i < pending.parameters.size(); ++i)
+    {
+        const GenericParameter& parameter = pending.parameters[i];
+        if (parameter.defaultValue == nullptr)
+        {
+            continue;
+        }
+        arguments.resize(i);
+        if (!addDefault(parameter, pending.module, pending.owner, arguments))
+        {
+            return;
+        }
+        arguments.insert(arguments.end(), pending.arguments.begin() + static_cast<ptrdiff_t>(i) + 1, pending.arguments.end());
+        if (!checkBounds(pending.parameters, arguments, pending.module, pending.owner, rangeOf(parameter.defaultValue)))
+        {
+            return;
+        }
+    }
+}
+
+void Checker::noteDefaults(List<GenericParameter> parameters, TypeInfo* owner, const GenericArguments& arguments)
+{
+    if (std::ranges::none_of(parameters, [](const GenericParameter& parameter) { return parameter.defaultValue != nullptr; }))
+    {
+        return;
+    }
+    const PendingDefaults pending{parameters, module, owner, arguments};
+    structsDone ? checkDefaults(pending) : pendingDefaults.push_back(pending);
 }
 
 const Type* Checker::valueParameterType(const GenericParameter& parameter, Module* home, TypeInfo* owner, const GenericArguments& arguments)
@@ -468,6 +523,7 @@ void Checker::makeIdentity(Template& generic)
     const Visit visit(*this, generic.module, nullptr);
     const GenericArguments arguments = abstractArguments(generic.parameters, nullptr);
     giveScope(arguments, nullptr);
+    noteDefaults(generic.parameters, nullptr, arguments);
     instantiate(generic, arguments, true);
 }
 
@@ -498,6 +554,7 @@ void Checker::makeIdentity(Function& generic)
     const Visit visit(*this, generic.module, generic.owner);
     const GenericArguments arguments = abstractArguments(generic.declaration->generics, generic.owner);
     giveScope(arguments, generic.owner);
+    noteDefaults(generic.declaration->generics, generic.owner, arguments);
     instantiate(generic, arguments)->isIdentity = true;
 }
 
@@ -525,7 +582,8 @@ Function* Checker::withArguments(Function& function, List<Node*> nodes, SourceRa
         return &function;
     }
     const List<GenericParameter> parameters = function.isTemplate ? function.declaration->generics : List<GenericParameter>();
-    if (nodes.empty())
+    if (nodes.empty() &&
+        std::ranges::any_of(parameters, [](const GenericParameter& parameter) { return parameter.defaultValue == nullptr; }))
     {
         errorWithHint(range, std::format("'{}' needs type arguments here", function.name),
             std::format("write them, as in '{}<{}>'", function.name, parameterNames(parameters)))
@@ -585,6 +643,16 @@ Function* Checker::inferArguments(Function& generic, const CallExpr& node, List<
     {
         if (arguments[i].type == nullptr && arguments[i].value == nullptr)
         {
+            if (parameters[i].defaultValue != nullptr)
+            {
+                GenericArguments before(arguments.begin(), arguments.begin() + static_cast<ptrdiff_t>(i));
+                if (!addDefault(parameters[i], generic.module, generic.owner, before))
+                {
+                    return nullptr;
+                }
+                arguments[i] = before.back();
+                continue;
+            }
             if (std::ranges::any_of(given, [](const Expr* value) { return value != nullptr && value->kind == ExprKind::Error; }))
             {
                 return nullptr; // Reported already.
@@ -807,7 +875,7 @@ void Checker::unify(const Node* pattern, const Type* actual, GenericArguments& a
             return;
         }
         const Template* generic = findTemplate(*named);
-        if (generic == nullptr || info == nullptr || info->origin != generic->node || info->arguments.size() != named->arguments.size())
+        if (generic == nullptr || info == nullptr || info->origin != generic->node || info->arguments.size() < named->arguments.size())
         {
             return;
         }

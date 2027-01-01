@@ -43,6 +43,7 @@ private:
         Kind kind = Kind::Variable;
         uint32_t variable = None;
         const Stmt* body = nullptr;
+        const Local* value = nullptr; ///< The value that an expression uses several times.
     };
 
     struct Loop
@@ -122,6 +123,8 @@ private:
     /// A condition whose names stay in the scopes that are open now, down to `depth`. These have
     /// ended on the way to `whenFalse`.
     void decide(const Expr& expr, uint32_t whenTrue, uint32_t whenFalse, size_t depth);
+    /// `val found = find(x)` in a condition. `fail` writes what happens at `failed`.
+    void nameValue(const Expr& expr, uint32_t whenTrue, uint32_t failed, llvm::function_ref<void()> fail);
     void convert(const Place& target, const Expr& expr);
     void binary(const Place& target, const Expr& expr);
     void compare(const Place& target, const Expr& expr);
@@ -137,7 +140,27 @@ private:
     void makeNew(const Place& target, const Expr& expr);
     void closure(const Place& target, const Expr& expr);
     void switchOver(const Place& target, const Expr& expr);
-    void bind(const SwitchBranch& branch, const Place& subject, bool isKept);
+    /// The same, one case after the other, for patterns inside of others and cases with a condition.
+    void switchInOrder(const Place& target, const Expr& expr, const Place& subject, uint32_t after);
+    /// What an arm does once it is clear that it matches.
+    void runBranch(const Place& target, const Expr& expr, const SwitchBranch& branch, const Place& subject);
+    /// Goes to `whenOther` if the value does not match, and goes on here if it does.
+    void testCase(const Expr& subjectExpr, const Place& subject, const SwitchCase& tested, uint32_t whenOther);
+    void testParts(const Place& subject, List<SwitchPart> parts, uint32_t whenOther);
+    Place compareNumber(const Place& number, const llvm::APSInt& bound, BinaryOperator op);
+    Place compareText(const Expr& subject, const Place& place, Expr* text);
+    /// Which variant the enum at a place has.
+    Place askTag(const Place& place);
+    /// Declares the names of an arm. If the subject is not kept, the arm takes all of its data.
+    void bind(List<SwitchBinding> bindings, List<SwitchPart> parts, const Place& subject, bool isKept);
+    void bindOne(const SwitchBinding& binding, const Place& data);
+    /// Takes the data out of an enum that came only for this: the subject, or the part `number`.
+    void takeData(List<SwitchBinding> bindings, List<SwitchPart> parts, const Place& whole, uint32_t number);
+    /// A name that stands for a place, which somebody else owns.
+    uint32_t declareAlias(const Local& local, const Place& place);
+    Place dataOf(const Place& whole, uint32_t variant, uint32_t index);
+    /// Where the part `number` is, if the part `from` is at `place`. The subject is part 0.
+    Place partOf(const Place& place, List<SwitchPart> parts, uint32_t number, uint32_t from = 0);
     void attempt(const Place& target, const Expr& expr);
     void handle(const Place& target, const Expr& expr);
     /// Leaves the function with an error.
@@ -145,6 +168,7 @@ private:
 
     // ---- statements
     void statement(const Stmt& stmt);
+    void unpack(const Stmt& stmt);
     void localStatement(const Stmt& stmt);
     void assignStatement(const Stmt& stmt);
     void ifStatement(const Stmt& stmt);

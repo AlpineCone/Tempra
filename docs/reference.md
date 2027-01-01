@@ -200,7 +200,23 @@ void main()
 many, in {braces}
 ```
 
-What can stand there are numbers, characters, `bool`, texts, enums without data, optionals of these, which show `null` if there is nothing, and every type that has [`Formattable`](library/core.basics.md#formattable). A struct has to ask for it, and is then [written with its fields](#structs-as-text). Texts are not put together with `+`. Use braces, [`append`](library/core.basics.md#string), or [`join`](library/core.texts.md#join).
+What can stand there are numbers, characters, `bool`, texts, enums without data, optionals of these, which show `null` if there is nothing, and every type that has [`Formattable`](library/core.basics.md#formattable). A struct, or an enum with data, has to ask for it, and is then [written with all that is in it](#structs-as-text). Texts are not put together with `+`. Use braces, [`append`](library/core.basics.md#string), or [`join`](library/core.texts.md#join).
+
+A `=` at the end of the braces also writes the code in front of it. That is quick for a look into a running program, and a format can follow:
+
+```tempra
+import std.console;
+
+void main()
+{
+    val count = 3;
+    val size = 2.5;
+    console.printLine("{count=}, {count * 2=}, {size=:.2}");
+}
+```
+```text
+count = 3, count * 2 = 6, size = 2.50
+```
 
 A text between `"""` can have several lines, and `\` and `"` mean nothing special there. It begins after the first line break and ends before the last one. All lines lose the spaces that stand in front of the closing quotes:
 
@@ -639,7 +655,46 @@ void show(?int32 age, ?string name)
 }
 ```
 
-That works for local variables, parameters, and fields of them, until something may change them. It does not work for the result of a call, because the next call could give something else. Give it a name first:
+In a condition, `val` checks a value and gives it a name in one step. The name stands for the value itself, and not for the optional. That is the way for the result of a call, because the next call could give something else:
+
+```tempra
+import std.console;
+
+?int32 numberIn(str text)
+{
+    return text.parse<int32>() catch (_) null;
+}
+
+void main()
+{
+    if (val number = numberIn("42"))
+    {
+        console.printLine("{number + 1}");
+    }
+    var names = ["Ada", "Bob"].toList();
+    while (val name = names.removeLast())
+    {
+        console.printLine("{name}");
+    }
+    if (numberIn("x") == null || !(3 in 0..3))
+    {
+        console.printLine("no number");
+    }
+}
+```
+```text
+43
+Bob
+Ada
+no number
+```
+
+- It works in an `if`, as a statement or as a value, in a `while`, and in the condition of a case. Other conditions can stand next to it, joined with `&&`: `if (val user = find(id) && user.isActive)`. Behind `||` or `!`, the name could stand for nothing, and that is an error.
+- `var` in place of `val` makes a variable that can change.
+- A value that cannot be copied moves out of a variable, as with `val name = other;`. `if (val name = &place)` only looks at it, and `&var place` can change it in place.
+- What the condition makes only to find the value ends before any of the blocks begins. So a lock that is taken for it is free again in both, also in the `else`.
+
+The checks above work for local variables, parameters, and fields of them, until something may change them:
 
 ```tempra
 import std.console;
@@ -864,6 +919,8 @@ From those that bind most to those that bind least:
 | `\|` | Bits that one or both have |
 | `==` `!=` `<` `<=` `>` `>=` | Comparisons. They cannot follow each other: `a < b < c` is an error |
 | `a is .B(c)` | Whether an enum [has a value](#is) |
+| `a in b..c` `a in b..=c` | Whether it is [in a range](#ranges-as-a-test) |
+| `val a = b` | Whether there is a value, [and its name](#optionals). Only in a condition |
 | `&&` | Both. The right side only counts if the left one is true |
 | `\|\|` | One of them. The right side only counts if the left one is false |
 | `??` | What to take instead of `null` |
@@ -897,6 +954,21 @@ The last line shows why the order matters: if the list is empty, `items[0]` is n
 Be careful with `==` on numbers with a fraction. `1.1 + 2.2` is not exactly `3.3`, because a computer cannot store these numbers exactly. Compare the distance instead, `(a - b).abs() < 0.001`, or count in the smallest unit: cents and not dollars.
 
 `==` works on numbers, characters, `bool`, texts, pointers (the same place), enums, and arrays, optionals and structs whose parts have it. `<` works on numbers and characters, and on types with `<=>`.
+
+### Ranges as a test
+
+`c in 'a'..='z'` is true if the value is in the range. `..` leaves the end out, and `..=` takes it in, as in a loop. It works for numbers and characters, and for a whole number between numbers with a fraction.
+
+```tempra
+bool isPartOfName(char8 letter)
+{
+    return letter in 'a'..='z' || letter in '0'..='9' || letter == '_';
+}
+
+bool isInside(int32 x, int32 width) => x in 0..width;
+```
+
+Each of the three values is computed once, from left to right, which `c >= 'a' && c <= 'z'` does not promise for a `c` that is a call. A range between two constants that is empty is an error. For the items of a list, there is `list.contains(x)`. `!(x in 0..10)` is the opposite.
 
 ### Overflow
 
@@ -1130,11 +1202,54 @@ a rectangle
 
 The names work as in a [`switch`](#switch): `_` for what is not needed, `var radius` to change the data in place, `*radius` for a pointer to it, and `own shape is .Named(name)` to take it out. They are possible in the condition of an `if` or a `while`, alone or joined with `&&`. Behind `||` or `!`, they could stand for nothing, and that is an error.
 
+Data that is an enum itself can have a [pattern of its own](#patterns-in-patterns): `if (shape is .Group(.Circle(radius)))`.
+
+`val .Circle(radius) = shape else return;` takes the data out for the rest of the block. Behind the `else` stands what happens with every other value, and it has to leave: `return`, `fail`, `break`, `continue`, a call that never comes back, or a block that ends with one of these. It is for enums what `??` is for optionals:
+
+```tempra
+import std.console;
+
+enum Token
+{
+    Number(int64 value),
+    Word(string text),
+    End,
+}
+
+int64 valueOf(Token token)
+{
+    val .Number(value) = token else return 0;
+    return value;
+}
+
+string textOf(own Token token)
+{
+    val .Word(text) = own token else
+    {
+        console.printLine("This is no word.");
+        return "";
+    }
+    return text;
+}
+
+void main()
+{
+    console.printLine("{valueOf(.Number(5))} {valueOf(.End)}");
+    console.printLine(textOf(.Word("tea")));
+}
+```
+```text
+5 0
+tea
+```
+
+Without `own`, the names borrow the data, and the value cannot change as long as they are used.
+
 If every value needs an answer, take a `switch`. It is an error there if you forget one.
 
 ### `while`
 
-`while (condition) { ... }` runs its block as long as the condition is true. `break` leaves the loop, and `continue` goes on with the next round. `while (true)` without a `break` never ends, and the compiler knows that.
+`while (condition) { ... }` runs its block as long as the condition is true. `while (val line = lines.next())` runs it until there is [nothing more](#optionals). `break` leaves the loop, and `continue` goes on with the next round. `while (true)` without a `break` never ends, and the compiler knows that.
 
 ```tempra
 import std.console;
@@ -1166,6 +1281,7 @@ void main()
 | `for (var x in items)` | The same, where `x` is the item itself and can be changed |
 | `for (*x in &items)`, `for (*var x in &var items)` | The same, where `x` is a pointer to the item |
 | `for (key, value in map)` | The keys and values of a map. The value can have `var` |
+| `for ((x, y) in points)` | The fields of each item, which is a struct. `_` for those that are not needed |
 | `for (x in iterator)` | What `next()` gives, until it is null |
 
 ```tempra
@@ -1197,7 +1313,9 @@ void main()
 
 If a range ends before it starts, the loop does not run at all. The sequence cannot change while a loop goes over it, so `items.add(x)` in a loop over `items` is an error. Collect what is new in another list, or use the functions that remove by a condition, such as `items.removeWhere((x) => x < 0)`.
 
-If an iterator is in a variable, the loop goes over a copy of it. Call `next()` yourself if you want to go on at the same place later, with `while (true)` and `val line = lines.next() ?? break;`.
+If an iterator is in a variable, the loop goes over a copy of it. Call `next()` yourself if you want to go on at the same place later, with `while (val line = lines.next())`.
+
+The names in `for ((x, y) in points)` follow the same rules as in [`val (x, y) = point;`](#structs). They only look at the item, so what cannot be copied stays in it. An index can stand in front: `for (i, (x, _) in points)`.
 
 Behind what a loop goes over, `by` says how far it goes in each round, and `reversed` lets it start at the end:
 
@@ -1238,7 +1356,9 @@ A `switch` picks the first case that fits. Every possible value needs one, or th
 | `.Circle(radius)` | A value of an enum with data, which gets names |
 | `.Circle(var radius)` | The same, to change the data in place |
 | `.Circle(*radius)` | The same, with a pointer to it |
+| `.Group(.Circle(radius))` | A value whose data is an enum, and has this value |
 | `1, 2, 3` | One of these |
+| `.Box(w, h) if (w == h)` | The same as without the `if`, but only if the condition is true as well |
 | `else` | Everything |
 
 After the `=>` stands a value, a call, an assignment, a jump, or a block. A comma follows, which can be left out after a block. There is no way from one case into the next.
@@ -1301,6 +1421,95 @@ void handle(own Event event, var List<string> lines)
 
 The names in a case borrow the data. With `switch (own value)`, the cases take it over.
 
+#### Conditions of cases
+
+An `if` behind the patterns asks for more, and can use their names. If the condition is false, the next cases get their turn:
+
+```tempra
+import std.console;
+
+enum Shape
+{
+    Circle(float64 radius),
+    Box(int32 width, int32 height),
+}
+
+str nameOf(Shape shape)
+{
+    return switch (shape)
+    {
+        .Box(width, height) if (width == height) => "square",
+        .Box => "box",
+        .Circle(radius) if (radius in 0..1) => "dot",
+        .Circle => "circle",
+    };
+}
+
+void main()
+{
+    console.printLine("{nameOf(.Box(2, 2))} {nameOf(.Box(2, 3))} {nameOf(.Circle(0.5))} {nameOf(.Circle(3))}");
+}
+```
+```text
+square box dot circle
+```
+
+- A condition only looks. What it is asked about cannot change, move or end in it, also not in a function that it calls.
+- With `switch (own value)`, the data moves into the names after the condition has been true. In the condition itself, they borrow it, so a case that does not fit leaves the value whole for the next one.
+- A case with a condition does not count for the question whether every value has one, because nobody knows whether the condition holds.
+- `else` cannot have one.
+
+#### Patterns in patterns
+
+Where the data of a value is an enum, a pattern can stand in place of a name, as deep as needed. It also looks behind an `own *T` or a `*T`, but not behind an optional, which may be null.
+
+```tempra
+import std.console;
+
+enum Expression
+{
+    Number(int64 value),
+    Negative(own *Expression inner),
+    Sum(own *Expression left, own *Expression right),
+}
+
+/// Leaves out what makes no difference.
+own *Expression simpler(own *Expression whole)
+{
+    return switch (own *whole)
+    {
+        .Negative(.Negative(inner)) => simpler(inner),
+        .Negative(inner) => new Expression(.Negative(simpler(inner))),
+        .Sum(left, .Number(value)) if (value == 0) => simpler(left),
+        .Sum(left, right) => new Expression(.Sum(simpler(left), simpler(right))),
+        .Number(value) => new Expression(.Number(value)),
+    };
+}
+
+void show(Expression whole)
+{
+    switch (whole)
+    {
+        .Number(value) => console.print("{value}"),
+        .Negative(inner) => { console.print("-"); show(*inner); }
+        .Sum(left, right) => { show(*left); console.print(" + "); show(*right); }
+    }
+}
+
+void main()
+{
+    own *Expression five = new Expression(.Number(5));
+    own *Expression twice = new Expression(.Negative(new Expression(.Negative(five))));
+    show(*simpler(new Expression(.Sum(twice, new Expression(.Number(0))))));
+    console.printLine("");
+}
+```
+```text
+5
+```
+
+The compiler knows which data is left. `.Group(.Circle)` and `.Group(.Box)` together take every `.Group` if these are all values of its data, and a case that only repeats earlier ones is an error.
+
 ### `defer` and `errdefer`
 
 `defer` puts off a statement or a block to the end of the block around it, however that is left. `errdefer` does so only if the function ends with an error. They run in the opposite order, together with the destructors. Neither can contain a `return`, a `fail` or a `try`.
@@ -1347,6 +1556,22 @@ float64 distanceAfter(float64 seconds, float64 gravity = 9.81)
     return gravity * seconds * seconds / 2;
 }
 ```
+
+A function with a single value can be written in one line, with `=>` in place of the braces and the `return`. This works for functions, methods and operators, and there can also be a call or an assignment that gives nothing:
+
+```tempra
+int32 twice(int32 number) => number * 2;
+
+struct Counter
+{
+    int32 count = 0;
+
+    public bool isAbove(int32 limit) => count > limit;
+    public void set(int32 number) var => count = number;
+}
+```
+
+It means the same as the long form, and everything else about functions counts for it as well. Constructors and destructors always have braces.
 
 The type of the result stands in front of the name. A function that is not `void` has to end with a `return`, a `fail` or something that never comes back, on every way.
 
@@ -1431,7 +1656,7 @@ Bricks: 800 x 600, false
 
 - Arguments with names come after those without.
 - They stay in the order of the parameters, so that every call of a function reads the same.
-- Functions, methods and constructors can be called this way. A function in a variable and a value of an enum cannot, because their types have no names.
+- Functions, methods, constructors and [values of an enum](#enums) can have them. A function in a variable cannot, because its type has no names.
 - Whoever renames a parameter changes these calls as well. Your editor does that for you.
 
 If many calls need the same settings, a struct with defaults keeps them together:
@@ -1583,6 +1808,36 @@ Ada 37, Tim 0
 ```
 
 `Person { ... }` works where all fields are visible. Every field without a default needs a value. The order does not matter.
+
+`..other` at the end takes the other fields from another value of the same type:
+
+```tempra
+import std.console;
+
+struct Style : Cloneable
+{
+    int32 width = 10;
+    int32 height = 10;
+    string color = "black";
+}
+
+void main()
+{
+    val normal = Style { color = "blue" };
+    val wide = Style { width = 20, ..normal.clone() };
+    val red = Style { color = "red", ..normal };
+    console.printLine("{wide.width} {wide.height} {wide.color}");
+    console.printLine("{red.width} {red.height} {red.color}");
+}
+```
+```text
+20 10 blue
+10 10 red
+```
+
+- The defaults of the fields do not count then.
+- Fields that cannot be copied move out of the other value, and it is not whole anymore after that. Those that have a new value stay where they are, as `normal.color` does here. A value that is only borrowed needs a [`clone()`](#copies-on-request).
+- As with taking a struct apart, all fields have to be visible, and a struct with a destructor stays in one piece.
 
 If a variable has the same name as the field, the name alone is enough. And a struct can be taken apart into variables:
 
@@ -1973,7 +2228,63 @@ Player { name = "Ada", place = Point { x = 1.0, y = 2.345 }, points = [3, 5], ra
 Point { x = 1.0, y = 2.3 }
 ```
 
-The fields can be numbers, characters, `bool`, texts, everything with `Formattable`, and optionals, arrays, slices, lists, sets, maps and `own` pointers of these. A precision, `x` and `b` are for the numbers in it. It writes private fields too, so do not ask for it if one of them is a secret. An enum with data needs a `format` of its own.
+The fields can be numbers, characters, `bool`, texts, everything with `Formattable`, and optionals, arrays, slices, lists, sets, maps and `own` pointers of these. A precision, `x` and `b` are for the numbers in it. It writes private fields too, so do not ask for it if one of them is a secret.
+
+An enum with data gets a text in the same way:
+
+```tempra
+import std.console;
+
+enum Shape : Formattable
+{
+    Circle(float64 radius),
+    Box(int32 width, int32 height),
+    Empty,
+}
+
+void main()
+{
+    List<Shape> shapes = [.Circle(1.5), .Box(3, 4), .Empty];
+    console.printLine("{shapes[0]} {shapes[1]} {shapes[2]}");
+}
+```
+```text
+Circle(radius = 1.5) Box(width = 3, height = 4) Empty
+```
+
+### Copies on request
+
+A value that owns something is never copied by accident. Where a copy is wanted, `clone()` makes one, which has everything of its own. `string`, `List`, `Map` and `Set` have it, as long as what is in them can be copied. A struct or an enum that declares `Cloneable` and has no method `clone` gets one:
+
+```tempra
+import std.console;
+
+struct Player : Cloneable
+{
+    string name;
+    List<int32> points = [];
+    ?own *Player friend = null;
+}
+
+void main()
+{
+    val ada = Player { name = "Ada", points = [3, 5], friend = new Player { name = "Bob" } };
+    var copy = ada.clone();
+    copy.name.append("!");
+    copy.points.add(8);
+    console.printLine("{ada.name} {ada.points.length}, {copy.name} {copy.points.length}");
+}
+```
+```text
+Ada 2, Ada! 3
+```
+
+The fields can be everything that is copied anyway, everything with `Cloneable`, and optionals, arrays, `own` pointers and `own` slices of these. Some types have to write their own `clone`, or cannot have one, because a second value would break what the first one relies on:
+
+- a struct with a destructor, which may close or free the same thing twice
+- a `*var T` or `[]var T`, because two values could then change the same one
+- raw pointers and unions, because nobody knows what is behind them
+- functions with `own`, and classes, whose objects stay in one place
 
 ### Comparing structs
 
@@ -2209,7 +2520,7 @@ test "colors"
 - `Color.Red` can be written as `.Red` where the type is known.
 - Methods follow after the values and a comma.
 - `cast` turns a number into an enum without data, and stops the program if no value has it.
-- In a text, an enum without data stands for its name.
+- In a text, an enum without data stands for its name. One with data [can have a text](#structs-as-text) as well.
 
 An enum with data says that a value is one of several things, and what belongs to each. It takes the place of a struct with fields that are only sometimes used:
 
@@ -2254,6 +2565,8 @@ Do not forget the change.
 ```
 
 To look for one of the values only, `if (payment is .Card(number))` is shorter than a `switch`. See [`is`](#is).
+
+The data can be given with its names, in the same order: `Payment.Transfer(account = "Ada", days = 14)`. As with the [arguments of functions](#parameters), those with a name come last.
 
 An enum takes as much space as its largest value, and a little to say which one it is. A value that contains another one of the same enum needs a pointer in between: `Sum(own *Expression left, own *Expression right)`. The [spreadsheet tutorial](tutorials/06-spreadsheet.md) builds a calculator that way.
 
@@ -2384,6 +2697,7 @@ These interfaces of the [core library](library/core.basics.md) mean something to
 | `Formattable` | The value can stand in the braces of a text |
 | `Ordered` | `<` and the like, with `operator <=>` |
 | `Equatable`, `Hashable` | `==`, and keys of a map. Most types have both by themselves |
+| `Cloneable` | `clone()` makes [a copy](#copies-on-request) |
 | `Copyable` | Whether the value is copied. The compiler knows that by itself |
 | `Sendable`, `ThreadSafe` | What [threads](#threads) can do with it |
 | `Owned` | It points to nothing that belongs to someone else, so it can be kept for any time |
@@ -2672,6 +2986,7 @@ void use()
 
 - A parameter is a type, with the interfaces that it needs, or a value with its type.
 - The code can only do what the interfaces allow. It is checked once, where it is written. So a mistake in it shows up there, and not in the code that uses it.
+- A parameter can have a default: `struct Ring<T, usize size = 16>`. `Ring<int32>` is then the same as `Ring<int32, 16>`. All parameters behind it need one too, and it can use those in front of it, as in `struct Pair<A, B = A>`. In a function, what the values tell comes first. The default has to fulfil the interfaces that the parameter asks for.
 - The arguments of a function can be left out if the values tell them. The type that the result is needed as counts as well.
 - Each set of arguments makes code of its own.
 - `comptime if` can ask what a type is, and only the side that counts is compiled.
@@ -3078,7 +3393,7 @@ More functions that need no import, such as `min`, `max`, `exchange` and `compar
 
 ## Modules and projects
 
-`import drawing.colors;` loads the file `drawing/colors.tempra`, counted from the folder of the first file or from the source folder of the project. Its public names are then behind `colors.`. `import drawing.colors as paint;` gives it another name, and `public import` passes it on to those who import this module. Two modules can import each other. The [standard library](library/README.md) begins with `std.`.
+`import drawing.colors;` loads the file `drawing/colors.tempra`, counted from the folder of the first file or from the source folder of the project. Its public names are then behind `colors.`. `import drawing.colors as paint;` gives it another name, and `public import` passes it on to those who import this module. `import drawing.colors { Color, mix };` makes only these names known, and they stand alone: `Color`, not `colors.Color`. To use both, write two imports. Two modules can import each other. The [standard library](library/README.md) begins with `std.`.
 
 Every file is a module, and there is nothing to write at its top. A project of some size could look like this:
 
@@ -3314,7 +3629,7 @@ Start with the first error. The others are often only there because of it. These
 | `cannot assign to 'x', because it is immutable` | `val`, or a parameter without `var` | `var` in front of the name or the parameter |
 | `this method only reads its object` | A method changes a field | `var` after the parentheses of the method |
 | `expected 'string', found 'str'` | The place needs a text of its own | `string(text)` makes a copy |
-| `expected 'int32', found '?int32'` | There may be nothing | `??`, or compare it with `null` first. See [optionals](#optionals) |
+| `expected 'int32', found '?int32'` | There may be nothing | `??`, or `if (val number = ...)`. See [optionals](#optionals) |
 | `'SystemError!string' has no member 'length', because it may be an error` | It can be an error | `try` in front, or `catch` behind. See [errors](#errors) |
 | `this call can fail, but its error is not handled` | The same, for a call alone | The same |
 | `'int32' and 'usize' cannot be combined` | Two types where neither holds all values of the other | `cast` one of them. See [conversions](#conversions) |

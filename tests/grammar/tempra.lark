@@ -14,7 +14,7 @@ access_block: BLOCK_ACCESS "{" (import_decl | declaration | extern_block)* "}"
 declaration: _attrs [ACCESS] (function | struct_decl | class_decl | enum_decl | union_decl | interface_decl | alias | global)
 _attrs: (ATTR | attr_call)*
 
-import_decl: [ACCESS] _IMPORT path [_AS NAME] ";"
+import_decl: [ACCESS] _IMPORT path [_AS NAME | "{" NAME ("," NAME)* [","] "}"] ";"
            | [ACCESS] [UNSAFE] _IMPORT HEADER_KIND STRING _AS NAME [THROWS] ";"             -> import_header
 path: NAME ("." NAME)*
 test_decl: _TEST STRING block
@@ -23,7 +23,9 @@ extern_access: BLOCK_ACCESS "{" (declaration | extern_global)* "}"
 extern_global: _attrs [ACCESS] [VAR] type NAME ";"
 comptime_block: _COMPTIME block
 
-function: [_EXTERN STRING] [UNSAFE] type NAME [generic_params] "(" [params] ")" [from_clause] (block | ";")
+function: [_EXTERN STRING] [UNSAFE] type NAME [generic_params] "(" [params] ")" [from_clause] (body | ";")
+// A body of one line is a value or an assignment.
+?body: block | "=>" (expr | assign) ";" -> short_body
 params: param ("," param)* ["," | "," VARARGS]
 // With `this`, a function can be called on its first argument, as if it were a method.
 param: ATTR* [THIS] parameter_type NAME ["=" expr]
@@ -34,8 +36,8 @@ param: ATTR* [THIS] parameter_type NAME ["=" expr]
 from_clause: _FROM source ("," source)*
 ?source: NAME | THIS
 generic_params: "<" generic_param ("," generic_param)* ">"
-generic_param: NAME [":" named ("+" named)*]                            -> type_param
-             | type NAME                                                -> value_param
+generic_param: NAME [":" named ("+" named)*]["=" type]                 -> type_param
+             | type NAME ["=" constant_argument]                        -> value_param
 
 struct_decl: [STRUCT_KIND] _STRUCT NAME [generic_params] [bases] struct_body
 class_decl: [CLASS_KIND] _CLASS NAME [generic_params] [bases] struct_body
@@ -48,8 +50,8 @@ declaration_inside: _attrs [ACCESS] (struct_decl | class_decl | enum_decl | alia
 field: _attrs [ACCESS] type NAME ["=" expr] ";"
 computed: _attrs [ACCESS] [METHOD_KIND] type NAME "=>" expr ";"
         | _attrs [ACCESS] [METHOD_KIND] type NAME "=>" block
-method: _attrs [ACCESS] [METHOD_KIND] [UNSAFE] type NAME [generic_params] "(" [params] ")" [mode] [from_clause] (block | ";")
-operator: _attrs [ACCESS] type _OPERATOR OVERLOADABLE "(" [params] ")" [mode] [from_clause] block
+method: _attrs [ACCESS] [METHOD_KIND] [UNSAFE] type NAME [generic_params] "(" [params] ")" [mode] [from_clause] (body | ";")
+operator: _attrs [ACCESS] type _OPERATOR OVERLOADABLE "(" [params] ")" [mode] [from_clause] body
 constructor: _attrs [ACCESS] [UNSAFE] [[named] "!"] THIS "(" [params] ")" [":" (THIS | BASE) "(" [arguments] ")"] block
 destructor: "~" THIS "(" ")" block
 enum_decl: _ENUM NAME [generic_params] [bases] "{" enum_body "}"
@@ -60,7 +62,7 @@ union_decl: _UNION NAME [generic_params] "{" (field | access_fields)* "}"
 access_fields: BLOCK_ACCESS "{" field* "}"
 interface_decl: _INTERFACE NAME [generic_params] [bases] "{" signature* "}"
 signature: _attrs type NAME ";" -> computed_signature
-         | _attrs [UNSAFE] type NAME [generic_params] "(" [params] ")" [mode] [from_clause] (";" | block)
+         | _attrs [UNSAFE] type NAME [generic_params] "(" [params] ")" [mode] [from_clause] (";" | body)
 
 alias: _TYPE NAME [generic_params] "=" (type | _COMPTIME postfix) ";"
 global: [VAR] type NAME "=" expr ";" | (_VAL | VAR) NAME "=" expr ";"  -> global_inferred
@@ -93,13 +95,14 @@ function_type: prefix_type "(" [parameter_type ("," parameter_type)*] ")"
 ?value_type: named | "[" expr "]" value_type -> array | "?" value_type -> optional
 named: path [generic_args]
 generic_args: "<" generic_arg ("," generic_arg)* ">"
-?generic_arg: type | INT | CHAR | TRUE | FALSE
+?generic_arg: type | constant_argument
+?constant_argument: INT | CHAR | TRUE | FALSE
 
 // ---------------------------------------------------------------- statements
 
 block: "{" stmt* "}"
 
-?stmt: local ";" | apart ";" | caught_apart | caught_local | caught_assign | _DISCARD THIS ";" -> discard
+?stmt: local ";" | apart ";" | unpack (jump | expr) ";" -> unpack_stmt | unpack block -> unpack_block | caught_apart | caught_local | caught_assign | _DISCARD THIS ";" -> discard
      | [TRY] call _CATCH "(" NAME ")" block -> caught_call | simple ";" | jump ";" | block | if_stmt | switch
      | [NAME ":"] loop                              -> loop_stmt
      | _DEFER (simple ";" | block)                 -> defer
@@ -112,6 +115,8 @@ block: "{" stmt* "}"
 local: [VAR] type NAME ["=" expr] | (_VAL | VAR) NAME "=" expr -> local_inferred
 // Takes a struct apart. `_` is for a field that is not needed.
 apart: (_VAL | VAR) "(" NAME ("," NAME)* ")" "=" expr
+// Goes on only if the value is this one of its enum. What comes behind else leaves.
+unpack: _VAL variant_pattern "=" (expr | OWN bit_or) _ELSE
 caught_apart: (_VAL | VAR) "(" NAME ("," NAME)* ")" "=" caught_value
 caught_local: ([VAR] type | _VAL | VAR) NAME "=" caught_value
 caught_assign: place (ASSIGN_OP | "=") caught_value
@@ -122,7 +127,7 @@ assign: place ASSIGN_OP expr | place "=" expr
 call_stmt: [TRY] [UNSAFE] call | [TRY] call _CATCH "(" NAME ")" jump
 if_stmt: _IF "(" expr ")" block [_ELSE (block | if_stmt)]
 ?loop: _WHILE "(" expr ")" block                   -> while
-     | _FOR "(" [NAME ","] binding _IN (expr | range) ["by" or_expr] ["reversed"] ")" block -> for
+     | _FOR "(" [NAME ","] (binding | "(" NAME ("," NAME)* ")") _IN (expr | range) ["by" or_expr] ["reversed"] ")" block -> for
 asm: _ASM "(" (STRING | RAW_STRING) ")" ["{" [asm_operand ("," asm_operand)* [","]] "}"]
 asm_operand: (_IN | _OUT | _INOUT) "(" STRING ")" expr | _CLOBBER "(" STRING ")"
 binding: [VAR] NAME | "*" NAME | "*" VAR NAME
@@ -134,10 +139,14 @@ range: or_expr (RANGE | RANGE_INCLUSIVE) or_expr
 
 switch: _SWITCH "(" [OWN] expr ")" "{" arms "}"
 arms: (value_arm "," | block_arm [","])* [value_arm]
-value_arm: patterns "=>" (expr | jump | assign)
-block_arm: patterns "=>" block
+value_arm: patterns [guard] "=>" (expr | jump | assign)
+block_arm: patterns [guard] "=>" block
+guard: _IF "(" expr ")"
 patterns: pattern ("," pattern)* | _ELSE
-?pattern: "." NAME ["(" binding ("," binding)* ")"] -> variant_pattern
+variant_pattern: "." NAME ["(" inner ("," inner)* ")"]
+// The data has a name, or is an enum with a pattern of its own.
+?inner: binding | variant_pattern
+?pattern: variant_pattern
         | constant
         | constant RANGE_INCLUSIVE constant         -> range_pattern
 constant: ["-"] INT | CHAR | STRING | TRUE | FALSE | NULL | path
@@ -155,7 +164,13 @@ constant: ["-"] INT | CHAR | STRING | TRUE | FALSE | NULL | path
 ?or_expr: and_expr | or_expr "||" and_expr
 ?and_expr: compare | and_expr "&&" compare
 ?compare: bit_or | bit_or COMPARE bit_or | bit_or "<" bit_or -> less | bit_or ">" bit_or -> greater
-        | [OWN] bit_or _IS "." NAME ["(" binding ("," binding)* ")"] -> is_test
+        | [OWN] bit_or _IS variant_pattern -> is_test
+        | bit_or _IN bit_or (RANGE | RANGE_INCLUSIVE) bit_or -> in_range
+        // The compiler wants this in a condition only, and no `??` or catch behind it.
+        | (_VAL | VAR) NAME "=" compare_value -> named_value
+// `==` and the others are part of the value.
+?compare_value: bit_or | bit_or COMPARE bit_or | bit_or "<" bit_or -> less | bit_or ">" bit_or -> greater
+        | [OWN] bit_or _IS variant_pattern -> is_test | bit_or _IN bit_or (RANGE | RANGE_INCLUSIVE) bit_or -> in_range
 ?bit_or: bit_xor | bit_or "|" bit_xor
 ?bit_xor: bit_and | bit_xor "^" bit_and
 ?bit_and: shift | bit_and AMP shift
@@ -184,13 +199,16 @@ lambda_param: [parameter_type] NAME
         | "[" [expr ("," expr)* [","]] "]" -> array_literal
         | "[" pair ("," pair)* [","] "]" -> map_literal
         | "[" expr ";" expr "]" -> array_fill
-        | named "{" [field_init ("," field_init)* [","]] "}" -> struct_literal
-        | "." "{" [field_init ("," field_init)* [","]] "}" -> implied_literal
+        | named "{" [fields] "}" -> struct_literal
+        | "." "{" [fields] "}" -> implied_literal
+// What stands behind `..` has the values of the other fields.
+fields: field_init ("," field_init)* ["," [rest [","]]] | rest [","]
+rest: RANGE expr
 // A name alone takes the variable with the same name.
 field_init: WORD "=" expr | NAME -> short_field
 pair: expr ":" expr
 new: _NEW [CHECKED] ["(" expr ")"] (named | ".") "(" [arguments] ")"
-   | _NEW [CHECKED] ["(" expr ")"] (named | ".") "{" [field_init ("," field_init)* [","]] "}" -> new_literal
+   | _NEW [CHECKED] ["(" expr ")"] (named | ".") "{" [fields] "}" -> new_literal
    | _NEW [CHECKED] ["(" expr ")"] "[" expr ";" expr "]"  -> new_filled
    | _NEW [CHECKED] ["(" expr ")"] "[" [expr ("," expr)* [","]] "]"  -> new_list
 

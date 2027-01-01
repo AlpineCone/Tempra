@@ -9,6 +9,7 @@
 #include <array>
 #include <format>
 #include <limits>
+#include <regex>
 #include <set>
 
 namespace tempra
@@ -766,6 +767,36 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
     {
         imported.remove_prefix(imported.starts_with(word) ? word.size() : 0);
     }
+    if (const size_t brace = imported.find('{'); imported.starts_with("import ") && brace != std::string_view::npos)
+    {
+        // The names of the module, which the line has without its braces.
+        const size_t from = static_cast<size_t>(imported.data() - text->data()) + brace;
+        const size_t to = std::min({text->find('\n', from), text->find(';', from), text->size()});
+        const std::string changed = text->substr(0, from) + ";" + text->substr(text->substr(to, 1) == ";" ? to + 1 : to);
+        const std::shared_ptr<const View> view = workspace.tryText(path, changed, std::nullopt);
+        const Module* const module = view != nullptr ? workspace.moduleAt(*view, path) : nullptr;
+        for (const auto& [node, target] : module != nullptr ? module->imports : decltype(module->imports)())
+        {
+            const bool isHere = target != nullptr && target->file != nullptr && !target->isHeader &&
+                module->tree.source.tokens[node->endToken - 1].range.begin == from;
+            for (const Node* item : isHere ? target->tree.items : List<Node*>())
+            {
+                const Modifiers* const modifiers = modifiersOf(item);
+                const std::string_view name = nameOf(item).text;
+                const bool isVisible = modifiers != nullptr && !name.empty() && item->kind != NodeKind::ImportDecl &&
+                    (modifiers->access == Access::Public || (modifiers->access == Access::Internal && target->package == module->package));
+                const std::string_view written = imported.substr(brace);
+                const bool isKnown = std::ranges::any_of(items, [&](const json::Value& each)
+                    { return each.getAsObject()->getString("label") == llvm::StringRef(name); });
+                if (isVisible && !isKnown && !std::regex_search(std::string(written), std::regex(std::format("\\b{}\\b", name))))
+                {
+                    const int kind = item->kind == NodeKind::FunctionDecl ? 3 : item->kind == NodeKind::GlobalDecl ? 21 : 22;
+                    items.push_back(json::Object{{"label", std::string(name)}, {"kind", kind}});
+                }
+            }
+        }
+        return answer();
+    }
     if (imported.starts_with("import ") && !imported.contains(" as ") && !imported.contains('"'))
     {
         const std::string_view written = imported.substr(imported.find_last_of(' ') + 1);
@@ -988,9 +1019,14 @@ json::Value Answers::suggestions(const std::string& path, EditorPosition positio
         const Variant& variant = wanted->enumeration->variants[i];
         json::Object made{{"label", std::format(".{}", variant.name)}, {"kind", 20}, {"sortText", std::format("0{:04}", i)}};
         const char* const ending = here.isPattern && ahead.isFree() ? " => $0," : "$0";
-        const bool needsPayload = !variant.payload.empty() && !ahead.line.starts_with('(');
+        std::string data;
+        for (size_t k = 0; k < variant.payload.size() && !ahead.line.starts_with('('); ++k)
+        {
+            const auto& parameters = variant.origin->enumeration->variants[variant.originIndex].declaration->payload;
+            data += std::format("{}${{{}:{}}}", k == 0 ? "(" : ", ", k + 1, k < parameters.size() ? parameters[k].name.text : "value");
+        }
         made["insertTextFormat"] = 2;
-        made["insertText"] = std::format(".{}{}{}", variant.name, needsPayload ? "(${1:value})" : "", ending);
+        made["insertText"] = std::format(".{}{}{}", variant.name, data.empty() ? "" : data + ")", ending);
         items.push_back(std::move(made));
     }
     if (here.isPattern && wantsVariant)

@@ -214,8 +214,75 @@ Expr* Checker::checkStructType(const StructExpr& node)
     return typeExpr(makeType(declaration, arguments, body.function->isIdentity), range);
 }
 
+void Checker::linkNames()
+{
+    for (Module& item : set.modules)
+    {
+        for (auto& [name, symbol] : symbolsOf[&item])
+        {
+            linkName(item, name, symbol);
+        }
+    }
+}
+
+void Checker::linkName(Module& user, std::string_view name, Symbol& symbol)
+{
+    if (symbol.source == nullptr || symbol.original != nullptr || symbol.type != nullptr)
+    {
+        return;
+    }
+    const Visit visit(*this, &user, nullptr);
+    Symbol* found = nullptr;
+    Module* home = user.imports.at(symbol.source);
+    if (symbol.isBusy)
+    {
+        error(symbol.range, "the import of '{}' leads back to itself", name).help("import it from the module that declares it");
+    }
+    else if (home != nullptr)
+    {
+        symbol.isBusy = true;
+        if (const auto other = symbolsOf[home].find(name); other != symbolsOf[home].end())
+        {
+            linkName(*home, name, other->second);
+        }
+        found = findIn(*home, *std::ranges::find(symbol.source->names, name, &Name::text));
+        symbol.isBusy = false;
+    }
+    if (symbol.type != nullptr)
+    {
+        return; // It led back to this one, which is reported.
+    }
+    if (found == nullptr)
+    {
+        symbol.type = types.error; // This is reported, and what uses the name stays quiet.
+        return;
+    }
+    const Symbol own = symbol;
+    symbol = *found;
+    symbol.original = found->original != nullptr ? found->original : found;
+    symbol.home = found->original != nullptr ? found->home : home;
+    symbol.source = own.source;
+    symbol.access = own.access;
+    symbol.range = own.range;
+    symbol.isUsed = false;
+    std::erase_if(symbol.functions, [&](const Function* each) { return !isVisible(each->access, *home); });
+    if (found->import != nullptr)
+    {
+        // A module that is imported there, and is known here as well now.
+        user.imports.emplace(found->import, home->imports.at(found->import));
+    }
+}
+
 void Checker::resolveAlias(std::string_view name, Symbol& symbol)
 {
+    if (symbol.original != nullptr)
+    {
+        const Visit visit(*this, symbol.home, nullptr);
+        resolveAlias(name, *symbol.original);
+        symbol.type = symbol.original->type;
+        symbol.scope = symbol.original->scope;
+        return;
+    }
     if (symbol.alias == nullptr || symbol.type != nullptr)
     {
         return;
@@ -654,6 +721,10 @@ void Checker::checkAccess(Access access, const TypeInfo& info, const Name& name)
     if (info.type->is(TypeKind::Interface) || info.type->is(TypeKind::Parameter) || info.module == nullptr)
     {
         return; // An interface is a promise, so all of it is public.
+    }
+    if (body.function != nullptr && body.function->isGenerated && body.function->owner == &info)
+    {
+        return; // The compiler knows every field.
     }
     if (isVisible(access, *info.module) || isPromised(info, name.text))
     {

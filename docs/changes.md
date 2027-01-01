@@ -2,6 +2,41 @@
 
 # What is new
 
+## Next version
+
+Shorter ways to write what programs do all the time. Everything that compiled before means the same as before.
+
+**Language**
+
+- [Functions of one line](reference.md#functions): `int32 twice(int32 n) => n * 2;`.
+- [Check and name in one step](reference.md#optionals): `if (val user = find(id)) { ... }` and `while (val line = lines.next()) { ... }`. What the condition makes only to find the value ends before any block begins, so a lock is free again, also in the `else`.
+- [Ranges as a test](reference.md#ranges-as-a-test): `c in 'a'..='z'`. Each value is computed once.
+- [Unpack or leave](reference.md#is): `val .Circle(r) = shape else return;`.
+- [Conditions of cases](reference.md#conditions-of-cases), `.Box(w, h) if (w == h) => ...`, and [patterns in patterns](reference.md#patterns-in-patterns), `.Group(.Circle(r))`. A condition can only look at the value, and with `switch (own x)`, the data moves only after it was true.
+- [The other fields from another value](reference.md#structs): `Style { width = 20, ..old }`.
+- `"{count=}"` writes `count = 3`, for [a quick look](reference.md#text).
+- [Names for the data of an enum](reference.md#enums): `.Box(width = 3, height = 4)`.
+- [The fields of each item in a loop](reference.md#for): `for ((x, y) in points)`.
+- [Some names of a module](reference.md#modules-and-projects), which then stand alone: `import std.threads { Locked };`.
+- [Defaults for type arguments](reference.md#generic-code): `struct Ring<T, usize size = 16>`.
+- [`clone()`](reference.md#copies-on-request) for structs and enums that declare `Cloneable`, and [a text](reference.md#structs-as-text) for enums with data that declare `Formattable`. Types with a destructor, a `*var` or a raw pointer get no `clone()` by themselves.
+
+**Memory safety**
+
+Each of these could use memory that was gone, or crash, without `unsafe` in the program:
+
+- `defer` with a call that uses a value made in the same line keeps that value until the block ends.
+- A `virtual` method in a class that is not `open` crashed the program when it was called.
+- A pointer to the data of an enum in a `packed struct` is refused now, as one to its fields has been. The address may not fit the type.
+
+**Library**
+
+- `List`, `Map` and `Set` have `clone()`, as `string` does.
+
+**Editor**
+
+- Suggestions, renaming, and what the mouse shows work for all of this, and also for the names of the data of an enum.
+
 ## 0.1.3
 
 The compiler finds mistakes with memory that it missed before. Some programs that compiled have to be changed a little, and the errors say how. `tempra upgrade` gets this version.

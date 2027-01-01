@@ -35,7 +35,7 @@ void Checker::noteUse(SourceRange range, Definition definition)
 
 void Checker::noteLocal(SourceRange range, const Local& local)
 {
-    if (noted != nullptr)
+    if (noted != nullptr && !local.name.contains('#')) // Those are names of the compiler.
     {
         noteUse(range,
             {.kind = local.isParameter ? NameKind::Parameter : NameKind::Local,
@@ -49,6 +49,10 @@ void Checker::noteLocal(SourceRange range, const Local& local)
 
 Definition Checker::definitionOf(std::string_view name, const Symbol& symbol, Module* where)
 {
+    if (symbol.original != nullptr)
+    {
+        return definitionOf(name, *symbol.original, symbol.home);
+    }
     Definition made{.kind = NameKind::Type, .name = std::string(name), .module = where, .range = symbol.range, .type = symbol.type};
     if (!symbol.functions.empty())
     {
@@ -188,6 +192,21 @@ void Checker::noteVariant(const Name& name, const Variant& variant)
     }
 }
 
+void Checker::noteData(SourceRange range, const Variant& variant, size_t index)
+{
+    if (noted != nullptr && variant.declaration != nullptr && variant.origin != nullptr)
+    {
+        const std::string_view name = variant.declaration->payload[index].name.text;
+        const Module* const where = variant.origin->enumeration->module;
+        noteUse(range,
+            {.kind = NameKind::Field,
+                .name = std::string(name),
+                .module = where,
+                .range = placeOf(name, where),
+                .type = index < variant.payload.size() ? variant.payload[index] : nullptr});
+    }
+}
+
 void Checker::noteBuiltin(const Name& name, NameKind kind, const Type* type)
 {
     if (noted != nullptr)
@@ -211,7 +230,7 @@ void Checker::suggestNames(Suggestions::Place place, const Type* wanted)
     for (size_t i = body.locals.size(); i-- > 0;)
     {
         const Local& local = *body.locals[i];
-        if (local.range.begin != local.range.end && seen.insert(local.name).second)
+        if (local.range.begin != local.range.end && !local.name.contains('#') && seen.insert(local.name).second)
         {
             suggestions.items.push_back({.kind = NameKind::Local,
                 .name = std::string(local.name),

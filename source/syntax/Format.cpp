@@ -187,6 +187,26 @@ private:
         }
     }
 
+    void markPattern(const Pattern& pattern)
+    {
+        if (pattern.kind != Pattern::Kind::Variant)
+        {
+            return;
+        }
+        roles[pattern.variant.token - 1] = Role::Start;
+        if (!pattern.bindings.empty())
+        {
+            roles[pattern.variant.token + 1] = Role::Tight;
+        }
+        for (const Binding& binding : pattern.bindings)
+        {
+            if (binding.inner != nullptr)
+            {
+                markPattern(*binding.inner);
+            }
+        }
+    }
+
     void markMembers(const Node* declaration, List<Node*> members)
     {
         // The members come last, so the brace is the last one before them that does not belong to a `public` block.
@@ -331,12 +351,26 @@ private:
         {
             const uint32_t brace = find(TokenKind::LeftBrace, literal->type->endToken, node->endToken);
             markBrace(brace, BraceOwner::Expression, node->firstToken);
+            if (literal->rest != nullptr)
+            {
+                roles[literal->rest->firstToken - 1] = Role::Start;
+            }
         }
         else if (const auto* question = as<IsExpr>(node))
         {
-            roles[question->pattern.variant.token - 1] = Role::Start;
-            roles[question->pattern.variant.token + 1] =
-                question->pattern.bindings.empty() ? roles[question->pattern.variant.token + 1] : Role::Tight;
+            markPattern(question->pattern);
+        }
+        else if (const auto* unpack = as<UnpackStmt>(node))
+        {
+            markPattern(unpack->pattern);
+            markBody(node, unpack->otherwise);
+        }
+        else if (const auto* import = as<ImportDecl>(node))
+        {
+            if (!import->names.empty())
+            {
+                markBrace(import->names.front().token - 1, BraceOwner::Expression, node->firstToken);
+            }
         }
         else if (const auto* choice = as<SwitchExpr>(node))
         {
@@ -353,10 +387,7 @@ private:
                 }
                 for (const Pattern& pattern : arm.patterns)
                 {
-                    if (pattern.kind == Pattern::Kind::Variant)
-                    {
-                        roles[pattern.variant.token - 1] = Role::Start;
-                    }
+                    markPattern(pattern);
                 }
             }
         }
@@ -611,8 +642,13 @@ private:
         case TokenKind::Semicolon:
         case TokenKind::RightParen:
         case TokenKind::RightBracket:
-        case TokenKind::Range:
         case TokenKind::RangeInclusive: return false;
+        case TokenKind::Range:
+            if (roleB == Role::Start)
+            {
+                return true; // `..old` at the end of a struct literal.
+            }
+            return false;
         case TokenKind::Less:
         case TokenKind::Greater: return false; // Not an operator, so these are for generics.
         default: break;

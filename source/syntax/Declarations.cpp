@@ -53,7 +53,8 @@ uint32_t endOfHead(const SyntaxTree& tree, const Node* node)
     uint32_t end = node->endToken;
     if (const auto* function = as<FunctionDecl>(node); function != nullptr && function->body != nullptr)
     {
-        return function->body->firstToken;
+        const uint32_t body = function->body->firstToken;
+        return tokens[body - 1].kind == TokenKind::Arrow ? body - 1 : body;
     }
     if (node->kind == NodeKind::StructDecl || node->kind == NodeKind::EnumDecl || node->kind == NodeKind::InterfaceDecl)
     {

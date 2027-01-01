@@ -229,3 +229,48 @@ own *Node b = new .(5, new? .(6)) ?? new(c) .{};
 draw(.{}, [.{ x = 1 }, .(2)], d = .(1).size);
 if (a == .{ x = 1 } && .(3) != b) { return .{ from = .{}, to = .(1) }; }
 val e = switch (f) { .A => .(1), else => .{} };
+=== file bodies of one line
+int32 twice(int32 n) => n * 2;
+T first<T>([]T items) from items => items[0];
+struct A { int32 x; void set(int32 n) var => x = n; int32 get() => x; A operator+(A other) => A { x = x + other.x }; }
+enum E { A, void f() => g(); }
+interface I { int32 twice() => 2; }
+open class B { virtual int32 get() => 1; }
+=== file chosen names of a module, and defaults for generic arguments
+import std.threads { Locked };
+public import a.b { c, D, };
+struct Ring<T = int32, usize n = 4> { [n]T items; }
+struct Two<A, B = *var A, bool isOn = true> {}
+type Small<T = List<int32>> = Ring<T, 2>;
+=== body a value with a name in a condition
+if (val n = find(x)) { f(n); }
+while (var line = lines.next() && line.length > 0) {}
+if (x == 1 && val a = b && !(val c = &d)) {}
+val a = if (val n = find(x)) n else 0;
+if (val isSame = a == b) {}
+if (val n = (find(x) ?? other)) {}
+=== body whether a value is in a range
+if (c in 'a'..='z' || c in low + 1..high.x) {}
+val a = !(x in 0..10) && y | 1 in -1.5..=2.0;
+for (i in a in 0..10) {}
+=== body what is in a value of an enum, or else
+val .Circle(r) = shape else return;
+val .Box(w, _) = own next(a) else { return 1; }
+val .Group(.Circle(*var r)) = (shape) else break outer;
+val .None = find(x) ?? other else panic("text");
+=== body guards and patterns in patterns
+switch (own shape)
+{
+    .Box(w, h) if (w == h) => f(w),
+    .Group(.Circle(r), .Box(_, .None)), .Empty if (a && b) => {}
+    1, 2..=4 if (val n = find(x)) => x = n,
+    else => {}
+}
+if (x is .Group(.Circle(r), b)) {}
+=== body the other fields from another value
+val a = Style { width = 20, ..old };
+val b = new Style { x, ..f(1), };
+draw(.{ ..old }, .{ width = 1, ..old.x, });
+=== body a loop with names for the fields
+for ((x, y) in points) {}
+for (i, (x, _) in points.all() reversed) {}

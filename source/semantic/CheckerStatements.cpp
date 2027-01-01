@@ -375,8 +375,9 @@ void Checker::checkBody(Function& function)
     const size_t errorCount = errorsFound;
     const size_t unknownCount = unknownsFound;
     checkDelegation(function);
-    const auto* block = as<Block>(function.declaration->body);
-    function.body = block != nullptr ? checkBlock(*block) : checkShortBody(function);
+    const Node* const code = writtenBody(function);
+    const auto* block = as<Block>(code);
+    function.body = block != nullptr ? checkBlock(*block) : checkShortBody(function, code);
     const bool isKnown = unknownsFound == unknownCount;
     function.isUncertain = body.isUncertain || !isKnown;
     const SourceRange name = rangeOf(function.declaration->name);
@@ -435,15 +436,25 @@ const Type* Checker::typeOf(const Function& function)
     return types.function(function.result, parameters, modes);
 }
 
-Stmt* Checker::checkShortBody(Function& function)
+Stmt* Checker::checkShortBody(Function& function, const Node* node)
 {
-    const Node* node = function.declaration->body;
     const SourceRange range = rangeOf(node);
     Stmt* stmt = makeStmt(StmtKind::Block, range);
     Stmt* inner = nullptr;
     if (const auto* jump = as<JumpExpr>(node))
     {
         inner = checkJump(*jump);
+    }
+    else if (const auto* assignment = as<AssignStmt>(node))
+    {
+        if (!function.success->is(TypeKind::Void) && !function.success->isError())
+        {
+            error(range, "{} must return {}, and an assignment gives no value", described(function), quoted(function.success))
+                .help("write the value behind '=>', or change the result to 'void'")
+                .explain("missing-return");
+        }
+        inner = checkAssign(*assignment);
+        body.isReachable = function.success->is(TypeKind::Void);
     }
     else
     {
@@ -545,6 +556,7 @@ Stmt* Checker::checkStatement(const Node* node)
     case NodeKind::Block: return checkBlock(*as<Block>(node));
     case NodeKind::LocalStmt: return checkLocal(*as<LocalStmt>(node));
     case NodeKind::TakeApartStmt: return checkTakeApart(*as<TakeApartStmt>(node));
+    case NodeKind::UnpackStmt: return checkUnpack(*as<UnpackStmt>(node));
     case NodeKind::AssignStmt: return checkAssign(*as<AssignStmt>(node));
     case NodeKind::CallStmt: return checkCallStatement(*as<CallStmt>(node));
     case NodeKind::JumpExpr: return checkJump(*as<JumpExpr>(node));
@@ -688,6 +700,13 @@ Stmt* Checker::checkComptimeFor(const ForStmt& node)
 {
     const SourceRange range = rangeOf(&node);
     std::vector<Expr*> elements;
+    if (!node.names.empty())
+    {
+        errorWithHint(rangeOf(node.names.front()), "a compile-time loop gives one name to each element",
+            "write 'comptime for (item in items)', and read its fields in the body")
+            .explain("compile-time");
+        return nullptr;
+    }
     if (node.item.kind != BindingKind::Value)
     {
         error(rangeOf(node.item.name), "an element of a compile-time loop has no address")
@@ -1005,12 +1024,89 @@ Stmt* Checker::checkTakeApart(const TakeApartStmt& node)
         field->index = i;
         Stmt* stmt = makeStmt(StmtKind::Local, rangeOf(name));
         stmt->local = declareLocal(name, fields[i].type, node.isMutable);
+        // What belongs to a list stays there, and the name stands for its place.
+        stmt->local->isAlias = value->kind == ExprKind::Local && value->local->isAlias && !isCopyable(fields[i].type);
         stmt->value = field;
         statements.push_back(stmt);
     }
     Stmt* group = makeStmt(StmtKind::Group, rangeOf(&node));
     group->statements = program.arena.copy(statements);
     return group;
+}
+
+Stmt* Checker::checkUnpack(const UnpackStmt& node)
+{
+    const SourceRange range = rangeOf(&node);
+    auto* test = program.arena.create<IsExpr>();
+    test->firstToken = node.firstToken;
+    test->endToken = node.value->endToken;
+    test->subject = node.value;
+    test->isTaken = node.isTaken;
+    test->pattern = node.pattern;
+    namingConditions.insert(test);
+    const auto scope = static_cast<ptrdiff_t>(body.locals.size());
+    Stmt* stmt = makeStmt(StmtKind::Unpack, range);
+    stmt->value = checkIs(*test, true);
+    // Nothing has these names where the value is another one.
+    const std::vector<Local*> names(body.locals.begin() + scope, body.locals.end());
+    body.locals.resize(static_cast<size_t>(scope));
+    const Facts facts = body.present;
+    const bool reachable = body.isReachable;
+    if (const auto* block = as<Block>(node.otherwise))
+    {
+        stmt->elseBody = checkBlock(*block);
+    }
+    else
+    {
+        stmt->elseBody = makeStmt(StmtKind::Expr, rangeOf(node.otherwise));
+        stmt->elseBody->value = checkValue(node.otherwise, nullptr);
+        if (!stmt->elseBody->value->type->is(TypeKind::Never) && !stmt->elseBody->value->type->isError())
+        {
+            errorWithHint(rangeOf(node.otherwise), "what follows 'else' has to leave",
+                "write 'return', 'fail', 'break' or 'continue', alone or at the end of a block")
+                .note("the names have no data if the value is not '.{}'", node.pattern.variant.text)
+                .explain("missing-case");
+        }
+        body.isReachable = false;
+    }
+    if (body.isReachable && !body.isUncertain)
+    {
+        errorWithHint(rangeOf(node.otherwise), "the block behind 'else' has to leave",
+            "end it with 'return', 'fail', 'break' or 'continue'")
+            .note("the names have no data if the value is not '.{}'", node.pattern.variant.text)
+            .explain("missing-case");
+    }
+    body.present = facts;
+    body.isReachable = reachable;
+    body.locals.insert(body.locals.end(), names.begin(), names.end());
+    return stmt;
+}
+
+const ForStmt& Checker::withOneName(const ForStmt& node)
+{
+    // `for (point in points) { val (x, y) = point; ... }`
+    // A name that is missing has no place.
+    const bool isComplete = node.names.front() && node.names.back();
+    const uint32_t open = isComplete ? node.names.front().token - 1 : node.firstToken;
+    const Name name{program.texts.emplace_back(std::format("element #{}", program.texts.size())), open};
+    auto* value = program.arena.create<NameExpr>();
+    value->firstToken = open;
+    value->endToken = isComplete ? node.names.back().token + 2 : open + 1;
+    value->name = name;
+    auto* apart = program.arena.create<TakeApartStmt>();
+    apart->firstToken = open;
+    apart->endToken = value->endToken;
+    apart->names = node.names;
+    apart->value = value;
+    auto* block = program.arena.create<Block>(*node.body);
+    std::vector<Node*> statements{apart};
+    statements.insert(statements.end(), node.body->statements.begin(), node.body->statements.end());
+    block->statements = program.arena.copy(statements);
+    auto* loop = program.arena.create<ForStmt>(node);
+    loop->item = {.name = name};
+    loop->names = {};
+    loop->body = block;
+    return *loop;
 }
 
 Stmt* Checker::checkAssign(const AssignStmt& node)
@@ -1329,6 +1425,10 @@ Stmt* Checker::checkWhile(const WhileStmt& node)
 
 Stmt* Checker::checkFor(const ForStmt& node)
 {
+    if (!node.names.empty())
+    {
+        return checkFor(withOneName(node));
+    }
     checkLabel(node.label);
     forgetChanged(&node);
     Expr* sequence = nullptr;

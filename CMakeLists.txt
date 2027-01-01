@@ -160,6 +160,7 @@ if(LLVMClangStatic_FOUND)
     source/semantic/CheckerDeclarations.cpp
     source/semantic/CheckerEditorNames.cpp
     source/semantic/CheckerExpressions.cpp
+    source/semantic/CheckerGenerated.cpp
     source/semantic/CheckerGenerics.cpp
     source/semantic/CheckerInterfaces.cpp
     source/semantic/CheckerLayout.cpp

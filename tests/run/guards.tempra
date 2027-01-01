@@ -1,0 +1,202 @@
+// Cases with a condition, and patterns inside of others, also for data that owns something.
+import std.console;
+
+struct Loud
+{
+    string name;
+    ~this() { console.printLine("end {name}"); }
+}
+Loud loud(str name) => Loud { name = string(name) };
+
+enum Inner { One(Loud a, Loud b), Two(own *Loud c), None }
+enum Outer { Pair(Inner x, own *Inner y, Loud z), Other(Loud o) }
+
+void take(own Outer value)
+{
+    switch (own value)
+    {
+        .Pair(.One(a, _), .Two(c), _) if (a.name == "nope") => console.printLine("wrong {c.name}"),
+        .Pair(.One(a, _), .One(_, b), _) => console.printLine("got {a.name} {b.name}"),
+        .Pair(.Two(c), _, z) => console.printLine("two {c.name} {z.name}"),
+        .Pair(_, _, _) => console.printLine("any"),
+        .Other(o) if (o.name == "o1") => console.printLine("first {o.name}"),
+        .Other(o) => console.printLine("other {o.name}"),
+    }
+    console.printLine("--");
+}
+
+enum Shape { Circle(float64 radius), Box(int32 width, int32 height), Empty }
+enum Group { Leaf(Shape shape), Both(Shape a, Shape b), Link(*Shape shape) }
+
+str kind(Shape shape) => switch (shape)
+{
+    .Box(w, h) if (w == h) => "square",
+    .Box(w, _) if (val n = large(w) && n > 20) => "huge",
+    .Box(w, _) if (w in 5..=10) => "middle",
+    .Box(_, _) => "box",
+    .Circle(_), .Empty => "round",
+};
+?int32 large(int32 n) => if (n > 10) n * 2 else null;
+
+int32 sum(Group group) => switch (group)
+{
+    .Leaf(.Box(w, h)) => w * h,
+    .Leaf(_) => 0,
+    .Both(.Box(a, _), .Box(_, b)) => a + b,
+    .Both(.Empty, _) => -1,
+    .Both(_, .Empty) => -2,
+    .Both(.Circle(_), _) => -3,
+    .Both(.Box(_, _), .Circle(_)) => -4,
+    .Link(.Box(w, _)) => w,
+    .Link(.Circle(_)) => -5,
+    .Link(.Empty) => -6,
+};
+
+str size(int32 n, bool isRough) => switch (n)
+{
+    0 => "none",
+    1..=3 if (isRough) => "few",
+    1 => "one",
+    2, 3 => "some",
+    else => "many",
+};
+str word(str text) => switch (text)
+{
+    "a", "b" if (text == "b") => "second",
+    "a" => "first",
+    else => "other",
+};
+
+// What a pattern has seen can change while a function in the condition runs. Then the names must
+// not stand for the data of another variant.
+enum Value { Text(string text), Numbers(int64 a, int64 b) }
+var Value shared = .Numbers(0, 0);
+bool change(own Value value)
+{
+    unsafe { shared = value; }
+    return true;
+}
+void changeWhileLooking()
+{
+    unsafe
+    {
+        shared = .Text(string("first"));
+        switch (shared)
+        {
+            .Text(text) if (change(.Numbers(1, 2))) => console.printLine("text {text}"),
+            .Text(text) => console.printLine("same text {text}"),
+            .Numbers(a, b) => console.printLine("numbers {a} {b}"),
+        }
+        switch (shared)
+        {
+            .Numbers(a, b) if (change(.Text(string("second")))) => console.printLine("numbers {a} {b}"),
+            .Numbers(a, _) => console.printLine("same numbers {a}"),
+            .Text(text) => console.printLine("text {text}"),
+        }
+    }
+}
+
+enum Name { Known(string name), Unknown }
+enum Person { Two(own *Name first, Name second), Nobody }
+void rename(var Person person)
+{
+    switch (person)
+    {
+        .Two(.Known(var a), .Known(var b)) =>
+        {
+            a.append("!");
+            b.append("?");
+        }
+        .Two(.Known(a), _) => console.printLine("one {a}"),
+        .Two(_, _), .Nobody => {}
+    }
+}
+
+Outer pair() => .Pair(.None, new Inner(.None), loud("p"));
+
+void main()
+{
+    take(.Pair(.One(loud("1"), loud("2")), new Inner(.One(loud("3"), loud("4"))), loud("5")));
+    take(.Pair(.Two(new Loud { name = string("6") }), new Inner(.None), loud("7")));
+    take(.Pair(.None, new Inner(.Two(new Loud { name = string("8") })), loud("9")));
+    take(.Other(loud("o1")));
+    take(.Other(loud("o2")));
+
+    console.printLine("{kind(.Box(3, 3))} {kind(.Box(12, 3))} {kind(.Box(5, 3))} {kind(.Box(1, 3))} {kind(.Empty)}");
+    Shape box = .Box(6, 7);
+    console.printLine("{sum(.Leaf(box))} {sum(.Both(box, box))} {sum(.Both(.Circle(1), .Empty))} {sum(.Both(box, .Circle(1)))} {sum(.Link(&box))}");
+    console.printLine("{size(2, true)} {size(2, false)} {size(1, false)} {size(9, true)} {word("a")} {word("b")} {word("c")}");
+    changeWhileLooking();
+
+    var Person person = .Two(new Name(.Known(string("x"))), .Known(string("y")));
+    rename(var person);
+    rename(var person);
+    if (person is .Two(.Known(a), .Known(b))) { console.printLine("{a} {b}"); }
+    if (person is .Two(*var a, *var b))
+    {
+        **a = .Known(string("new"));
+        *b = .Unknown;
+    }
+    rename(var person);
+    val .Two(.Known(first), _) = own person else return;
+    console.printLine("last {first}");
+
+    // A value that came only for the switch.
+    switch (pair())
+    {
+        .Pair(_, _, z) if (z.name == "q") => console.printLine("wrong"),
+        .Pair(.None, .None, z) => console.printLine("right {z.name}"),
+        else => console.printLine("wrong"),
+    }
+    for (i in 0..2)
+    {
+        switch (pair())
+        {
+            .Pair(_, _, z) if (if (i == 1) break else z.name == "p") =>
+            {
+                console.printLine("go on {z.name}");
+                continue;
+            }
+            else => {}
+        }
+        console.printLine("never");
+    }
+    console.printLine("end of main");
+}
+
+// prints:
+// got 1 4
+// end 5
+// end 3
+// end 4
+// end 2
+// end 1
+// --
+// two 6 7
+// end 7
+// end 6
+// --
+// any
+// end 8
+// end 9
+// --
+// first o1
+// end o1
+// --
+// other o2
+// end o2
+// --
+// square huge middle box round
+// 42 13 -2 -4 6
+// few some one many first second other
+// numbers 1 2
+// text second
+// x!! y??
+// one new
+// last new
+// right p
+// end p
+// go on p
+// end p
+// end p
+// end of main

@@ -99,6 +99,12 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
         }
     }
 
+    /// A second list with copies of the items. They need `Cloneable`, unless a plain copy copies them.
+    public List<T> clone()
+    {
+        return cloneItems(view());
+    }
+
     /// How many items there are.
     public usize length => usedLength;
 
@@ -462,6 +468,17 @@ public struct Map<K : Hashable, V>
     /// Whether there are none.
     public bool isEmpty => keyList.length == 0;
 
+    /// A second map with copies of the keys and values, in the same order.
+    public Map<K, V> clone()
+    {
+        var copies = Map<K, V>();
+        for (i in 0..length)
+        {
+            copies.set(cloneValue(&keys()[i]), cloneValue(&values()[i]));
+        }
+        return copies;
+    }
+
     /// All keys. The value of `keys()[i]` is `values()[i]`.
     public []K keys()
     {
@@ -695,6 +712,12 @@ public struct Set<T : Hashable> : Sequence<T>
 
     /// Whether there are none.
     public bool isEmpty => map.isEmpty;
+
+    /// A second set with copies of the values, in the same order.
+    public Set<T> clone()
+    {
+        return Set<T> { map = map.clone() };
+    }
 
     /// All values, borrowed.
     public []T view()

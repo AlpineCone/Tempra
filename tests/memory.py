@@ -21,7 +21,7 @@ START = """import std.console;
 
 int32 zero = 0;
 
-struct Node
+struct Node : Cloneable
 {
     int32 number;
     ?own *Node next = null;
@@ -39,11 +39,18 @@ ref struct Editor
     *var int32 place;
 }
 
-enum Choice
+enum Choice : Cloneable
 {
     None,
     One(own *int32 number),
     Many(List<int32> items),
+}
+
+enum Group : Cloneable
+{
+    Nobody,
+    Two(Choice left, Choice right),
+    Boxed(own *Choice inner),
 }
 
 enum Seen
@@ -130,10 +137,31 @@ void grow(var List<int32> list, int32 item)
     }
 }
 
-Choice sameChoice(own Choice choice)
+Choice sameChoice(own Choice choice) => choice;
+
+Group sameGroup(own Group group) => group;
+
+?own *int32 maybe(own *int32 number, bool isThere) => if (isThere) number else null;
+
+bool growsToo(var List<int32> list, int32 item)
 {
-    return choice;
+    grow(var list, item);
+    return list.length % 2 == 0;
 }
+
+bool changesToo(var int32 number)
+{
+    number = number *% 3 +% 1;
+    return number % 2 == 0;
+}
+
+bool emptiesToo(var Choice choice)
+{
+    choice = .None;
+    return true;
+}
+
+bool takesToo(own *int32 number) => *number % 2 == 0;
 
 int32 call(int32() work)
 {
@@ -151,7 +179,7 @@ int32 look(Seen seen)
 }
 """
 
-OWNERS = ["int32", "own *int32", "List<int32>", "Node", "Choice", "?own *int32", "List<own *int32>"]
+OWNERS = ["int32", "own *int32", "List<int32>", "Node", "Choice", "?own *int32", "List<own *int32>", "Group", "List<Node>"]
 BORROWERS = ["*int32", "*var int32", "[]int32", "[]var int32", "?*int32", "View", "Editor", "*List<int32>", "*var List<int32>", "*Node",
     "*var Node", "**int32", "*var *int32", "Seen", "int32()", "*own *int32", "List<*int32>"]
 
@@ -249,10 +277,19 @@ class Writer:
             case "Node":
                 next = f", next = new Node {{ number = {self.number()} }}" if chance.random() < 0.4 else ""
                 return self.choose(fresh(f"Node {{ number = {self.number()}{next} }}"),
-                    fresh(f"Node {{ number = {self.number()}, items = [{self.number()}] }}"), self.using(kind, "@"))
+                    fresh(f"Node {{ number = {self.number()}, items = [{self.number()}] }}"), self.using(kind, "@"),
+                    self.using(kind, f"Node {{ number = {self.number()}, ..@ }}"), self.using(kind, f"Node {{ items = [{self.number()}], next = null, ..@ }}"),
+                    self.using(kind, "@.clone()"), self.using("*Node", "@.clone()"))
+            case "List<Node>":
+                return self.choose(fresh("List<Node>()"), other("List<Node>"), fresh(f"[Node {{ number = {self.number()}, items = [{self.number()}] }}]"),
+                    self.using(kind, "@"), self.using(kind, "@.clone()"))
+            case "Group":
+                one, two = self.value("Choice"), self.value("Choice")
+                return self.choose(fresh("Group.Nobody"), fresh(f"Group.Two({one}, right = {two})"), fresh(f"Group.Two({one}, {two})"),
+                    fresh(f"Group.Boxed(new Choice({one}))"), self.using(kind, "@"), self.using(kind, "@.clone()"))
             case "Choice":
                 return self.choose(fresh("Choice.None"), fresh(f"Choice.One(new int32({self.number()}))"),
-                    fresh(f"Choice.Many([{self.number()}])"), self.using(kind, "@"))
+                    fresh(f"Choice.Many(items = [{self.number()}])"), self.using(kind, "@"), self.using(kind, "@.clone()"))
             case "*int32":
                 return self.choose(self.using("int32", "&@"), self.using("int32", "&@"), self.using("own *int32", "&*@"),
                     self.using("Node", "&@.number"), self.using("*Node", "&@.number"), self.using("*int32", "@"),
@@ -281,7 +318,8 @@ class Writer:
                     self.using("*var List<int32>", "@.varView()"), self.using("[]var int32", "@"), self.using("[]var int32", "&var @[..]"))
             case "View":
                 first, rest = self.value("*int32"), self.value("[]int32")
-                return self.choose(fresh(f"View {{ first = {first}, rest = {rest} }}" if first and rest else None), self.using(kind, "@"))
+                return self.choose(fresh(f"View {{ first = {first}, rest = {rest} }}" if first and rest else None), self.using(kind, "@"),
+                    self.using(kind, f"View {{ first = {first}, ..@ }}") if first else fresh(None), self.using(kind, f"View {{ rest = {rest}, ..@ }}") if rest else fresh(None))
             case "Editor":
                 place = self.value("*var int32")
                 return self.choose(fresh(f"Editor {{ place = {place} }}" if place else None), self.using(kind, "@"))
@@ -425,6 +463,118 @@ class Writer:
         self.add(depth + 1, "}")
         self.add(depth, "}")
 
+    def condition(self, more: "list[Variable]") -> str:
+        """What a case can ask, which may try to change or to take what it looks at."""
+        before = list(self.variables)
+        self.variables = before + [Variable(each.name, each.kind, False) for each in more]
+        lists = [each.name for each in more if each.kind == "List<int32>"]
+        numbers = [each.name for each in more if each.kind == "own *int32"]
+        text = self.choose(self.isTrue, lambda: f"{self.number()} in {self.number()}..={self.number()}", lambda: f"{self.number()} % 2 == 0",
+            self.using("List<int32>", f"growsToo(var @, {self.number()})", True), self.using("int32", "changesToo(var @)", True),
+            self.using("Choice", "emptiesToo(var @)", True), lambda: f"growsToo(var {lists[0]}, 1)" if lists and self.chance.random() < 0.3 else None,
+            lambda: f"takesToo({numbers[0]})" if numbers and self.chance.random() < 0.3 else None,
+            self.using("List<int32>", "(val last = @.removeLast() && last % 2 == 0)", True))
+        self.variables = before
+        return text or "true"
+
+    def pattern(self, kind: str) -> "tuple[str, list[Variable]]":
+        """A pattern for an enum, which looks into the values in it as well."""
+        chance = self.chance
+
+        def name(kind: str) -> "tuple[str, list[Variable]]":
+            self.loops += 1
+            name = f"p{self.loops}"
+            way = chance.choice(["", "", "", "var ", "*", "*var ", "_"])
+            if way == "_":
+                return "_", []
+            return way + name, [Variable(name, way + kind if way.startswith("*") else kind, way == "var ")]
+
+        if kind == "Choice":
+            variant, inner = chance.choice([("One", "own *int32"), ("Many", "List<int32>")])
+            text, names = name(inner)
+            return f".{variant}({text})", names
+        part = lambda: self.pattern("Choice") if chance.random() < 0.6 else name("Choice")
+        if chance.random() < 0.6:
+            one, two = part(), part()
+            return f".Two({one[0]}, {two[0]})", one[1] + two[1]
+        text, names = self.pattern("Choice") if chance.random() < 0.7 else name("own *Choice")
+        return f".Boxed({text})", names
+
+    def subject(self) -> "tuple[str, str] | None":
+        """An enum to look into, and its type."""
+        kind = self.chance.choice(["Choice", "Group", "Group"])
+        found = self.find(kind)
+        way = self.chance.choice(["", "", "own ", "value"])
+        if way == "value":
+            return f"same{kind}({self.value(kind)})", kind
+        return (way + found.name, kind) if found else None
+
+    def match(self, depth: int) -> None:
+        """A 'switch' whose cases have conditions, and patterns in patterns."""
+        subject = self.subject()
+        if subject is None:
+            return
+        self.add(depth, f"switch ({subject[0]})")
+        self.add(depth, "{")
+        for _ in range(self.chance.randint(1, 4)):
+            text, names = self.pattern(subject[1])
+            guard = f" if ({self.condition(names)})" if self.chance.random() < 0.6 else ""
+            self.add(depth + 1, f"{text}{guard} =>")
+            self.inside(depth + 1, names)
+        self.add(depth + 1, "else => {}")
+        self.add(depth, "}")
+
+    def ask(self, depth: int) -> None:
+        """Names what is there, or what is in an enum, in the condition of an 'if' or a 'while'."""
+        self.loops += 1
+        name = f"n{self.loops}"
+        way = self.chance.choice(["val", "val", "var"])
+        number = self.number()
+        found = self.choose(self.using("?own *int32", "@|own *int32"), self.using("?own *int32", "&@|*own *int32"), self.using("?*int32", "@|*int32"),
+            self.using("List<int32>", "@.removeLast()|int32", True), self.using("List<int32>", "lastOf(@)|*int32"), self.using("List<int32>", "@.first()|*int32"),
+            self.using("List<own *int32>", "@.removeLast()|own *int32", True), self.using("List<own *int32>", "@.last()|*own *int32"),
+            lambda: f"maybe(new int32({number}), {self.isTrue()})|own *int32", self.using("Node", "&@.next|*own *Node"), self.using("Node", "@.next|own *Node"))
+        text, kind = found.split("|")
+        names = [Variable(name, kind, way == "var")]
+        if self.chance.random() < 0.3 and (subject := self.subject()):
+            pattern, names = self.pattern(subject[1])
+            head = f"{subject[0]} is {pattern}"
+        else:
+            head = f"{way} {name} = {text}"
+        more = f" && {self.condition(names)}" if self.chance.random() < 0.4 else ""
+        if "removeLast" in text and "removeLast" in head and self.chance.random() < 0.5:
+            self.add(depth, f"while ({head}{more} && {self.loops} > 0)")
+            self.add(depth, "{")
+            self.add(depth + 1, "if (result % 3 == 0) { break; }")
+            self.inside(depth + 1, names)
+            self.add(depth, "}")
+            return
+        self.add(depth, f"if ({head}{more})")
+        self.inside(depth, names)
+        if self.chance.random() < 0.5:
+            self.add(depth, "else")
+            self.inside(depth, [])
+
+    def unpack(self, depth: int) -> None:
+        """Takes the data out of an enum, or leaves. The names stay until the end of the block."""
+        subject = self.subject()
+        if subject is None or depth == 1 and self.chance.random() < 0.5:
+            return
+        text, names = self.pattern(subject[1])
+        self.add(depth, f"val {text} = {subject[0]} else return result;")
+        self.variables += names
+
+    def loopApart(self, depth: int) -> None:
+        found = self.find("List<Node>")
+        if found is None:
+            return
+        self.loops += 1
+        names = [f"a{self.loops}", f"b{self.loops}", f"c{self.loops}"]
+        kinds = ["int32", "?own *Node", "List<int32>"]
+        used = [name if self.chance.random() < 0.7 else "_" for name in names]
+        self.add(depth, f"for (({', '.join(used)}) in {found.name})")
+        self.inside(depth, [Variable(name, kind, False) for name, kind in zip(used, kinds) if name != "_"])
+
     def leave(self, depth: int) -> None:
         if depth > 1:
             self.add(depth, f"if {self.isTrue()}")
@@ -439,7 +589,8 @@ class Writer:
         for _ in range(length):
             kinds = [(self.declare, 9), (self.assign, 4), (self.work, 5), (self.disturb, 8), (self.read, 1.5), (self.readOptional, 1), (self.leave, 1), (self.later, 0.3)]
             if depth < 4:
-                kinds += [(self.branch, 1.5), (self.loop, 1), (self.select, 1), (lambda depth: self.inside(depth, []), 1)]
+                kinds += [(self.branch, 1.5), (self.loop, 1), (self.select, 1), (self.match, 2), (self.ask, 2), (self.unpack, 1),
+                    (self.loopApart, 1), (lambda depth: self.inside(depth, []), 1)]
             self.chance.choices([kind for kind, _ in kinds], [weight for _, weight in kinds])[0](depth)
         self.read(depth)
 

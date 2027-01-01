@@ -1,0 +1,107 @@
+// What the short forms move and borrow: conditions of cases that only read, names that stand for a
+// part of something else, and fields that come from another value.
+import std.console;
+
+enum Shape { Circle(float64 radius), Box(int32 width, int32 height), Named(string name), Empty }
+enum Group { Pair(Shape a, Shape b), Link(own *Shape shape), Maybe(?Shape shape), End }
+struct Size { int32 width; int32 height = 2; string name = ""; }
+
+?string text(int32 n) => if (n > 3) string("text") else null;
+void eat(own string text) {}
+bool eats(own string text) => text.length > 1;
+bool replaces(var Shape shape) { shape = .Empty; return true; }
+bool keeps(str text, var str kept) { kept = text; return true; }
+
+void conditions(int32 n)
+{
+    if (val g = text(n)) { eat(g); eat(g); } //! 'g' was moved
+    var kept = text(n);
+    if (val h = &kept) { kept = null; console.printLine(*h); } //! 'kept' cannot be replaced here
+    if (val i = kept) { eat(i); }
+    console.printLine("{kept == null}"); //! 'kept' was moved
+}
+void borrowed(?string maybe)
+{
+    if (val a = maybe) { console.printLine(a); } //! 'maybe' is only borrowed here and cannot be moved
+    if (val b = &maybe) { console.printLine(*b); }
+}
+str outlives(?string maybe)
+{
+    var str kept = "";
+    if (val a = text(4)) { kept = a; } //! 'a' ends before the last use of a pointer to it
+    return kept;
+}
+
+int32 unpacks(Shape shape)
+{
+    val .Named(g) = shape else return 0;
+    eat(g); //! 'g' is only borrowed here and cannot be moved
+    return 1;
+}
+void unpacksAndChanges()
+{
+    var Shape shape = .Named(string("name"));
+    val .Named(name) = shape else return;
+    shape = .Empty; //! 'shape' cannot be replaced here
+    console.printLine(name);
+}
+str unpacksAndReturns(own Shape shape)
+{
+    val .Named(name) = own shape else return "";
+    return name; //! would point to 'name'
+}
+
+void guards(own Shape first, var Shape second, own Shape third)
+{
+    switch (own first)
+    {
+        .Named(a) if (eats(a)) => {} //! 'a' is only borrowed here and cannot be moved | behind the '=>'
+        else => {}
+    }
+    switch (second)
+    {
+        .Box(w, _) if (replaces(var second)) => console.printLine("{w}"), //! 'second' cannot be changed here
+        else => {}
+    }
+    var str kept = "";
+    switch (own third)
+    {
+        .Named(d) if (keeps(d, var kept)) => eat(d), //! cannot be moved here | 'kept' borrows it here
+        else => {}
+    }
+    console.printLine(kept);
+}
+
+void patterns(var Group group)
+{
+    if (group is .Link(.Named(*name)))
+    {
+        group = .End; //! 'group' cannot be replaced here
+        console.printLine(*name);
+    }
+    if (group is .Link(.Named(name))) { eat(name); } //! 'name' is only borrowed here and cannot be moved
+}
+
+void updates(*Size pointer, List<Size> list)
+{
+    val a = Size { width = 1, name = string("a") };
+    val b = Size { width = 2, ..a };
+    console.printLine("{a.width} {b.width}");
+    console.printLine(a.name); //! 'a.name' was moved
+    _ = Size { width = 3, ..*pointer }; //! cannot be moved
+    _ = Size { width = 3, ..list[0] }; //! an element cannot be moved out of its list
+}
+
+void loops(var List<Size> sizes)
+{
+    for ((_, _, name) in sizes) { eat(name); } //! 'name' is only borrowed here
+    for ((width, _, name) in sizes) { sizes.clear(); console.printLine("{width}{name}"); } //! 'sizes' cannot be changed here
+}
+
+ref struct View : Cloneable { str text; }
+View escapes()
+{
+    val text = string("text");
+    val view = View { text = text }; //! the result would point to 'text'
+    return view.clone();
+}

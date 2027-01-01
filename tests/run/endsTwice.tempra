@@ -1,0 +1,43 @@
+// The code of a `defer` runs at every way out, and each time it makes the values again that a text
+// shows or an `if` looks at.
+import std.console;
+
+struct Named : Formattable { string name; }
+Named make(int32 n) { return Named { name = string("a name that needs memory, {n}") }; }
+enum State { Busy(string with), Idle }
+State stateOf(int32 n) { return if (n > 1) .Busy(string("number {n}, also in memory")) else .Idle; }
+
+void work(int32 n)
+{
+    defer console.printLine("{make(n)}");
+    defer
+    {
+        if (stateOf(n) is .Busy(with)) { console.printLine("{with}"); }
+    }
+    if (n == 1)
+    {
+        return;
+    }
+    if (n == 2)
+    {
+        console.printLine("two");
+        return;
+    }
+    console.printLine("end");
+}
+
+void main()
+{
+    work(1);
+    work(2);
+    work(3);
+}
+
+// prints:
+// Named { name = "a name that needs memory, 1" }
+// two
+// number 2, also in memory
+// Named { name = "a name that needs memory, 2" }
+// end
+// number 3, also in memory
+// Named { name = "a name that needs memory, 3" }

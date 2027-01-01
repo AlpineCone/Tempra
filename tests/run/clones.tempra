@@ -1,0 +1,89 @@
+// The methods that the compiler writes: `clone`, and `format` for enums with data.
+import std.console;
+
+struct Point : Formattable, Cloneable { int32 x; int32 y; }
+enum Shape : Formattable, Cloneable { Circle(float64 radius), Line(Point start, Point end), Tags(List<string> names), None }
+enum Plain : Formattable { One, Two }
+struct Person : Cloneable, Formattable
+{
+    string name;
+    List<int32> marks;
+    ?string nick = null;
+    Map<string, Shape> shapes;
+    [2]string pair;
+    ?own *int32 more;
+    Set<string> set;
+    int32 secret = 3;
+}
+struct Slice : Cloneable { own []string items; }
+struct Node : Cloneable
+{
+    string name;
+    List<Node> children = [];
+    ?own *Node extra = null;
+}
+struct Box<T> : Cloneable, Formattable { T item; int32 n; }
+struct Counted : Cloneable
+{
+    int32 copies;
+    Counted clone() => Counted { copies = copies + 1 };
+}
+struct Holder : Cloneable { Counted counted; string text; }
+struct Stone { int32 weight; }
+ref struct View : Cloneable { str text; *int32 number; }
+
+T second<T : Cloneable>(*T value) => value.clone();
+
+void main()
+{
+    Shape line = .Line(Point { x = 1, y = 2 }, Point { x = 3, y = 4 });
+    Plain plain = .Two;
+    console.printLine("{line} {plain} [{plain:>6}] {Shape.Circle(1.25):.2} {Shape.None}");
+
+    Map<string, Shape> shapes = [string("a"): .Tags([string("q\"r")]), string("b"): .None];
+    var one = Person
+    {
+        name = string("Ada"), marks = [1, 2], shapes = shapes.clone(), pair = [string("x"), string("y")], more = new int32(8),
+        set = [string("z")]
+    };
+    val two = one.clone();
+    one.name.append("!");
+    one.marks.add(5);
+    one.pair[0].append("?");
+    one.shapes.set(string("a"), .Circle(1));
+    if (val more = &var one.more) { **more = 9; }
+    console.printLine("{one}");
+    console.printLine("{two}");
+
+    List<string> items = [string("m"), string("k")];
+    var slice = Slice { items = items.toItems() };
+    val other = slice.clone();
+    slice.items[0].append("n");
+    console.printLine("{slice.items[0]} {other.items[0]} {other.items.length}");
+
+    var tree = Node { name = string("a"), children = [Node { name = string("b") }, Node { name = string("c"), extra = new Node { name = string("d") } }] };
+    val copy = tree.clone();
+    tree.children.clear();
+    if (val extra = &copy.children[1].extra) { console.printLine("{copy.children.length} {extra.name}"); }
+
+    val box = Box<string> { item = string("i"), n = 2 };
+    val stones = Box<Stone> { item = Stone { weight = 3 }, n = 1 };
+    console.printLine("{box.clone()} {second(&box)} {second(&box.item)} {stones.clone().item.weight}");
+    val holder = Holder { counted = Counted { copies = 1 }, text = string("t") };
+    console.printLine("{holder.clone().counted.copies} {holder.clone().clone().counted.copies}");
+
+    val number = 7;
+    val view = View { text = box.item, number = &number };
+    val again = view.clone();
+    console.printLine("{again.text} {*again.number}");
+}
+
+// prints:
+// Line(start = Point { x = 1, y = 2 }, end = Point { x = 3, y = 4 }) Two [   Two] Circle(radius = 1.25) None
+// Person { name = "Ada!", marks = [1, 2, 5], nick = null, shapes = ["a": Circle(radius = 1.0), "b": None], pair = ["x?", "y"], more = 9, set = ["z"], secret = 3 }
+// Person { name = "Ada", marks = [1, 2], nick = null, shapes = ["a": Tags(names = ["q\"r"]), "b": None], pair = ["x", "y"], more = 8, set = ["z"], secret = 3 }
+// mn m 2
+// 2 d
+// Box<string> { item = "i", n = 2 } Box<string> { item = "i", n = 2 } i 3
+// 2 3
+// i 7

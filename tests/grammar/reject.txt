@@ -74,3 +74,29 @@ val a = new .[1];
 val a = b is .(c);
 === body fields behind the dot of a member
 val a = b.{ x = 1 };
+=== file a body of one line without a semicolon
+int32 f() => 1
+=== file a body of one line that returns
+int32 f() => return 1;
+=== file braces behind an arrow
+int32 f() => { return 1; }
+=== file an import of nothing
+import a.b { };
+=== file an import with a name and chosen names
+import a.b as c { d };
+=== body in without a range
+if (a in b) {}
+=== body two ranges in a row
+val a = b in 0..1 in 0..2;
+=== body an unpacked value without else
+val .Circle(r) = shape;
+=== body an unpacked value that can change
+var .Circle(r) = shape else return;
+=== body a condition without parentheses
+switch (a) { .A if b => {} }
+=== body a number in a pattern
+switch (a) { .A(1) => {} }
+=== body other fields that do not come last
+val a = Style { ..old, width = 20 };
+=== body a struct in a struct for a loop
+for ((x, (y, z)) in points) {}
