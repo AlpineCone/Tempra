@@ -46,6 +46,20 @@ def main() -> int:
         expect(shop, ["test"], "3 tests, 0 failed")
         expect(shop, ["test", "tool"], "1 test, 0 failed")
 
+        # Names that are imported alone, also through another module.
+        names = shop / "source" / "names.tempra"
+        names.write_text("public import parts.prices { total };\nimport blocks2 { Size, makeSize };\nimport std.console { printLine };\n\n"
+                         "Size both(Size a, Size b) => Size { width = a.width + b.width, ..a };\n"
+                         "void main() { printLine(\"{total([1, 2])} {both(makeSize(), .{ width = 3 }).width} {makeSize().height}\"); }\n", encoding="utf-8", newline="\n")
+        (shop / "source" / "blocks2.tempra").write_text("import names { total };\npublic struct Size { public int32 width; public int32 height = 2; }\n"
+                                                        "public Size makeSize() => Size { width = total([4]) };\nint32 hidden() => 1;\n", encoding="utf-8", newline="\n")
+        expect(shop, ["run", "source/names.tempra"], "3 7 2\n")
+        code = names.read_text(encoding="utf-8")
+        for old, new, text in [("{ Size, makeSize }", "{ Size, makeSize, hidden }", "'hidden' of the module 'blocks2' can be used only in its file"), ("makeSize().height", "blocks2.makeSize().height", "nothing named 'blocks2'"),
+                               ("{ total }", "{ totall }", "totall")]:
+            names.write_text(code.replace(old, new), encoding="utf-8", newline="\n")
+            expect(shop, ["check", "source/names.tempra"], text, 1)
+
         # What is in a block can be used where the word in front of it allows it.
         blocks = shop / "source" / "blocks.tempra"
         blocks.write_text(

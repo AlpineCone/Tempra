@@ -379,6 +379,77 @@ bool Checker::allowsZero(const Type* type)
     return !type->isReference();
 }
 
+bool Checker::takeRest(const StructLiteral& node, const Type* type, std::vector<Expr*>& given)
+{
+    const StructInfo& info = *type->structure;
+    Expr* value = settle(checkValue(node.rest, type));
+    if (value->type->isError())
+    {
+        return false;
+    }
+    const SourceRange range = value->range;
+    const std::string code = shown(range);
+    if (value->type != type)
+    {
+        const bool isPointer = value->type->is(TypeKind::Pointer) && value->type->element == type;
+        errorWithHint(range, std::format("the other fields can only come from another '{}', found {}", type->name, quoted(value->type)),
+            isPointer ? std::format("write '..*{}' for the value that it points to", code) : "")
+            .explain("missing-field");
+        return false;
+    }
+    if (info.isUnion || info.isCpp || info.destructor != nullptr)
+    {
+        errorWithHint(range,
+            std::format("'{}' {}, so its fields cannot come from another value", type->name,
+                info.destructor != nullptr ? "has a destructor"
+                    : info.isUnion         ? "is a union"
+                                           : "is from C++"),
+            "create the value with a constructor or a function of its module")
+            .explain(info.destructor != nullptr ? "destructor" : "missing-field");
+        return false;
+    }
+    if (!info.hidden.empty() || info.isOpaque)
+    {
+        errorWithHint(range, std::format("'{}' has fields that cannot be used here, and they would get lost", type->name),
+            "copy the whole value, and change its fields after that")
+            .explain("missing-field");
+        return false;
+    }
+    if (std::ranges::none_of(given, [](const Expr* each) { return each == nullptr; }))
+    {
+        error(range, "every field is given already, so nothing comes from this value").help("remove '..{}'", code).explain("missing-field");
+        return false;
+    }
+    // What a call has made has to be somewhere while its fields go to the new value.
+    Expr* const place = isPlace(value) && pathOf(value) ? value : temporary(value, "a value whose fields are used here");
+    for (size_t i = 0; i < given.size(); ++i)
+    {
+        const Field& field = info.fields[i];
+        if (given[i] != nullptr)
+        {
+            continue;
+        }
+        if (field.isShared)
+        {
+            errorWithHint(range, std::format("the field '{}' shares its memory with others, so it cannot come from another value", field.name),
+                "copy the whole value, and change its fields after that")
+                .explain("union");
+            return false;
+        }
+        if (!isVisible(field.access, *info.module))
+        {
+            errorWithHint(range, std::format("the field '{}' of '{}' can be used only in its file, so it cannot come from another value",
+                                     field.name, type->name),
+                "use a function of its module")
+                .explain("private-name");
+            return false;
+        }
+        given[i] = make(ExprKind::Field, field.type, range, place);
+        given[i]->index = i;
+    }
+    return true;
+}
+
 Expr* Checker::checkStruct(const StructLiteral& node, const Type* wanted)
 {
     const SourceRange range = rangeOf(&node);
@@ -399,6 +470,10 @@ Expr* Checker::checkStruct(const StructLiteral& node, const Type* wanted)
         for (const FieldValue& field : node.fields)
         {
             checkValue(field.value, nullptr);
+        }
+        if (node.rest != nullptr)
+        {
+            checkValue(node.rest, nullptr);
         }
         return errorExpr(range);
     }
@@ -483,6 +558,10 @@ Expr* Checker::checkStruct(const StructLiteral& node, const Type* wanted)
         }
         given[index] = value;
         good &= value->kind != ExprKind::Error;
+    }
+    if (node.rest != nullptr)
+    {
+        good &= takeRest(node, type, given);
     }
     for (size_t i = 0; i < fields.size(); ++i)
     {

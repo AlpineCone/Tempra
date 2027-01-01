@@ -38,9 +38,17 @@ struct Walker
         }
     }
 
-    void one(const Pattern& pattern) { all(pattern.low, pattern.high); }
+    void one(const Binding& binding)
+    {
+        if (binding.inner != nullptr)
+        {
+            one(*binding.inner);
+        }
+    }
 
-    void one(const SwitchArm& arm) { all(arm.patterns, arm.body); }
+    void one(const Pattern& pattern) { all(pattern.bindings, pattern.low, pattern.high); }
+
+    void one(const SwitchArm& arm) { all(arm.patterns, arm.guard, arm.body); }
 
     void one(const FieldValue& field) { all(field.value); }
 
@@ -56,7 +64,7 @@ struct Walker
 
     void one(const Modifiers& modifiers) { all(modifiers.attributes); }
 
-    void one(const GenericParameter& parameter) { all(parameter.type, parameter.bounds); }
+    void one(const GenericParameter& parameter) { all(parameter.type, parameter.bounds, parameter.defaultValue); }
 
     void below(const ErrorNode&) {}
 
@@ -112,6 +120,10 @@ struct Walker
 
     void below(const IsExpr& node) { all(node.subject, node.pattern); }
 
+    void below(const NamedValue& node) { all(node.value); }
+
+    void below(const InRange& node) { all(node.value, node.low, node.high); }
+
     void below(const SwitchExpr& node) { all(node.subject, node.arms); }
 
     void below(const ArrayLiteral& node)
@@ -128,7 +140,7 @@ struct Walker
 
     void below(const ArrayFill& node) { all(node.value, node.count); }
 
-    void below(const StructLiteral& node) { all(node.type, node.fields); }
+    void below(const StructLiteral& node) { all(node.type, node.fields, node.rest); }
 
     void below(const LambdaExpr& node) { all(node.parameters, node.body); }
 
@@ -141,6 +153,8 @@ struct Walker
     void below(const LocalStmt& node) { all(node.type, node.value); }
 
     void below(const TakeApartStmt& node) { all(node.value); }
+
+    void below(const UnpackStmt& node) { all(node.pattern, node.value, node.otherwise); }
 
     void below(const AssignStmt& node) { all(node.target, node.value); }
 

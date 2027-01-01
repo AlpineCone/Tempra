@@ -457,6 +457,8 @@ void Checker::addDefaults(TypeInfo& info)
             Function* function = declareFunction(*declaration, &info, false);
             function->access = Access::Public;
             function->arguments = interface->arguments;
+            function->isGenerated = (isCore(*interface, "Cloneable") && function->name == "clone") ||
+                (isCore(*interface, "Formattable") && function->name == "format");
             info.methods[function->name].push_back(function);
             if (interface->module->isLibrary && !info.module->isLibrary)
             {

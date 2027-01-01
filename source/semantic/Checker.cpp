@@ -30,6 +30,7 @@ void Checker::run()
             declareItem(node, false);
         }
     }
+    linkNames();
     // Generic code is checked once for all arguments, before it is used.
     for (size_t i = 0; i < templates.size(); ++i)
     {
@@ -67,6 +68,10 @@ void Checker::run()
         checkArraySize(array.type, array.range);
     }
     structsDone = true;
+    for (const PendingDefaults& pending : pendingDefaults)
+    {
+        checkDefaults(pending);
+    }
     // Checking one thing can make new ones out of generic code.
     size_t known = 0;
     do

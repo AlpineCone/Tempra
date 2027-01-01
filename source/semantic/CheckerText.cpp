@@ -166,6 +166,10 @@ Expr* Checker::checkFormat(const LiteralExpr& node)
             continue;
         }
         isConstant = false;
+        if (!piece.label.empty())
+        {
+            parts.push_back(partExpr("Text", {textExpr(piece.label, types.text, range)}, range));
+        }
         Expr* value = settle(checkValue(piece.value, nullptr));
         Expr* part = value->type->isError() || !allowsOptions(value, piece) ? nullptr : formatPart(value, optionsExpr(piece));
         isGood &= part != nullptr;
@@ -308,7 +312,7 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
     if (!isWritable(type))
     {
         std::string hint = std::format(
-            "declare the interface 'Formattable' on '{}', and give it the method 'format', or write its fields one by one", toString(type));
+            "declare the interface 'Formattable' on '{}', or write its parts one by one", toString(type));
         if (type->is(TypeKind::Pointer))
         {
             hint = std::format("write '*{}' for the value that it points to", shown(range));

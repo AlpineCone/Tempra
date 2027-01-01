@@ -37,6 +37,10 @@ public:
     Node* parseInText()
     {
         Node* expr = parseExpr();
+        if (at(TokenKind::Assign) && (peek() == TokenKind::Colon || peek() == TokenKind::RightBrace))
+        {
+            advance(); // `{count=}` also writes what stands in front of the '='.
+        }
         if (!at(TokenKind::Colon) && !at(TokenKind::RightBrace))
         {
             errorExpected("'}'");
@@ -1000,17 +1004,22 @@ private:
         expect(TokenKind::Less);
         do
         {
-            switch (current())
-            {
-            case TokenKind::Integer:
-            case TokenKind::Character:
-            case TokenKind::True:
-            case TokenKind::False: arguments.push_back(parseLiteral()); break;
-            default: arguments.push_back(parseType());
-            }
+            arguments.push_back(parseGenericArgument());
         } while (accept(TokenKind::Comma));
         expect(TokenKind::Greater);
         return arena.copy(arguments);
+    }
+
+    Node* parseGenericArgument()
+    {
+        switch (current())
+        {
+        case TokenKind::Integer:
+        case TokenKind::Character:
+        case TokenKind::True:
+        case TokenKind::False: return parseLiteral();
+        default: return parseType();
+        }
     }
 
     // ------------------------------------------------------------ expressions
@@ -1217,13 +1226,59 @@ private:
         return finish(node, first);
     }
 
+    /// `c in 'a'..='z'`
+    Node* parseInRange(Node* value, uint32_t first)
+    {
+        const uint32_t word = position;
+        advance();
+        auto* node = make<InRange>();
+        node->value = value;
+        node->low = parseBinary(compareLevel + 1);
+        if (!at(TokenKind::Range) && !at(TokenKind::RangeInclusive))
+        {
+            const std::string_view list = file.text({tokens[word + 1].range.begin, tokens[std::max(position, word + 2) - 1].range.end});
+            errorExpected("'..' or '..='", std::format("'in' asks whether a value is in a range; for a list, write '{}.contains(...)'", list));
+            node->high = errorNode();
+            return finish(node, first);
+        }
+        node->isInclusive = at(TokenKind::RangeInclusive);
+        advance();
+        node->high = parseBinary(compareLevel + 1);
+        return finish(node, first);
+    }
+
+    /// `val found = find(x)` in a condition.
+    Node* parseNamedValue()
+    {
+        const uint32_t first = position;
+        auto* node = make<NamedValue>();
+        node->isMutable = at(TokenKind::Var);
+        advance();
+        if (at(TokenKind::Dot))
+        {
+            errorHere("a condition asks for a value of an enum with 'is'", "write 'if (shape is .Circle(r))'").explain("missing-case");
+        }
+        node->name = parseName("a variable name");
+        expect(TokenKind::Assign, "write the value that can be null, as in 'if (val found = find(x))'");
+        node->value = parseBinary(compareLevel);
+        if (at(TokenKind::QuestionQuestion) || at(TokenKind::Catch))
+        {
+            errorHere(std::format("{} needs parentheses in a condition that names its value", describe(current())),
+                std::format("write '{} = (...)', with parentheses around the whole value", node->name.text))
+                .explain("null-check");
+        }
+        return finish(node, first);
+    }
+
     Node* parseBinary(int minimum)
     {
         const uint32_t first = position;
+        const bool isNamed = (at(TokenKind::Val) || at(TokenKind::Var)) && minimum <= compareLevel &&
+            (peek() == TokenKind::Dot || (peek() == TokenKind::Name && peek(2) == TokenKind::Assign));
         const bool isTaken = at(TokenKind::Own) && minimum <= compareLevel;
         position += isTaken ? 1 : 0;
-        Node* left = parseUnary();
-        bool compared = false;
+        Node* left = isNamed ? parseNamedValue() : parseUnary();
+        bool compared = isNamed;
         if (isTaken && !atIs())
         {
             error(tokens[first].range, "expected an expression, found 'own'", "remove 'own'");
@@ -1231,6 +1286,17 @@ private:
         }
         while (true)
         {
+            if (at(TokenKind::In) && minimum <= compareLevel)
+            {
+                if (compared)
+                {
+                    errorHere("comparisons cannot be chained", "write '&&' between them");
+                    return left;
+                }
+                compared = true;
+                left = parseInRange(left, first);
+                continue;
+            }
             if (atIs() && minimum <= compareLevel)
             {
                 if (compared)
@@ -1649,6 +1715,21 @@ private:
         std::vector<FieldValue> fields;
         while (!at(TokenKind::RightBrace))
         {
+            if (accept(TokenKind::Range))
+            {
+                if (at(TokenKind::Base) && peek() != TokenKind::Dot)
+                {
+                    errorHere("'base' is a keyword and cannot be a variable", "give the variable another name, as in '..old'")
+                        .explain("missing-field");
+                }
+                node->rest = parseExpr();
+                accept(TokenKind::Comma);
+                if (!at(TokenKind::RightBrace) && !panicking)
+                {
+                    errorExpected("'}'", "write '..' and the value with the other fields at the end");
+                }
+                break;
+            }
             FieldValue field;
             const bool isBare = !at(TokenKind::Name) && !isKeyword(current());
             if (isBare)
@@ -1724,6 +1805,18 @@ private:
                 errorHere("there is no 'default'", "write 'else => ...'").explain("missing-case");
             }
             arm.patterns = parsePatterns();
+            if (at(TokenKind::If))
+            {
+                if (arm.patterns.front().kind == Pattern::Kind::Else)
+                {
+                    errorHere("'else' cannot have a condition", "write 'else => if (...) a else b'")
+                        .note("it is for everything that no other case takes")
+                        .explain("missing-case");
+                    panicking = false;
+                }
+                advance();
+                arm.guard = parseCondition();
+            }
             expect(TokenKind::Arrow);
             const bool isBlock = at(TokenKind::LeftBrace);
             arm.body = isBlock ? parseBlock() : startsJump() ? parseJump() : parseExprOrAssignment();
@@ -1885,6 +1978,24 @@ private:
     Binding parseBinding()
     {
         Binding binding;
+        if (accept(TokenKind::Dot))
+        {
+            const DepthGuard guard(depth);
+            if (!tooDeep())
+            {
+                auto* inner = arena.create<Pattern>();
+                *inner = parseVariantPattern();
+                binding.inner = inner;
+            }
+            return binding;
+        }
+        if (at(TokenKind::Integer) || at(TokenKind::Character) || at(TokenKind::String) || at(TokenKind::True) || at(TokenKind::False) ||
+            at(TokenKind::Null) || at(TokenKind::Minus))
+        {
+            errorExpected("a name", "give the data a name, and compare it in a condition, as in '.Key(k) if (k == 1) => ...'")
+                .explain("missing-case");
+            return binding;
+        }
         if (accept(TokenKind::Star))
         {
             binding.kind = accept(TokenKind::Var) ? BindingKind::MutablePointer : BindingKind::Pointer;
@@ -1963,7 +2074,11 @@ private:
         {
         case TokenKind::LeftBrace: return parseBlock();
         case TokenKind::Val:
-        case TokenKind::Var: return withSemicolon(atTakeApart() ? parseTakeApart() : parseLocal(), first);
+        case TokenKind::Var:
+            return withSemicolon(peek() == TokenKind::Dot ? parseUnpack()
+                    : atTakeApart()                       ? parseTakeApart()
+                                                          : parseLocal(),
+                first);
         case TokenKind::If: return parseIf();
         case TokenKind::Switch: return parseSwitch();
         case TokenKind::While:
@@ -2062,6 +2177,11 @@ private:
         {
             errorHere("there is no '? :' operator", "write 'if (condition) a else b'").explain("conditional-value");
         }
+        else if (at(TokenKind::Else) && as<LocalStmt>(node) != nullptr)
+        {
+            errorHere("'else' is only for the values of an enum here", "write '?? return' behind a value that can be null")
+                .explain("null-check");
+        }
         if (at(TokenKind::Semicolon) || !endsWithBlock(node))
         {
             if (expect(TokenKind::Semicolon))
@@ -2080,6 +2200,10 @@ private:
         const auto* apart = as<TakeApartStmt>(node);
         const auto* assignment = as<AssignStmt>(node);
         const Node* value = local != nullptr ? local->value : apart != nullptr ? apart->value : assignment != nullptr ? assignment->value : nullptr;
+        if (const auto* unpack = as<UnpackStmt>(node))
+        {
+            return !panicking && unpack->otherwise->kind == NodeKind::Block;
+        }
         const auto* caught = value != nullptr ? as<CatchExpr>(value) : nullptr;
         return !panicking && caught != nullptr && caught->fallback->kind == NodeKind::Block;
     }
@@ -2132,21 +2256,7 @@ private:
         node->isMutable = at(TokenKind::Var);
         advance();
         advance();
-        std::vector<Name> names;
-        do
-        {
-            if (at(TokenKind::Name) && peek() == TokenKind::Name)
-            {
-                errorHere("the names between the parentheses have no types", "write only the names, as in 'val (x, y) = point;'")
-                    .note("each variable gets the type of its field")
-                    .explain("declaration");
-                panicking = false;
-                advance();
-            }
-            names.push_back(parseName("a variable name"));
-        } while (accept(TokenKind::Comma));
-        expect(TokenKind::RightParen);
-        node->names = arena.copy(names);
+        node->names = parseFieldNames("as in 'val (x, y) = point;'");
         if (expect(TokenKind::Assign, "write the value to take apart, as in 'val (x, y) = point;'"))
         {
             node->value = parseExpr();
@@ -2155,6 +2265,60 @@ private:
         {
             node->value = errorNode();
         }
+        return finish(node, first);
+    }
+
+    /// The names for the fields of a struct, behind the '('.
+    List<Name> parseFieldNames(std::string_view example)
+    {
+        std::vector<Name> names;
+        do
+        {
+            if (at(TokenKind::Name) && peek() == TokenKind::Name)
+            {
+                errorHere("the names between the parentheses have no types", std::format("write only the names, {}", example))
+                    .note("each variable gets the type of its field")
+                    .explain("declaration");
+                panicking = false;
+                advance();
+            }
+            names.push_back(parseName("a variable name"));
+        } while (accept(TokenKind::Comma));
+        expect(TokenKind::RightParen);
+        return arena.copy(names);
+    }
+
+    /// `val .Circle(r) = shape else return`
+    Node* parseUnpack()
+    {
+        const uint32_t first = position;
+        auto* node = make<UnpackStmt>();
+        if (at(TokenKind::Var))
+        {
+            errorHere("'var' stands at the name that can change", "write 'val .Name(var x) = ...'").explain("declaration");
+            panicking = false;
+        }
+        advance();
+        advance();
+        node->pattern = parseVariantPattern();
+        if (!expect(TokenKind::Assign, "write the value to look into, as in 'val .Circle(r) = shape else return;'"))
+        {
+            node->value = errorNode();
+            node->otherwise = errorNode();
+            return finish(node, first);
+        }
+        node->isTaken = at(TokenKind::Own) && !isLambda(position);
+        position += node->isTaken ? 1 : 0;
+        node->value = parseExpr();
+        if (!at(TokenKind::Else))
+        {
+            errorExpected("'else'", std::format("say what happens if it is not '.{}', as in '... else return;'", node->pattern.variant.text))
+                .explain("missing-case");
+            node->otherwise = errorNode();
+            return finish(node, first);
+        }
+        advance();
+        node->otherwise = at(TokenKind::LeftBrace) ? parseBlock() : startsJump() ? parseJump() : parseExpr();
         return finish(node, first);
     }
 
@@ -2465,7 +2629,22 @@ private:
             node->index = takeName();
             advance();
         }
-        node->item = parseBinding();
+        if (at(TokenKind::LeftParen))
+        {
+            advance();
+            node->names = parseFieldNames("as in 'for ((x, y) in points)'");
+        }
+        else
+        {
+            node->item = parseBinding();
+            if (node->item.inner != nullptr)
+            {
+                error(tokens[position - 1].range, "a loop goes through all elements, and cannot ask for one value of an enum",
+                    "give the element a name, and ask with 'is' inside")
+                    .explain("for-loop");
+                panicking = false;
+            }
+        }
         if (!at(TokenKind::In))
         {
             if (at(TokenKind::Name) && (peek() == TokenKind::In || peek() == TokenKind::Colon) && position > 0)
@@ -2916,6 +3095,16 @@ private:
         {
             node->alias = parseName("a name");
         }
+        else if (accept(TokenKind::LeftBrace))
+        {
+            std::vector<Name> names;
+            do
+            {
+                names.push_back(parseName("the name of a declaration of the module"));
+            } while (accept(TokenKind::Comma) && !at(TokenKind::RightBrace));
+            expect(TokenKind::RightBrace, "separate the names with ',', and close the '{' with '}'");
+            node->names = arena.copy(names);
+        }
         return withSemicolon(node, first);
     }
 
@@ -3043,7 +3232,8 @@ private:
         {
             GenericParameter parameter;
             const TokenKind next = peek();
-            if (at(TokenKind::Name) && (next == TokenKind::Colon || next == TokenKind::Comma || next == TokenKind::Greater))
+            if (at(TokenKind::Name) &&
+                (next == TokenKind::Colon || next == TokenKind::Comma || next == TokenKind::Greater || next == TokenKind::Assign))
             {
                 parameter.name = takeName();
                 if (accept(TokenKind::Colon))
@@ -3060,6 +3250,17 @@ private:
             {
                 parameter.type = parseType();
                 parameter.name = parseName("a parameter name");
+            }
+            if (accept(TokenKind::Assign))
+            {
+                parameter.defaultValue = parseGenericArgument();
+            }
+            else if (!parameters.empty() && parameters.back().defaultValue != nullptr && parameter.name && !panicking)
+            {
+                error(tokens[parameter.name.token].range, std::format("'{}' needs a default, because the one before it has one", parameter.name.text),
+                    "add one, or move it to the front")
+                    .explain("generic-arguments");
+                panicking = false;
             }
             parameters.push_back(parameter);
         } while (accept(TokenKind::Comma));
@@ -3207,12 +3408,33 @@ private:
         parseAfterParameters(*node, place);
         if (at(TokenKind::Arrow))
         {
-            errorHere("the body of a function must be in braces", "write '{ return ...; }'")
-                .note("'=>' is only for computed values, which have no parentheses, and for short functions");
-            panicking = false;
+            if (modifiers.method == MethodKind::Abstract)
+            {
+                errorHere("an 'abstract' method cannot have a body", "replace the body with ';', or write 'virtual' instead of 'abstract'")
+                    .explain("abstract-class");
+                panicking = false;
+            }
             advance();
-            node->body = at(TokenKind::LeftBrace) ? parseBlock() : parseExpr();
-            return at(TokenKind::Semicolon) ? withSemicolon(node, first) : finish(node, first);
+            if (at(TokenKind::LeftBrace))
+            {
+                error(tokens[position - 1].range, "a body in braces has no '=>' in front of it", "remove '=>'").explain("function-syntax");
+                panicking = false;
+                node->body = parseBlock();
+                if (at(TokenKind::Semicolon))
+                {
+                    advance();
+                }
+                return finish(node, first);
+            }
+            if (startsJump())
+            {
+                errorExpected("an expression behind '=>'", at(TokenKind::Return) ? "remove 'return'" : "put the body in braces")
+                    .explain("function-syntax");
+                panicking = false;
+                advance();
+            }
+            node->body = parseExprOrAssignment();
+            return withSemicolon(node, first);
         }
         const bool needsBody = place == FunctionPlace::Type && modifiers.method != MethodKind::Abstract;
         if (!panicking && at(TokenKind::Semicolon))

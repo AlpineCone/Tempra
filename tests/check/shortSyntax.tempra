@@ -28,15 +28,15 @@ struct Size
     int32 width;
 }
 
-struct Window : Formattable //! 'Size' cannot be written as text, but a field
+struct Window : Formattable //! 'Size' cannot be written as text, but a part
 {
     Size size;
 }
 
-enum Written : Formattable //! 'Written' needs the method 'void format(
+enum Written : Formattable //! 'Point' cannot be written as text, but a part
 {
     One,
-    Two(int32 value),
+    Two(Point value),
 }
 
 void open(int32 id, int32 width = 1, int32 height = 2) {}
@@ -78,7 +78,7 @@ void arguments()
     twice(true, b = 2);
     val f = open;
     f(1, 2, height = 3); //! this argument cannot have a name | remove 'height ='
-    Shape shape = .Circle(radius = 2.0); //! this argument cannot have a name
+    Shape shape = .Circle(size = 2.0); //! 'Circle' has no value named 'size' | its values are 'radius'
     _ = cast<int8>(value = 3); //! this argument cannot have a name
     _ = shape;
 }

@@ -71,6 +71,10 @@ Values in a row, which can grow. It works wherever a slice does.
 
   Gives the items away, in memory of their own.
 
+- `List<T> clone()`
+
+  A second list with copies of the items. They need [`Cloneable`](core.basics.md#cloneable), unless a plain copy copies them.
+
 - `usize length`
 
   How many items there are.
@@ -228,6 +232,10 @@ until one is removed: then the last one takes its place.
 
   Whether there are none.
 
+- `Map<K, V> clone()`
+
+  A second map with copies of the keys and values, in the same order.
+
 - `[]K keys()`
 
   All keys. The value of `keys()[i]` is `values()[i]`.
@@ -302,6 +310,10 @@ is removed: then the last one takes its place.
 - `bool isEmpty`
 
   Whether there are none.
+
+- `Set<T> clone()`
+
+  A second set with copies of the values, in the same order.
 
 - `[]T view()`
 

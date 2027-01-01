@@ -13,6 +13,7 @@ namespace
 constexpr Keyword EveryKeyword[] = {
     // Declarations.
     {"import", "import $0;", "use another module"},
+    {"import names", "import ${1:module} { $0 };", "use some names of another module without its name"},
     {"import c", "import c \"${1:header.h}\" as ${2:name};", "use a C header"},
     {"public", {}, "everyone can use it"},
     {"internal", {}, "the whole project can use it"},
@@ -35,7 +36,9 @@ constexpr Keyword EveryKeyword[] = {
     {"main", "void main()\n{\n    $0\n}", "where the program starts"},
     {"function", "${1:void} ${2:name}(${3:})\n{\n    $0\n}", "a new function"},
     // Members.
+    {"short function", "${1:int32} ${2:name}(${3:}) => $0;", "a function with a body of one line"},
     {"method", "${1:void} ${2:name}(${3:})\n{\n    $0\n}", "a new method"},
+    {"short method", "${1:int32} ${2:name}(${3:}) => $0;", "a method with a body of one line"},
     {"signature", "${1:void} ${2:name}(${3:});$0", "a method that a type must have"},
     {"computed value", "${1:int32} ${2:name} => $0;", "reads like a field"},
     {"constructor", "this(${1:})\n{\n    $0\n}", "makes a new value"},
@@ -48,10 +51,13 @@ constexpr Keyword EveryKeyword[] = {
     // Statements.
     {"if", "if (${1:condition})\n{\n    $0\n}", {}},
     {"if is", "if (${1:value} is .${2:Name}(${3:data}))\n{\n    $0\n}", "names what comes with a value of an enum"},
+    {"if val", "if (val ${1:name} = ${2:value})\n{\n    $0\n}", "names a value if it is not null"},
     {"else", "else\n{\n    $0\n}", {}},
     {"else if", "else if (${1:condition})\n{\n    $0\n}", {}},
     {"while", "while (${1:condition})\n{\n    $0\n}", {}},
+    {"while val", "while (val ${1:name} = ${2:value})\n{\n    $0\n}", "until the value is null"},
     {"for", "for (${1:item} in ${2:items})\n{\n    $0\n}", "each value of a list"},
+    {"for fields", "for ((${1:x}, ${2:y}) in ${3:items})\n{\n    $0\n}", "the fields of each value of a list"},
     {"for range", "for (${1:i} in 0..${2:count})\n{\n    $0\n}", "each number"},
     {"switch", "switch (${1:value})\n{\n    $0\n}", {}},
     {"return", {}, {}},
@@ -61,6 +67,7 @@ constexpr Keyword EveryKeyword[] = {
     {"defer", {}, "at the end of the block"},
     {"errdefer", {}, "at the end of the block, after an error"},
     {"val", "val ${1:name} = $0;", "a value that stays the same"},
+    {"val else", "val .${1:Name}(${2:data}) = ${3:value} else return;$0", "takes the data out of a value of an enum, or leaves"},
     {"var", "var ${1:name} = $0;", "a variable that can change"},
     {"unsafe", {}, "the compiler cannot check this"},
     {"unsafe block", "unsafe\n{\n    $0\n}", "the compiler cannot check this"},
@@ -96,7 +103,9 @@ constexpr std::pair<std::string_view, std::string_view> Explanations[] = {
     {"continue", "Goes on with the next round of the loop, or of the one with this label."},
     {"defer", "Runs at the end of the block, however it is left. The last one runs first."},
     {"discard", "`discard this;` ends a value in a method with `own`, without its destructor."},
-    {"else", "What happens, or which value it is, if the condition is false. In a `switch`, it stands for every other value."},
+    {"else",
+        "What happens, or which value it is, if the condition is false. In a `switch`, it stands for every other value. Behind "
+        "`val .Circle(r) = shape`, it leaves if the value is another one."},
     {"enum",
         "A type with a few possible values, which can hold data.\n\n"
         "```tempra\nenum Shape\n{\n    Circle(float64 radius),\n    Square(float64 side),\n}\n```"},
@@ -106,10 +115,16 @@ constexpr std::pair<std::string_view, std::string_view> Explanations[] = {
     {"false", "The `bool` that is not true."},
     {"for",
         "Runs for each value of a list, or for each number.\n\n"
-        "```tempra\nfor (name in names) { }\nfor (var number in numbers) { number += 1; }\nfor (i in 0..10) { }\n```"},
-    {"if", "Runs only if the condition is true. With `else`, it can also give one of two values."},
-    {"import", "Uses another module, or a C header.\n\n```tempra\nimport std.console;\nimport c \"SDL3/SDL.h\" as sdl;\n```"},
-    {"in", "Stands in front of what a `for` goes through."},
+        "```tempra\nfor (name in names) { }\nfor (var number in numbers) { number += 1; }\nfor (i in 0..10) { }\nfor ((x, y) in points) { }\n```"},
+    {"if",
+        "Runs only if the condition is true. With `else`, it can also give one of two values. With `val`, it asks whether there is a "
+        "value, and names it. Behind the pattern of a `switch`, it is one more condition.\n\n"
+        "```tempra\nif (val user = find(id)) { }\n```"},
+    {"import",
+        "Uses another module, some of its names, or a C header.\n\n"
+        "```tempra\nimport std.console;\nimport std.threads { Locked };\nimport c \"SDL3/SDL.h\" as sdl;\n```"},
+    {"in", "Stands in front of what a `for` goes through. Between two values, it asks whether a value is in a range.\n\n"
+           "```tempra\nif (letter in 'a'..='z') { }\n```"},
     {"interface", "Methods that a type must have. A type that has them says so: `struct Circle : Shape`."},
     {"internal", "The whole project can use this, but nobody else. `internal { ... }` says it for all declarations in the braces."},
     {"is", "Whether an enum has this value, with names for the data that comes with it.\n\n```tempra\nif (shape is .Circle(radius)) { }\n```"},
@@ -142,10 +157,12 @@ constexpr std::pair<std::string_view, std::string_view> Explanations[] = {
     {"type", "Another name for a type.\n\n```tempra\ntype Names = List<string>;\n```"},
     {"union", "Fields that share the same bytes. Reading them is unsafe."},
     {"unsafe", "Allows what the compiler cannot check, such as calls to C and raw pointers."},
-    {"val", "A value that stays the same."},
+    {"val", "A value that stays the same. In a condition, it names a value if it is not `null`.\n\n```tempra\nif (val user = find(id)) { }\n```"},
     {"var", "A variable that can change. In front of a parameter, the function changes the value of the caller, who writes `var` as well."},
     {"virtual", "A method that other classes can replace with `override`."},
-    {"while", "Runs again and again as long as the condition is true."},
+    {"while",
+        "Runs again and again as long as the condition is true. With `val`, it runs until the value is `null`.\n\n"
+        "```tempra\nwhile (val line = lines.next()) { }\n```"},
     {"yield", "Reserved for a later version of the language."},
 };
 
@@ -226,7 +243,14 @@ public:
         case Body::Cases: inCases(); break;
         case Body::Parameters: inParameters(outer); break;
         case Body::Header: inHeader(outer); break;
-        case Body::Other: inValue(); break;
+        case Body::Other:
+            if (isInLoopNames())
+            {
+                result.isNewName = true;
+                break;
+            }
+            inValue();
+            break;
         }
         return std::move(result);
     }
@@ -407,6 +431,14 @@ private:
         return is(last, {TokenKind::Name, TokenKind::Greater}) ? Body::Other : Body::Code; // Fields of a value, or a block.
     }
 
+    /// Whether the place is in the inner parentheses of `for ((x, y) in points)`.
+    bool isInLoopNames() const
+    {
+        return open.size() > 1 && tokens[open.back()].kind == TokenKind::LeftParen && open[open.size() - 2] + 1 <= open.back() &&
+            tokens[open[open.size() - 2]].kind == TokenKind::LeftParen && before(open[open.size() - 2]) == TokenKind::For &&
+            is(before(open.back()), {TokenKind::LeftParen, TokenKind::Comma});
+    }
+
     static bool is(Body body, std::initializer_list<Body> bodies) { return std::ranges::find(bodies, body) != bodies.end(); }
 
     void inDeclarations(Body body)
@@ -481,7 +513,7 @@ private:
         if (body == Body::Top)
         {
             result.prefersKeywords = true;
-            add({"struct", "class", "enum", "interface", "function", "import", "import c", "open class", "abstract class", "ref struct",
+            add({"struct", "class", "enum", "interface", "function", "short function", "import", "import names", "import c", "open class", "abstract class", "ref struct",
                 "type", "val", "var", "unsafe", "extern", "union", "packed struct", "extern struct"});
             if (!hasAccess)
             {
@@ -520,7 +552,7 @@ private:
             }
             add({"virtual", "override", "abstract"});
         }
-        add({"method", "static", "computed value", "operator", "unsafe"});
+        add({"method", "short method", "static", "computed value", "operator", "unsafe"});
         if (body != Body::Enum)
         {
             add({"constructor"});
@@ -694,6 +726,11 @@ private:
             }
         }
         inValue();
+        if (is(head, {TokenKind::If, TokenKind::While}) &&
+            is(before(count), {TokenKind::LeftParen, TokenKind::AndAnd}))
+        {
+            result.keywords.push_back({"val", "val ${1:name} = $0", "names the value if it is not null"});
+        }
     }
 
     void inCode()
@@ -760,7 +797,7 @@ private:
     void startStatement()
     {
         result.wantsTypes = true;
-        add({"if", "if is", "for", "for range", "while", "switch", "return", "val", "var", "try", "defer", "errdefer", "fail", "unsafe",
+        add({"if", "if val", "if is", "for", "for range", "for fields", "while", "while val", "switch", "return", "val", "val else", "var", "try", "defer", "errdefer", "fail", "unsafe",
             "unsafe block", "comptime", "asm"});
         addThis(true);
         for (const size_t brace : open)
@@ -783,11 +820,38 @@ private:
             result.keywords.push_back({"else", "else => $0", "every other value"});
             return;
         }
+        if (!isInArm() && !isValue(last))
+        { // Behind a pattern.
+            result.isNewName = true;
+            result.keywords.push_back({"if", "if (${1:condition})$0", "only if this is true as well"});
+            return;
+        }
         inValue();
         if (last == TokenKind::Arrow)
         {
             add({"return", "fail", "break", "continue"});
         }
+    }
+
+    /// Whether there is a '=>' since the last case of a 'switch'.
+    bool isInArm() const
+    {
+        for (size_t i = count; i > open.back() + 1; --i)
+        {
+            if (openers[i - 1] != none)
+            {
+                i = openers[i - 1] + 1;
+            }
+            else if (tokens[i - 1].kind == TokenKind::Arrow)
+            {
+                return true;
+            }
+            else if (tokens[i - 1].kind == TokenKind::Comma)
+            {
+                return false;
+            }
+        }
+        return false;
     }
 
     void inValue()
@@ -823,7 +887,7 @@ private:
         if (isValue(last))
         {
             addValues();
-            if (last == TokenKind::QuestionQuestion)
+            if (last == TokenKind::QuestionQuestion || last == TokenKind::Else)
             {
                 add({"return", "fail", "break", "continue"});
             }
@@ -852,7 +916,22 @@ private:
             {
                 result.keywords.push_back({"else", {}, "the other value"});
             }
+            else if (isUnpacking())
+            {
+                result.keywords.push_back({"else", "else return;$0", "what to do if it is another value of the enum"});
+            }
         }
+    }
+
+    /// Whether the statement begins with `val .Name`, and has no `else` yet.
+    bool isUnpacking() const
+    {
+        size_t i = count;
+        while (i > 0 && !is(tokens[i - 1].kind, {TokenKind::Semicolon, TokenKind::LeftBrace, TokenKind::RightBrace, TokenKind::Else}))
+        {
+            --i;
+        }
+        return i + 1 < count && tokens[i].kind == TokenKind::Val && tokens[i + 1].kind == TokenKind::Dot;
     }
 
     /// Whether the brackets that end with this token begin a type, and do not pick an item.

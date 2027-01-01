@@ -33,7 +33,7 @@ def combinations():
     prefixes = ["", "*", "*var ", "own *", "raw *", "raw *var ", "[]", "[]var ", "own []", "[4]", "?", "!", "E!"]
     cores = ["T", "a.T", "T<U, 3>", "T(U)", "(T(U))", "T(var U, own U)"]
     types = {p + q + c for p in prefixes for q in prefixes for c in cores if not p or c in ("T", "T(U)")} | {"own T(U)", "raw T(U)", "?raw T(U)", "raw (*T(U))", "?own T(U)", "own (*T(U))", "?own (own *T(U))"}
-    places = {"start": ["{} f() {{}}", "void f({} x) {{}}", "void f(var {} x) {{}}", "struct S {{ {} x; }}", "struct S {{ {} m() var {{}} }}"],
+    places = {"start": ["{} f() {{}}", "void f({} x) {{}}", "void f(var {} x) {{}}", "struct S {{ {} x; }}", "struct S {{ {} m() var {{}} }}", "struct S<T = {}> {{}}", "{} f() => x;"],
               "statements": ["{} x = y;", "{} x;", "var {} x = y;", "val x = g<{}>(1);", "val x = ({} a) => a;"]}
     for start, forms in places.items():
         for form in forms:
@@ -41,10 +41,15 @@ def combinations():
                 yield start, form.format(text)
     before = ["-", "!", "~", "*", "&", "&var ", "try ", "comptime ", "unsafe ", "new T", "(a) => ", "own () => ", "if (a) b else "]
     between = "+ - * / % +% << >> & ^ | == != < > <= >= && || ??".split()
-    values = ["a", "a.b", "a[0]", "a[1..]", "a(b)", "a<b>(c)", "(a)", ".A", ".A(1)", "[1, 2]", "T { x = 1 }"]
+    values = ["a", "a.b", "a[0]", "a[1..]", "a(b)", "a<b>(c)", "(a)", ".A", ".A(1)", "[1, 2]", "T { x = 1 }", "T { x = 1, ..a }"]
     for b in before:
         for v in values:
             yield "statements", f"val x = {b}{v};"
+            yield "statements", f"val .A(n) = {b}{v} else return;"
+            yield "statements", f"if (val n = {b}{v}) {{}}"
+            yield "statements", f"if ({b}{v} in {v}..={b}{v}) {{}}"
+            for o in between[:-1]:
+                yield "statements", f"while (val n = {b}{v} {o} {v} && a) {{}}"
             for o in between:
                 yield "statements", f"val x = {b}{v} {o} {v};"
                 yield "statements", f"f({v} {o} {b}{v});"

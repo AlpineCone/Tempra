@@ -1024,7 +1024,7 @@ Expr* Checker::callFunction(Function& function, const Candidates& candidates, co
         call->kind = ExprKind::CallMethod;
         call->index = static_cast<uint64_t>(std::ranges::find(slots, &function) - slots.begin());
     }
-    else if (function.isVirtual && candidates.isVirtual && hasSelf)
+    else if (function.isVirtual && candidates.isVirtual && hasSelf && Layouts::hasHeader(*function.owner->type->structure))
     {
         checkSlots(*function.owner->type->structure);
         call->kind = ExprKind::CallMethod;

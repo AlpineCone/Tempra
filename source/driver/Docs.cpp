@@ -257,10 +257,6 @@ private:
         {
             end = global->name.token + 1; // Its value is in the text if it matters.
         }
-        if (const auto* function = as<FunctionDecl>(node); function != nullptr && end > first && tokens[end - 1].kind == TokenKind::Arrow)
-        {
-            --end;
-        }
         const uint32_t column = page->file.lineColumn(tokens[node->firstToken].range.begin).column - 1;
         return withoutIndentation(textOf(page->tree, first, end), column);
     }

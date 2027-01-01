@@ -23,10 +23,10 @@ namespace tempra
     /* expressions */                                                                              \
     X(NameExpr) X(ThisExpr) X(BaseExpr) X(LiteralExpr) X(VariantExpr) X(ImpliedType) X(MemberExpr) X(IndexExpr)   \
     X(SliceExpr) X(CallExpr) X(VarArgument) X(NamedArgument) X(OmittedArgument) X(NewExpr)         \
-    X(UnaryExpr) X(BinaryExpr) X(CatchExpr) X(IfExpr) X(IsExpr) X(SwitchExpr) X(ArrayLiteral)      \
+    X(UnaryExpr) X(BinaryExpr) X(CatchExpr) X(IfExpr) X(IsExpr) X(NamedValue) X(InRange) X(SwitchExpr) X(ArrayLiteral)      \
     X(ArrayFill) X(StructLiteral) X(LambdaExpr) X(StructExpr) X(JumpExpr)                          \
     /* statements */                                                                               \
-    X(Block) X(LocalStmt) X(TakeApartStmt) X(AssignStmt) X(CallStmt) X(IfStmt) X(WhileStmt) X(ForStmt)              \
+    X(Block) X(LocalStmt) X(TakeApartStmt) X(UnpackStmt) X(AssignStmt) X(CallStmt) X(IfStmt) X(WhileStmt) X(ForStmt)              \
     X(DeferStmt) X(DiscardStmt) X(UnsafeStmt) X(ComptimeStmt) X(AsmStmt)                           \
     /* declarations */                                                                             \
     X(ImportDecl) X(HeaderImportDecl) X(FunctionDecl) X(StructDecl) X(EnumDecl)                    \
@@ -317,10 +317,13 @@ enum class BindingKind : uint8_t
     MutablePointer,
 };
 
+struct Pattern;
+
 struct Binding
 {
     BindingKind kind = BindingKind::Value;
-    Name name;
+    Name name; ///< Empty if there is a pattern.
+    Pattern* inner = nullptr; ///< `.Circle(r)` in `.Group(.Circle(r))`, which the data has to be. May be null.
 };
 
 struct Pattern
@@ -342,6 +345,7 @@ struct Pattern
 struct SwitchArm
 {
     List<Pattern> patterns;
+    Node* guard = nullptr; ///< The condition in `.Box(w, h) if (w == h) => ...`. May be null.
     Node* body = nullptr; ///< A Block, an AssignStmt, a JumpExpr or another expression.
 };
 
@@ -359,6 +363,23 @@ struct IsExpr : NodeOf<NodeKind::IsExpr>
     Node* subject = nullptr;
     bool isTaken = false; ///< `own shape is .Circle(radius)`: the names get what is in it.
     Pattern pattern; ///< Always a Variant.
+};
+
+/// `val found = find(x)` in a condition, which holds if there is a value.
+struct NamedValue : NodeOf<NodeKind::NamedValue>
+{
+    bool isMutable = false;
+    Name name;
+    Node* value = nullptr;
+};
+
+/// `c in 'a'..='z'`
+struct InRange : NodeOf<NodeKind::InRange>
+{
+    Node* value = nullptr;
+    Node* low = nullptr;
+    Node* high = nullptr;
+    bool isInclusive = false;
 };
 
 struct ArrayLiteral : NodeOf<NodeKind::ArrayLiteral>
@@ -385,6 +406,7 @@ struct StructLiteral : NodeOf<NodeKind::StructLiteral>
 {
     Node* type = nullptr;
     List<FieldValue> fields;
+    Node* rest = nullptr; ///< `old` in `Style { width = 20, ..old }`. May be null.
 };
 
 struct Block : NodeOf<NodeKind::Block>
@@ -458,6 +480,15 @@ struct TakeApartStmt : NodeOf<NodeKind::TakeApartStmt>
     Node* value = nullptr;
 };
 
+/// `val .Circle(r) = shape else return;`
+struct UnpackStmt : NodeOf<NodeKind::UnpackStmt>
+{
+    Pattern pattern; ///< Always a Variant.
+    bool isTaken = false; ///< `= own shape`: the names get what is in it.
+    Node* value = nullptr;
+    Node* otherwise = nullptr; ///< A JumpExpr, a Block or an expression. None of them goes on.
+};
+
 struct AssignStmt : NodeOf<NodeKind::AssignStmt>
 {
     Node* target = nullptr;
@@ -490,7 +521,8 @@ struct ForStmt : NodeOf<NodeKind::ForStmt>
 {
     Name label;
     Name index; ///< May be empty.
-    Binding item;
+    Binding item; ///< Has no name if there are `names`.
+    List<Name> names; ///< `x` and `y` in `for ((x, y) in points)`. `_` for a field that is not needed.
     Node* sequence = nullptr; ///< The start when this is a range.
     bool isRange = false;
     bool isInclusive = false;
@@ -578,6 +610,7 @@ struct GenericParameter
     Name name;
     Node* type = nullptr; ///< Set when the argument is a value.
     List<Node*> bounds; ///< Interfaces, when the argument is a type.
+    Node* defaultValue = nullptr; ///< A type or a constant. May be null.
 };
 
 struct ImportDecl : NodeOf<NodeKind::ImportDecl>
@@ -585,6 +618,7 @@ struct ImportDecl : NodeOf<NodeKind::ImportDecl>
     Modifiers modifiers;
     List<Name> path;
     Name alias; ///< May be empty.
+    List<Name> names; ///< `import std.threads { Locked };` makes only these known, without the module.
 };
 
 struct HeaderImportDecl : NodeOf<NodeKind::HeaderImportDecl>
@@ -628,7 +662,7 @@ struct FunctionDecl : NodeOf<NodeKind::FunctionDecl>
     PassMode receiver = PassMode::Read; ///< What is written after the parameters.
     List<Name> sources; ///< After `from`: what the result may point into.
     Delegation delegation;
-    Node* body = nullptr; ///< A Block, or an expression after `=>`. Null for a declaration without a body.
+    Node* body = nullptr; ///< A Block, or an expression or an AssignStmt after `=>`. Null for a declaration without a body.
 };
 
 enum class StructKind : uint8_t

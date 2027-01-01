@@ -436,7 +436,8 @@ private:
                 const bool isOfCase = variable->local != nullptr && variable->local->isOfCase &&
                     (place.steps.size() == 1 || (place.steps.size() == 2 && place.steps[1].kind == StepKind::Some));
                 report(*graph, range, std::format("{} is only borrowed here and cannot be moved", name),
-                    isOfCase ? "write 'switch (own ...)' or 'own ... is' to move everything out of the value" : copyHint)
+                    variable->local != nullptr && variable->local->isOfGuard ? "move it behind the '=>', where the case has matched"
+                        : isOfCase ? "write 'switch (own ...)' or 'own ... is' to move everything out of the value" : copyHint)
                     .note("{}", rule)
                     .explain("moved-value");
             }

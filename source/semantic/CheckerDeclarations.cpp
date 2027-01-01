@@ -11,7 +11,10 @@ namespace tempra
 void Checker::declare(const Name& name, Symbol symbol)
 {
     symbol.range = rangeOf(name);
-    noteSymbol(name, symbol, module);
+    if (symbol.source == nullptr)
+    {
+        noteSymbol(name, symbol, module);
+    }
     if (types.find(name.text) != nullptr || name.text == "Self" || name.text == "vector" || name.text == "Type")
     {
         error(symbol.range, "'{}' is the name of a built-in type", name.text).help("choose another name");
@@ -170,6 +173,17 @@ void Checker::declareItem(const Node* item, bool isExtern)
         {
             errorWithHint(rangeOf(declaration.path[1]), std::format("'std.{}' needs an operating system", declaration.path[1].text),
                 "use 'std.atomics' or 'std.vectors', which work without one");
+        }
+        for (const Name& each : declaration.names)
+        {
+            if (each)
+            {
+                declare(each, {.access = declaration.modifiers.access, .source = &declaration});
+            }
+        }
+        if (!declaration.names.empty())
+        {
+            break;
         }
         const Name& name = declaration.alias ? declaration.alias : declaration.path.back();
         if (name)
@@ -433,6 +447,7 @@ void Checker::declareVariant(
 {
     Variant variant;
     variant.name = declaration.name.text;
+    variant.declaration = &declaration;
     variant.origin = info.type;
     variant.originIndex = static_cast<uint32_t>(variants.size());
     noteVariant(declaration.name, variant);
@@ -457,6 +472,10 @@ void Checker::declareVariant(
     }
     info.hasPayload |= !declaration.payload.empty();
     variant.payload = program.arena.copy(payload);
+    for (size_t i = 0; i < payload.size(); ++i)
+    {
+        noteData(rangeOf(declaration.payload[i].name), variant, i);
+    }
     APSInt value = values.empty() ? APSInt(APInt(LiteralBits, 0), false) : values.back();
     if (!values.empty())
     {
@@ -1347,7 +1366,10 @@ void Checker::checkOverloads()
     {
         for (const auto& [name, symbol] : symbolsOf[&item])
         {
-            checkOverloads(symbol.functions);
+            if (symbol.source == nullptr)
+            {
+                checkOverloads(symbol.functions);
+            }
         }
     }
     const auto checkType = [&](const TypeInfo& info)

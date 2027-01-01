@@ -10,6 +10,10 @@ namespace tempra
 Expr* Checker::checkSubject(const Node* node, bool isTaken, bool pointsIntoIt)
 {
     Expr* subject = settle(pointsIntoIt ? checkPlace(node) : checkValue(node, nullptr));
+    if (pointsIntoIt && isPlace(subject) && !requireAligned(subject))
+    {
+        return errorExpr(subject->range);
+    }
     if (!isTaken || subject->type->isError())
     {
         return subject;
@@ -20,6 +24,29 @@ Expr* Checker::checkSubject(const Node* node, bool isTaken, bool pointsIntoIt)
     }
     return temporary(subject);
 }
+
+namespace
+{
+
+/// Whether a name in a pattern leads back to what it looks at.
+bool pointsInto(const Pattern& pattern)
+{
+    return std::ranges::any_of(pattern.bindings,
+        [](const Binding& binding) { return binding.inner != nullptr ? pointsInto(*binding.inner) : binding.kind != BindingKind::Value; });
+}
+
+bool givesNames(const Pattern& pattern)
+{
+    return std::ranges::any_of(pattern.bindings,
+        [](const Binding& binding) { return binding.inner != nullptr ? givesNames(*binding.inner) : binding.name.text != "_"; });
+}
+
+bool looksInside(const Pattern& pattern)
+{
+    return std::ranges::any_of(pattern.bindings, [](const Binding& binding) { return binding.inner != nullptr; });
+}
+
+} // namespace
 
 void Checker::allowNames(const Node* condition)
 {
@@ -36,13 +63,111 @@ void Checker::allowNames(const Node* condition)
     }
 }
 
-Expr* Checker::checkIs(const IsExpr& node)
+Expr* Checker::checkNamedValue(const NamedValue& node)
 {
     const SourceRange range = rangeOf(&node);
-    const bool pointsIntoIt =
-        !node.isTaken && std::ranges::any_of(node.pattern.bindings, [](const Binding& binding) { return binding.kind != BindingKind::Value; });
+    Expr* value = settle(checkValue(node.value, nullptr));
+    const Type* type = value->type;
+    if (type->is(TypeKind::Pointer) && !type->isOwned() && !type->isRaw() && type->element->is(TypeKind::Optional))
+    {
+        // `&maybe` leads to what is in it, if there is something.
+        type = types.optional(types.pointer(type->element->element, type->isMutable));
+        value = coerce(value, type);
+    }
+    const Type* found = types.error;
+    if (value->kind == ExprKind::Null)
+    {
+        error(value->range, "this is always null, so the condition never holds").help("remove the 'if'").explain("optional");
+    }
+    else if (type->is(TypeKind::Optional))
+    {
+        found = type->element;
+    }
+    else if (!type->isError())
+    {
+        const std::string code = shown(value->range);
+        errorWithHint(value->range,
+            std::format("a condition can only name a value that may be null, but this is {}", value->isUntyped ? "a number" : quoted(type)),
+            type->is(TypeKind::Result)     ? "write 'try' before it to pass the error on, or 'catch (e) ...' after it to handle the error"
+                : type->is(TypeKind::Bool) ? std::format("write 'if ({})', or declare the variable in a statement of its own", code)
+                                           : "declare the variable in a statement of its own, without a condition")
+            .explain("condition");
+    }
+    const bool isAllowed = namingConditions.contains(&node);
+    if (!isAllowed)
+    {
+        error(rangeOf(node.name), "'{}' could stand for nothing here", node.name.text)
+            .help("use this as the condition of an 'if' or a 'while', alone or with '&&'")
+            .note("the variable exists only where it is certain that it has a value")
+            .explain("optional");
+    }
+    if (node.name.text == "_")
+    {
+        errorWithHint(rangeOf(node.name), "'_' gives the value no name", std::format("write '{} != null'", shown(value->range)))
+            .explain("optional");
+        found = types.error;
+    }
+    Local* local = declareLocal(node.name, found, node.isMutable);
+    if (found->isError() || !isAllowed)
+    {
+        return errorExpr(range);
+    }
+    Expr* expr = make(ExprKind::NamedValue, types.boolean, range, value);
+    expr->local = local;
+    return expr;
+}
+
+Expr* Checker::checkInRange(const InRange& node)
+{
+    const SourceRange range = rangeOf(&node);
+    Expr* value = checkValue(node.value, nullptr);
+    Expr* low = checkValue(node.low, nullptr);
+    Expr* high = checkValue(node.high, nullptr);
+    if (value->type->isError() || low->type->isError() || high->type->isError())
+    {
+        return errorExpr(range);
+    }
+    if (value->type->is(TypeKind::Optional))
+    {
+        errorWithHint(value->range, std::format("this may be null, because its type is {}", quoted(value->type)),
+            std::format("write '{0} != null && {0} in ...'", shown(value->range)))
+            .explain("optional");
+        return errorExpr(range);
+    }
+    // Any one of them can give the others its type.
+    if ((value->isUntyped && !unify(low, high)) || !unify(value, low) || !unify(value, high) || !unify(value, low))
+    {
+        return errorExpr(range);
+    }
+    const Type* type = value->type;
+    if (type != low->type || type != high->type || (!isNumeric(type) && !type->is(TypeKind::Character)))
+    {
+        const Expr* const wrong = !isNumeric(type) && !type->is(TypeKind::Character) ? value : low->type != type ? low : high;
+        errorWithHint(wrong->range, std::format("a range has numbers or characters of one type, found {}", quoted(wrong->type)),
+            "compare the value with '<' and '<='")
+            .explain("mixed-types");
+        return errorExpr(range);
+    }
+    if (low->kind == ExprKind::Integer && high->kind == ExprKind::Integer &&
+        (*high->integer < *low->integer || (!node.isInclusive && *high->integer == *low->integer)))
+    {
+        errorWithHint({low->range.begin, high->range.end}, "this range is empty, so nothing is in it",
+            *high->integer < *low->integer ? "write the smaller number first" : "write '..=' to include the last number");
+        return errorExpr(range);
+    }
+    Expr* expr = make(ExprKind::InRange, types.boolean, range, value, low);
+    expr->c = high;
+    expr->isInclusive = node.isInclusive;
+    return expr;
+}
+
+Expr* Checker::checkIs(const IsExpr& node, bool isUnpacked)
+{
+    const SourceRange range = rangeOf(&node);
+    const bool pointsIntoIt = !node.isTaken && pointsInto(node.pattern);
     Expr* subject = checkSubject(node.subject, node.isTaken, pointsIntoIt);
-    SwitchState state{subject->type, {}, {}, {}};
+    SwitchState state;
+    state.type = subject->type;
     state.isTaken = node.isTaken;
     if (subject->type->is(TypeKind::Enum))
     {
@@ -56,14 +181,19 @@ Expr* Checker::checkIs(const IsExpr& node)
     }
     else if (!subject->type->isError())
     {
-        errorWithHint(subject->range, std::format("'is' asks for a value of an enum, but this is {}", quoted(subject->type)),
-            subject->type->is(TypeKind::Optional)      ? std::format("write '{0} != null && {0} is ...'", shown(subject->range))
-                : subject->type->is(TypeKind::Pointer) ? std::format("write '*{} is ...'", shown(subject->range))
-                                                       : "compare it with '=='");
+        const bool isOptional = subject->type->is(TypeKind::Optional);
+        const std::string code = shown(subject->range);
+        errorWithHint(subject->range,
+            std::format("{} a value of an enum, but this is {}", isUnpacked ? "only data can be unpacked from" : "'is' asks for",
+                quoted(subject->type)),
+            subject->type->is(TypeKind::Pointer) ? std::format("write '*{}{}'", code, isUnpacked ? "" : " is ...")
+                : isOptional && isUnpacked       ? std::format("write '({} ?? return)' for the value, or what else should happen", code)
+                : isOptional                     ? std::format("write '{0} != null && {0} is ...'", code)
+                : isUnpacked                     ? "declare each variable in a statement of its own"
+                                                 : "compare it with '=='");
         state.type = types.error;
     }
-    const bool hasNames = std::ranges::any_of(node.pattern.bindings, [](const Binding& binding) { return binding.name.text != "_"; });
-    if (hasNames && !namingConditions.contains(&node))
+    if (givesNames(node.pattern) && !namingConditions.contains(&node))
     {
         error(rangeOf(node.pattern.variant), "the names behind '.{}' could stand for nothing here", node.pattern.variant.text)
             .help("use this as the condition of an 'if' or a 'while', alone or with '&&'")
@@ -93,14 +223,8 @@ Expr* Checker::checkIs(const IsExpr& node)
 Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isStatement)
 {
     const SourceRange range = rangeOf(&node);
-    const bool pointsIntoIt = !node.isTaken && std::ranges::any_of(node.arms,
-        [](const SwitchArm& arm)
-        {
-            return std::ranges::any_of(arm.patterns,
-                [](const Pattern& pattern) {
-                    return std::ranges::any_of(pattern.bindings, [](const Binding& binding) { return binding.kind != BindingKind::Value; });
-                });
-        });
+    const bool pointsIntoIt =
+        !node.isTaken && std::ranges::any_of(node.arms, [](const SwitchArm& arm) { return std::ranges::any_of(arm.patterns, pointsInto); });
     Expr* subject = checkSubject(node.subject, node.isTaken, pointsIntoIt);
     if (subject->type == coreType("string"))
     {
@@ -108,7 +232,8 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
     }
     // The data stays where it is, as long as somebody else has it.
     const bool byAddress = isPlace(subject);
-    SwitchState state{subject->type, {}, {}, {}};
+    SwitchState state;
+    state.type = subject->type;
     state.isTaken = node.isTaken;
     const Type* type = subject->type;
     const bool isNumber = type->is(TypeKind::Integer) || type->is(TypeKind::Character) || type->is(TypeKind::Bool);
@@ -134,7 +259,7 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
     }
 
     std::vector<SwitchBranch> branches;
-    const Facts before = body.present;
+    Facts before = body.present;
     const bool reachable = body.isReachable;
     bool anyReachable = false;
     Facts after;
@@ -142,6 +267,11 @@ Expr* Checker::checkSwitch(const SwitchExpr& node, const Type* wanted, bool isSt
     {
         body.present = before;
         body.isReachable = reachable;
+        if (arm.guard != nullptr)
+        {
+            forgetChanged(arm.guard); // The cases after this one run after its condition.
+            before = body.present;
+        }
         branches.push_back(checkArm(arm, state, subject, wanted, isStatement));
         if (body.isReachable)
         {
@@ -177,6 +307,7 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
     std::vector<SwitchCase> cases;
     std::vector<SwitchBinding> bindings;
     const size_t scope = body.locals.size();
+    state.isGuarded = arm.guard != nullptr;
     for (const Pattern& pattern : arm.patterns)
     {
         if (state.hasElse)
@@ -190,8 +321,7 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
             state.hasElse = true;
             continue;
         }
-        const bool hasNames = std::ranges::any_of(pattern.bindings, [](const Binding& binding) { return binding.name.text != "_"; });
-        if (hasNames && arm.patterns.size() > 1)
+        if (givesNames(pattern) && arm.patterns.size() > 1)
         {
             error(rangeOf(pattern.variant), "a case that names its data must stand alone").help("write one case for each value");
         }
@@ -199,6 +329,10 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
     }
     branch.cases = program.arena.copy(cases);
     branch.bindings = program.arena.copy(bindings);
+    if (arm.guard != nullptr)
+    {
+        checkGuard(arm, branch, scope);
+    }
     if (const auto* block = as<Block>(arm.body))
     {
         branch.body = checkBlock(*block);
@@ -235,9 +369,69 @@ SwitchBranch Checker::checkArm(const SwitchArm& arm, SwitchState& state, Expr* s
     return branch;
 }
 
+void Checker::checkGuard(const SwitchArm& arm, SwitchBranch& branch, size_t scope)
+{
+    const std::vector<Local*> own(body.locals.begin() + static_cast<ptrdiff_t>(scope), body.locals.end());
+    std::vector<SwitchBinding> bindings(branch.bindings.begin(), branch.bindings.end());
+    for (SwitchBinding& binding : bindings)
+    {
+        Local* const copy = program.arena.create<Local>(*binding.local);
+        copy->isMutable = false;
+        copy->isOfGuard = true;
+        if (binding.byPointer)
+        {
+            copy->type = copy->type->isError() ? copy->type : types.pointer(copy->type->element, false);
+        }
+        else
+        {
+            copy->isAlias = !copy->type->isError() && !isCopyable(copy->type);
+        }
+        std::ranges::replace(body.locals, binding.local, copy);
+        binding.local = copy;
+    }
+    allowNames(arm.guard);
+    branch.guard = checkCondition(arm.guard);
+    branch.guardBindings = program.arena.copy(bindings);
+    body.present = unite(body.present, factsOf(branch.guard).whenTrue);
+    // The names that the condition has given stay, after those of the case.
+    std::ranges::copy(own, body.locals.begin() + static_cast<ptrdiff_t>(scope));
+}
+
 SourceRange Checker::patternRange(const Pattern& pattern, const SwitchArm& arm) const
 {
     return pattern.low != nullptr ? rangeOf(pattern.low) : pattern.variant ? rangeOf(pattern.variant) : rangeOf(arm.body);
+}
+
+/// Whether all patterns inside of this one ask for a variant that exists, and name all of its data.
+static bool namesAll(const Pattern& pattern, const Variant& variant)
+{
+    if (pattern.bindings.empty())
+    {
+        return true;
+    }
+    if (pattern.bindings.size() != variant.payload.size())
+    {
+        return false;
+    }
+    for (size_t i = 0; i < variant.payload.size(); ++i)
+    {
+        const Pattern* const inner = pattern.bindings[i].inner;
+        const Type* const type = variant.payload[i]->is(TypeKind::Pointer) ? variant.payload[i]->element : variant.payload[i];
+        if (inner == nullptr)
+        {
+            continue;
+        }
+        if (!type->is(TypeKind::Enum))
+        {
+            return false;
+        }
+        const auto found = std::ranges::find(type->enumeration->variants, inner->variant.text, &Variant::name);
+        if (found == type->enumeration->variants.end() || !namesAll(*inner, *found))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchState& state, Expr* subject, std::vector<SwitchCase>& cases,
@@ -260,11 +454,22 @@ void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchS
         {
             error(range, "'.{}' is a value of an enum, but this switches on {}", pattern.variant.text, quoted(type));
         }
+        const size_t errorCount = errorsFound;
+        std::vector<SwitchPart> parts;
+        bindData(pattern, index, state, subject, {.type = type}, parts, bindings);
         if (index >= 0)
         {
-            addVariant(static_cast<size_t>(index), range, state, cases);
+            if (looksInside(pattern) && (errorsFound != errorCount || !namesAll(pattern, type->enumeration->variants[static_cast<size_t>(index)])))
+            { // Nobody knows what it takes, so nothing more is said about the cases.
+                state.isBroken = true;
+                cases.push_back({});
+            }
+            else
+            {
+                addVariant(static_cast<size_t>(index), range, state, cases, looksInside(pattern) ? &pattern : nullptr);
+            }
+            cases.back().parts = program.arena.copy(parts);
         }
-        bindData(pattern, index, state, subject, bindings);
         return;
     }
     const Type* wanted = type->isError() ? nullptr : type;
@@ -285,7 +490,10 @@ void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchS
         {
             error(range, "this case can never match, because an earlier one already does").help("remove it").explain("unreachable-case");
         }
-        state.texts.push_back(low->text);
+        else if (!state.isGuarded)
+        {
+            state.texts.push_back(low->text);
+        }
         cases.push_back({nullptr, nullptr, low});
         return;
     }
@@ -296,7 +504,7 @@ void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchS
             error(range, "the values of an enum have no ranges").help("write each value, separated by ','");
             return;
         }
-        addVariant(static_cast<size_t>(low->index), range, state, cases);
+        addVariant(static_cast<size_t>(low->index), range, state, cases, nullptr);
         return;
     }
     if (*low->integer > *high->integer)
@@ -304,28 +512,172 @@ void Checker::checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchS
         error(range, "this range is empty").help("write the smaller number first");
         return;
     }
-    if (!state.coverage.add(widened(*low->integer), widened(*high->integer)))
+    if (state.isGuarded ? state.coverage.isCovered(widened(*low->integer), widened(*high->integer))
+                        : !state.coverage.add(widened(*low->integer), widened(*high->integer)))
     {
         error(range, "this case can never match, because earlier ones already cover it").help("remove it").explain("unreachable-case");
     }
     cases.push_back({low->integer, high->integer, nullptr});
 }
 
-void Checker::addVariant(size_t index, SourceRange range, SwitchState& state, std::vector<SwitchCase>& cases)
+void Checker::addVariant(size_t index, SourceRange range, SwitchState& state, std::vector<SwitchCase>& cases, const Pattern* narrow)
 {
-    if (state.variants[index])
+    if (state.variants[index] || (narrow != nullptr && !isUseful(state, index, narrow)))
     {
-        error(range, "this case can never match, because an earlier one already does").help("remove it").explain("unreachable-case");
+        const bool isOne = std::ranges::count(state.narrow, index, [](const auto& each) { return each.first; }) < 2;
+        error(range, "this case can never match, because {}", isOne ? "an earlier one already does" : "earlier ones already cover it")
+            .help("remove it")
+            .explain("unreachable-case");
     }
-    state.variants[index] = true;
+    if (state.isGuarded)
+    {
+        state.guarded.push_back(index);
+    }
+    else if (narrow != nullptr)
+    {
+        state.narrow.emplace_back(index, narrow);
+        state.variants[index] = state.variants[index] || !isUseful(state, index, nullptr);
+    }
+    else
+    {
+        state.variants[index] = true;
+    }
     const APSInt* value = state.type->enumeration->variants[index].value;
     cases.push_back({value, value, nullptr});
 }
 
-void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Expr* subject, std::vector<SwitchBinding>& bindings)
+bool Checker::isUseful(const SwitchState& state, size_t index, const Pattern* pattern)
+{
+    const List<const Type*> payload = state.type->enumeration->variants[index].payload;
+    const auto rowOf = [&](const Pattern* from)
+    {
+        PatternRow row(payload.size());
+        if (from != nullptr)
+        {
+            std::ranges::transform(from->bindings, row.begin(), &Binding::inner);
+        }
+        return row;
+    };
+    std::vector<PatternRow> others;
+    for (const auto& [variant, earlier] : state.narrow)
+    {
+        if (variant == index)
+        {
+            others.push_back(rowOf(earlier));
+        }
+    }
+    int64_t budget = 100'000;
+    return isUseful({payload.begin(), payload.end()}, others, rowOf(pattern), budget);
+}
+
+bool Checker::isUseful(
+    const std::vector<const Type*>& columns, const std::vector<PatternRow>& others, const PatternRow& row, int64_t& budget)
+{
+    budget -= static_cast<int64_t>(others.size() + 1);
+    if (budget <= 0 || others.empty())
+    {
+        return true;
+    }
+    if (columns.empty())
+    {
+        return false;
+    }
+    std::vector<const Type*> rest(columns.begin(), columns.end() - 1);
+    const Pattern* const own = row.back();
+    if (own == nullptr && std::ranges::all_of(others, [](const PatternRow& other) { return other.back() == nullptr; }))
+    {
+        // Nobody looks at the last one.
+        std::vector<PatternRow> shorter = others;
+        std::ranges::for_each(shorter, [](PatternRow& other) { other.pop_back(); });
+        return isUseful(rest, shorter, {row.begin(), row.end() - 1}, budget);
+    }
+    // One variant after the other, whose data takes the place of the last one.
+    const Type* const type = columns.back()->is(TypeKind::Pointer) ? columns.back()->element : columns.back();
+    for (const Variant& variant : type->enumeration->variants)
+    {
+        const auto within = [&](const PatternRow& from) -> std::optional<PatternRow>
+        {
+            const Pattern* const last = from.back();
+            if (last != nullptr && last->variant.text != variant.name)
+            {
+                return std::nullopt;
+            }
+            PatternRow result(from.begin(), from.end() - 1);
+            for (size_t i = 0; i < variant.payload.size(); ++i)
+            {
+                result.push_back(last != nullptr && i < last->bindings.size() ? last->bindings[i].inner : nullptr);
+            }
+            return result;
+        };
+        const std::optional<PatternRow> inner = within(row);
+        if (!inner)
+        {
+            continue;
+        }
+        std::vector<PatternRow> left;
+        for (const PatternRow& other : others)
+        {
+            if (std::optional<PatternRow> same = within(other))
+            {
+                left.push_back(std::move(*same));
+            }
+        }
+        std::vector<const Type*> types = rest;
+        types.insert(types.end(), variant.payload.begin(), variant.payload.end());
+        if (isUseful(types, left, *inner, budget))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Checker::checkInner(const Pattern& pattern, const Type* type, SwitchPart part, SwitchState& state, Expr* subject,
+    const PatternPlace& place, std::vector<SwitchPart>& parts, std::vector<SwitchBinding>& bindings)
+{
+    const SourceRange range = rangeOf(pattern.variant);
+    PatternPlace inner = place;
+    inner.type = type;
+    if (type->is(TypeKind::Pointer) && type->element->is(TypeKind::Enum) && !type->isRaw())
+    {
+        part.isBehindPointer = true;
+        inner.type = type->element;
+        inner.isBorrowed |= !type->isOwned();
+        inner.isReadOnly |= !type->isOwned() && !type->isMutable;
+    }
+    int index = -1;
+    if (isSuggested(pattern.variant))
+    {
+        suggestVariants(inner.type);
+    }
+    if (inner.type->is(TypeKind::Enum) && pattern.variant)
+    {
+        resolveEnum(*inner.type->enumeration);
+        index = findVariant(*inner.type->enumeration, pattern.variant);
+    }
+    else if (!type->isError() && pattern.variant)
+    {
+        errorWithHint(range, std::format("'.{}' is a value of an enum, but this data is {}", pattern.variant.text, quoted(type)),
+            type->is(TypeKind::Optional) ? "it may be null: give it a name, and look at it in the condition, as in 'if (val inner = name)'"
+                : type->isRaw()          ? "give it a name, and look behind the raw pointer in the body, with 'unsafe'"
+                                         : "give it a name, or '_' if it is not needed")
+            .explain("missing-case");
+    }
+    if (index >= 0)
+    {
+        part.type = inner.type;
+        part.tag = inner.type->enumeration->variants[static_cast<size_t>(index)].value;
+        parts.push_back(part);
+        inner.part = static_cast<uint32_t>(parts.size());
+    }
+    bindData(pattern, index, state, subject, inner, parts, bindings);
+}
+
+void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Expr* subject, const PatternPlace& place,
+    std::vector<SwitchPart>& parts, std::vector<SwitchBinding>& bindings)
 {
     const List<const Type*> payload =
-        index >= 0 ? state.type->enumeration->variants[static_cast<size_t>(index)].payload : List<const Type*>();
+        index >= 0 ? place.type->enumeration->variants[static_cast<size_t>(index)].payload : List<const Type*>();
     if (index >= 0 && !pattern.bindings.empty() && pattern.bindings.size() != payload.size())
     {
         error(rangeOf(pattern.variant), "'{}' holds {} value{}, but {} are named here", pattern.variant.text, payload.size(),
@@ -337,11 +689,33 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
     for (size_t i = 0; i < pattern.bindings.size(); ++i)
     {
         const Binding& binding = pattern.bindings[i];
+        if (binding.inner != nullptr)
+        {
+            checkInner(*binding.inner, index >= 0 ? payload[i] : types.error,
+                {.around = place.part, .variant = static_cast<uint32_t>(index), .index = static_cast<uint32_t>(i)}, state, subject, place, parts,
+                bindings);
+            continue;
+        }
         const bool isChange = binding.kind == BindingKind::Change;
         const bool byPointer = binding.kind != BindingKind::Value && !isChange;
         const bool isMutable = binding.kind == BindingKind::MutablePointer;
         const Type* type = index >= 0 ? payload[i] : types.error;
-        if (byPointer && index >= 0)
+        if (place.isReadOnly && index >= 0 && (isMutable || (isChange && !state.isTaken)))
+        {
+            error(rangeOf(binding.name), "'{}' cannot change, because a pointer that can only read leads to it", binding.name.text)
+                .help("remove 'var'")
+                .explain("immutable");
+            type = types.error;
+        }
+        else if (place.isBorrowed && !isPlace(subject) && !byPointer && index >= 0 && binding.name.text != "_" && !isCopyable(type) && !type->isError())
+        {
+            error(rangeOf(binding.name), "'{}' would take something away that belongs to somebody else", binding.name.text)
+                .help("give the pointer a name instead, and look at what it points to in the body")
+                .note("a pointer that does not own its value leads to this data")
+                .explain("moved-value");
+            type = types.error;
+        }
+        if (byPointer && index >= 0 && !type->isError())
         {
             if (isMutable && !requireMutable(subject, "point into"))
             {
@@ -355,7 +729,7 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
                 rangeOf(binding.name), "a pointer into this value would outlive it", "remove '*', because the case already owns the data")
                 .explain("dangling-pointer");
         }
-        if (isChange && index >= 0 && !state.isTaken && !requireMutable(subject, "change"))
+        if (isChange && index >= 0 && !type->isError() && !state.isTaken && !requireMutable(subject, "change"))
         {
             type = types.error;
         }
@@ -364,7 +738,7 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
         local->isOfCase = true;
         if (index >= 0 && binding.name.text != "_")
         {
-            bindings.push_back({local, static_cast<uint32_t>(index), static_cast<uint32_t>(i), byPointer});
+            bindings.push_back({local, static_cast<uint32_t>(index), static_cast<uint32_t>(i), byPointer, place.part});
         }
     }
 }
@@ -388,7 +762,7 @@ std::string Checker::emptyValue(const Type* type)
 void Checker::checkCoverage(const SwitchState& state, SourceRange range)
 {
     const Type* type = state.type;
-    if (type->isError())
+    if (type->isError() || state.isBroken)
     {
         return;
     }
@@ -398,6 +772,8 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
         std::string names;
         std::vector<std::string> missing;
         size_t count = 0;
+        bool isNarrow = false;
+        bool isGuarded = false;
         for (size_t i = 0; i < state.variants.size(); ++i)
         {
             if (state.variants[i])
@@ -405,6 +781,8 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
                 continue;
             }
             const Variant& variant = type->enumeration->variants[i];
+            isNarrow |= std::ranges::contains(state.narrow, i, [](const auto& each) { return each.first; });
+            isGuarded |= std::ranges::contains(state.guarded, i);
             if (noted != nullptr && !state.hasElse)
             {
                 std::string bindings;
@@ -429,9 +807,19 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
             {
                 noted->missing[{module, word.begin}] = std::move(missing);
             }
-            errorWithHint(word, std::format("this 'switch' has no case for {}{}", names, count > 3 ? " and more" : ""),
-                "add a case for each, or 'else => ...' for all others")
-                .explain("missing-case");
+            Report report = errorWithHint(word,
+                std::format("this 'switch' {} {}{}", isNarrow || isGuarded ? "does not take every" : "has no case for", names,
+                    count > 3 ? " and more" : ""),
+                "add a case for each, or 'else => ...' for all others");
+            if (isGuarded)
+            {
+                report.note("a case with a condition does not count, because the condition may not hold");
+            }
+            else if (isNarrow)
+            {
+                report.note("there is data that none of the patterns takes");
+            }
+            report.explain("missing-case");
         }
         return;
     }

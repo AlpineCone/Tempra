@@ -110,6 +110,10 @@ private:
         SourceRange range{};
         bool isBusy = false;
         bool isUsed = false;
+        /// For a name from `import module { Name };`, what it means there, and the module.
+        Symbol* original = nullptr;
+        Module* home = nullptr;
+        const ImportDecl* source = nullptr;
     };
 
     using Symbols = std::map<std::string_view, Symbol>;
@@ -133,6 +137,10 @@ private:
     std::set<std::pair<const Module*, const void*>> vouchedFor;
 
     Symbols& symbols() { return symbolsOf[module]; }
+
+    /// Finds what the names of `import module { Name };` stand for, when all modules are known.
+    void linkNames();
+    void linkName(Module& user, std::string_view name, Symbol& symbol);
 
     struct Loop
     {
@@ -340,6 +348,8 @@ private:
     void noteField(const Name& name, const Field& field, const TypeInfo& info, bool isShort = false);
     static Definition definitionOf(const Variant& variant);
     void noteVariant(const Name& name, const Variant& variant);
+    /// The name of what comes with a variant.
+    void noteData(SourceRange range, const Variant& variant, size_t index);
     void noteBuiltin(const Name& name, NameKind kind, const Type* type);
     /// The name of an argument stands for the parameter.
     void noteParameter(SourceRange range, const Function& function, size_t index);
@@ -434,6 +444,22 @@ private:
     bool resolveArguments(List<GenericParameter> parameters, List<Node*> nodes, Module* home, TypeInfo* owner, std::string_view name,
         SourceRange range, GenericArguments& arguments);
     bool resolveArgument(const GenericParameter& parameter, const Node* node, Module* home, TypeInfo* owner, GenericArguments& arguments);
+    /// Adds the argument behind those that are there, which the parameter has as its default.
+    bool addDefault(const GenericParameter& parameter, Module* home, TypeInfo* owner, GenericArguments& arguments);
+
+    struct PendingDefaults
+    {
+        List<GenericParameter> parameters;
+        Module* module;
+        TypeInfo* owner;
+        GenericArguments arguments; ///< That stand for any others.
+    };
+
+    std::vector<PendingDefaults> pendingDefaults; ///< Those that are not checked yet.
+    void checkDefaults(const PendingDefaults& pending);
+    /// Checks the defaults in a declaration, as soon as all types are known.
+    void noteDefaults(List<GenericParameter> parameters, TypeInfo* owner, const GenericArguments& arguments);
+    std::set<const GenericParameter*> busyDefaults; ///< Those that are being found out.
     const Type* valueParameterType(const GenericParameter& parameter, Module* home, TypeInfo* owner, const GenericArguments& arguments);
     const Node* asExpression(const NamedType& named);
     /// Whether every type has the interfaces that its parameter asks for.
@@ -514,6 +540,15 @@ private:
     static bool keepsPromises(const Function& method, const Function& wanted);
     /// Gives a type the methods that its interfaces already have a body for.
     void addDefaults(TypeInfo& info);
+    /// The code of a function. For `clone`, and for `format` of an enum, the compiler writes it.
+    const Node* writtenBody(const Function& function);
+    template <typename Code>
+    Node* writtenFormat(const Code& code, const Variant& variant, const std::vector<Binding>& values);
+    bool declaresCloneable(const Type* type);
+    /// Reports why `clone` cannot be written for a type.
+    bool checkCloneable(const TypeInfo& info, SourceRange range);
+    /// What is wrong with a part of such a type, or nothing.
+    std::string whyNotCloned(const Type* type, std::set<const Type*>& visited);
     /// The method of a type or its base classes that fits an interface. If none
     /// fits, the one that is closest. Null if there is none with the name.
     Function* findImplementation(const TypeInfo& info, const Function& wanted);
@@ -785,7 +820,7 @@ private:
     void checkBody(Function& function);
     const Type* typeOf(const Function& function);
     /// `=> value`
-    Stmt* checkShortBody(Function& function);
+    Stmt* checkShortBody(Function& function, const Node* node);
     /// `: base(...)` and `: this(...)`
     void checkDelegation(Function& function);
     Stmt* checkBlock(const Block& block);
@@ -838,6 +873,10 @@ private:
     Stmt* checkLocal(const LocalStmt& node);
     /// `val (x, y) = point;`
     Stmt* checkTakeApart(const TakeApartStmt& node);
+    /// `val .Circle(r) = shape else return;`
+    Stmt* checkUnpack(const UnpackStmt& node);
+    /// The same loop with one name for each element, which its body takes apart.
+    const ForStmt& withOneName(const ForStmt& node);
     Stmt* checkAssign(const AssignStmt& node);
     /// The text of a string token.
     std::string_view textOf(uint32_t token);
@@ -1030,8 +1069,12 @@ private:
         const Type* type; ///< Of the subject.
         Coverage coverage;
         std::vector<std::string_view> texts;
-        std::vector<bool> variants;
+        std::vector<bool> variants; ///< Those that the cases up to now take in any form.
+        std::vector<std::pair<size_t, const Pattern*>> narrow; ///< Cases that take a variant only with some data.
+        std::vector<size_t> guarded; ///< Variants with a case that has a condition.
+        bool isGuarded = false; ///< Whether the case that is being checked has a condition.
         bool hasElse = false;
+        bool isBroken = false; ///< Whether a case has an error, so that nobody knows which values are left.
         bool isTaken = false; ///< Whether the names in the cases own what they stand for.
     };
 
@@ -1039,8 +1082,12 @@ private:
     /// The value that a `switch` or an `is` looks at.
     Expr* checkSubject(const Node* node, bool isTaken, bool pointsIntoIt);
 
-    /// `shape is .Circle(radius)`
-    Expr* checkIs(const IsExpr& node);
+    /// `shape is .Circle(radius)`. With `isUnpacked`, it comes from `val .Circle(radius) = shape`.
+    Expr* checkIs(const IsExpr& node, bool isUnpacked = false);
+    /// `val found = find(x)` in a condition.
+    Expr* checkNamedValue(const NamedValue& node);
+    /// `c in 'a'..='z'`
+    Expr* checkInRange(const InRange& node);
     /// Lets the names count that `is` declares in a condition: in what follows after `&&`, and until
     /// the caller ends their scope.
     void allowNames(const Node* condition);
@@ -1052,9 +1099,34 @@ private:
     SourceRange patternRange(const Pattern& pattern, const SwitchArm& arm) const;
     void checkPattern(const Pattern& pattern, const SwitchArm& arm, SwitchState& state, Expr* subject, std::vector<SwitchCase>& cases,
         std::vector<SwitchBinding>& bindings);
-    void addVariant(size_t index, SourceRange range, SwitchState& state, std::vector<SwitchCase>& cases);
-    /// Declares the names that a case gives to the data of a variant.
-    void bindData(const Pattern& pattern, int index, SwitchState& state, Expr* subject, std::vector<SwitchBinding>& bindings);
+    void addVariant(size_t index, SourceRange range, SwitchState& state, std::vector<SwitchCase>& cases, const Pattern* narrow);
+
+    /// The enum that a pattern looks at.
+    struct PatternPlace
+    {
+        const Type* type;
+        uint32_t part = 0; ///< As in SwitchBinding.
+        bool isBorrowed = false; ///< Whether a pointer leads there that does not own it.
+        bool isReadOnly = false; ///< Whether such a pointer can only read.
+    };
+
+    /// Declares the names that a case gives to the data of a variant, and looks into it with the
+    /// patterns inside.
+    void bindData(const Pattern& pattern, int index, SwitchState& state, Expr* subject, const PatternPlace& place,
+        std::vector<SwitchPart>& parts, std::vector<SwitchBinding>& bindings);
+    void checkInner(const Pattern& pattern, const Type* type, SwitchPart part, SwitchState& state, Expr* subject, const PatternPlace& place,
+        std::vector<SwitchPart>& parts, std::vector<SwitchBinding>& bindings);
+    /// Checks the condition of a case, with names for the data that can only read it.
+    void checkGuard(const SwitchArm& arm, SwitchBranch& branch, size_t scope);
+
+    /// What each part of some data has to be. Null stands for anything.
+    using PatternRow = std::vector<const Pattern*>;
+    /// Whether there is data that a row takes and none of the others. Also true if that would take
+    /// too long to find out.
+    static bool isUseful(
+        const std::vector<const Type*>& columns, const std::vector<PatternRow>& others, const PatternRow& row, int64_t& budget);
+    /// The same for data of one variant, after the cases up to now.
+    static bool isUseful(const SwitchState& state, size_t index, const Pattern* pattern);
     /// The simplest value of a type, as it can be written.
     std::string emptyValue(const Type* type);
     void checkCoverage(const SwitchState& state, SourceRange range);
@@ -1078,6 +1150,7 @@ private:
         uint64_t notation = 0;
         uint32_t width = 0;
         int32_t precision = -1;
+        std::string label{}; ///< `count = ` for `{count=}`.
     };
 
     struct TextPieces
@@ -1129,6 +1202,11 @@ private:
             return end;
         }
         const std::string_view source = module->file->text();
+        // The last tokens are the '=', what follows it, and the end.
+        if (const size_t sign = tokens.size() - 3; sign > first && tokens[sign].kind == TokenKind::Assign)
+        {
+            piece.label = std::string(source.substr(tokens[first].range.begin, tokens[sign - 1].range.end - tokens[first].range.begin)) + " = ";
+        }
         if (source[at] == ':')
         {
             const uint32_t options = ++at;
@@ -1423,6 +1501,8 @@ private:
     /// Whether zero bytes are a value of a type from C.
     static bool allowsZero(const Type* type);
     Expr* checkStruct(const StructLiteral& node, const Type* wanted);
+    /// `Style { width = 20, ..other }`: fills in the fields that are not given. Returns false after an error.
+    bool takeRest(const StructLiteral& node, const Type* type, std::vector<Expr*>& given);
 };
 
 } // namespace tempra

@@ -1,3 +1,4 @@
+import std.threads{Locked,Task} ;
 import   c  "stdio.h"  as stdio ;
 @name( "open" )
 int32 openInC(raw *char8 path,int32 flags , ... );
@@ -72,4 +73,24 @@ name="a",
  return new .{
 x = 1,
 };
+}
+int32 twice( int32 n )=>n*2 ;
+  void set(var int32 n)=>n=1;
+struct Ring < T=* int32,usize n=4 >{ [ n ]T items; }
+void shorter( ) {
+ if(val n=find(x)&&n in 0 .. 10&&!(c in 'a' ..='z')){ }
+ val . Group( . Circle(* var r),_)=own shape else return;
+   val .Box(w,h)=shape else{ return; }
+ val .End=shape else {
+ return;
+ }
+ val s=Style{width= - 1,.. old};
+ draw(.{..old},.{x, .. f( 1 )});
+ for(i,( x,_ )in points){use(. Box(width=x,height=- x));}
+ print("{count=} {a + b=:04}");
+ switch(own shape) {
+ .Box(w,h)if(w==h)=>use(w),
+ .Group(. Circle(r),.End)if(val n=f(r))=>{ }
+ else=>{}
+ }
 }

@@ -1,0 +1,222 @@
+// Short bodies, names in conditions, ranges as tests, unpacking, fields from another struct,
+// labels in texts, names for the data of enums, short imports and default type arguments.
+import std.console { printLine };
+import std.threads { Locked };
+import std.math;
+
+enum Shape
+{
+    Circle(float64 radius),
+    Box(int32 width, int32 height),
+    Group(Shape2 first, Shape2 second),
+    Empty,
+}
+enum Shape2 { Dot(int32 size), Nothing }
+enum Trouble { TooSmall }
+
+struct Point { int32 x; int32 y; }
+struct Style { int32 width = 1; int32 height = 2; string name = "plain"; }
+
+struct Counter
+{
+    int32 count;
+    int32 get() => count;
+    void set(int32 value) var => count = value;
+    void add(int32 value) var => count += value;
+    bool operator ==(Counter other) => count == other.count;
+    static Counter make() => Counter { count = 4 };
+}
+
+// Bodies with one expression.
+int32 twice(int32 n) => n * 2;
+void say(str text) => printLine("say {text}");
+str firstLetter(str text) => text[..1];
+T same<T : Copyable>(T value) => value;
+?int32 find(int32 n) => if (n > 3) n * 2 else null;
+Trouble!int32 half(int32 n) => if (n < 2) fail .TooSmall else n / 2;
+Trouble!int32 quarter(int32 n) => try half(try half(n));
+never stop(str text) => panic(text);
+
+int32 loud(int32 n)
+{
+    printLine("number {n}");
+    return n;
+}
+
+// The part of a lock that matters here: it says when it ends.
+struct Guard
+{
+    int32 id;
+    ~this() { printLine("unlock {id}"); }
+    ?int32 get() => if (id > 1) id else null;
+    Shape2 shape() => if (id > 1) .Dot(id) else .Nothing;
+}
+Guard lock(int32 id)
+{
+    printLine("lock {id}");
+    return Guard { id };
+}
+
+int32 area(Shape shape)
+{
+    val .Box(width, height) = shape else return -1;
+    return width * height;
+}
+
+void unpackAll([]Shape shapes)
+{
+    for (shape in shapes)
+    {
+        val .Group(.Dot(size), _) = shape else
+        {
+            printLine("no dot");
+            continue;
+        }
+        printLine("dot {size}");
+    }
+}
+
+Style make()
+{
+    printLine("make");
+    return Style { width = 10, height = 20, name = string("made") };
+}
+
+struct Node { int32 value; ?own *Node next = null; }
+
+struct Buffer<T = int32, usize n = 4>
+{
+    [n]T items;
+    usize size() => n;
+}
+struct Twin<A, B = A> { A a; B b; }
+type Numbers<T = float64> = Twin<T>;
+usize bytes<T = uint8, usize n = 7>() => n * sizeOf<T>();
+T shown<T : Copyable, usize extra = 2>(T value)
+{
+    printLine("extra {extra}");
+    return value;
+}
+T orElse<T : Copyable>(?T value, T other) => if (val found = value) found else other;
+
+void main()
+{
+    say("hi");
+    var counter = Counter.make();
+    counter.set(3);
+    counter.add(twice(4));
+    printLine("{counter.get()} {counter == Counter { count = 11 }} {firstLetter("abc")} {same(5)} {quarter(8) catch (_) -1} {quarter(3) catch (_) -1}");
+
+    // A name for a value that may be null.
+    if (val n = find(5)) { printLine("found {n}"); } else { printLine("none"); }
+    if (val n = find(2)) { printLine("found {n}"); } else { printLine("none"); }
+    if (val n = find(4) && n > 7 && val m = find(n)) { printLine("{n} {m}"); }
+    printLine("{if (val n = find(9)) n else 0} {orElse(null, 3)} {orElse(4, 3)}");
+    if (val n = lock(1).get()) { printLine("yes {n}"); } else { printLine("no"); }
+    if (val n = lock(2).get()) { printLine("yes {n}"); } else { printLine("no"); }
+    var ?string text = string("text");
+    if (val kept = &var text) { kept.append("!"); }
+    if (val taken = text) { printLine(taken); }
+    var ?own *Node head = null;
+    for (i in 0..3) { head = new Node { value = i, next = head }; }
+    while (val node = head) { printLine("node {node.value}"); head = node.next; }
+
+    // Ranges. Each value is computed once, from left to right.
+    val c = 'q';
+    val part = 0.5;
+    printLine("{c in 'a'..='z'} {3 in 0..3} {3 in 0..=3} {part in 0..=1} {!(c in '0'..='9')}");
+    printLine("{loud(3) in loud(1)..loud(3)}");
+
+    // Unpack or leave.
+    printLine("{area(.Box(3, 4))} {area(.Empty)}");
+    unpackAll([.Group(.Dot(7), .Nothing), .Empty, .Group(.Nothing, .Dot(1))]);
+    val .Dot(size) = lock(5).shape() else return;
+    printLine("size {size}");
+
+    // The other fields come from another struct.
+    val style = Style { name = string("new"), ..make() };
+    val wide = Style { width = loud(20), name = string("wide"), ..style };
+    printLine("{style.width} {style.height} {style.name} {wide.width} {wide.height} {wide.name}");
+    var node = Node { value = 1, next = new Node { value = 2 } };
+    node = Node { value = 5, ..node };
+    if (val next = &node.next) { printLine("{node.value} {next.value}"); }
+    var point = Point { x = 1, y = 2 };
+    point = Point { x = point.y, ..point };
+    printLine("{point.x} {point.y}");
+
+    // The code in front of the value.
+    val count = 3;
+    printLine("{count=} {point.x + 1=} {style.name=} {count=:04} {count = :x} {{count=}}");
+
+    // Names for the data of an enum.
+    val box = Shape.Box(width = 3, height = 4);
+    printLine("{area(box)} {area(.Box(5, height = 6))}");
+
+    // Structs in a loop.
+    val points = [Point { x = 1, y = 2 }, Point { x = 3, y = 4 }];
+    for ((x, y) in points) { printLine("{x}, {y}"); }
+    for (i, (_, y) in points) { printLine("{i}: {y}"); }
+    List<Style> styles = [Style {}, Style { name = string("last") }];
+    for ((_, height, name) in styles) { printLine("{height} {name}"); }
+
+    // Types that have a default.
+    val buffer = Buffer { items = [1, 2, 3, 4] };
+    val small = Buffer<uint8, 2> { items = [1, 2] };
+    val twin = Twin<int32> { a = 1, b = 2 };
+    val mixed = Twin<int32, string> { a = 1, b = string("b") };
+    Numbers numbers = Twin<float64> { a = 0.5, b = 1.5 };
+    printLine("{buffer.size()} {small.size()} {twin.a + twin.b} {mixed.b} {numbers.b} {bytes()} {bytes<int32>()} {bytes<int32, 3>()} {shown(3)}");
+
+    comptime val found = orElse(find(4), 0);
+    printLine("{found} {math.sqrt(4.0)}");
+    val total = Locked<int32>(3);
+    printLine("{total.copy()}");
+    if (found == 9) { stop("never"); }
+}
+
+// prints:
+// say hi
+// 11 true a 5 2 -1
+// found 10
+// none
+// 8 16
+// 18 3 4
+// lock 1
+// unlock 1
+// no
+// lock 2
+// unlock 2
+// yes 2
+// text!
+// node 2
+// node 1
+// node 0
+// true false true true true
+// number 3
+// number 1
+// number 3
+// false
+// 12 -1
+// dot 7
+// no dot
+// no dot
+// lock 5
+// unlock 5
+// size 5
+// make
+// number 20
+// 10 20 new 20 20 wide
+// 5 2
+// 2 2
+// count = 3 point.x + 1 = 3 style.name = new count = 0003 count = 3 {count=}
+// 12 30
+// 1, 2
+// 3, 4
+// 0: 2
+// 1: 4
+// 2 plain
+// 2 last
+// extra 2
+// 4 2 3 b 1.5 7 28 12 3
+// 8 2.0
+// 3

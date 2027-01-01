@@ -88,6 +88,8 @@ Expr* Checker::checkExpr(const Node* node, const Type* wanted)
     case NodeKind::VariantExpr: return checkVariant(as<VariantExpr>(node)->name, wanted, nullptr, range);
     case NodeKind::CatchExpr: return checkCatch(*as<CatchExpr>(node), wanted);
     case NodeKind::IsExpr: return checkIs(*as<IsExpr>(node));
+    case NodeKind::NamedValue: return checkNamedValue(*as<NamedValue>(node));
+    case NodeKind::InRange: return checkInRange(*as<InRange>(node));
     case NodeKind::SwitchExpr: return checkSwitch(*as<SwitchExpr>(node), wanted, false);
     case NodeKind::LambdaExpr: return checkLambda(*as<LambdaExpr>(node), wanted);
     default: unsupported(node, "this is"); break;
@@ -300,7 +302,8 @@ Expr* Checker::checkVariant(const Name& name, const Type* type, const CallExpr* 
     {
         for (const Node* argument : call != nullptr ? call->arguments : List<Node*>())
         {
-            checkValue(argument, nullptr);
+            const auto* named = as<NamedArgument>(argument);
+            checkValue(named != nullptr ? named->value : argument, nullptr);
         }
         return errorExpr(range);
     };
@@ -334,6 +337,42 @@ Expr* Checker::checkVariant(const Name& name, const Type* type, const CallExpr* 
     }
     const Variant& variant = type->enumeration->variants[static_cast<size_t>(index)];
     const size_t given = call != nullptr ? call->arguments.size() : 0;
+    std::vector<const Node*> data;
+    const List<Parameter> names = variant.declaration != nullptr ? variant.declaration->payload : List<Parameter>();
+    for (size_t i = 0; i < given; ++i)
+    {
+        const auto* named = as<NamedArgument>(call->arguments[i]);
+        data.push_back(named != nullptr ? named->value : call->arguments[i]);
+        if (named == nullptr)
+        {
+            continue;
+        }
+        const auto found = std::ranges::find(names, named->name.text, [](const Parameter& each) { return each.name.text; });
+        const auto place = static_cast<size_t>(found - names.begin());
+        if (found == names.end() || place >= variant.payload.size())
+        {
+            std::string all;
+            for (const Parameter& each : names)
+            {
+                all += std::format("{}'{}'", all.empty() ? "" : ", ", each.name.text);
+            }
+            errorWithHint(rangeOf(named->name), std::format("'{}' has no value named '{}'", name.text, named->name.text),
+                all.empty() ? "" : std::format("its values are {}", all))
+                .explain("wrong-arguments");
+            return checkData();
+        }
+        if (place != i)
+        {
+            // In the order of the declaration, so that the code runs in the order in which it is written.
+            errorWithHint(rangeOf(named->name),
+                place < i ? std::format("the value '{}' is given twice", named->name.text)
+                          : std::format("the value '{}' of '{}' is missing", names[i].name.text, name.text),
+                place < i ? "remove one of them" : std::format("pass a value for '{}' before this one", names[i].name.text))
+                .explain("wrong-arguments");
+            return checkData();
+        }
+        noteData(rangeOf(named->name), variant, i);
+    }
     if (given != variant.payload.size() || (call != nullptr && given == 0))
     {
         if (variant.payload.empty())
@@ -353,7 +392,7 @@ Expr* Checker::checkVariant(const Name& name, const Type* type, const CallExpr* 
     bool good = true;
     for (size_t i = 0; i < given; ++i)
     {
-        Expr* item = coerce(checkValue(call->arguments[i], variant.payload[i]), variant.payload[i]);
+        Expr* item = coerce(checkValue(data[i], variant.payload[i]), variant.payload[i]);
         good &= item->kind != ExprKind::Error;
         items.push_back(item);
     }

@@ -118,6 +118,23 @@ class Double : Job
     }
 }
 
+// No class can derive from this one, so its virtual methods are called like any other.
+interface Worth
+{
+    int32 value();
+}
+class Coin : Worth
+{
+    int32 cents;
+
+    public this(int32 cents)
+    {
+        this.cents = cents;
+    }
+
+    public virtual int32 value() => cents;
+}
+
 int32 runDouble()
 {
     own *Job job = new Double();
@@ -145,6 +162,9 @@ void main()
     own *Named object = new Dog("boxed");
     present(object);
     own *Job job = new Double();
+    val coin = new Coin(20);
+    own *Worth worth = new Coin(50);
+    console.printLine("coins {coin.value()} {worth.value()}");
     comptime val known = runDouble();
     console.printLine("{new Job().run()} {job.run()} {known}");
 }
@@ -159,6 +179,7 @@ void main()
 // I am rock
 // I am pebble
 // I am boxed
+// coins 20 50
 // 3 6 6
 // dog leaves
 // bye boxed

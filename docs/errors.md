@@ -376,6 +376,8 @@ count += 1;
 
 A `switch` handles every possible value, so that nothing is forgotten when an enum gets a new one. `else` takes all that have no case.
 
+A case with a condition, such as `.Box(w, h) if (w == h)`, does not count, as the condition can be false. Where nothing else can be meant, `val .Circle(r) = shape else return;` looks for one value only, and leaves with all others.
+
 ```tempra
 enum Light { Red, Yellow, Green }
 
@@ -478,7 +480,7 @@ val greeting = string("Hello, {name}");
 
 A brace that belongs to the text is written twice, as in `"{{"`.
 
-A struct can stand in a text if it says so: `struct Point : Formattable`. It is written with all its fields, or as its own method `format` says.
+A struct, or an enum with data, can stand in a text if it says so: `struct Point : Formattable`. It is written with all its fields, or as its own method `format` says.
 
 ### text-literal
 
@@ -498,6 +500,8 @@ val letter = 'H';
 ### function-syntax
 
 A function begins with the type of its result, followed by its name and the parameters, each with its type in front. There is no word such as `func` for it, and `void` means that there is no result. The short form for a function as a value is `(int32 x) => x * 2`.
+
+Behind a `=>` stands a single value, a call or an assignment: `int32 twice(int32 x) => x * 2;`. There is no `return` in it, and a body in braces has no `=>` in front.
 
 ```tempra
 void count() -> int32 // Error: the type of the result is written before the name
@@ -688,6 +692,33 @@ if (found != null)
 }
 ```
 
+### null-check
+
+`val` in a condition asks whether there is a value, and names it: `if (val user = find(id))`. So the value must be one that can be null. With `??`, there would always be one, and nothing to ask.
+
+```tempra
+?int32 find(str name) { return if (name == "Ada") 36 else null; }
+
+void main()
+{
+    if (val age = find("Ada") ?? 18) // Error: '??' needs parentheses in a condition
+    {
+    }
+}
+```
+
+```tempra
+?int32 find(str name) { return if (name == "Ada") 36 else null; }
+
+void main()
+{
+    if (val age = find("Ada") && age > 18)
+    {
+    }
+    val sure = find("Ada") ?? return;
+}
+```
+
 ### unhandled-error
 
 A function whose result type has a `!` can fail. `try` passes the error on to the caller, which only works in a function that can fail itself. `catch` handles the error where it happens.
@@ -874,6 +905,35 @@ str first(str a, str b) from b
 str first(str a, str b) from a
 {
     return a;
+}
+```
+
+### clone
+
+`clone()` makes a second value that shares nothing with the first one. For a type that declares `Cloneable`, the compiler writes it, if every field can be copied. It cannot know how to do that for a struct with a destructor, which would close the same file twice, or for a raw pointer. And a second `*var` to the same value would let two owners change it.
+
+```tempra
+struct Window
+{
+    int32 handle;
+    ~this() {}
+}
+struct Game : Cloneable // Error: 'Game' cannot get a method 'clone' by itself
+{
+    Window window;
+}
+```
+
+```tempra
+struct Window : Cloneable
+{
+    int32 handle;
+    public Window clone() { return Window { handle = handle + 1 }; } // Opens another one.
+    ~this() {}
+}
+struct Game : Cloneable
+{
+    Window window;
 }
 ```
 
