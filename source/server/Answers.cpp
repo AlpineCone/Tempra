@@ -491,8 +491,8 @@ json::Value Answers::rename(const std::string& path, EditorPosition position, co
             {
                 if (each.severity == Severity::Error && module.file->path() != view.made)
                 {
-                    result.insert(std::format(
-                        "line {} of '{}' has an error: {}", module.file->lineColumn(each.range.begin).line, module.name, each.shownMessage()));
+                    result.insert(std::format("line {} of '{}' has an error: {}", module.file->lineColumn(each.range.begin).line,
+                        module.name, each.shownMessage()));
                 }
             }
         }

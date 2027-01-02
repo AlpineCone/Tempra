@@ -768,7 +768,8 @@ bool chooseVersion(Update& update, std::map<std::string, Versions>& known)
     const Version* const highest = versions->second.newest(now->prefix);
     if (highest->numbers[0] != now->numbers[0])
     {
-        std::cout << std::format("There is also version {0} of '{1}', which may need changes in your code. Write 'tempra update {1} {0}' to get it.\n",
+        std::cout << std::format(
+            "There is also version {0} of '{1}', which may need changes in your code. Write 'tempra update {1} {0}' to get it.\n",
             highest->name, package.name);
     }
     return true;
@@ -1078,7 +1079,8 @@ int updatePackages(const std::vector<std::string>& given)
         }
         if (updates.empty())
         {
-            std::cout << (project->packages.empty() ? "The project uses no packages.\n" : "No package has an 'address' in 'project.tempra'.\n");
+            std::cout << (project->packages.empty() ? "The project uses no packages.\n"
+                                                    : "No package has an 'address' in 'project.tempra'.\n");
             return 0;
         }
     }

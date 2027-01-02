@@ -1237,7 +1237,8 @@ private:
         if (!at(TokenKind::Range) && !at(TokenKind::RangeInclusive))
         {
             const std::string_view list = file.text({tokens[word + 1].range.begin, tokens[std::max(position, word + 2) - 1].range.end});
-            errorExpected("'..' or '..='", std::format("'in' checks whether a value is in a range. For a list, write '{}.contains(...)'", list));
+            errorExpected(
+                "'..' or '..='", std::format("'in' checks whether a value is in a range. For a list, write '{}.contains(...)'", list));
             node->high = errorNode();
             return finish(node, first);
         }

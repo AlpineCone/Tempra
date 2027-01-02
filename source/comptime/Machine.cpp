@@ -71,8 +71,8 @@ void Machine::fail(std::string problem)
             break;
         }
         const LineColumn place = function->file->lineColumn(frame.here.begin);
-        outcome.trace += std::format(
-            "{}{}:{}:{} in '{}'", count == 1 ? "this happens at " : ", called at ", function->file->path(), place.line, place.column, function->name);
+        outcome.trace += std::format("{}{}:{}:{} in '{}'", count == 1 ? "this happens at " : ", called at ", function->file->path(),
+            place.line, place.column, function->name);
     }
     stop(Evaluation::Status::Failed);
 }

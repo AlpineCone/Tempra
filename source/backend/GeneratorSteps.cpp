@@ -1123,9 +1123,8 @@ void Generator::trap(std::string_view problem, const TrapNumbers& numbers)
     // To keep the numbers for this can cost optimized code some of its speed.
     if (numbers.first != nullptr && file != nullptr && options.optimization == Optimization::None)
     {
-        const std::string start =
-            std::format("{}:{}:{}: The program stopped: {} ({} ", path, place.line, place.column,
-                std::string_view(message).substr(0, message.size() - 1), numbers.firstName);
+        const std::string start = std::format("{}:{}:{}: The program stopped: {} ({} ", path, place.line, place.column,
+            std::string_view(message).substr(0, message.size() - 1), numbers.firstName);
         const std::string between = std::format(", {} ", numbers.secondName);
         llvm::Type* wide = builder.getInt64Ty();
         builder

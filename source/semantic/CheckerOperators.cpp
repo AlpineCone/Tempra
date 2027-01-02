@@ -255,7 +255,7 @@ const Type* Checker::impliedType(const ImpliedType& node, const Type* wanted)
     {
         const bool isMade = wanted->isOwned() && wanted->is(TypeKind::Pointer);
         errorWithHint(range, std::format("expected {}, but this creates a value, not a pointer", quoted(wanted)),
-            isMade ? "write 'new' in front of the '.'"
+            isMade                  ? "write 'new' in front of the '.'"
                 : wanted->isOwned() ? "write 'new' and the name of a type that implements this interface"
                                     : "store the value in a variable first, and pass '&' and its name")
             .explain("type-mismatch");

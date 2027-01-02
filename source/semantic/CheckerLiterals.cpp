@@ -187,7 +187,8 @@ Expr* Checker::checkMap(const ArrayLiteral& node, const Type* type)
     const SourceRange range = rangeOf(&node);
     if (node.keys.empty() && !node.elements.empty())
     {
-        errorWithHint(rangeOf(node.elements[0]), "a map needs a value for each key", "write a ':' and the value after the key, as in '[\"Ada\": 36]'")
+        errorWithHint(
+            rangeOf(node.elements[0]), "a map needs a value for each key", "write a ':' and the value after the key, as in '[\"Ada\": 36]'")
             .explain("type-mismatch");
         return errorExpr(range);
     }

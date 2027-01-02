@@ -869,8 +869,8 @@ private:
                     isFromOutside ? std::format("{} may point to something that ends before the variables of this short function", name)
                                   : std::format("{} cannot be kept here, because this method belongs to an interface", name),
                     "store a copy instead")
-                    .note(
-                        "{}", isFromOutside ? "" : "code that calls the method through the interface cannot know that the object keeps a pointer")
+                    .note("{}",
+                        isFromOutside ? "" : "code that calls the method through the interface cannot know that the object keeps a pointer")
                     .explain("dangling-pointer");
                 return;
             }

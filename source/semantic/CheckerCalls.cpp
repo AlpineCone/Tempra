@@ -1339,7 +1339,8 @@ Expr* Checker::passArgument(const Node* node, Expr* value, const Type* type, Pas
     }
     if (changed == nullptr && node != nullptr)
     {
-        errorWithHint(value->range, "this call can change the argument, so the argument needs 'var'", "write 'var' before the argument to allow that")
+        errorWithHint(
+            value->range, "this call can change the argument, so the argument needs 'var'", "write 'var' before the argument to allow that")
             .note("'var' at the call shows every reader that the variable can be different afterwards")
             .explain("mutable-argument");
         return errorExpr(value->range);
