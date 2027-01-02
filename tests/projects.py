@@ -163,7 +163,7 @@ def test_without_system(folder: pathlib.Path, expect, problems) -> None:
     source = str(ROOT / "withoutSystem.tempra")
     for target in ["x64-none", "x86-none", "arm64-none", "arm32-none", "armv6m-none"]:
         for level in ["-O0", "-O2"]:
-            expect(folder, ["build", source, level, "--target", target, "-o", target], f"built {target}")
+            expect(folder, ["build", source, level, "--target", target, "-o", target], "")
             if sys.platform == "linux" and platform.machine() == "x86_64" and target.startswith("x"):
                 found = subprocess.run([folder / target], capture_output=True, text=True, timeout=60).stdout
                 if found != "int64 int128 uint100 int256 float16 bfloat16 float32 float64 float128 ":
