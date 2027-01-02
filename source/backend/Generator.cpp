@@ -231,7 +231,7 @@ llvm::Type* Generator::carrier(const Type* type, bool isInC)
 Generator::Signature Generator::signatureOf(const Function& function)
 {
     const bool isInC = function.isExtern || function.isExported;
-    Signature result{function.result, {}, function.isVariadic, isInC};
+    Signature result{function.result, {}, function.isVariadic, isInC, function.type != nullptr && function.type->isOfWindows};
     if (!function.captures.empty())
     {
         result.parameters.push_back(nullptr);
@@ -259,7 +259,7 @@ Generator::Signature Generator::signatureOf(const Function& function)
 
 Generator::Signature Generator::signatureOf(const Type* function)
 {
-    Signature result{function->element, {}, false, function->isRaw()};
+    Signature result{function->element, {}, false, function->isRaw(), function->isRaw() && function->isOfWindows};
     if (!function->isRaw())
     {
         result.parameters.push_back(nullptr);
@@ -379,6 +379,7 @@ llvm::Function* Generator::declare(const Function& function)
     if (isInC)
     {
         made->setAttributes(attributesInC(signature, isIndirect(signature.result, true) ? 1 : 0));
+        made->setCallingConv(signature.isOfWindows ? llvm::CallingConv::X86_StdCall : llvm::CallingConv::C);
     }
     if (function.result->is(TypeKind::Never))
     {

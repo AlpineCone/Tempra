@@ -9,6 +9,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace tempra
@@ -547,6 +548,7 @@ struct TargetNames
     bool checksOverflow = true;
     bool isAndroid = false;
     bool isProgram = true;
+    bool isThumb = false; ///< Whether an ARM32 uses its short instructions.
 };
 
 /// Everything that code generation needs from all modules.
@@ -554,6 +556,8 @@ struct Program
 {
     const SourceFile* file = nullptr; ///< The first one.
     TargetNames target;
+    /// The functions of Windows that are called in a way of their own. Only for x86 with 32 bits.
+    std::set<std::string, std::less<>> windowsNames;
     /// Where the stack of the checker starts, and how much of it may be used.
     uintptr_t stackStart = 0;
     uintptr_t stackSize = 0;

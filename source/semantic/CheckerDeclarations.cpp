@@ -820,6 +820,18 @@ uint64_t Checker::wantedAlignment(const Modifiers& modifiers)
     return 1;
 }
 
+const Type* Checker::calledByWindows(const Type* type)
+{
+    if (type->is(TypeKind::Optional))
+    {
+        return types.optional(calledByWindows(type->element));
+    }
+    return type->is(TypeKind::Function) && type->isRaw()
+        ? types.function(type->element, {type->parameters.begin(), type->parameters.end()}, {type->modes.begin(), type->modes.end()},
+              type->ownership, true)
+        : type;
+}
+
 bool Checker::isFinite(const Type* type, const Node* node)
 {
     while (type->is(TypeKind::Array) || type->is(TypeKind::Optional) || type->is(TypeKind::Result))
@@ -927,7 +939,16 @@ void Checker::resolveSignature(Function& function)
     function.signature = State::Done;
     if (!function.infersErrors)
     {
-        function.type = types.function(function.result, parameterTypes, modes);
+        const bool isOfWindows = function.isExtern && !function.isVariadic && program.windowsNames.contains(function.linkName);
+        if (isOfWindows)
+        {
+            // What it calls is called in the same way.
+            for (size_t i = 0; i < parameterTypes.size(); ++i)
+            {
+                function.parameters[i]->type = parameterTypes[i] = calledByWindows(parameterTypes[i]);
+            }
+        }
+        function.type = types.function(function.result, parameterTypes, modes, Ownership::Borrowed, isOfWindows);
     }
     if (function.isExtern || function.isExported)
     {

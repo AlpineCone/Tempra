@@ -24,7 +24,7 @@ namespace
 {
 
 /// The code with its operands as LLVM writes them.
-std::string assemblyText(const Stmt& stmt, const std::vector<size_t>& numbers, bool isX86)
+std::string assemblyText(const Stmt& stmt, const std::vector<size_t>& numbers, bool isArm64)
 {
     std::string text;
     for (size_t at = 0; at < stmt.code.size(); ++at)
@@ -37,8 +37,8 @@ std::string assemblyText(const Stmt& stmt, const std::vector<size_t>& numbers, b
             continue;
         }
         const Type* type = stmt.operands[found->operand].value->type;
-        // ARM has several names for a register, one for each size.
-        const bool isWhole = isX86 || type->is(TypeKind::Vector) || type->is(TypeKind::Pointer) || type->isNullable();
+        // ARM64 has several names for a register, one for each size.
+        const bool isWhole = !isArm64 || type->is(TypeKind::Vector) || type->is(TypeKind::Pointer) || type->isNullable();
         const char natural = isWhole              ? '\0'
             : type->is(TypeKind::Float)           ? (type->bits == 16 && !type->isBrain         ? 'h'
                                                             : type->bits == 32 || type->isBrain ? 's'
@@ -137,7 +137,7 @@ void Generator::assembly(const Stmt& stmt, const std::vector<Operand>& operands,
     }
     llvm::Type* result = results.empty() ? builder.getVoidTy() : results.size() == 1 ? results[0] : llvm::StructType::get(context, results);
     llvm::InlineAsm* instructions = llvm::InlineAsm::get(llvm::FunctionType::get(result, parameters, false),
-        assemblyText(stmt, numbers, isX86), constraints, true, false, isX86 ? llvm::InlineAsm::AD_Intel : llvm::InlineAsm::AD_ATT);
+        assemblyText(stmt, numbers, module->getTargetTriple().isAArch64()), constraints, true, false, isX86 ? llvm::InlineAsm::AD_Intel : llvm::InlineAsm::AD_ATT);
     setLocation(stmt.range);
     llvm::CallInst* call = builder.CreateCall(instructions, arguments);
     // Errors in the code come up when the object file is written.

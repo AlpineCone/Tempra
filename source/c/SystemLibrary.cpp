@@ -657,6 +657,31 @@ bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::str
         });
 }
 
+std::set<std::string, std::less<>> windowsFunctions(const std::vector<std::string>& libraries)
+{
+    std::set<std::string, std::less<>> found;
+    for (const auto& [path, text] : windowsFiles())
+    {
+        llvm::StringRef name(path);
+        if (!name.consume_front("names/i386/") || !name.consume_back(".def") || !llvm::is_contained(libraries, name))
+        {
+            continue;
+        }
+        llvm::SmallVector<llvm::StringRef> lines;
+        text.split(lines, '\n', -1, false);
+        for (const llvm::StringRef line : lines)
+        {
+            // Such as `Beep@8`. A number behind a space is only another name.
+            const auto [function, size] = line.substr(0, line.find_first_of(" \t")).split('@');
+            if (!function.empty() && !size.empty())
+            {
+                found.insert(function.str());
+            }
+        }
+    }
+    return found;
+}
+
 bool findNumberLibrary(const llvm::Triple& given, std::string& path, std::string& problem)
 {
     llvm::Triple triple = given;

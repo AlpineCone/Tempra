@@ -213,11 +213,11 @@ void CallWriter::addCall(std::string_view name, const Type* function, std::span<
     const bool viaMemory = hasRulesInC(result);
     const std::string type = nameOf(result);
     const bool isEmpty = isNothing(result);
-    written += std::format("{} {}({}) {{ {}(({} (*)({}))function)({}); }}\n", viaMemory ? "void" : type, name, parameters,
+    written += std::format("{} {}({}) {{ {}(({} ({}*)({}))function)({}); }}\n", viaMemory ? "void" : type, name, parameters,
         viaMemory     ? "*result = "
             : isEmpty ? ""
                       : "return ",
-        type, types, arguments);
+        type, function->isOfWindows ? "__attribute__((stdcall)) " : "", types, arguments);
 }
 
 void CallWriter::addFunction(std::string_view name, const Type* function, std::string_view body)

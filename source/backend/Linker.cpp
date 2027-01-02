@@ -277,7 +277,7 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     }
     std::vector<std::string> libraries = options.libraries;
     std::erase_if(libraries, isPartOfGlibc); // Those are all in the one library of Windows.
-    libraries.insert(libraries.end(), {"kernel32", "user32", "advapi32", "shell32", "ntdll", "bcrypt"});
+    libraries.insert(libraries.end(), std::begin(WindowsLibraries), std::end(WindowsLibraries));
     for (const char* part : {"conio", "convert", "environment", "filesystem", "heap", "locale", "math", "multibyte", "private", "process",
              "runtime", "stdio", "string", "time", "utility"})
     {

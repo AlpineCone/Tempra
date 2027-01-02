@@ -65,3 +65,10 @@ Float128 __tempra_remainder128(Float128 a, Float128 b) {
     }
     return x.value;
 }
+
+#ifdef __ARM_EABI__
+// Tables for exceptions name these, and only the library of C++ has real ones, which come first.
+__attribute__((weak)) void __aeabi_unwind_cpp_pr0(void) {}
+__attribute__((weak)) void __aeabi_unwind_cpp_pr1(void) {}
+__attribute__((weak)) void __aeabi_unwind_cpp_pr2(void) {}
+#endif

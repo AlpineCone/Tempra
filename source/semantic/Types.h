@@ -62,6 +62,7 @@ struct Type
     uint64_t length = 0; ///< Array and Vector.
     std::span<const Type* const> parameters{}; ///< Function.
     std::span<const PassMode> modes{}; ///< Function: one for each parameter.
+    bool isOfWindows = false; ///< Function: called as most functions of Windows are on x86, where C has another way.
     StructInfo* structure = nullptr; ///< Struct.
     EnumInfo* enumeration = nullptr; ///< Enum.
     const Type* failure = nullptr; ///< Result: the enum of its errors.
@@ -142,7 +143,7 @@ public:
     const Type* vector(const Type* element, uint64_t length);
     const Type* optional(const Type* value);
     const Type* function(const Type* result, const std::vector<const Type*>& parameters, const std::vector<PassMode>& modes,
-        Ownership ownership = Ownership::Borrowed);
+        Ownership ownership = Ownership::Borrowed, bool isOfWindows = false);
     const Type* result(const Type* value, const Type* failure);
     /// Every call makes a new type, because these are told apart by name.
     const Type* structure(std::string_view name, StructInfo* info);
@@ -159,7 +160,7 @@ private:
     mutable std::map<std::string_view, const Type*> builtins;
     using Key = std::tuple<TypeKind, bool, Ownership, const Type*, uint64_t>;
     std::map<Key, const Type*> compound;
-    std::map<std::tuple<const Type*, std::vector<const Type*>, std::vector<PassMode>, Ownership>, const Type*> functions;
+    std::map<std::tuple<const Type*, std::vector<const Type*>, std::vector<PassMode>, Ownership, bool>, const Type*> functions;
     std::map<std::pair<const Type*, const Type*>, const Type*> results;
 
     const Type* builtin(std::string_view name, Type type) const;

@@ -58,7 +58,7 @@ def runTests(compiler: str, path: pathlib.Path, level: str, text: str) -> list[s
     problems = []
     if done.stdout.strip() != wanted:
         problems.append(f"{path.name} {level}: '{done.stdout.strip()}' and not '{wanted}'\n{done.stderr}")
-    elif [line.rstrip() for line in done.stderr.splitlines()] != [line.removeprefix("//").strip(" ") if line == "//" else line.removeprefix("// ") for line in reports.splitlines()]:
+    elif [line.rstrip() for line in done.stderr.splitlines() if not line.startswith("qemu: ")] != [line.removeprefix("//").strip(" ") if line == "//" else line.removeprefix("// ") for line in reports.splitlines()]:
         problems.append(f"{path.name} {level}: reports something else\n{done.stderr}")
     return problems
 

@@ -79,7 +79,12 @@ static void make(Item *item, unsigned *state) {
 #endif
     } else {
         item->start = malloc(item->size);
-        if ((uintptr_t)item->start % 16 != 0) {
+#if defined(_WIN32) && !defined(_WIN64)
+        const size_t usual = 8;
+#else
+        const size_t usual = 16;
+#endif
+        if ((uintptr_t)item->start % usual != 0) {
             stop("the usual alignment");
         }
     }

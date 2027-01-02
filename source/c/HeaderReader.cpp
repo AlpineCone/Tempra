@@ -297,7 +297,8 @@ const Type* HeaderReader::mapFunction(const clang::FunctionType& function, std::
     std::vector<const Type*> parameters;
     // Without a name for a struct, Clang cannot help with a call.
     const auto isPassed = [](const Type* type) { return type != nullptr && (!isAggregate(type) || existsInC(type)); };
-    bool isPlain = isPassed(result) && function.getCallConv() == clang::CC_C;
+    const bool isOfWindows = function.getCallConv() == clang::CC_X86StdCall;
+    bool isPlain = isPassed(result) && (function.getCallConv() == clang::CC_C || isOfWindows);
     if (const auto* full = llvm::dyn_cast<clang::FunctionProtoType>(&function))
     {
         isPlain &= !full->isVariadic();
@@ -313,7 +314,7 @@ const Type* HeaderReader::mapFunction(const clang::FunctionType& function, std::
         problem = "function pointers with '...', unnamed structs or unknown types are not supported yet";
         return nullptr;
     }
-    return types.function(result, parameters, std::vector(parameters.size(), PassMode::Read), Ownership::Raw);
+    return types.function(result, parameters, std::vector(parameters.size(), PassMode::Read), Ownership::Raw, isOfWindows);
 }
 
 StructInfo& HeaderReader::structOf(const clang::RecordDecl& declaration)
@@ -583,7 +584,8 @@ CSymbol HeaderReader::makeFunction(const clang::FunctionDecl& function)
     {
         return {.problem = "it reserves memory in the function that calls it, which works only in C"};
     }
-    if (function.getType()->castAs<clang::FunctionType>()->getCallConv() != clang::CC_C)
+    const clang::CallingConv convention = function.getType()->castAs<clang::FunctionType>()->getCallConv();
+    if (convention != clang::CC_C && convention != clang::CC_X86StdCall)
     {
         return {.problem = "it has a calling convention that is not supported yet"};
     }
@@ -629,7 +631,8 @@ CSymbol HeaderReader::makeFunction(const clang::FunctionDecl& function)
     made.signature = made.check = State::Done;
     made.parameters = std::move(parameters);
     made.defaults.resize(parameterTypes.size());
-    made.type = types.function(result, parameterTypes, std::vector(parameterTypes.size(), PassMode::Read));
+    made.type = types.function(result, parameterTypes, std::vector(parameterTypes.size(), PassMode::Read), Ownership::Borrowed,
+        convention == clang::CC_X86StdCall && !needsBridge);
     made.isExtern = true;
     made.isVariadic = function.isVariadic();
     made.isResultOptional = !function.hasAttr<clang::WarnUnusedResultAttr>();

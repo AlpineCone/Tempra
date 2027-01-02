@@ -264,6 +264,12 @@ bool readProgram(const Options& options, const FileReader& read, Analysis& analy
         // C has this rule there, and a struct of C can be anywhere in a program.
         analysis.program.types.alignmentOfEight = triple.isX86() && !triple.isOSWindows() ? 4 : 8;
     }
+    if (triple.isOSWindows() && triple.isX86() && triple.isArch32Bit())
+    {
+        std::vector<std::string> libraries = analysis.options.libraries;
+        libraries.insert(libraries.end(), std::begin(WindowsLibraries), std::end(WindowsLibraries));
+        analysis.program.windowsNames = windowsFunctions(libraries);
+    }
     analysis.program.target = namesOf(analysis.options.target, triple);
     analysis.headers = std::make_unique<Headers>(cOptions(analysis.options), analysis.program);
     return true;

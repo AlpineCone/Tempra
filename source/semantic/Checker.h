@@ -685,6 +685,8 @@ private:
     uint64_t wantedAlignment(const Modifiers& modifiers);
     /// Makes sure that the size of a struct used by value is known, or reports
     /// that it cannot be.
+    /// Makes a raw function, or a type that may hold one, into one that Windows calls.
+    const Type* calledByWindows(const Type* type);
     bool isFinite(const Type* type, const Node* node);
     void checkFieldDefaults(StructInfo& info);
     void resolveSignature(Function& function);

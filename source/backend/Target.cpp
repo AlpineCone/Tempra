@@ -119,6 +119,7 @@ TargetNames namesOf(const TargetOptions& options, const llvm::Triple& triple)
     names.checksOverflow = options.checksOverflow;
     names.isAndroid = triple.isAndroid();
     names.isProgram = options.kind == OutputKind::Executable;
+    names.isThumb = triple.isThumb();
     return names;
 }
 

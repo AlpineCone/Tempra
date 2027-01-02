@@ -2,6 +2,8 @@
 
 #include <llvm/ADT/StringRef.h>
 
+#include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -38,6 +40,12 @@ std::string glibcName(llvm::StringRef library, const llvm::Triple& triple);
 
 /// Whether the compiler knows what is in this library for programs that use glibc.
 bool isPartOfGlibc(llvm::StringRef library);
+
+/// The parts of Windows that every program is linked with, besides its library of C.
+constexpr const char* WindowsLibraries[] = {"kernel32", "user32", "advapi32", "shell32", "ntdll", "bcrypt"};
+
+/// The functions in these parts of Windows that take their parameters in a way of their own on x86 with 32 bits.
+std::set<std::string, std::less<>> windowsFunctions(const std::vector<std::string>& libraries);
 
 /// Finds the static library with the functions for numbers that the processor cannot handle by itself, or
 /// makes it. It is for programs that are linked with nothing else that has them.
