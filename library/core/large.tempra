@@ -1,0 +1,224 @@
+// Texts for numbers that are larger than those of a processor: whole ones with more than 128
+// bits, and others with more than 64. Only programs with such numbers get this code.
+
+/// A whole number of any size, to write it.
+struct LargeWhole<I : Integer> : Formattable
+{
+    ?I number;
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        val value = number ?? return writePadded(writer, "null", options, .Left);
+        comptime val bits = typeInfo<I>().bits;
+        // The size without the sign, with the lowest digit first.
+        var [(bits + 31) / 32]uint32 words = [0; (bits + 31) / 32];
+        val size = if (value < 0) 0 -% value else value;
+        for (i in 0..words.length)
+        {
+            words[i] = truncate<uint32>(size >> cast<uint32>(i * 32));
+        }
+        if (bits % 32 != 0)
+        {
+            words[words.length - 1] &= (cast<uint32>(1) << (bits % 32)) - 1;
+        }
+        // Each step gives as many digits as fit in 32 bits.
+        uint32 radix = switch (options.notation)
+        {
+            .Hexadecimal => 16,
+            .Binary => 2,
+            else => 10,
+        };
+        uint32 stepDigits = switch (options.notation)
+        {
+            .Hexadecimal => 7,
+            .Binary => 31,
+            else => 9,
+        };
+        var uint32 step = 1;
+        for (_ in 0..stepDigits)
+        {
+            step *= radix;
+        }
+        // The digits come from the end.
+        var letters = unsafe uninitialized<[bits + 40]char8>();
+        var first = letters.length;
+        var isLast = false;
+        while (!isLast)
+        {
+            var uint64 rest = 0;
+            isLast = true;
+            for (i in 0..words.length)
+            {
+                val place = words.length - 1 - i;
+                rest = rest << 32 | words[place];
+                words[place] = cast<uint32>(rest / step);
+                rest %= step;
+                isLast &= words[place] == 0;
+            }
+            for (_ in 0..stepDigits)
+            {
+                val digit = cast<uint32>(rest % radix);
+                first -= 1;
+                letters[first] = cast<char8>(if (digit < 10) digit + 48 else digit + 87);
+                rest /= radix;
+            }
+        }
+        while (first + 1 < letters.length && letters[first] == '0')
+        {
+            first += 1;
+        }
+        if (value < 0)
+        {
+            first -= 1;
+            letters[first] = '-';
+        }
+        writePadded(writer, letters[first..], options, .Right);
+    }
+}
+
+LargeWhole<I> largeWhole<I : Integer>(?I number)
+{
+    return LargeWhole<I> { number = number };
+}
+
+/// A number with a fraction, to write it. The rest is what the type has that it came from.
+struct LargeReal : Formattable
+{
+    ?float128 number;
+    int32 mantissaDigits;
+    int32 lowestExponent;
+
+    public void format(*var TextWriter writer, FormatOptions options)
+    {
+        val value = number ?? return writePadded(writer, "null", options, .Left);
+        if (value - value != 0)
+        {
+            var wordOptions = options;
+            wordOptions.alignment = if (options.alignment == .Zeros) .Right else options.alignment;
+            writePadded(writer, if (value != value) "nan" else if (value < 0) "-inf" else "inf", wordOptions, .Right);
+            return;
+        }
+        var text = NumberText<5780> {};
+        val bits = unsafe bitCast<uint128>(value);
+        if (bits >> 127 != 0)
+        {
+            text.addLetter('-');
+        }
+        val binary = BinaryNumber<uint128>.fromBits(bits & ~(cast<uint128>(1) << 127), 112, mantissaDigits, lowestExponent);
+        val isScientific = options.notation == .Scientific;
+        val precision = options.precision;
+        val decimal = if (precision < 0) shortestLargeDecimal(binary)
+            else toDecimal<530, 5750>(binary, if (isScientific) Rounding.SignificantDigits(precision + 1) else Rounding.DecimalPlaces(precision));
+        if (isScientific || (precision < 0 && decimal.digitCount > 0 && (decimal.pointPosition < -3 || decimal.pointPosition > 16)))
+        {
+            addWithExponent(var text, decimal, precision);
+        }
+        else
+        {
+            val places = if (precision >= 0) precision else max(1, cast<int32>(decimal.digitCount) - decimal.pointPosition);
+            addWithoutExponent(var text, decimal, places);
+        }
+        writePadded(writer, text.writtenText(), options, .Right);
+    }
+}
+
+LargeReal largeReal<R : Real>(?R number)
+{
+    val fractionBits = cast<int32>(typeInfo<R>().fractionBits);
+    val largestPower = (1 << (cast<int32>(typeInfo<R>().bits) - fractionBits - 2)) - 1;
+    ?float128 large = if (number == null) null else cast<float128>(number);
+    return LargeReal { number = large, mantissaDigits = fractionBits + 1, lowestExponent = 1 - largestPower - fractionBits };
+}
+
+/// The shortest decimal number that is closer to this one than to its neighbours. This is the
+/// algorithm of Steele and White, which works with whole numbers of any size.
+DecimalNumber<5750> shortestLargeDecimal(BinaryNumber<uint128> number)
+{
+    var result = DecimalNumber<5750> {};
+    if (number.mantissa == 0)
+    {
+        return result;
+    }
+    // The number is rest / one, and half of the way to its neighbours is below / one and above / one.
+    val isCloser = number.isSmallerNeighbourCloser;
+    val upShift = max(number.exponent, 0);
+    var rest = LargeInteger<530>.fromInteger(number.mantissa);
+    var one = LargeInteger<530>.fromInteger(cast<uint32>(1));
+    var below = one;
+    rest.shiftLeft(upShift + (if (isCloser) 2 else 1));
+    one.shiftLeft(upShift - number.exponent + (if (isCloser) 2 else 1));
+    below.shiftLeft(upShift);
+    var above = below;
+    if (isCloser)
+    {
+        above.shiftLeft(1);
+    }
+    // At most one too small.
+    val scaled = (number.exponent + number.mantissaLength() - 1) * 30103;
+    result.pointPosition = (if (scaled >= 0) scaled / 100000 else -((99999 - scaled) / 100000)) + 1;
+    if (result.pointPosition >= 0)
+    {
+        one.multiplyByPowerOfTen(result.pointPosition);
+    }
+    else
+    {
+        rest.multiplyByPowerOfTen(-result.pointPosition);
+        below.multiplyByPowerOfTen(-result.pointPosition);
+        above.multiplyByPowerOfTen(-result.pointPosition);
+    }
+    // The ends of the range belong to a number whose last binary digit is 0.
+    int32 edge = if (number.mantissa % 2 == 0) 0 else 1;
+    while (rest.compareAfterAdding(above, one) >= edge)
+    {
+        one.multiplyBy(10);
+        result.pointPosition += 1;
+    }
+    while (true)
+    {
+        rest.multiplyBy(10);
+        below.multiplyBy(10);
+        above.multiplyBy(10);
+        val digit = rest.divideBy(one);
+        val isLowerInside = rest.compareWith(below) <= -edge;
+        val isUpperInside = rest.compareAfterAdding(above, one) >= edge;
+        if (isLowerInside || isUpperInside)
+        {
+            val isNearer = rest.compareAfterAdding(rest, one) > 0;
+            result.addDigit(if (isUpperInside && (!isLowerInside || isNearer)) digit + 1 else digit);
+            return result;
+        }
+        result.addDigit(digit);
+    }
+}
+
+/// The nearest number of a type like those of `nearestReal`. Infinite if it is too large.
+float128 largeFromDecimal(DecimalDigits<11600> decimal, int32 mantissaDigits, int32 lowestExponent, int32 highestExponent)
+{
+    val magnitude = cast<int64>(decimal.digitCount) + decimal.exponent;
+    if (decimal.digitCount == 0 || magnitude < -4970)
+    {
+        return 0;
+    }
+    val infinite = unsafe bitCast<float128>(cast<uint128>(0x7FFF) << 112);
+    if (magnitude > 4940)
+    {
+        return infinite;
+    }
+    val nearest = nearestBinary<1730, 11600, uint128>(decimal, mantissaDigits, lowestExponent);
+    if (nearest.exponent > highestExponent)
+    {
+        return infinite;
+    }
+    // The type may have fewer digits than a float128.
+    val smallestExponent = -16494;
+    val one = cast<uint128>(1) << 112;
+    var mantissa = nearest.mantissa;
+    var exponent = nearest.exponent;
+    while (mantissa != 0 && mantissa < one && exponent > smallestExponent)
+    {
+        mantissa <<= 1;
+        exponent -= 1;
+    }
+    return unsafe bitCast<float128>(
+        if (mantissa < one) mantissa else mantissa - one + (cast<uint128>(exponent - smallestExponent + 1) << 112));
+}

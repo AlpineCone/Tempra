@@ -723,10 +723,6 @@ uint32 valueOfDigit(char8 letter)
 
 NumberError!R parseReal<R : Number>(str text)
 {
-    comptime if (sizeOf<R>() > 8)
-    {
-        compileError("reading a 'float128' is not supported yet");
-    }
     val isNegative = text.startsWith("-");
     usize start = if (isNegative || text.startsWith("+")) 1 else 0;
     if (text.length == start)
@@ -747,8 +743,17 @@ NumberError!R parseReal<R : Number>(str text)
     int32 mantissaDigits = fractionBits + 1;
     int32 lowestExponent = 1 - largestPower - fractionBits;
     int32 highestExponent = largestPower - fractionBits;
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        val large = largeFromDecimal(try readDecimal<11600>(text, start), mantissaDigits, lowestExponent, highestExponent);
+        if (large == cast<float128>(infinity))
+        {
+            fail .TooLarge;
+        }
+        return cast<R>(cast<float128>(sign) * large);
+    }
     val size = readShortReal(text[start..], mantissaDigits, lowestExponent, highestExponent)
-        ?? nearestReal(try readDecimal(text, start), mantissaDigits, lowestExponent, highestExponent);
+        ?? nearestReal(try readDecimal<780>(text, start), mantissaDigits, lowestExponent, highestExponent);
     if (size == infinity)
     {
         fail .TooLarge;
@@ -760,16 +765,16 @@ float64 infinity = unsafe bitCast<float64>(0x7FF0_0000_0000_0000);
 
 /// The number DIGITS * 10^exponent. No nearest number depends on more digits than these,
 /// apart from whether there are others that are not 0.
-struct DecimalDigits
+struct DecimalDigits<usize size>
 {
-    [780]uint8 digits = [0; 780];
+    [size]uint8 digits = [0; size];
     usize digitCount = 0;
     int64 exponent = 0;
 }
 
-NumberError!DecimalDigits readDecimal(str text, usize start)
+NumberError!DecimalDigits<size> readDecimal<usize size>(str text, usize start)
 {
-    var result = DecimalDigits {};
+    var result = DecimalDigits<size> {};
     var position = start;
     var hasPoint = false;
     var hasDigit = false;
@@ -853,7 +858,7 @@ NumberError!DecimalDigits readDecimal(str text, usize start)
 
 /// The number of a type whose mantissa has `mantissaDigits` binary digits, and which is
 /// that mantissa * 2^exponent for exponents in the range. A half goes to the even mantissa.
-float64 nearestReal(DecimalDigits decimal, int32 mantissaDigits, int32 lowestExponent, int32 highestExponent)
+float64 nearestReal(DecimalDigits<780> decimal, int32 mantissaDigits, int32 lowestExponent, int32 highestExponent)
 {
     val digitCount = cast<int64>(decimal.digitCount);
     if (digitCount == 0 || digitCount + decimal.exponent < -330)
@@ -864,24 +869,26 @@ float64 nearestReal(DecimalDigits decimal, int32 mantissaDigits, int32 lowestExp
     {
         return infinity;
     }
+    val nearest = nearestBinary<128, 780, uint64>(decimal, mantissaDigits, lowestExponent);
+    return if (nearest.exponent > highestExponent) infinity else timesPowerOfTwo(nearest.mantissa, nearest.exponent);
+}
+
+/// Numbers up to the largest one, with all digits, need `size` * 32 bits.
+BinaryNumber<M> nearestBinary<usize size, usize digitLimit, M : Integer>(
+    DecimalDigits<digitLimit> decimal, int32 mantissaDigits, int32 lowestExponent)
+{
     val exponent = cast<int32>(decimal.exponent);
     // The number is numerator / denominator * 2^power. The quotient gets one binary digit
     // after the other.
-    var numerator = LongInteger {};
-    var denominator = LongInteger {};
+    var numerator = LongInteger<size> {};
+    var denominator = LongInteger<size> {};
     denominator.multiplyAndAdd(1, 1);
     for (digit in decimal.digits[..decimal.digitCount])
     {
         numerator.multiplyAndAdd(10, digit);
     }
-    for (_ in 0..exponent)
-    {
-        numerator.multiplyAndAdd(10, 0);
-    }
-    for (_ in 0..-exponent)
-    {
-        denominator.multiplyAndAdd(10, 0);
-    }
+    numerator.multiplyByPowerOfTen(exponent);
+    denominator.multiplyByPowerOfTen(-exponent);
     // Makes the quotient at least 1 and less than 2.
     var power = numerator.bitLength() - denominator.bitLength();
     if (power > 0)
@@ -901,9 +908,9 @@ float64 nearestReal(DecimalDigits decimal, int32 mantissaDigits, int32 lowestExp
     val wantedDigits = min(mantissaDigits, power - lowestExponent + 1);
     if (wantedDigits < 0)
     {
-        return 0.0;
+        return BinaryNumber<M> { mantissa = 0, exponent = 0, isSmallerNeighbourCloser = false };
     }
-    var uint64 mantissa = 0;
+    var M mantissa = 0;
     for (_ in 0..wantedDigits)
     {
         mantissa <<= 1;
@@ -922,12 +929,12 @@ float64 nearestReal(DecimalDigits decimal, int32 mantissaDigits, int32 lowestExp
         mantissa += 1;
     }
     var lastExponent = power - wantedDigits + 1;
-    if (mantissa == cast<uint64>(1) << mantissaDigits)
+    if (mantissa == cast<M>(1) << cast<uint32>(mantissaDigits))
     {
         mantissa >>= 1;
         lastExponent += 1;
     }
-    return if (lastExponent > highestExponent) infinity else timesPowerOfTwo(mantissa, lastExponent);
+    return BinaryNumber<M> { mantissa = mantissa, exponent = lastExponent, isSmallerNeighbourCloser = false };
 }
 
 /// The result must be exact.
@@ -943,10 +950,10 @@ float64 powerOfTwo(int32 exponent)
     return unsafe bitCast<float64>(cast<uint64>(exponent + 1023) << 52);
 }
 
-/// A whole number with room for 780 decimal digits times 10^330.
-struct LongInteger
+/// A whole number with `size` digits of 32 bits. 128 are room for 780 decimal digits times 10^330.
+struct LongInteger<usize size>
 {
-    [128]uint32 digits = [0; 128]; // The lowest one first.
+    [size]uint32 digits = [0; size]; // The lowest one first.
     usize digitCount = 0; // The digits from there on are 0.
 
     void multiplyAndAdd(uint32 factor, uint32 summand) var
@@ -962,6 +969,19 @@ struct LongInteger
         {
             digits[digitCount] = cast<uint32>(carry);
             digitCount += 1;
+        }
+    }
+
+    /// Does nothing if `tens` is negative.
+    void multiplyByPowerOfTen(int32 tens) var
+    {
+        for (_ in 0..tens / 9)
+        {
+            multiplyAndAdd(1_000_000_000, 0);
+        }
+        for (_ in 0..tens % 9)
+        {
+            multiplyAndAdd(10, 0);
         }
     }
 
@@ -1002,7 +1022,7 @@ struct LongInteger
         return length;
     }
 
-    bool isLessThan(LongInteger other)
+    bool isLessThan(LongInteger<size> other)
     {
         if (digitCount != other.digitCount)
         {
@@ -1021,7 +1041,7 @@ struct LongInteger
     }
 
     /// `other` must not be larger.
-    void subtract(LongInteger other) var
+    void subtract(LongInteger<size> other) var
     {
         var uint64 borrow = 0;
         for (i in 0..digitCount)

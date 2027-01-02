@@ -887,9 +887,9 @@ void writeMany(*var TextWriter writer, str letters, uint32 count)
 
 /// A short text that is put together. The longest number has 309 digits before
 /// the point and 800 after it.
-struct NumberText : TextWriter
+struct NumberText<usize size = 1120> : TextWriter
 {
-    [1120]char8 letters = unsafe uninitialized<[1120]char8>(); // Nobody reads more than was written.
+    [size]char8 letters = unsafe uninitialized<[size]char8>(); // Nobody reads more than was written.
     usize usedLength = 0;
 
     /// Keeps a text for the end, when its width is known.
@@ -1022,18 +1022,20 @@ void writeInteger(*var TextWriter writer, bool isNegative, uint128 value, Format
 // Real numbers are written exactly. Without a precision they get as few digits
 // as it takes to tell them from their neighbours, which `shortestDecimal` does.
 
-/// A whole number without an upper limit that matters here.
-struct LargeInteger
+/// A whole number with `size` digits of 32 bits.
+struct LargeInteger<usize size>
 {
-    [40]uint32 digits = [0; 40]; // The lowest one first.
+    [size]uint32 digits = [0; size]; // The lowest one first.
     usize digitCount = 0; // The digits from there on are 0.
 
-    static LargeInteger fromInteger(uint64 value)
+    static LargeInteger<size> fromInteger<M : Integer>(M value)
     {
-        var result = LargeInteger {};
-        result.digits[0] = truncate<uint32>(value);
-        result.digits[1] = truncate<uint32>(value >> 32);
-        result.digitCount = 2;
+        var result = LargeInteger<size> {};
+        result.digitCount = sizeOf<M>() / 4;
+        for (i in 0..result.digitCount)
+        {
+            result.digits[i] = truncate<uint32>(value >> cast<uint32>(i * 32));
+        }
         result.removeLeadingZeros();
         return result;
     }
@@ -1091,7 +1093,7 @@ struct LargeInteger
         }
     }
 
-    void add(LargeInteger other) var
+    void add(LargeInteger<size> other) var
     {
         var uint64 carry = 0;
         val length = if (digitCount > other.digitCount) digitCount else other.digitCount;
@@ -1110,7 +1112,7 @@ struct LargeInteger
     }
 
     /// `other` must not be larger.
-    void subtract(LargeInteger other) var
+    void subtract(LargeInteger<size> other) var
     {
         var uint64 borrow = 0;
         for (i in 0..digitCount)
@@ -1124,7 +1126,7 @@ struct LargeInteger
     }
 
     /// Below zero if this is less than `other`, and above if it is more.
-    int32 compareWith(LargeInteger other)
+    int32 compareWith(LargeInteger<size> other)
     {
         if (digitCount != other.digitCount)
         {
@@ -1142,7 +1144,7 @@ struct LargeInteger
         return 0;
     }
 
-    int32 compareAfterAdding(LargeInteger more, LargeInteger other)
+    int32 compareAfterAdding(LargeInteger<size> more, LargeInteger<size> other)
     {
         var sum = this;
         sum.add(more);
@@ -1150,7 +1152,7 @@ struct LargeInteger
     }
 
     /// Divides by `other`, which leaves the rest. The result must be below 10.
-    uint8 divideBy(LargeInteger other) var
+    uint8 divideBy(LargeInteger<size> other) var
     {
         var uint8 result = 0;
         while (compareWith(other) >= 0)
@@ -1163,18 +1165,18 @@ struct LargeInteger
 }
 
 /// The number 0.DIGITS * 10^pointPosition.
-struct DecimalNumber
+struct DecimalNumber<usize size = 801>
 {
-    [801]uint8 digits = unsafe uninitialized<[801]uint8>(); // Only the first `digitCount` are read.
+    [size]uint8 digits = unsafe uninitialized<[size]uint8>(); // Only the first `digitCount` are read.
     usize digitCount = 0;
     int32 pointPosition = 0;
 
     /// digits * 10^exponent
-    static DecimalNumber fromInteger(uint64 digits, int32 exponent)
+    static DecimalNumber<size> fromInteger(uint64 digits, int32 exponent)
     {
         var text = NumberText {};
         text.addNumber(digits, 1);
-        var result = DecimalNumber {};
+        var result = DecimalNumber<size> {};
         for (letter in text.writtenText())
         {
             result.addDigit(letter - '0');
@@ -1217,27 +1219,30 @@ struct DecimalNumber
     }
 }
 
-/// A real number as mantissa * 2^exponent. `mantissaDigits` and `lowestExponent` are what its type has.
-struct BinaryNumber
+/// A real number as mantissa * 2^exponent.
+struct BinaryNumber<M : Integer = uint64>
 {
-    uint64 mantissa;
+    M mantissa;
     int32 exponent;
     bool isSmallerNeighbourCloser; // Whether the next smaller number is only half as far away.
 
-    static BinaryNumber fromReal(float64 value, int32 mantissaDigits, int32 lowestExponent)
+    /// Takes the bits of a number without its sign. Its type has `fractionBits`, and there are
+    /// fewer in the type that it came from.
+    static BinaryNumber<M> fromBits(M bits, uint32 fractionBits, int32 mantissaDigits, int32 lowestExponent)
     {
-        val bits = unsafe bitCast<uint64>(value);
-        val storedExponent = cast<int32>(bits >> 52 & 0x7FF);
-        val fraction = bits & 0xF_FFFF_FFFF_FFFF;
+        val one = cast<M>(1) << fractionBits;
+        val storedExponent = cast<int32>(bits >> fractionBits);
+        val fraction = bits & (one - 1);
         if (storedExponent == 0 && fraction == 0)
         {
-            return BinaryNumber { mantissa = 0, exponent = 0, isSmallerNeighbourCloser = false };
+            return BinaryNumber<M> { mantissa = 0, exponent = 0, isSmallerNeighbourCloser = false };
         }
+        val smallestPower = 3 - (cast<int32>(1) << (sizeOf<M>() * 8 - 2 - fractionBits)) - cast<int32>(fractionBits) - 1;
         // A type with fewer digits has zeros at the end.
-        uint32 unused = if (storedExponent == 0) 0 else cast<uint32>(53 - mantissaDigits);
-        var digits = (if (storedExponent == 0) fraction else fraction | 1 << 52) >> unused;
-        var power = (if (storedExponent == 0) -1074 else storedExponent - 1075) + cast<int32>(unused);
-        uint64 limit = cast<uint64>(1) << mantissaDigits;
+        uint32 unused = if (storedExponent == 0) 0 else fractionBits + 1 - cast<uint32>(mantissaDigits);
+        var digits = (if (storedExponent == 0) fraction else fraction | one) >> unused;
+        var power = (if (storedExponent == 0) smallestPower else storedExponent - 1 + smallestPower) + cast<int32>(unused);
+        val limit = cast<M>(1) << cast<uint32>(mantissaDigits);
         while (digits >= limit || power < lowestExponent)
         {
             digits >>= 1;
@@ -1249,7 +1254,7 @@ struct BinaryNumber
             power -= 1;
         }
         val isCloser = digits == limit >> 1 && power > lowestExponent;
-        return BinaryNumber { mantissa = digits, exponent = power, isSmallerNeighbourCloser = isCloser };
+        return BinaryNumber<M> { mantissa = digits, exponent = power, isSmallerNeighbourCloser = isCloser };
     }
 
     int32 mantissaLength()
@@ -1272,16 +1277,17 @@ enum Rounding
     DecimalPlaces(int32 count),
 }
 
-DecimalNumber toDecimal(BinaryNumber number, Rounding rounding)
+/// The result has up to `digitLimit` - 1 digits. Numbers up to the largest one need `size` * 32 bits.
+DecimalNumber<digitLimit> toDecimal<usize size, usize digitLimit, M : Integer>(BinaryNumber<M> number, Rounding rounding)
 {
-    var result = DecimalNumber {};
+    var result = DecimalNumber<digitLimit> {};
     if (number.mantissa == 0)
     {
         return result;
     }
     // The number is numerator / denominator * 10^pointPosition.
-    var numerator = LargeInteger.fromInteger(number.mantissa);
-    var denominator = LargeInteger.fromInteger(1);
+    var numerator = LargeInteger<size>.fromInteger(number.mantissa);
+    var denominator = LargeInteger<size>.fromInteger(1);
     val upShift = if (number.exponent > 0) number.exponent else 0;
     numerator.shiftLeft(upShift);
     denominator.shiftLeft(upShift - number.exponent);
@@ -1312,11 +1318,8 @@ DecimalNumber toDecimal(BinaryNumber number, Rounding rounding)
     {
         return result;
     }
-    // There are at most 767 digits that are not 0.
-    if (digitCount > 800)
-    {
-        digitCount = 800;
-    }
+    // A float64 has at most 767 digits that are not 0.
+    digitCount = min(digitCount, cast<int32>(digitLimit) - 1);
     for (_ in 0..digitCount)
     {
         numerator.multiplyBy(10);
@@ -1345,10 +1348,10 @@ void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, int3
     {
         numberText.addLetter('-');
     }
-    val number = BinaryNumber.fromReal(value, mantissaDigits, lowestExponent);
+    val number = BinaryNumber<uint64>.fromBits(bits & ~(cast<uint64>(1) << 63), 52, mantissaDigits, lowestExponent);
     if (options.notation == .Scientific)
     {
-        val decimal = if (options.precision < 0) shortestDecimal(number) else toDecimal(number, .SignificantDigits(options.precision + 1));
+        val decimal = if (options.precision < 0) shortestDecimal(number) else toDecimal<40, 801>(number, .SignificantDigits(options.precision + 1));
         addWithExponent(var numberText, decimal, options.precision);
     }
     else if (options.precision >= 0)
@@ -1365,7 +1368,7 @@ void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, int3
         }
         else
         {
-            val decimal = toDecimal(number, .DecimalPlaces(options.precision));
+            val decimal = toDecimal<40, 801>(number, .DecimalPlaces(options.precision));
             addWithoutExponent(var numberText, decimal, options.precision);
         }
     }
@@ -1385,7 +1388,7 @@ void writeReal(*var TextWriter writer, float64 value, int32 mantissaDigits, int3
     writePadded(writer, numberText.writtenText(), options, .Right);
 }
 
-void addWithoutExponent(var NumberText numberText, DecimalNumber decimal, int32 decimalPlaces)
+void addWithoutExponent<usize size, usize digitLimit>(var NumberText<size> numberText, DecimalNumber<digitLimit> decimal, int32 decimalPlaces)
 {
     if (decimal.pointPosition <= 0)
     {
@@ -1405,7 +1408,7 @@ void addWithoutExponent(var NumberText numberText, DecimalNumber decimal, int32 
     }
 }
 
-void addWithExponent(var NumberText numberText, DecimalNumber decimal, int32 precision)
+void addWithExponent<usize size, usize digitLimit>(var NumberText<size> numberText, DecimalNumber<digitLimit> decimal, int32 precision)
 {
     numberText.addDigit(decimal.digitAt(0));
     val decimalPlaces = if (precision >= 0) precision else cast<int32>(decimal.digitCount) - 1;
@@ -1424,9 +1427,13 @@ void addWithExponent(var NumberText numberText, DecimalNumber decimal, int32 pre
     {
         power = -power;
     }
+    if (power >= 1000)
+    {
+        numberText.addDigit(cast<uint32>(power / 1000));
+    }
     if (power >= 100)
     {
-        numberText.addDigit(cast<uint32>(power / 100));
+        numberText.addDigit(cast<uint32>(power / 100 % 10));
     }
     numberText.addDigit(cast<uint32>(power / 10 % 10));
     numberText.addDigit(cast<uint32>(power % 10));

@@ -17,7 +17,8 @@
 // ```
 //
 // Most of these are called on a number, as if they were its methods. They work for every type
-// with a fraction, and give the same type.
+// with a fraction, and give the same type. Types with more than 64 bits are calculated with the
+// precision of a `float128`, apart from the last digits. Only angles beyond 10^40 have less.
 
 extern "C"
 {
@@ -97,132 +98,220 @@ public bool isFinite<R : Real>(this R value)
 /// The square root.
 public R sqrt<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeSqrt(cast<float128>(value)));
+    }
     return cast<R>(unsafe sqrtInC(cast<float64>(value)));
 }
 
 /// The cube root.
 public R cbrt<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeCbrt(cast<float128>(value)));
+    }
     return cast<R>(unsafe cbrtInC(cast<float64>(value)));
 }
 
 /// `e` to the power of the value.
 public R exp<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeExp(cast<float128>(value)));
+    }
     return cast<R>(unsafe expInC(cast<float64>(value)));
 }
 
 /// The natural logarithm.
 public R log<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeLog(cast<float128>(value)));
+    }
     return cast<R>(unsafe logInC(cast<float64>(value)));
 }
 
 /// The logarithm to base 2.
 public R log2<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeLog2(cast<float128>(value)));
+    }
     return cast<R>(unsafe log2InC(cast<float64>(value)));
 }
 
 /// The logarithm to base 10.
 public R log10<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeLog10(cast<float128>(value)));
+    }
     return cast<R>(unsafe log10InC(cast<float64>(value)));
 }
 
 /// Of an angle in radians.
 public R sin<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeSin(cast<float128>(value)));
+    }
     return cast<R>(unsafe sinInC(cast<float64>(value)));
 }
 
 /// Of an angle in radians.
 public R cos<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeCos(cast<float128>(value)));
+    }
     return cast<R>(unsafe cosInC(cast<float64>(value)));
 }
 
 /// Of an angle in radians.
 public R tan<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeTan(cast<float128>(value)));
+    }
     return cast<R>(unsafe tanInC(cast<float64>(value)));
 }
 
 /// The angle whose sine this is.
 public R asin<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeAsin(cast<float128>(value)));
+    }
     return cast<R>(unsafe asinInC(cast<float64>(value)));
 }
 
 /// The angle whose cosine this is.
 public R acos<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeAcos(cast<float128>(value)));
+    }
     return cast<R>(unsafe acosInC(cast<float64>(value)));
 }
 
 /// The angle whose tangent this is.
 public R atan<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeAtan(cast<float128>(value)));
+    }
     return cast<R>(unsafe atanInC(cast<float64>(value)));
 }
 
 /// The hyperbolic sine.
 public R sinh<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeSinh(cast<float128>(value)));
+    }
     return cast<R>(unsafe sinhInC(cast<float64>(value)));
 }
 
 /// The hyperbolic cosine.
 public R cosh<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeCosh(cast<float128>(value)));
+    }
     return cast<R>(unsafe coshInC(cast<float64>(value)));
 }
 
 /// The hyperbolic tangent.
 public R tanh<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeTanh(cast<float128>(value)));
+    }
     return cast<R>(unsafe tanhInC(cast<float64>(value)));
 }
 
 /// The whole number below, or the value itself.
 public R floor<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeFloor(cast<float128>(value)));
+    }
     return cast<R>(unsafe floorInC(cast<float64>(value)));
 }
 
 /// The whole number above, or the value itself.
 public R ceil<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeCeil(cast<float128>(value)));
+    }
     return cast<R>(unsafe ceilInC(cast<float64>(value)));
 }
 
 /// The whole number next to it, in the direction of zero.
 public R trunc<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeTrunc(cast<float128>(value)));
+    }
     return cast<R>(unsafe truncInC(cast<float64>(value)));
 }
 
 /// The nearest whole number. A half goes away from zero.
 public R round<R : Real>(this R value)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeRound(cast<float128>(value)));
+    }
     return cast<R>(unsafe roundInC(cast<float64>(value)));
 }
 
 /// `x` to the power of `exponent`.
 public R pow<R : Real>(this R x, R exponent)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largePow(cast<float128>(x), cast<float128>(exponent)));
+    }
     return cast<R>(unsafe powInC(cast<float64>(x), cast<float64>(exponent)));
 }
 
 /// The angle from the positive x axis to the point (x, y), from -pi to pi.
 public R atan2<R : Real>(R y, R x)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeAtan2(cast<float128>(y), cast<float128>(x)));
+    }
     return cast<R>(unsafe atan2InC(cast<float64>(y), cast<float64>(x)));
 }
 
 /// How far the point (x, y) is from zero, without an overflow on the way.
 public R hypot<R : Real>(R x, R y)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return cast<R>(largeHypot(cast<float128>(x), cast<float128>(y)));
+    }
     return cast<R>(unsafe hypotInC(cast<float64>(x), cast<float64>(y)));
 }
 
@@ -235,12 +324,20 @@ public R mix<R : Real>(R start, R end, R share)
 /// Turns an angle in degrees into radians.
 public R radians<R : Real>(this R degrees)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return degrees * cast<R>(largePi / 180);
+    }
     return degrees * cast<R>(pi / 180.0);
 }
 
 /// Turns an angle in radians into degrees.
 public R degrees<R : Real>(this R radians)
 {
+    comptime if (typeInfo<R>().bits > 64)
+    {
+        return radians * cast<R>(180 / largePi);
+    }
     return radians * cast<R>(180.0 / pi);
 }
 
@@ -368,4 +465,460 @@ public uint32 trailingZeros<I : Integer>(this I value)
         done += 64;
     }
     return done + cast<uint32>(unsafe trailingZerosInWord(wordOf(value, done), false));
+}
+
+// --------------------------------------------------------- with more than 64 bits
+
+// C has functions for a `float128` on few systems, so these are for all of them.
+
+float128 largePi = 3.141592653589793238462643383279502884197;
+float128 logarithmOf2 = 0.6931471805599453094172321214581765680755;
+float128 logarithmOf10 = 2.302585092994045684017991454684364207601;
+// Exact parts of that of 2, and of a quarter of a circle. A whole number times one of them is
+// exact as well, if it is not too large.
+[2]float128 logarithmParts =
+    [
+        0.6931471805599453094172321214579818635663,
+        1.947045092380749951587959573333273673873e-31,
+    ];
+[5]float128 quarterParts =
+    [
+        1.570796326794896619230993491285464092044,
+        3.282003542873500542628329155244911524911e-22,
+        2.067032109826398823646908229354315926199e-43,
+        2.782075806168543215572868580749693463310e-64,
+        2.314610580539955925525341764882058770183e-85,
+    ];
+
+/// mantissa * 2^exponent, where the mantissa is at least 1 and less than 2.
+struct Scaled
+{
+    float128 mantissa;
+    int32 exponent;
+
+    /// `value` is finite and more than 0.
+    static Scaled of(float128 value)
+    {
+        var bits = unsafe bitCast<uint128>(value);
+        var place = -16383;
+        if (bits >> 112 == 0)
+        {
+            bits = unsafe bitCast<uint128>(value * powerOfTwo(200)); // It has fewer digits than others.
+            place -= 200;
+        }
+        place += cast<int32>(bits >> 112);
+        val one = cast<uint128>(1) << 112;
+        return Scaled { mantissa = unsafe bitCast<float128>((bits & (one - 1)) + 0x3FFF * one), exponent = place };
+    }
+}
+
+/// For exponents from -16382 to 16383.
+float128 powerOfTwo(int32 exponent)
+{
+    return unsafe bitCast<float128>(cast<uint128>(exponent + 16383) << 112);
+}
+
+float128 timesPowerOfTwo(float128 value, int32 exponent)
+{
+    // Two steps, because the result can be below every power of two with all digits.
+    val first = exponent / 2;
+    return value * powerOfTwo(first) * powerOfTwo(exponent - first);
+}
+
+bool isNegative(float128 value)
+{
+    return unsafe bitCast<uint128>(value) >> 127 != 0;
+}
+
+/// With the sign of another number.
+float128 withSign(float128 value, float128 other)
+{
+    return if (isNegative(value) == isNegative(other)) value else -value;
+}
+
+float128 largeTrunc(float128 value)
+{
+    val bits = unsafe bitCast<uint128>(value);
+    val exponent = cast<int32>(bits >> 112 & 0x7FFF) - 16383;
+    if (exponent >= 112)
+    {
+        return value;
+    }
+    val sign = cast<uint128>(1) << 127;
+    return unsafe bitCast<float128>(bits & (if (exponent < 0) sign else ~cast<uint128>(0) << cast<uint32>(112 - exponent)));
+}
+
+float128 largeFloor(float128 value)
+{
+    val whole = largeTrunc(value);
+    return if (whole > value) whole - 1 else whole;
+}
+
+float128 largeCeil(float128 value)
+{
+    val whole = largeTrunc(value);
+    return if (whole < value) withSign(whole + 1, value) else whole;
+}
+
+float128 largeRound(float128 value)
+{
+    val whole = largeTrunc(value);
+    val rest = value - whole;
+    return if (rest >= 0.5) whole + 1 else if (rest <= -0.5) whole - 1 else whole;
+}
+
+/// Whether the result is the number itself: one that is 0, infinite or not a number.
+bool isSpecial(float128 value)
+{
+    return value == 0 || value - value != 0;
+}
+
+float128 largeSqrt(float128 value)
+{
+    if (value < 0)
+    {
+        return cast<float128>(notANumber);
+    }
+    if (isSpecial(value))
+    {
+        return value;
+    }
+    val scaled = Scaled.of(value);
+    val isOdd = scaled.exponent & 1 != 0;
+    val rest = if (isOdd) scaled.mantissa * 2 else scaled.mantissa;
+    // Each step doubles the digits that are right.
+    var root = cast<float128>(unsafe sqrtInC(cast<float64>(rest)));
+    for (_ in 0..2)
+    {
+        root += (rest - root * root) / (root * 2);
+    }
+    return root * powerOfTwo((scaled.exponent - (if (isOdd) 1 else 0)) / 2);
+}
+
+float128 largeCbrt(float128 value)
+{
+    if (isSpecial(value))
+    {
+        return value;
+    }
+    val scaled = Scaled.of(if (value < 0) -value else value);
+    val third = divideDown(scaled.exponent, 3);
+    val rest = scaled.mantissa * powerOfTwo(scaled.exponent - third * 3);
+    var root = cast<float128>(unsafe cbrtInC(cast<float64>(rest)));
+    for (_ in 0..2)
+    {
+        root += (rest - root * root * root) / (root * root * 3);
+    }
+    return withSign(root * powerOfTwo(third), value);
+}
+
+float128 largeExp(float128 value)
+{
+    if (value != value || value > 11400)
+    {
+        return value * cast<float128>(infinity); // Or still not a number.
+    }
+    if (value < -11500)
+    {
+        return 0;
+    }
+    val power = largeRound(value / logarithmOf2);
+    val rest = value - power * logarithmParts[0] - power * logarithmParts[1];
+    // 1 + x + x^2 / 2 + x^3 / 6 and so on, without the 1 to keep more digits.
+    var sum = rest;
+    var term = rest;
+    var float128 i = 2;
+    while (sum + term != sum || i == 2)
+    {
+        term *= rest / i;
+        sum += term;
+        i += 1;
+    }
+    return timesPowerOfTwo(1 + sum, cast<int32>(power));
+}
+
+/// The logarithm is `log` + `power` * that of 2.
+struct SplitLogarithm
+{
+    float128 log;
+    float128 power;
+
+    /// `value` is finite and more than 0.
+    static SplitLogarithm of(float128 value)
+    {
+        val scaled = Scaled.of(value);
+        val isLarge = scaled.mantissa > 1.5;
+        val near = if (isLarge) scaled.mantissa / 2 else scaled.mantissa;
+        val wholePower = if (isLarge) scaled.exponent + 1 else scaled.exponent;
+        // 2 * (x + x^3 / 3 + x^5 / 5) and so on.
+        val x = (near - 1) / (near + 1);
+        var sum = x;
+        var xPower = x;
+        var float128 i = 3;
+        while (true)
+        {
+            xPower *= x * x;
+            val next = sum + xPower / i;
+            if (next == sum)
+            {
+                return SplitLogarithm { log = sum * 2, power = cast<float128>(wholePower) };
+            }
+            sum = next;
+            i += 2;
+        }
+    }
+}
+
+/// The logarithm of a number that has none, or an infinite one.
+float128 specialLogarithm(float128 value)
+{
+    return if (value == 0) -cast<float128>(infinity) else if (value < 0) cast<float128>(notANumber) else value;
+}
+
+float128 largeLog(float128 value)
+{
+    if (value < 0 || isSpecial(value))
+    {
+        return specialLogarithm(value);
+    }
+    val parts = SplitLogarithm.of(value);
+    return parts.power * logarithmParts[0] + (parts.power * logarithmParts[1] + parts.log);
+}
+
+float128 largeLog2(float128 value)
+{
+    if (value < 0 || isSpecial(value))
+    {
+        return specialLogarithm(value);
+    }
+    val parts = SplitLogarithm.of(value);
+    return parts.power + parts.log / logarithmOf2;
+}
+
+float128 largeLog10(float128 value)
+{
+    val result = largeLog(value) / logarithmOf10;
+    // Exact for powers of ten.
+    val whole = largeRound(result);
+    return if (whole > 0 && whole < 5000 && largePow(10, whole) == value) whole else result;
+}
+
+/// The sine or the cosine of an angle up to an eighth of a circle.
+float128 nearSine(float128 angle, bool isCosine)
+{
+    var float128 term = if (isCosine) 1 else angle;
+    var sum = term;
+    var float128 i = if (isCosine) 1 else 2;
+    while (true)
+    {
+        term *= -(angle * angle) / (i * (i + 1));
+        val next = sum + term;
+        if (next == sum)
+        {
+            return sum;
+        }
+        sum = next;
+        i += 2;
+    }
+}
+
+/// An angle with whole quarters of a circle taken away, and how many there were in the last circle.
+struct Turned
+{
+    float128 angle;
+    uint32 quarters;
+
+    static Turned of(float128 angle)
+    {
+        var rest = angle;
+        var float128 lost = 0; // What the subtractions have rounded away.
+        var uint32 turns = 0;
+        while (rest > 0.7854 || rest < -0.7854)
+        {
+            // So few digits that the products are exact.
+            val count = largeRound(rest / (largePi / 2));
+            val few = largeScaleDown(count);
+            for (part in quarterParts)
+            {
+                val product = few * part;
+                val next = rest - product;
+                val taken = rest - next;
+                lost += (rest - (next + taken)) + (taken - product);
+                rest = next;
+            }
+            val circles = largeTrunc(few / 4);
+            turns += cast<uint32>(cast<int32>(few - circles * 4) + 4);
+        }
+        return Turned { angle = rest + lost, quarters = turns % 4 };
+    }
+}
+
+/// A whole number with only its first 40 binary digits.
+float128 largeScaleDown(float128 whole)
+{
+    val bits = unsafe bitCast<uint128>(whole);
+    return unsafe bitCast<float128>(bits & ~cast<uint128>(0) << 73);
+}
+
+float128 largeSin(float128 value)
+{
+    if (isSpecial(value))
+    {
+        return value - value;
+    }
+    val turned = Turned.of(value);
+    val sine = nearSine(turned.angle, turned.quarters % 2 == 1);
+    return if (turned.quarters >= 2) -sine else sine;
+}
+
+float128 largeCos(float128 value)
+{
+    if (value - value != 0)
+    {
+        return value - value;
+    }
+    val turned = Turned.of(value);
+    val sine = nearSine(turned.angle, turned.quarters % 2 == 0);
+    return if (turned.quarters == 1 || turned.quarters == 2) -sine else sine;
+}
+
+float128 largeTan(float128 value)
+{
+    return largeSin(value) / largeCos(value);
+}
+
+float128 largeAtan(float128 value)
+{
+    if (value != value)
+    {
+        return value;
+    }
+    val size = if (value < 0) -value else value;
+    var x = if (size > 1) 1 / size else size;
+    for (_ in 0..2)
+    {
+        x = x / (1 + largeSqrt(1 + x * x)); // Half the angle.
+    }
+    // x - x^3 / 3 + x^5 / 5 and so on.
+    var sum = x;
+    var power = x;
+    var float128 i = 3;
+    while (sum + power / i != sum)
+    {
+        power *= -(x * x);
+        sum += power / i;
+        i += 2;
+    }
+    return withSign(if (size > 1) largePi / 2 - sum * 4 else sum * 4, value);
+}
+
+float128 largeAsin(float128 value)
+{
+    return if (value > 1 || value < -1) cast<float128>(notANumber) else largeAtan(value / largeSqrt((1 - value) * (1 + value)));
+}
+
+float128 largeAcos(float128 value)
+{
+    return if (value > 1 || value < -1) cast<float128>(notANumber) else 2 * largeAtan(largeSqrt((1 - value) / (1 + value)));
+}
+
+float128 largeSinh(float128 value)
+{
+    val size = if (value < 0) -value else value;
+    if (size < 1)
+    {
+        var sum = value;
+        var term = value;
+        var float128 i = 2;
+        while (sum + term != sum)
+        {
+            term *= value * value / (i * (i + 1));
+            sum += term;
+            i += 2;
+        }
+        return sum;
+    }
+    val root = largeExp(size / 2);
+    return withSign(if (size > 11000) root / 2 * root else (largeExp(size) - 1 / largeExp(size)) / 2, value);
+}
+
+float128 largeCosh(float128 value)
+{
+    val size = if (value < 0) -value else value;
+    val root = largeExp(size / 2);
+    return if (size > 11000) root / 2 * root else (largeExp(size) + 1 / largeExp(size)) / 2;
+}
+
+float128 largeTanh(float128 value)
+{
+    val size = if (value < 0) -value else value;
+    return if (size < 1) largeSinh(value) / largeCosh(value) else withSign(1 - 2 / (largeExp(size * 2) + 1), value);
+}
+
+float128 largePow(float128 x, float128 exponent)
+{
+    if (exponent == 0 || x == 1)
+    {
+        return 1;
+    }
+    val isWhole = largeTrunc(exponent) == exponent;
+    val isOdd = isWhole && largeTrunc(exponent / 2) * 2 != exponent;
+    val size = if (isNegative(x)) -x else x;
+    if (x < 0 && !isWhole && size - size == 0)
+    {
+        return cast<float128>(notANumber);
+    }
+    if (isSpecial(x))
+    {
+        val result = if (x != x) x else if ((size == 0) == (exponent > 0)) cast<float128>(0) else cast<float128>(infinity);
+        return if (isOdd) withSign(result, x) else result;
+    }
+    val isSmall = isWhole && exponent <= 128 && exponent >= -128;
+    var float128 result = 1;
+    if (isSmall)
+    {
+        var left = cast<uint32>(if (exponent < 0) -exponent else exponent);
+        var square = size;
+        while (left != 0)
+        {
+            result = if (left % 2 == 1) result * square else result;
+            left /= 2;
+            square = if (left != 0) square * square else square;
+        }
+        result = if (exponent < 0) 1 / result else result;
+    }
+    if (!isSmall || isSpecial(result))
+    {
+        // Whole powers of two are exact.
+        val parts = SplitLogarithm.of(size);
+        val power = parts.power * exponent;
+        val whole = largeRound(power);
+        val large = largeExp(parts.log * exponent + (power - whole) * logarithmOf2);
+        result = if (whole > 16000 || whole < -16000 || isSpecial(large)) largeExp(largeLog(size) * exponent)
+            else timesPowerOfTwo(large, cast<int32>(whole));
+    }
+    return if (isOdd) withSign(result, x) else result;
+}
+
+float128 largeAtan2(float128 y, float128 x)
+{
+    val height = if (isNegative(y)) -y else y;
+    val width = if (isNegative(x)) -x else x;
+    val isDiagonal = height == width && height != 0;
+    val angle = if (height == 0 && width == 0) cast<float128>(0) else largeAtan(if (isDiagonal) 1 else height / width);
+    return withSign(if (isNegative(x)) largePi - angle else angle, y);
+}
+
+float128 largeHypot(float128 x, float128 y)
+{
+    val first = if (x < 0) -x else x;
+    val second = if (y < 0) -y else y;
+    val larger = max(first, second);
+    val smaller = min(first, second);
+    if (larger == cast<float128>(infinity) || isSpecial(smaller))
+    {
+        return if (larger == cast<float128>(infinity)) larger else first + second;
+    }
+    val share = smaller / larger;
+    return larger * largeSqrt(1 + share * share);
 }

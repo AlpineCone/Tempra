@@ -50,7 +50,7 @@ public I maxValue<I : Integer>()
 {
     comptime if (typeInfo<I>().bits > 128)
     {
-        compileError("this works for numbers with up to 128 bits");
+        return if (isSigned<I>()) ~(~cast<I>(0) << (typeInfo<I>().bits - 1)) else ~cast<I>(0);
     }
     uint32 signBits = if (isSigned<I>()) 1 else 0;
     return cast<I>(~cast<uint128>(0) >> (128 - typeInfo<I>().bits + signBits));
@@ -71,6 +71,18 @@ public bool isSigned<I : Integer>()
 /// The number as another type, or null if it does not fit there.
 public ?To tryCast<To : Integer, From : Integer>(this From value)
 {
+    comptime if (typeInfo<From>().bits > 128 || typeInfo<To>().bits > 128)
+    {
+        comptime if (typeInfo<To>().bits > typeInfo<From>().bits)
+        {
+            return if (value < 0 && !isSigned<To>()) null else cast<To>(value);
+        }
+        else
+        {
+            val short = truncate<To>(value);
+            return if ((short < 0) == (value < 0) && cast<From>(short) == value) short else null;
+        }
+    }
     val fits = if (value < 0) isSigned<To>() && cast<int128>(value) >= cast<int128>(minValue<To>())
         else cast<uint128>(value) <= cast<uint128>(maxValue<To>());
     return if (fits) cast<To>(value) else null;

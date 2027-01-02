@@ -1293,6 +1293,8 @@ private:
     Expr* temporary(Expr* value, std::string_view name = "a value of this text");
     Expr* variantExpr(const Type* type, std::string_view name, const std::vector<Expr*>& items, SourceRange range);
     Expr* partExpr(std::string_view name, const std::vector<Expr*>& items, SourceRange range);
+    /// Calls a function of the core library.
+    Expr* coreCall(Function& function, const std::vector<Expr*>& arguments, SourceRange range);
     Expr* optionsExpr(const TextPiece& piece);
     /// Reports options that mean nothing for a value.
     bool allowsOptions(const Expr* value, const TextPiece& piece);
