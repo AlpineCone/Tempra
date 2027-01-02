@@ -61,34 +61,22 @@ void main()
     uint128 larger = 1 << 100;
     console.printLine("{cast<float16>(large)} {cast<float16>(larger)} {cast<bfloat16>(larger)} {cast<int32>(cast<bfloat16>(large))}");
 
-    comptime if (target.system.isLikeLinux)
-    {
-        showLarge();
-    }
-    else
-    {
-        console.printLine("0.33333333 0.3333 0.0 2.5"); // Computing with these needs float128.
-        console.printLine("0.333333333333 0.33333334 0.334 0.333334");
-        console.printLine("Large {{ help = false, float = 0.0 }}");
-    }
+    showLarge();
 }
 
 /// These have more digits than fit twice in a float64.
 void showLarge()
 {
-    comptime if (target.system.isLikeLinux)
-    {
-        val value = third<float33>();
-        float33 zero = 0;
-        float33 read = "2.5".parse<float33>() catch (_) 0;
-        console.printLine("{value} {value:.4} {zero} {read}");
-        float48 more = 1;
-        val wide = more / 3;
-        float64 widest = wide;
-        console.printLine("{wide} {cast<float32>(widest)} {cast<bfloat16>(wide)} {cast<float24>(wide)}");
-        val help = Large { help = false, float = 0 };
-        console.printLine("{help}");
-    }
+    val value = third<float33>();
+    float33 zero = 0;
+    float33 read = "2.5".parse<float33>() catch (_) 0;
+    console.printLine("{value} {value:.4} {zero} {read}");
+    float48 more = 1;
+    val wide = more / 3;
+    float64 widest = wide;
+    console.printLine("{wide} {cast<float32>(widest)} {cast<bfloat16>(wide)} {cast<float24>(wide)}");
+    val help = Large { help = false, float = 0 };
+    console.printLine("{help}");
 }
 
 // prints:

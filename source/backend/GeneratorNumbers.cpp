@@ -143,11 +143,14 @@ Code* Generator::remainder(Code* left, Code* right)
 {
     const llvm::Triple& triple = module->getTargetTriple();
     llvm::Type* type = left->getType();
-    if (!type->getScalarType()->isFP128Ty() || !triple.isMusl() || !triple.isX86())
+    // In these libraries of C, a 'long double' has 128 bits, or there is another function with the right name.
+    const bool isKnown = triple.isWasm() || (triple.isOSLinux() && triple.isAArch64()) ||
+        (triple.isOSLinux() && triple.isX86() && !triple.isMusl() && !triple.isAndroid());
+    if (!type->getScalarType()->isFP128Ty() || isKnown)
     {
         return builder.CreateFRem(left, right);
     }
-    // LLVM would call `fmodl`, which is for shorter numbers here. See runtime/linux.c.
+    // LLVM would call `fmodl`, which is for shorter numbers elsewhere. See runtime/linux.c.
     llvm::Type* number = type->getScalarType();
     const llvm::FunctionCallee function = module->getOrInsertFunction("__tempra_remainder128", number, number, number);
     if (!type->isVectorTy())
@@ -219,6 +222,19 @@ Code* Generator::equal(const Type* type, Code* left, Code* right)
 
 // ----------------------------------------------------------------- conversions
 
+Code* Generator::castReal(Code* value, llvm::Type* type)
+{
+    const llvm::Triple& triple = module->getTargetTriple();
+    const bool isFloat = value->getType()->isFloatTy();
+    if (!triple.isX86() || !triple.isArch32Bit() || !type->isFP128Ty() || !(isFloat || value->getType()->isDoubleTy()))
+    {
+        return builder.CreateFPCast(value, type);
+    }
+    // The result of a function in C has 80 bits there, and LLVM would ask the C compiler's library to
+    // start from those, which it does not do.
+    return builder.CreateCall(module->getOrInsertFunction(isFloat ? "__extendsftf2" : "__extenddftf2", type, value->getType()), {value});
+}
+
 Code* Generator::widen(Code* value, const Type* from, const Type* to)
 {
     llvm::Type* type = lower(to);
@@ -226,7 +242,7 @@ Code* Generator::widen(Code* value, const Type* from, const Type* to)
     {
         // A type without a format of its own is computed in a larger one, which can be larger than
         // the one of the wider type. The number fits exactly in any case.
-        return builder.CreateFPCast(value, type);
+        return castReal(value, type);
     }
     if (laneOf(to)->is(TypeKind::Float))
     {
@@ -251,7 +267,7 @@ Code* Generator::cast(Code* value, const Type* from, const Type* to)
         {
             // Rounds only once, so this comes before the change to a smaller format.
             const bool isSmaller = value->getType()->getScalarSizeInBits() > type->getScalarSizeInBits();
-            return isSmaller ? builder.CreateFPCast(rounded(value, toLane), type) : rounded(builder.CreateFPCast(value, type), toLane);
+            return isSmaller ? castReal(rounded(value, toLane), type) : rounded(castReal(value, type), toLane);
         }
         // There are no functions from 128 bits to a float16. What a float64 cannot hold exactly is infinite there.
         llvm::Type* made = type->getScalarType()->isHalfTy() && fromLane->bits > 64 ? withLanes(builder.getDoubleTy(), value) : type;

@@ -2,6 +2,8 @@
 #include "semantic/Checker.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <format>
 #include <utility>
 
@@ -641,6 +643,11 @@ void Checker::resolveStruct(StructInfo& info)
         error(rangeOf(info.declaration->name), "a union needs at least one field").help("add a field").explain("union");
     }
     info.alignment = wantedAlignment(info.declaration->modifiers);
+    if (info.module->isLibrary && info.module->name == "std.atomics" && info.name == "Atomic")
+    {
+        // Processors need this, also where the same value may be elsewhere outside of an atomic one.
+        info.alignment = std::min<uint64_t>(std::bit_ceil(layouts.of(info.arguments[0].type).size), 8);
+    }
     addDefaults(info);
     for (const Field& field : fields)
     {
@@ -815,6 +822,17 @@ uint64_t Checker::wantedAlignment(const Modifiers& modifiers)
     return 1;
 }
 
+const Type* Checker::calledByWindows(const Type* type)
+{
+    if (type->is(TypeKind::Optional))
+    {
+        return types.optional(calledByWindows(type->element));
+    }
+    return type->is(TypeKind::Function) && type->isRaw() ? types.function(type->element, {type->parameters.begin(), type->parameters.end()},
+                                                               {type->modes.begin(), type->modes.end()}, type->ownership, true)
+                                                         : type;
+}
+
 bool Checker::isFinite(const Type* type, const Node* node)
 {
     while (type->is(TypeKind::Array) || type->is(TypeKind::Optional) || type->is(TypeKind::Result))
@@ -922,7 +940,16 @@ void Checker::resolveSignature(Function& function)
     function.signature = State::Done;
     if (!function.infersErrors)
     {
-        function.type = types.function(function.result, parameterTypes, modes);
+        const bool isOfWindows = function.isExtern && !function.isVariadic && program.windowsNames.contains(function.linkName);
+        if (isOfWindows)
+        {
+            // What it calls is called in the same way.
+            for (size_t i = 0; i < parameterTypes.size(); ++i)
+            {
+                function.parameters[i]->type = parameterTypes[i] = calledByWindows(parameterTypes[i]);
+            }
+        }
+        function.type = types.function(function.result, parameterTypes, modes, Ownership::Borrowed, isOfWindows);
     }
     if (function.isExtern || function.isExported)
     {
@@ -1269,6 +1296,14 @@ void Checker::checkExternSignature(Function& function)
         const bool isPointer = inner->is(TypeKind::Pointer) || (inner->is(TypeKind::Function) && inner->isRaw());
         hasPointer |= isPointer;
         const Type* target = inner->is(TypeKind::Pointer) ? inner->element : nullptr;
+        if (type->is(TypeKind::Float) && type->bits != 16 && type->bits != 32 && type->bits != 64 &&
+            (type->bits != 128 || !program.target.hasFloat128InC))
+        {
+            errorWithHint(rangeOf(node),
+                std::format("C has no type that corresponds to {}{}", quoted(type), type->bits == 128 ? " on this target" : ""),
+                "pass a 'float64', or a pointer to it");
+            return;
+        }
         if (target != nullptr && target->is(TypeKind::Struct) && !target->structure->isClass)
         {
             resolveStruct(*target->structure);

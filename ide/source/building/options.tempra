@@ -23,10 +23,10 @@ public ref struct System
 /// What the dialog offers. A target that is new in the compiler only has to be added here.
 public []System systems = [
     System { name = "", title = "Usual", about = "This computer, or the targets that project.tempra lists" },
-    System { name = "linux", title = "Linux", about = "Runs on every distribution if it is static", processors = ["x64", "arm64"] },
-    System { name = "windows", title = "Windows", about = "Makes an .exe", processors = ["x64", "arm64"] },
+    System { name = "linux", title = "Linux", about = "Runs on every distribution if it is static", processors = ["x64", "arm64", "x86", "arm32"] },
+    System { name = "windows", title = "Windows", about = "Makes an .exe", processors = ["x64", "arm64", "x86"] },
     System { name = "macos", title = "macOS", about = "C code that uses Apple's own headers needs those, with --sysroot", processors = ["x64", "arm64"] },
-    System { name = "android", title = "Android", about = "Android 10 and newer", processors = ["x64", "arm64"] },
+    System { name = "android", title = "Android", about = "Android 10 and newer", processors = ["x64", "arm64", "x86", "arm32"] },
     System { name = "web", title = "Web", about = "WebAssembly with a page around it. Run starts it in Node" },
 ];
 
@@ -83,7 +83,8 @@ public struct Options
     /// Whether this computer can start what is built. Node does it for the web.
     public bool canRunHere()
     {
-        return system == "" || system == "web" || targetName() == "{ownProcessor}-{ownSystem}";
+        return system == "" || system == "web" || targetName() == "{ownProcessor}-{ownSystem}" ||
+            (ownProcessor == "x64" && ownSystem != "macos" && targetName() == "x86-{ownSystem}"); // These processors do both.
     }
 
     /// Whether the choice of the target counts. Programs that have to run here are built for this computer

@@ -6,7 +6,10 @@ failed` says how its tests end, and the lines after `// reports:` what they writ
 output. Programs in C have the same comments.
 
 With `--web`, the programs run as WebAssembly in Node, except those with a line
-`// not on the web: reason`. Those with `// only on the web` run only then."""
+`// not on the web: reason`. Those with `// only on the web` run only then.
+
+With `--target arm32-linux`, they run as programs for that target, and with `--runner qemu-arm` with the
+help of that program. Those with a line `// only with 64 bits: reason` run only where addresses have 64."""
 
 import concurrent.futures
 import pathlib
@@ -17,7 +20,16 @@ import tempfile
 ROOT = pathlib.Path(__file__).parent / "run"
 LEVELS = ["-O0", "-O2"]
 isWeb = "--web" in sys.argv
-TARGET = ["--target", "web"] if isWeb else []
+
+
+def option(name: str) -> str | None:
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
+
+
+target = "web" if isWeb else option("--target")
+RUNNER = ["node"] if isWeb else [option("--runner")] if "--runner" in sys.argv else []
+TARGET = ["--target", target] if target else []
+isShort = target is not None and target.startswith(("x86-", "arm32-", "web", "armv"))
 
 
 def expectations(text: str) -> tuple[str, str | None]:
@@ -42,11 +54,11 @@ def additions(path: pathlib.Path) -> list[pathlib.Path]:
 
 def runTests(compiler: str, path: pathlib.Path, level: str, text: str) -> list[str]:
     wanted, reports = text.split("// tests: ", 1)[1].split("\n// reports:\n")
-    done = subprocess.run([compiler, "test", "--no-progress", level, *TARGET, *(["--runner", "node"] if isWeb else []), path.name], cwd=path.parent, capture_output=True, text=True, encoding="utf-8", timeout=300)
+    done = subprocess.run([compiler, "test", "--no-progress", level, *TARGET, *(["--runner", *RUNNER] if RUNNER else []), path.name], cwd=path.parent, capture_output=True, text=True, encoding="utf-8", timeout=300)
     problems = []
     if done.stdout.strip() != wanted:
         problems.append(f"{path.name} {level}: '{done.stdout.strip()}' and not '{wanted}'\n{done.stderr}")
-    elif [line.rstrip() for line in done.stderr.splitlines()] != [line.removeprefix("//").strip(" ") if line == "//" else line.removeprefix("// ") for line in reports.splitlines()]:
+    elif [line.rstrip() for line in done.stderr.splitlines() if not line.startswith("qemu: ")] != [line.removeprefix("//").strip(" ") if line == "//" else line.removeprefix("// ") for line in reports.splitlines()]:
         problems.append(f"{path.name} {level}: reports something else\n{done.stderr}")
     return problems
 
@@ -63,7 +75,7 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
             built = subprocess.run([compiler, "build", level, *TARGET, "-o", program, path, *additions(path)], capture_output=True, text=True, encoding="utf-8", timeout=300)
             if built.returncode != 0:
                 return [f"{name}: does not build ({built.returncode})\n{built.stdout}{built.stderr}"]
-            done = subprocess.run((["node"] if isWeb else []) + [program], cwd=folder, capture_output=True, encoding="utf-8", timeout=60)
+            done = subprocess.run(RUNNER + [program], cwd=folder, capture_output=True, encoding="utf-8", timeout=60)
         except subprocess.TimeoutExpired as slow:
             return [f"{name}: '{slow.cmd[0]}' takes too long"]
     problems = [f"{name}: {built.stderr}"] if "warning:" in built.stderr else []
@@ -85,10 +97,12 @@ def run(compiler: str, path: pathlib.Path, level: str) -> list[str]:
 
 
 def main() -> int:
-    compiler, *names = [argument for argument in sys.argv[1:] if argument != "--web"]
+    given = [None, *sys.argv]
+    compiler, *names = [each for before, each in zip(given[1:], given[2:]) if each not in ("--web", "--target", "--runner") and before not in ("--target", "--runner")]
     paths = [path for path in sorted([*ROOT.glob("*.tempra"), *ROOT.glob("*.c")]) if not names or path.stem in names]
     left = "\n// not on the web: " if isWeb else "\n// only on the web\n"
     paths = [path for path in paths if left not in path.read_text(encoding="utf-8")]
+    paths = [path for path in paths if not isShort or "\n// only with 64 bits: " not in path.read_text(encoding="utf-8")]
     # The first one also compiles the C library, which the others can use then.
     jobs = [(path, level) for path in paths for level in LEVELS]
     problems = run(compiler, *jobs[0]) if jobs else []

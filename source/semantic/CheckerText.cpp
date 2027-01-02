@@ -217,6 +217,14 @@ Expr* Checker::partExpr(std::string_view name, const std::vector<Expr*>& items, 
     return variantExpr(type, name, items, range);
 }
 
+Expr* Checker::coreCall(Function& function, const std::vector<Expr*>& arguments, SourceRange range)
+{
+    Expr* callee = functionValue(function, range, true);
+    Expr* call = make(ExprKind::Call, function.result, range, callee);
+    call->items = program.arena.copy(arguments);
+    return call;
+}
+
 Expr* Checker::optionsExpr(const TextPiece& piece)
 {
     const auto choice = [&](std::string_view type, uint64_t index)
@@ -282,9 +290,9 @@ bool Checker::isWritable(const Type* type)
     switch (type->kind)
     {
     case TypeKind::Bool:
-    case TypeKind::Character: return true;
-    case TypeKind::Integer: return type->bits <= 128;
-    case TypeKind::Float: return type->bits <= 64;
+    case TypeKind::Character:
+    case TypeKind::Integer:
+    case TypeKind::Float: return true;
     case TypeKind::Struct: return type == coreType("Format") || type == coreType("string");
     case TypeKind::Slice: return type->element == types.char8;
     case TypeKind::Optional: return isWritable(type->element) || declaresFormattable(type->element);
@@ -296,8 +304,16 @@ bool Checker::isWritable(const Type* type)
 Expr* Checker::formatPart(Expr* value, Expr* options)
 {
     value = isCppText(value) ? coerce(value, types.text) : value;
-    const Type* type = value->type;
     const SourceRange range = value->range;
+    // Numbers that the processor does not have are written by code that others do not need.
+    const Type* const number = value->type->is(TypeKind::Optional) ? value->type->element : value->type;
+    const bool isReal = number->is(TypeKind::Float);
+    if (number->bits > (isReal ? 64 : 128) && (isReal || number->is(TypeKind::Integer)))
+    {
+        Function& large = *instantiate(*coreFunction(isReal ? "largeReal" : "largeWhole"), {{.name = isReal ? "R" : "I", .type = number}});
+        value = coreCall(large, {coerce(value, types.optional(number))}, range);
+    }
+    const Type* type = value->type;
     const Type* pointer = types.interfacePointer(coreType("Formattable"), false);
     if (type->is(TypeKind::InterfacePointer) && type->element == pointer->element)
     {
@@ -311,8 +327,7 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
     }
     if (!isWritable(type))
     {
-        std::string hint = std::format(
-            "declare the interface 'Formattable' on '{}', or write its parts one by one", toString(type));
+        std::string hint = std::format("declare the interface 'Formattable' on '{}', or write its parts one by one", toString(type));
         if (type->is(TypeKind::Pointer))
         {
             hint = std::format("write '*{}' for the value that it points to", shown(range));
@@ -374,10 +389,7 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
     case TypeKind::Enum:
     {
         Function* name = instantiate(*coreFunction("enumValueName"), {{.name = "E", .type = type}});
-        Expr* callee = functionValue(*name, range, true);
-        Expr* call = make(ExprKind::Call, types.text, range, callee);
-        call->items = program.arena.copy(std::vector<Expr*>{value});
-        return partExpr("Word", {call, options}, range);
+        return partExpr("Word", {coreCall(*name, {value}, range), options}, range);
     }
     default: break; // An optional.
     }

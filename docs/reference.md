@@ -347,7 +347,7 @@ Every type is either *copied* or *moved* when a value goes from one place to ano
 | `isize`, `usize` | As wide as an address. Lengths and indexes are `usize` |
 | `float16`, `float32`, `float64`, `float128` | Numbers with a fraction, as IEEE 754 defines them |
 | `bfloat16` | As wide as `float16`, with the range of `float32` and less precision |
-| `float8` to `float128` | Any other number of bits. They are calculated in the next larger type of the processor and then rounded, or in software |
+| `float8` to `float128` | Any other number of bits. They are calculated in the next larger type of the processor and then rounded, or in software. This is the same on every system |
 | `bool` | `true` and `false` |
 | `char8`, `char16` | One unit of UTF-8 or UTF-16 |
 | `char32` | One character of Unicode |
@@ -3225,7 +3225,7 @@ uint64 readClock()
 }
 ```
 
-`in`, `out` and `inout` connect registers with values, and `clobber("rcx")` names one that the code changes. The text can have several lines between `"""`.
+`in`, `out` and `inout` connect registers with values, and `clobber("rcx")` names one that the code changes. The text can have several lines between `"""`. The names of the registers are those of the processor: `rax` for `X64`, `x0` for `Arm64`, `eax` for `X86` and `r0` for `Arm32`.
 
 ## C and C++
 
@@ -3315,7 +3315,7 @@ void use()
 }
 ```
 
-Only types that C knows can be in there: numbers, raw pointers, `extern struct`, and `raw` functions.
+Only types that C knows can be in there: numbers, raw pointers, `extern struct`, and `raw` functions. C has a `float128` on Linux, except with `arm32`, on Android, except with `arm32`, and on Windows, except with `arm64`. Elsewhere, pass a pointer to one.
 
 ### Headers of C++
 
@@ -3353,6 +3353,21 @@ Files of JavaScript among those of a program have the functions of its `extern "
 | `isNode` | Whether there is no page |
 
 A page has no files, no other programs, and nothing that waits. In Node, there are files. Not there yet: threads.
+
+### Systems with 32 bits
+
+| `--target` | Where the program runs |
+|---|---|
+| `x86-linux`, `x86-windows`, `x86-android` | Processors with SSE2, which are all from the Pentium 4 and the Athlon 64 on. Systems with 64 bits also run these programs |
+| `arm32-linux`, `arm32-android` | ARMv7 with the instructions for floats, as in the Raspberry Pi 2. `armv6-linux` is for the first one |
+| `x86-none`, `arm32-none` | Nothing but the processor. `arm32-none` is for microcontrollers from the Cortex-M3 on, `armv6m-none` for the M0, `armv8m.main-none` for the M33, and `armv7a-none` for larger processors |
+
+An address has 32 bits there, and so have `usize` and `isize`. `target.architecture` is `.X86` or `.Arm32`, and `target.architecture.addressBits` is 32. All numbers work as they do elsewhere, from `int1` to `int65535` and up to `float128`. What the processor cannot do takes more instructions.
+
+- An `int64` in an `extern struct` is where C has it: at a multiple of 4 on Linux with `x86`, and of 8 on all others.
+- Windows calls functions in two ways on `x86`. The compiler knows which of its functions need which one, and passes your own in the right way when Windows calls them back.
+- Linux keeps time and file sizes in 64 bits, so programs work after 2038 and with files of more than 2 GB. On kernels before 5.1, and on Android, the clock of the system itself ends in 2038.
+- A program without a system brings `write` and `abort` along, which the messages of failed checks need, or a function with `@trapHandler`.
 
 ## Built-in functions
 
@@ -3549,7 +3564,7 @@ Good things to test are the ends: nothing, one, exactly full, one too many. And 
 | `-O0` `-O1` `-O2` `-O3` `-Os` `-Oz` | How much to optimize for speed, or for size. `-O0` is the default |
 | `-o <file>` | The name of the output |
 | `--emit <kind>` | `executable`, `static-library`, `shared-library`, `object`, `assembly` or `llvm` |
-| `--target <target>` | `x64` or `arm64`, with `linux`, `windows`, `macos`, `android` or `none`: `arm64-linux`. Or `web`, see [programs for the web](#programs-for-the-web) |
+| `--target <target>` | `x64`, `arm64`, `x86` or `arm32`, with `linux`, `windows`, `macos`, `android` or `none`: `arm64-linux`. Or `web`, see [programs for the web](#programs-for-the-web). See also [systems with 32 bits](#systems-with-32-bits) |
 | `--cpu <name>` | The oldest processor that has to run it, such as `x86-64-v3`, or `native` for the one of this machine. See [fast programs](#fast-programs) |
 | `--overflow <stop\|wrap>` | What a number does that gets too large |
 | `-g` | Debug information. It is always there with `-O0` |

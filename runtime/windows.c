@@ -8,6 +8,13 @@ typedef unsigned long long UInt64;
 /// The bits of a value as another type.
 #define BITS(From, To, value) (((union { From from; To to; }){.from = (value)}).to)
 
+static inline double doubleOf(UInt64 bits) { return BITS(UInt64, double, bits); }
+static inline float floatOf(UInt64 bits) { return BITS(unsigned, float, (unsigned)bits); }
+
+// Programs for 32 bits without a system always get the library of the C
+// compiler, which has all of these.
+#if defined(_WIN32) || __SIZEOF_POINTER__ == 8
+
 static inline UInt64 high(UInt128 x) { return (UInt64)(x >> 64); }
 
 /// Divides a number of two 64-bit digits by one digit. The top digit must be
@@ -109,9 +116,6 @@ static inline UInt64 toReal(UInt128 x, int digits, int bias) {
     return result + (rest > middle || (rest == middle && kept % 2 != 0));
 }
 
-static inline double doubleOf(UInt64 bits) { return BITS(UInt64, double, bits); }
-static inline float floatOf(UInt64 bits) { return BITS(unsigned, float, (unsigned)bits); }
-
 double __floatuntidf(UInt128 x) { return doubleOf(toReal(x, 52, 1023)); }
 float __floatuntisf(UInt128 x) { return floatOf(toReal(x, 23, 127)); }
 double __floattidf(Int128 x) { return doubleOf(toReal(absolute(x), 52, 1023) | (UInt64)(x < 0) << 63); }
@@ -169,3 +173,5 @@ _Float16 __truncdfhf2(double x) {
     return BITS(unsigned short, _Float16, (unsigned short)(result | sign));
 }
 _Float16 __truncsfhf2(float x) { return __truncdfhf2(x); }
+
+#endif

@@ -152,6 +152,8 @@ std::string prebuiltTarget(const Options& options)
     }
     const std::string processor = triple.getArch() == llvm::Triple::x86_64 ? "x64-"
         : triple.getArch() == llvm::Triple::aarch64                        ? "arm64-"
+        : triple.getArch() == llvm::Triple::x86                            ? "x86-"
+        : triple.getArch() == llvm::Triple::arm                            ? "arm32-"
                                                                            : "";
     const std::string system = triple.isAndroid() ? "android"
         : triple.isOSLinux() && !triple.isMusl()  ? "linux"

@@ -46,6 +46,7 @@ extern "C"
     @name("write")
     isize writeInC(int32 file, raw *void data, usize size);
     int64 lseek(int32 file, int64 distance, int32 origin);
+    isize syscall(isize number, ...); // Of Linux
     int32 fsync(int32 file);
     int32 unlink(raw *char8 path);
     int32 rename(raw *char8 oldPath, raw *char8 newPath);
@@ -187,6 +188,7 @@ public FileError!File open(str path, OpenMode mode = .Read)
         val append = if (isLinux) 0x400 else 0x8;
         // Programs that this one starts do not get the file.
         val closeWhenStarting = if (isLinux) 0x80000 else 0x100_0000;
+        val large = if (!target.hasShortC) 0 else if (target.architecture == .X86) 0x8000 else 0x20000; // May have more than 2 GB.
         val flags = switch (mode)
         {
             .Read => 0,
@@ -198,7 +200,7 @@ public FileError!File open(str path, OpenMode mode = .Read)
         uint32 permissions = 0x1B6; // Reading and writing for everybody, less what the user forbids.
         while (true)
         {
-            val number = unsafe openInC(pathInC.pointer, flags | closeWhenStarting, permissions);
+            val number = unsafe openInC(pathInC.pointer, flags | closeWhenStarting | large, permissions);
             if (number >= 0)
             {
                 val file = unsafe File(number);
@@ -378,7 +380,20 @@ public struct File
         }
         else
         {
-            val newPosition = unsafe lseek(cast<int32>(handle), distance, cast<int32>(origin));
+            var int64 newPosition = 0;
+            comptime if (target.hasShortC)
+            {
+                // The two halves of the number.
+                val bits = truncate<uint64>(distance);
+                if (unsafe syscall(140, handle, truncate<usize>(bits >> 32), truncate<usize>(bits), &var newPosition, cast<isize>(origin)) != 0)
+                {
+                    newPosition = -1;
+                }
+            }
+            else
+            {
+                newPosition = unsafe lseek(cast<int32>(handle), distance, cast<int32>(origin));
+            }
             if (newPosition < 0)
             {
                 fail system.lastError();
@@ -795,6 +810,33 @@ public FileError!List<FolderEntry> entries(str path)
             }
         }
     }
+    else if (target.hasShortC)
+    {
+        // What 'readdir' gives is different in each library of C, and may have too few bits.
+        val pathInC = try system.CText(start);
+        val isX86 = target.architecture == .X86;
+        val number = unsafe openInC(pathInC.pointer, if (isX86) 0x90000 else 0x84000);
+        try check(number >= 0);
+        val folder = unsafe File(number);
+        while (true)
+        {
+            var [1024]uint64 buffer = [0; 1024];
+            val size = unsafe syscall(if (isX86) 220 else 217, folder.systemHandle, &var buffer, sizeOf<[1024]uint64>());
+            try check(size >= 0);
+            if (size == 0)
+            {
+                break;
+            }
+            raw *uint8 first = unsafe bitCast<raw *uint8>(&buffer);
+            var usize place = 0;
+            while (place < cast<usize>(size))
+            {
+                val entry = unsafe offset(first, place);
+                addEntry(var result, path, unsafe system.textFromC(bitCast<raw *char8>(offset(entry, 19))), unsafe *offset(entry, 18));
+                place += cast<usize>(unsafe *offset(entry, 16)) + cast<usize>(unsafe *offset(entry, 17)) * 256;
+            }
+        }
+    }
     else
     {
         val pathInC = try system.CText(start);
@@ -812,22 +854,26 @@ public FileError!List<FolderEntry> entries(str path)
                 try check(system.lastErrorNumber() == 0);
                 break;
             }
-            val name = unsafe system.textFromC(bitCast<raw *char8>(offset(entry, namePosition)));
-            if (name == "." || name == "..")
-            {
-                continue;
-            }
-            val kindNumber = unsafe *offset(entry, kindPosition);
-            var FileKind kind = if (kindNumber == 4) .Folder else if (kindNumber == 8) .File else .Other;
-            if (kindNumber == 0 || kindNumber == 10)
-            {
-                // The system does not know it yet, or it is a link.
-                val found = information(paths.join(start, name)) catch (_) FileInformation { kind = .Other, size = 0, changedAt = time.Time { nanoseconds = 0 } };
-                kind = found.kind;
-            }
-            result.add(FolderEntry { name = string(name), kind = kind });
+            addEntry(var result, path, unsafe system.textFromC(bitCast<raw *char8>(offset(entry, namePosition))), unsafe *offset(entry, kindPosition));
         }
     }
     result.sortBy((a, b) => a.name < b.name);
     return result;
+}
+
+/// Adds what Linux or macOS says about something in a folder.
+void addEntry(var List<FolderEntry> entries, str folder, str name, uint8 kindNumber)
+{
+    if (name == "." || name == "..")
+    {
+        return;
+    }
+    var FileKind kind = if (kindNumber == 4) .Folder else if (kindNumber == 8) .File else .Other;
+    if (kindNumber == 0 || kindNumber == 10)
+    {
+        // The system does not know it yet, or it is a link.
+        val found = information(paths.join(folder, name)) catch (_) FileInformation { kind = .Other, size = 0, changedAt = time.Time { nanoseconds = 0 } };
+        kind = found.kind;
+    }
+    entries.add(FolderEntry { name = string(name), kind = kind });
 }

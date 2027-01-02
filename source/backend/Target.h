@@ -57,6 +57,13 @@ bool hasOwnAllocator(const TargetOptions& options, const llvm::Triple& triple);
 /// What WebAssembly has besides its first version. Every browser with WebGPU knows it.
 constexpr const char* WebFeatures = "+simd128";
 
+/// The name of a processor in the archives with the system libraries.
+std::string processorOf(const llvm::Triple& triple);
+
+/// What a processor of ARM with 32 bits has for numbers with a fraction, if nobody names one. Linux
+/// passes such numbers in its registers. Not every old one has NEON, so Tempra does not expect it there.
+std::string floatUnitOf(const llvm::Triple& triple);
+
 /// Whether programs for this target run in a browser.
 inline bool isWeb(const llvm::Triple& triple)
 {

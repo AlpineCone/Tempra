@@ -668,6 +668,7 @@ llvm::CallInst* Generator::callFunction(
     }
     llvm::CallInst* result = builder.CreateCall(target, arguments);
     result->setAttributes(attributesInC(signature, (isLarge ? 1 : 0) + (helped != nullptr ? 1 : 0)));
+    result->setCallingConv(signature.isOfWindows && helped == nullptr ? llvm::CallingConv::X86_StdCall : llvm::CallingConv::C);
     if (signature.result->is(TypeKind::Never))
     {
         result->setDoesNotReturn();

@@ -16,14 +16,23 @@ struct Register
     std::string problem{}; ///< Why it cannot be used. Empty if it can.
 };
 
-/// Whether some register can hold a value of this type.
-bool fitsRegister(const Type* type);
+/// The kinds of processors, each with other registers.
+enum class RegisterSet : uint8_t
+{
+    X64,
+    Arm64,
+    X86,
+    Arm32,
+    Thumb, ///< An ARM32 whose instructions have 16 bits, which keeps another register for itself.
+};
 
-/// Finds the register for a value. `isArm` tells the two kinds of processors
-/// apart, which have different names.
-Register findRegister(std::string_view name, const Type* type, bool isArm);
+/// Whether some register can hold a value of this type.
+bool fitsRegister(const Type* type, RegisterSet set);
+
+/// Finds the register for a value.
+Register findRegister(std::string_view name, const Type* type, RegisterSet set);
 
 /// Finds a register that the code only changes.
-Register findChanged(std::string_view name, bool isArm);
+Register findChanged(std::string_view name, RegisterSet set);
 
 } // namespace tempra

@@ -332,9 +332,11 @@ Expr* Checker::tryCoerce(Expr* value, const Type* type)
         // C++ takes the object itself for a reference, such as one that is a field.
         return tryCoerce(make(ExprKind::Address, types.pointer(from, false), value->range, value), type);
     }
-    if (from->is(TypeKind::Function) && type->is(TypeKind::Function) && types.withOwnership(from, type->ownership) == type)
+    const bool isPlain = value->kind == ExprKind::Function;
+    if (from->is(TypeKind::Function) && type->is(TypeKind::Function) && (from->isOfWindows == type->isOfWindows || isPlain) &&
+        types.function(from->element, {from->parameters.begin(), from->parameters.end()}, {from->modes.begin(), from->modes.end()},
+            type->ownership, type->isOfWindows) == type)
     {
-        const bool isPlain = value->kind == ExprKind::Function;
         if (!isPlain && (type->isRaw() || type->isOwned()))
         {
             return nullptr;

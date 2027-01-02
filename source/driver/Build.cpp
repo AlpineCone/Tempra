@@ -7,6 +7,7 @@
 #include "c/Compile.h"
 #include "c/ObjectFiles.h"
 #include "c/Progress.h"
+#include "c/SystemLibrary.h"
 #include "driver/Debug.h"
 #include "driver/Prebuilt.h"
 #include "driver/Project.h"
@@ -14,6 +15,7 @@
 #include "semantic/Check.h"
 
 #include <llvm/ADT/ScopeExit.h>
+#include <llvm/IR/Module.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/Program.h>
@@ -138,9 +140,44 @@ SourceCompiler sourcesOf(const Options& options)
     return SourceCompiler(std::move(sources), options.quietSources, std::move(all), options.target);
 }
 
+/// Whether code has to call functions for its numbers that nothing else brings along.
+bool needsNumberLibrary(const Options& options, const llvm::Module& module)
+{
+    const llvm::Triple& triple = module.getTargetTriple();
+    const bool isShort = triple.isArch32Bit();
+    if (hasNoSystem(triple) && isShort)
+    {
+        return true; // Even a division can need one.
+    }
+    const bool isInStaticLibrary = options.target.kind == OutputKind::StaticLibrary && (!triple.isOSLinux() || isShort);
+    if (triple.isWasm() || (options.isSelfContained && !triple.isMacOSX() && !isInStaticLibrary) || (triple.isOSLinux() && !isShort))
+    {
+        return false;
+    }
+    const auto isLarge = [&](const llvm::Type* type)
+    {
+        type = type->getScalarType();
+        return type->isFP128Ty() || (isShort && type->isIntegerTy(128));
+    };
+    for (const llvm::Function& function : module)
+    {
+        for (const llvm::BasicBlock& block : function)
+        {
+            for (const llvm::Instruction& each : block)
+            {
+                if (isLarge(each.getType()) || llvm::any_of(each.operands(), [&](const llvm::Use& use) { return isLarge(use->getType()); }))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 /// Compiles the C files and puts everything together.
-bool finish(
-    const Options& options, const std::vector<std::string>& pieces, SourceCompiler& sources, Progress& progress, const llvm::Triple& triple)
+bool finish(const Options& options, const std::vector<std::string>& pieces, SourceCompiler& sources, Progress& progress,
+    const llvm::Triple& triple, bool usesNumberLibrary)
 {
     std::vector<std::string> fromC;
     std::string messages;
@@ -161,9 +198,18 @@ bool finish(
     const size_t runtimeCount = linking.objects.size() - pieces.size();
     linking.objects.insert(linking.objects.end(), fromC.begin(), fromC.end());
     linking.objects.insert(linking.objects.end(), options.objects.begin(), options.objects.end());
+    std::string numbers;
+    if (usesNumberLibrary && !findNumberLibrary(triple, numbers, problem))
+    {
+        return fail("the functions for large numbers could not be compiled\n" + problem);
+    }
     if (options.target.kind == OutputKind::StaticLibrary)
     {
         linking.objects.insert(linking.objects.end(), options.wholeLibraries.begin(), options.wholeLibraries.end());
+        if (usesNumberLibrary)
+        {
+            linking.objects.push_back(numbers);
+        }
         const std::string ending = triple.isOSWindows() ? ".obj" : ".o";
         const size_t made = 1 + runtimeCount; // Libraries are compiled in one piece.
         std::vector<std::pair<std::string, std::string>> members;
@@ -178,6 +224,7 @@ bool finish(
         return makeArchive(members, options.output, triple, problem) || fail("cannot write '" + options.output + "': " + problem);
     }
     linking.wholeLibraries = options.wholeLibraries;
+    linking.numberLibrary = numbers;
     linking.usesCpp = options.usesCpp || std::ranges::any_of(options.cSources, isCppSource);
     linking.isSelfContained = options.isSelfContained;
     linking.isShared = options.target.kind == OutputKind::SharedLibrary;
@@ -211,10 +258,17 @@ bool readProgram(const Options& options, const FileReader& read, Analysis& analy
         chooseLibrary(analysis.options);
     }
     const llvm::Triple triple(tripleOf(analysis.options));
-    analysis.program.hasFloat128 = triple.isOSLinux() || isWeb(triple);
-    if (isWeb(triple))
+    if (triple.isArch32Bit())
     {
-        analysis.program.types.adaptToWeb();
+        analysis.program.types.shortenAddresses();
+        // C has this rule there, and a struct of C can be anywhere in a program.
+        analysis.program.types.alignmentOfEight = triple.isX86() && !triple.isOSWindows() ? 4 : 8;
+    }
+    if (triple.isOSWindows() && triple.isX86() && triple.isArch32Bit())
+    {
+        std::vector<std::string> libraries = analysis.options.libraries;
+        libraries.insert(libraries.end(), std::begin(WindowsLibraries), std::end(WindowsLibraries));
+        analysis.program.windowsNames = windowsFunctions(libraries);
     }
     analysis.program.target = namesOf(analysis.options.target, triple);
     analysis.headers = std::make_unique<Headers>(cOptions(analysis.options), analysis.program);
@@ -343,6 +397,7 @@ bool writeOutputs(const Options& options, llvm::Module& module, const Homes& hom
         }
         nameSystemParts(parts, module);
     }
+    const bool usesNumberLibrary = needsNumberLibrary(options, module);
     const std::vector<Piece> pieces = divide(module, homes, options.target);
     std::vector<std::string> objects;
     std::vector<size_t> missing;
@@ -381,7 +436,7 @@ bool writeOutputs(const Options& options, llvm::Module& module, const Homes& hom
         const std::error_code failure = llvm::sys::fs::copy_file(objects[0], options.output);
         return !failure || fail("cannot write '" + options.output + "': " + failure.message());
     }
-    return finish(options, objects, sources, progress, triple);
+    return finish(options, objects, sources, progress, triple, usesNumberLibrary);
 }
 
 /// Builds an output that has no Tempra files.
@@ -519,8 +574,9 @@ bool canRun(const Options& options)
 {
     const llvm::Triple triple(tripleOf(options));
     const llvm::Triple own(llvm::sys::getDefaultTargetTriple());
-    return !options.runner.empty() ||
-        (triple.getArch() == own.getArch() && triple.getOS() == own.getOS() && triple.isAndroid() == own.isAndroid()) ||
+    // Linux and Windows for x64 run older programs too.
+    const bool isSameKind = triple.getArch() == own.getArch() || (own.isX86_64() && triple.isX86());
+    return !options.runner.empty() || (isSameKind && triple.getOS() == own.getOS() && triple.isAndroid() == own.isAndroid()) ||
         fail("a program for '" + options.targetName + "' cannot run on this computer",
             "name an emulator with '--runner', or use 'tempra build' and start it on such a system");
 }

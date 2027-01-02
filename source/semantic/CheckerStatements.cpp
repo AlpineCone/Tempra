@@ -974,8 +974,8 @@ Stmt* Checker::checkTakeApart(const TakeApartStmt& node)
         {
             names += std::format("{}{}", names.empty() ? "" : ", ", field.name);
         }
-        Report report = error(value->range, "'{}' has {} field{}, but {} name{} given", type->name, fields.size(), fields.size() == 1 ? "" : "s",
-            node.names.size(), node.names.size() == 1 ? " is" : "s are");
+        Report report = error(value->range, "'{}' has {} field{}, but {} name{} given", type->name, fields.size(),
+            fields.size() == 1 ? "" : "s", node.names.size(), node.names.size() == 1 ? " is" : "s are");
         report.explain("declaration");
         fields.empty() ? report.help("remove this statement")
                        : report.help("write a name for each field, as in '({})', and '_' for one that you do not need", names);
@@ -1206,7 +1206,12 @@ Stmt* Checker::checkAssembly(const AsmStmt& node)
     }
     Stmt* stmt = makeStmt(StmtKind::Asm, range);
     std::vector<AssemblyOperand> operands;
-    const bool isArm = program.target.architecture == "Arm64";
+    const std::string_view architecture = program.target.architecture;
+    const RegisterSet registers = architecture == "Arm64" ? RegisterSet::Arm64
+        : architecture == "X86"                           ? RegisterSet::X86
+        : architecture != "Arm32"                         ? RegisterSet::X64
+        : program.target.isThumb                          ? RegisterSet::Thumb
+                                                          : RegisterSet::Arm32;
     std::set<std::string> ins;
     std::set<std::string> outs;
     bool isGood = true;
@@ -1233,7 +1238,7 @@ Stmt* Checker::checkAssembly(const AsmStmt& node)
         if (made.value != nullptr && made.value->kind != ExprKind::Error)
         {
             const Type* type = made.value->type;
-            if (!isAbstract(type) && !fitsRegister(type))
+            if (!isAbstract(type) && !fitsRegister(type, registers))
             {
                 error(made.value->range, "{} does not fit in a register", quoted(type)).help("use a number, a pointer or a character");
                 isGood = false;
@@ -1242,7 +1247,8 @@ Stmt* Checker::checkAssembly(const AsmStmt& node)
         isGood &= made.value == nullptr || made.value->kind != ExprKind::Error;
         if (isGood && made.place != "reg" && made.place != "memory" && (made.value == nullptr || !isAbstract(made.value->type)))
         {
-            Register found = made.value == nullptr ? findChanged(made.place, isArm) : findRegister(made.place, made.value->type, isArm);
+            Register found =
+                made.value == nullptr ? findChanged(made.place, registers) : findRegister(made.place, made.value->type, registers);
             // One register can bring a value in and another one out.
             const bool isIn = operand.kind != AsmOperand::Kind::Out;
             const bool isOut = operand.kind != AsmOperand::Kind::In;

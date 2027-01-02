@@ -29,6 +29,15 @@ extern "C"
     int32 nanosleep(raw *SecondsAndNanoseconds duration, ?raw *var SecondsAndNanoseconds rest);
     ?raw *var void localtime_r(raw *int64 seconds, raw *var DateFields result);
 
+    // Of Linux with 32 bits, where the others above have shorter numbers too
+    @name("clock_gettime")
+    int32 readShortClock(int32 clock, raw *var ShortSecondsAndNanoseconds result);
+    @name("nanosleep")
+    int32 sleepShortly(raw *ShortSecondsAndNanoseconds duration, ?raw *var ShortSecondsAndNanoseconds rest);
+    @name("localtime_r")
+    ?raw *var void shortLocalTime(raw *int32 seconds, raw *var DateFields result);
+    isize syscall(isize number, ...);
+
     // Of Windows
     void GetSystemTimePreciseAsFileTime(raw *var int64 result);
     int32 QueryPerformanceCounter(raw *var int64 result);
@@ -41,6 +50,12 @@ extern struct SecondsAndNanoseconds
 {
     int64 seconds = 0;
     int64 nanoseconds = 0;
+}
+
+extern struct ShortSecondsAndNanoseconds
+{
+    int32 seconds = 0;
+    int32 nanoseconds = 0;
 }
 
 int64 nanosecondsPerSecond = 1_000_000_000;
@@ -193,6 +208,12 @@ public void sleep(Duration duration)
         {
             unsafe Sleep(cast<uint32>(min((rest + 999_999) / 1_000_000, 1_000_000_000)));
         }
+        else if (target.hasShortC)
+        {
+            val seconds = min(rest / nanosecondsPerSecond, cast<int64>(maxValue<int32>()));
+            val parts = ShortSecondsAndNanoseconds { seconds = cast<int32>(seconds), nanoseconds = cast<int32>(rest % nanosecondsPerSecond) };
+            _ = unsafe sleepShortly(&parts, null);
+        }
         else
         {
             val parts = SecondsAndNanoseconds { seconds = rest / nanosecondsPerSecond, nanoseconds = rest % nanosecondsPerSecond };
@@ -253,7 +274,21 @@ int64 steadyTime()
 int64 readClock(int32 clock)
 {
     var now = SecondsAndNanoseconds {};
-    _ = unsafe clock_gettime(clock, &var now);
+    comptime if (target.hasShortC)
+    {
+        // Since 2020, Linux has a call for the years after 2038. An app for Android may not ask for
+        // what its system does not know.
+        if (target.isAndroid || unsafe syscall(403, cast<isize>(clock), &var now) != 0)
+        {
+            var short = ShortSecondsAndNanoseconds {};
+            _ = unsafe readShortClock(clock, &var short);
+            return cast<int64>(short.seconds) * nanosecondsPerSecond + short.nanoseconds;
+        }
+    }
+    else
+    {
+        _ = unsafe clock_gettime(clock, &var now);
+    }
     return now.seconds * nanosecondsPerSecond + now.nanoseconds;
 }
 
@@ -833,7 +868,7 @@ extern struct DateFields
 public Duration differenceToUtc(Time time)
 {
     val rest = (time.nanoseconds % nanosecondsPerSecond + nanosecondsPerSecond) % nanosecondsPerSecond;
-    val seconds = (time.nanoseconds - rest) / nanosecondsPerSecond;
+    var seconds = (time.nanoseconds - rest) / nanosecondsPerSecond;
     var fields = DateFields {};
     comptime if (target.system == .Windows)
     {
@@ -841,6 +876,24 @@ public Duration differenceToUtc(Time time)
         {
             return nanoseconds(0);
         }
+    }
+    else if (target.hasShortC)
+    {
+        // After 28 years, the days of the week are the same again, and so are the rules for
+        // summer time.
+        int64 repeats = 10_227 * 86_400;
+        val years = if (seconds > maxValue<int32>()) (seconds - maxValue<int32>() + repeats - 1) / repeats * 28 else 0;
+        val before = seconds - years / 28 * repeats;
+        if (before < minValue<int32>())
+        {
+            return nanoseconds(0);
+        }
+        val short = cast<int32>(before);
+        if (unsafe shortLocalTime(&short, &var fields) == null)
+        {
+            return nanoseconds(0);
+        }
+        seconds = before;
     }
     else
     {

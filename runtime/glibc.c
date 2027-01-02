@@ -44,6 +44,61 @@ __asm__(".text\n"
         "    hlt\n"
         "    .cfi_endproc\n"
         ".size _start, . - _start\n");
+#elif defined(__i386__)
+__asm__(".text\n"
+        ".globl _start\n"
+        ".type _start, @function\n"
+        "_start:\n"
+        "    .cfi_startproc\n"
+        "    .cfi_undefined eip\n"
+        "    xorl %ebp, %ebp\n"
+        "    popl %esi\n"
+        "    movl %esp, %ecx\n"
+        "    andl $-16, %esp\n"
+        "    pushl %eax\n"
+        "    pushl %esp\n"
+        "    pushl %edx\n"
+        "    call 1f\n"
+        "1:  popl %ebx\n"
+        "    addl $_GLOBAL_OFFSET_TABLE_+(.-1b), %ebx\n"
+        "    pushl $0\n"
+        "    leal __tempra_initialize@GOTOFF(%ebx), %eax\n"
+        "    pushl %eax\n"
+        "    pushl %ecx\n"
+        "    pushl %esi\n"
+        "    leal main@GOTOFF(%ebx), %eax\n"
+        "    pushl %eax\n"
+        "    call *__libc_start_main@GOT(%ebx)\n"
+        "    hlt\n"
+        "    .cfi_endproc\n"
+        ".size _start, . - _start\n");
+#elif defined(__arm__)
+__asm__(".text\n"
+        ".globl _start\n"
+        ".type _start, %function\n"
+        ".arm\n"
+        "_start:\n"
+        "    .fnstart\n"
+        "    .cantunwind\n"
+        "    mov r11, #0\n"
+        "    mov lr, #0\n"
+        "    ldr r1, [sp], #4\n"
+        "    mov r2, sp\n"
+        "    mov r3, #0\n"
+        "    str r2, [sp, #-4]!\n"
+        "    str r0, [sp, #-4]!\n"
+        "    str r3, [sp, #-4]!\n"
+        "    ldr r0, 3f\n"
+        "1:  add r0, pc, r0\n"
+        "    ldr r3, 4f\n"
+        "2:  add r3, pc, r3\n"
+        "    bl __libc_start_main\n"
+        "    udf #0\n"
+        ".balign 4\n"
+        "3:  .word main-(1b+8)\n"
+        "4:  .word __tempra_initialize-(2b+8)\n"
+        "    .fnend\n"
+        ".size _start, . - _start\n");
 #else
 __asm__(".text\n"
         ".globl _start\n"
@@ -77,7 +132,7 @@ __attribute__((destructor)) static void finish(void) { __cxa_finalize(&__dso_han
 
 #else
 
-typedef unsigned long Device;
+typedef __UINT64_TYPE__ Device;
 void* __dso_handle = &__dso_handle;
 
 int __cxa_atexit(void (*function)(void*), void* argument, void* library);
@@ -91,10 +146,12 @@ int pthread_atfork(void (*before)(void), void (*inParent)(void), void (*inChild)
 }
 
 // In glibc before 2.33, these have other names, and a number for the layout of the result.
-#ifdef __x86_64__
-enum { layout = 1 };
+#if __SIZEOF_POINTER__ == 4
+enum { layout = 3, deviceLayout = 1 };
+#elif defined(__x86_64__)
+enum { layout = 1, deviceLayout = 0 };
 #else
-enum { layout = 0 };
+enum { layout = 0, deviceLayout = 0 };
 #endif
 int __xstat(int version, const char* path, void* result);
 int __lxstat(int version, const char* path, void* result);
@@ -103,16 +160,27 @@ int __fxstatat(int version, int folder, const char* path, void* result, int flag
 int __xmknod(int version, const char* path, unsigned mode, Device* device);
 int __xmknodat(int version, int folder, const char* path, unsigned mode, Device* device);
 
-// With 64 bits, both names mean the same.
+#if __SIZEOF_POINTER__ == 4
+int __xstat64(int version, const char* path, void* result);
+int __lxstat64(int version, const char* path, void* result);
+int __fxstat64(int version, int file, void* result);
+int __fxstatat64(int version, int folder, const char* path, void* result, int flags);
+#else
+// Both names mean the same there.
+#define __xstat64 __xstat
+#define __lxstat64 __lxstat
+#define __fxstat64 __fxstat
+#define __fxstatat64 __fxstatat
+#endif
 int stat(const char* path, void* result) { return __xstat(layout, path, result); }
-int stat64(const char* path, void* result) { return __xstat(layout, path, result); }
+int stat64(const char* path, void* result) { return __xstat64(layout, path, result); }
 int lstat(const char* path, void* result) { return __lxstat(layout, path, result); }
-int lstat64(const char* path, void* result) { return __lxstat(layout, path, result); }
+int lstat64(const char* path, void* result) { return __lxstat64(layout, path, result); }
 int fstat(int file, void* result) { return __fxstat(layout, file, result); }
-int fstat64(int file, void* result) { return __fxstat(layout, file, result); }
+int fstat64(int file, void* result) { return __fxstat64(layout, file, result); }
 int fstatat(int folder, const char* path, void* result, int flags) { return __fxstatat(layout, folder, path, result, flags); }
-int fstatat64(int folder, const char* path, void* result, int flags) { return __fxstatat(layout, folder, path, result, flags); }
-int mknod(const char* path, unsigned mode, Device device) { return __xmknod(0, path, mode, &device); }
-int mknodat(int folder, const char* path, unsigned mode, Device device) { return __xmknodat(0, folder, path, mode, &device); }
+int fstatat64(int folder, const char* path, void* result, int flags) { return __fxstatat64(layout, folder, path, result, flags); }
+int mknod(const char* path, unsigned mode, Device device) { return __xmknod(deviceLayout, path, mode, &device); }
+int mknodat(int folder, const char* path, unsigned mode, Device device) { return __xmknodat(deviceLayout, folder, path, mode, &device); }
 
 #endif

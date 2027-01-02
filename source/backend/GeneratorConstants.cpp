@@ -52,11 +52,35 @@ llvm::Constant* Generator::compose(std::vector<Part> parts, uint64_t size)
     return llvm::ConstantStruct::getAnon(context, pieces, true);
 }
 
+llvm::Function* Generator::doorForWindows(const Function& function)
+{
+    llvm::Function*& made = doorsForWindows[&function];
+    if (made != nullptr)
+    {
+        return made;
+    }
+    llvm::Function* const inner = codeOf(function);
+    made = makeInternal(inner->getFunctionType(), function.linkName + suffixFor(function) + ".door");
+    made->setCallingConv(llvm::CallingConv::X86_StdCall);
+    made->setAttributes(attributesInC(signatureOf(function), 0));
+    const Aside aside(*this, *made);
+    std::vector<Code*> arguments;
+    for (llvm::Argument& argument : made->args())
+    {
+        arguments.push_back(&argument);
+    }
+    llvm::CallInst* const call = builder.CreateCall(inner, arguments);
+    call->setCallingConv(inner->getCallingConv());
+    made->getReturnType()->isVoidTy() ? builder.CreateRetVoid() : builder.CreateRet(call);
+    return made;
+}
+
 llvm::Constant* Generator::functionValue(const Function& function, const Type* type)
 {
     if (type->isRaw())
     {
-        return addressOf(function);
+        const bool isOfWindows = function.type != nullptr && function.type->isOfWindows;
+        return type->isOfWindows && !isOfWindows ? doorForWindows(function) : addressOf(function);
     }
     return llvm::ConstantStruct::get(pairType, {thunkOf(function), llvm::ConstantPointerNull::get(pointerType)});
 }
@@ -310,7 +334,8 @@ llvm::GlobalVariable* Generator::globalOf(const Global& global)
     // The checker reports values that depend on themselves.
     llvm::Constant* value = bytesOf(*global.value);
     auto* made = new llvm::GlobalVariable(*module, value->getType(), !global.isMutable && !mayChangeQuietly(global.type),
-        llvm::GlobalValue::InternalLinkage, value, std::format("{}.{}", global.module != nullptr ? global.module->name : "tempra", global.name));
+        llvm::GlobalValue::InternalLinkage, value,
+        std::format("{}.{}", global.module != nullptr ? global.module->name : "tempra", global.name));
     homes[made] = {global.module != nullptr ? std::string_view(global.module->name) : "", false};
     made->setAlignment(std::max(alignmentOf(global.type), llvm::Align(std::max<uint64_t>(global.alignment, 1))));
     made->setThreadLocal(global.isThreadLocal);

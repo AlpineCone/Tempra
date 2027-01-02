@@ -164,7 +164,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
         }
         unsafe
         {
-            if (capacity != 0 && alignOf<T>() <= 16)
+            if (capacity != 0 && alignOf<T>() <= allocationAlignment)
             {
                 // Large lists can grow where they are.
                 start = bitCast<raw *var T>(realloc(start, size * sizeOf<T>()) ?? return false);

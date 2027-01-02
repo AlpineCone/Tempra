@@ -1,0 +1,88 @@
+// A program without a system and a library. Each calculation that is right writes the name of its type.
+
+usize call(usize number, usize a, usize b, usize c)
+{
+    var result = number;
+    comptime if (target.architecture == .X86)
+    {
+        unsafe asm("int 0x80") { inout("eax") result, in("ebx") a, in("ecx") b, in("edx") c, clobber("memory") };
+    }
+    else if (target.architecture == .X64)
+    {
+        unsafe asm("syscall") { inout("rax") result, in("rdi") a, in("rsi") b, in("rdx") c, clobber("rcx"), clobber("r11"), clobber("memory") };
+    }
+    else if (target.architecture == .Arm32)
+    {
+        result = a;
+        unsafe asm("push {r7}\nmov r7, r3\nsvc #0\npop {r7}") { inout("r0") result, in("r1") b, in("r2") c, in("r3") number, clobber("memory") };
+    }
+    else
+    {
+        result = a;
+        unsafe asm("svc #0") { inout("x0") result, in("x1") b, in("x2") c, in("x8") number, clobber("memory") };
+    }
+    return result;
+}
+
+/// The number of a call, which each processor has another one for.
+usize choose(usize x64, usize arm64, usize others)
+{
+    return if (target.architecture == .X64) x64 else if (target.architecture == .Arm64) arm64 else others;
+}
+
+void check(bool isRight, str name)
+{
+    if (isRight)
+    {
+        _ = call(choose(1, 64, 4), 1, unsafe bitCast<usize>(name.pointer), name.length);
+    }
+}
+
+@trapHandler
+never onTrap(TrapInfo info)
+{
+    while (true)
+    {
+        _ = call(choose(60, 93, 1), 1, 0, 0);
+    }
+}
+
+@naked
+public extern "C" void _start()
+{
+    comptime if (target.architecture == .X86)
+    {
+        unsafe asm("sub esp, 12\npush 7\ncall begin") {};
+    }
+    else if (target.architecture == .X64)
+    {
+        unsafe asm("mov edi, 7\ncall begin") {};
+    }
+    else if (target.architecture == .Arm32)
+    {
+        unsafe asm("movs r0, #7\nbl begin") {};
+    }
+    else
+    {
+        unsafe asm("mov w0, #7\nbl begin") {};
+    }
+}
+
+public extern "C" void begin(int32 seven)
+{
+    val long = cast<int64>(seven) * 10_000_000_000;
+    check(long / 10_000_000_000 == 7 && long % 11 == 7, "int64 ");
+    val longer = cast<int128>(seven) * 1_000_000_000_000_000_000_000_000_000;
+    check(longer / 1_000_000_000_000_000_000_000_000_000 == 7 && longer % 10 == 0, "int128 ");
+    check(cast<uint100>(seven) << 90 >> 90 == 7, "uint100 ");
+    val longest = cast<int256>(longer) * longer;
+    check(longest / longer == longer, "int256 ");
+    check(cast<float16>(seven) / 2 == 3.5, "float16 ");
+    check(cast<bfloat16>(seven) / 2 == 3.5, "bfloat16 ");
+    check(cast<float32>(seven) / 2 == 3.5, "float32 ");
+    val double = cast<float64>(seven) / 2;
+    check(double == 3.5 && double % 2 == 1.5, "float64 ");
+    val third = cast<float128>(seven) / 3;
+    check(cast<int64>(third * 3000) == 7000 && third % 2 < 0.34 && third % 2 > 0.33, "float128 ");
+    _ = call(choose(60, 93, 1), 0, 0, 0);
+}

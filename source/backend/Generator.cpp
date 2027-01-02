@@ -231,7 +231,7 @@ llvm::Type* Generator::carrier(const Type* type, bool isInC)
 Generator::Signature Generator::signatureOf(const Function& function)
 {
     const bool isInC = function.isExtern || function.isExported;
-    Signature result{function.result, {}, function.isVariadic, isInC};
+    Signature result{function.result, {}, function.isVariadic, isInC, function.type != nullptr && function.type->isOfWindows};
     if (!function.captures.empty())
     {
         result.parameters.push_back(nullptr);
@@ -259,7 +259,7 @@ Generator::Signature Generator::signatureOf(const Function& function)
 
 Generator::Signature Generator::signatureOf(const Type* function)
 {
-    Signature result{function->element, {}, false, function->isRaw()};
+    Signature result{function->element, {}, false, function->isRaw(), function->isRaw() && function->isOfWindows};
     if (!function->isRaw())
     {
         result.parameters.push_back(nullptr);
@@ -379,6 +379,7 @@ llvm::Function* Generator::declare(const Function& function)
     if (isInC)
     {
         made->setAttributes(attributesInC(signature, isIndirect(signature.result, true) ? 1 : 0));
+        made->setCallingConv(signature.isOfWindows ? llvm::CallingConv::X86_StdCall : llvm::CallingConv::C);
     }
     if (function.result->is(TypeKind::Never))
     {
@@ -793,10 +794,15 @@ void Generator::defineNaked(const Function& function)
 {
     begin(*functions.at(&function));
     file = function.file;
-    for (const Stmt* each : function.body->statements)
+    const auto define = [&](const auto& again, const Stmt& block) -> void
     {
-        assembly(*each, {}, {});
-    }
+        for (const Stmt* each : block.statements)
+        {
+            // What a `comptime if` has chosen is a block.
+            each->kind == StmtKind::Block || each->kind == StmtKind::Group ? again(again, *each) : assembly(*each, {}, {});
+        }
+    };
+    define(define, *function.body);
     builder.CreateUnreachable();
     finishFunction();
 }
@@ -1148,7 +1154,8 @@ llvm::Function* Generator::closureEnder(const Type* captures)
     {
         return made;
     }
-    made = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false), "end " + toString(captures) + suffixFor(captures));
+    made =
+        makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false), "end " + toString(captures) + suffixFor(captures));
     llvm::Function* function = made;
     const Aside aside(*this, *function);
     if (middle.properties.needsDrop(captures))

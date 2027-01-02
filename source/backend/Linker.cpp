@@ -13,6 +13,7 @@
 #include <clang/Driver/Tool.h>
 #include <clang/Frontend/TextDiagnosticPrinter.h>
 #include <lld/Common/Driver.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/IR/MDBuilder.h>
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/ArchiveWriter.h>
@@ -21,7 +22,6 @@
 #include <llvm/Object/MachO.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Object/Wasm.h>
-#include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
@@ -86,6 +86,10 @@ bool linkBare(const LinkOptions& options, llvm::raw_ostream& stream)
     {
         command.push_back(object.c_str());
     }
+    if (!options.numberLibrary.empty())
+    {
+        command.push_back(options.numberLibrary.c_str());
+    }
     static constexpr lld::DriverDef drivers[] = {{lld::Gnu, &lld::elf::link}};
     return lld::lldMain(command, stream, stream, drivers).retCode == 0;
 }
@@ -121,8 +125,8 @@ bool linkLinux(const LinkOptions& options, const llvm::Triple& triple, std::stri
     {
         return false;
     }
-    std::vector<std::string> command = {"ld.lld", "-static", "-pie", "--no-dynamic-linker", "--no-dependent-libraries", "-z", "text", "-z", "relro", "-z", "now",
-        "--gc-sections", "--eh-frame-hdr", "-o", options.output};
+    std::vector<std::string> command = {"ld.lld", "-static", "-pie", "--no-dynamic-linker", "--no-dependent-libraries", "-z", "text", "-z",
+        "relro", "-z", "now", "--gc-sections", "--eh-frame-hdr", "-o", options.output};
     if (!options.script.empty())
     {
         command.insert(command.end(), {"-T", options.script});
@@ -172,7 +176,7 @@ bool linkGlibc(const LinkOptions& options, const llvm::Triple& triple, std::stri
     else
     {
         command.insert(command.end(),
-            {"-pie", "--dynamic-linker", (triple.isAArch64() ? "/lib/" : "/lib64/") + glibcName("ld", triple), folder + "/start.o"});
+            {"-pie", "--dynamic-linker", (triple.isX86_64() ? "/lib64/" : "/lib/") + glibcName("ld", triple), folder + "/start.o"});
     }
     if (!options.script.empty())
     {
@@ -246,8 +250,11 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     {
         return false;
     }
-    std::vector<std::string> command = {
-        "ld.lld", "-m", triple.isAArch64() ? "arm64pe" : "i386pep", "-Bstatic", "--gc-sections", "-o", options.output};
+    std::vector<std::string> command = {"ld.lld", "-m",
+        triple.isAArch64()      ? "arm64pe"
+            : triple.isX86_64() ? "i386pep"
+                                : "i386pe",
+        "-Bstatic", "--gc-sections", "-o", options.output};
     if (!options.keepsDebugInfo)
     {
         command.emplace_back("-s");
@@ -260,7 +267,7 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     {
         const llvm::StringRef name(options.output);
         command.insert(command.end(),
-            {"-shared", "-e", "DllMainCRTStartup", "--out-implib",
+            {"-shared", "-e", triple.isArch64Bit() ? "DllMainCRTStartup" : "_DllMainCRTStartup@12", "--out-implib",
                 (name.ends_with_insensitive(".dll") ? name.drop_back(4) : name).str() + ".lib"});
     }
     command.push_back(folder + (options.isShared ? "/startLibrary.o" : "/start.o"));
@@ -273,7 +280,7 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     }
     std::vector<std::string> libraries = options.libraries;
     std::erase_if(libraries, isPartOfGlibc); // Those are all in the one library of Windows.
-    libraries.insert(libraries.end(), {"kernel32", "user32", "advapi32", "shell32", "ntdll", "bcrypt"});
+    libraries.insert(libraries.end(), std::begin(WindowsLibraries), std::end(WindowsLibraries));
     for (const char* part : {"conio", "convert", "environment", "filesystem", "heap", "locale", "math", "multibyte", "private", "process",
              "runtime", "stdio", "string", "time", "utility"})
     {
@@ -313,7 +320,8 @@ bool hasWord(llvm::StringRef text, llvm::StringRef word)
 }
 
 /// Puts names into one of the files that go with a program for the web.
-bool writeWebFile(const char* name, const std::vector<std::pair<llvm::StringRef, std::string>>& words, const std::string& path, std::string& problem)
+bool writeWebFile(
+    const char* name, const std::vector<std::pair<llvm::StringRef, std::string>>& words, const std::string& path, std::string& problem)
 {
     const LibraryModule* file = WebFiles;
     while (llvm::StringRef(file->name) != name)
@@ -351,8 +359,8 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
     const std::string program = start.str().str() + ".wasm";
     // Running out of stack hits the start of the memory, and not something else.
     std::vector<std::string> command = {"wasm-ld", "--no-entry", "--gc-sections", "--stack-first", "-z", "stack-size=1048576",
-        "--max-memory=4294967296", "--export-table", "--growable-table", "--import-undefined", "--fatal-warnings",
-        "-o", program, folder + "/start.o"};
+        "--max-memory=4294967296", "--export-table", "--growable-table", "--import-undefined", "--fatal-warnings", "-o", program,
+        folder + "/start.o"};
     if (!options.keepsDebugInfo)
     {
         command.emplace_back("-s");
@@ -408,8 +416,8 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
     }
     for (const llvm::wasm::WasmImport& wanted : llvm::cast<llvm::object::WasmObjectFile>(made->getBinary())->imports())
     {
-        const bool isKnown =
-            wanted.Module != "env" || llvm::any_of(scripts, [&](const auto& script) { return hasWord(script.second->getBuffer(), wanted.Field); });
+        const bool isKnown = wanted.Module != "env" ||
+            llvm::any_of(scripts, [&](const auto& script) { return hasWord(script.second->getBuffer(), wanted.Field); });
         if (!isKnown)
         {
             problem += "undefined symbol: " + wanted.Field.str() + "\n";
@@ -426,7 +434,8 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
     for (const auto& [path, text] : scripts)
     {
         const std::string part = name + "." + llvm::sys::path::filename(path).str();
-        const std::string target = (llvm::sys::path::parent_path(start) + (llvm::sys::path::has_parent_path(start) ? "/" : "") + part).str();
+        const std::string target =
+            (llvm::sys::path::parent_path(start) + (llvm::sys::path::has_parent_path(start) ? "/" : "") + part).str();
         if (const std::error_code failure = llvm::sys::fs::copy_file(path, target))
         {
             problem = "cannot write '" + target + "': " + failure.message();
@@ -469,6 +478,10 @@ bool linkMacos(const LinkOptions& options, const llvm::Triple& triple, std::stri
             command.push_back("-l" + name);
         }
     }
+    if (!options.numberLibrary.empty())
+    {
+        command.push_back(options.numberLibrary);
+    }
     command.push_back(folder + "/libSystem.tbd");
     static constexpr lld::DriverDef drivers[] = {{lld::Darwin, &lld::macho::link}};
     return run(command, drivers, problem);
@@ -503,7 +516,7 @@ bool hasSystemLibrary(const llvm::Triple& triple)
         if (const std::optional<std::string> known = llvm::sys::Process::GetEnv("LIB"))
         {
             const std::string processor = llvm::sys::Process::GetEnv("VSCMD_ARG_TGT_ARCH").value_or("");
-            const bool isMeant = processor.empty() || processor == (triple.isAArch64() ? "arm64" : "x64");
+            const bool isMeant = processor.empty() || processor == (triple.isAArch64() ? "arm64" : triple.isX86_64() ? "x64" : "x86");
             llvm::SmallVector<llvm::StringRef> folders;
             llvm::StringRef(*known).split(folders, ';', -1, false);
             return isMeant && llvm::any_of(folders, [](llvm::StringRef folder) { return llvm::sys::fs::exists(folder + "/libcmt.lib"); });
@@ -629,6 +642,10 @@ bool link(const LinkOptions& given, const llvm::Triple& triple, std::string& pro
         {
             arguments.push_back("-l" + library);
         }
+    }
+    if (!options.numberLibrary.empty())
+    {
+        arguments.push_back(options.numberLibrary);
     }
     if (triple.isOSDarwin())
     {

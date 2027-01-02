@@ -128,6 +128,7 @@ private:
         std::vector<const Type*> parameters; ///< Null for an address.
         bool isVariadic = false;
         bool isInC = false;
+        bool isOfWindows = false; ///< See Type.
     };
 
     Signature signatureOf(const Function& function);
@@ -146,6 +147,7 @@ private:
     std::deque<std::unique_ptr<Graph>> glueGraphs;
     CallWriter calls{[this](const Type* type) { return sizeOf(type); }}; ///< The functions that Clang has to make.
     std::map<std::tuple<const Type*, bool, std::vector<const Type*>>, std::string> callers;
+    std::map<const Function*, llvm::Function*> doorsForWindows;
     std::map<const Function*, llvm::Function*> doors; ///< Where C enters functions that need help.
     std::vector<llvm::GlobalValue*> placed; ///< What has a section of its own.
 
@@ -243,6 +245,8 @@ private:
     llvm::Constant* constantAddress(const Expr& place);
     llvm::GlobalVariable* placeOf(llvm::Constant* bytes, llvm::Align alignment);
     llvm::GlobalVariable* globalOf(const Global& global);
+    /// A function that Windows can call in its own way, and that calls this one.
+    llvm::Function* doorForWindows(const Function& function);
     llvm::Constant* functionValue(const Function& function, const Type* type);
 
     // ---- one function (GeneratorSteps.cpp)
@@ -367,6 +371,8 @@ private:
     Code* remainder(Code* left, Code* right);
     Code* order(BinaryOperator op, const Type* type, Code* left, Code* right);
     Code* equal(const Type* type, Code* left, Code* right);
+    /// Changes the format of a number with a fraction.
+    Code* castReal(Code* value, llvm::Type* type);
     Code* widen(Code* value, const Type* from, const Type* to);
     Code* cast(Code* value, const Type* from, const Type* to);
     Code* integerToEnum(Code* value, const Type* from, const Type* to);
@@ -397,6 +403,7 @@ private:
         uint32_t parent;
         llvm::DIScope* scope;
     };
+
     std::vector<DebugBlock> debugBlocks; ///< In the order in which they begin. The first one is the function.
     uint32_t blockOf(uint32_t variable) const;
 

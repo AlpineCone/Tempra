@@ -21,6 +21,17 @@ Shorter ways to write what programs do all the time. Everything that compiled be
 - [Defaults for type arguments](reference.md#generic-code): `struct Ring<T, usize size = 16>`.
 - [`clone()`](reference.md#copies-on-request) for structs and enums that declare `Cloneable`, and [a text](reference.md#structs-as-text) for enums with data that declare `Formattable`. Types with a destructor, a `*var` or a raw pointer get no `clone()` by themselves.
 
+**Systems and numbers**
+
+- [Programs for systems with 32 bits](reference.md#systems-with-32-bits): `x86` and `arm32` for Linux and Android, `x86` for Windows, and both without a system, also for microcontrollers. C and C++ in a program work there as well.
+- `float128` works on all systems. It was only there on Linux.
+- Numbers of all sizes can be written and read as text. `float65` to `float128` and whole numbers with more than 128 bits could not.
+- `std.math` calculates with all digits of a `float128`. It had those of a `float64` before, and larger numbers became infinite.
+- `tryCast`, `maxValue` and `minValue` work for whole numbers with more than 128 bits, and everything works for `int1`.
+- A function for C with a number that C does not have, such as a `float24`, is an error.
+- Assembly knows the registers of processors with 32 bits.
+- A function with `@naked` may choose its assembly with `comptime if`. It was empty then, without an error.
+
 **Memory safety**
 
 Each of these could use memory that was gone, or crash, without `unsafe` in the program:
@@ -43,6 +54,7 @@ Each of these could use memory that was gone, or crash, without `unsafe` in the 
 - *Run > Build options…*, also at the end of the list next to Run, builds for another system or processor, strips the program, adds debug information, links it static or not, checks for overflow, and takes any other option of `tempra build`. Each project has its own. CMake and makefile projects get their variables there.
 - Debug always builds with debug information, also in the fast ways to build, so that breakpoints work there. Those in `main` were skipped before in every program that was built with `-O1` or more and `-g`.
 - Programs for the web run in Node.
+- *Build options…* offers `x86` and `arm32` too.
 - Suggestions, renaming, and what the mouse shows work for all of this, and also for the names of the data of an enum.
 
 ## 0.1.3

@@ -47,7 +47,7 @@ TypeTable::TypeTable()
     builtins.emplace("str", text);
 }
 
-void TypeTable::adaptToWeb()
+void TypeTable::shortenAddresses()
 {
     for (const Type* type : {usize, isize})
     {
@@ -144,12 +144,13 @@ const Type* TypeTable::interfacePointer(const Type* interface, bool isMutable, O
 const Type* TypeTable::withOwnership(const Type* type, Ownership ownership)
 {
     return type->is(TypeKind::Function)
-        ? function(type->element, {type->parameters.begin(), type->parameters.end()}, {type->modes.begin(), type->modes.end()}, ownership)
+        ? function(type->element, {type->parameters.begin(), type->parameters.end()}, {type->modes.begin(), type->modes.end()}, ownership,
+              type->isOfWindows)
         : unique(type->kind, type->isMutable || ownership == Ownership::Owned, ownership, type->element, type->length);
 }
 
-const Type* TypeTable::function(
-    const Type* result, const std::vector<const Type*>& parameters, const std::vector<PassMode>& wantedModes, Ownership ownership)
+const Type* TypeTable::function(const Type* result, const std::vector<const Type*>& parameters, const std::vector<PassMode>& wantedModes,
+    Ownership ownership, bool isOfWindows)
 {
     if (result->isError())
     {
@@ -169,14 +170,15 @@ const Type* TypeTable::function(
         const bool isPlain = parameters[i]->isNumber() || parameters[i]->is(TypeKind::Character) || parameters[i]->is(TypeKind::Bool);
         modes[i] = isPlain && modes[i] == PassMode::Take ? PassMode::Read : modes[i];
     }
-    const Type*& type = functions[{result, parameters, modes, ownership}];
+    const Type*& type = functions[{result, parameters, modes, ownership, isOfWindows}];
     if (type == nullptr)
     {
         type = arena.create<Type>(Type{.kind = TypeKind::Function,
             .ownership = ownership,
             .element = result,
             .parameters = arena.copy(parameters),
-            .modes = arena.copy(modes)});
+            .modes = arena.copy(modes),
+            .isOfWindows = isOfWindows});
     }
     return type;
 }
@@ -251,7 +253,7 @@ std::string toString(const Type* type)
             text += type->modes[i] == PassMode::Change ? "var " : type->modes[i] == PassMode::Take && isWritten ? "own " : "";
             text += toString(type->parameters[i]);
         }
-        text += ")";
+        text += type->isOfWindows && type->isRaw() ? ") of Windows" : ")";
         return owner.empty() ? text : std::format("{}({})", owner, text);
     }
     default: return std::string(type->name);

@@ -2,10 +2,12 @@
 
 #include "Library.h"
 #include "backend/Linker.h"
+#include "backend/Target.h"
 #include "c/Archives.h"
 #include "c/Compile.h"
 #include "c/Progress.h"
 
+#include <algorithm>
 #include <llvm/ADT/ScopeExit.h>
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/ADT/StringSet.h>
@@ -34,7 +36,7 @@ namespace
 
 /// Changes whenever the same sources are compiled in another way, so that old
 /// results are not used again.
-constexpr llvm::StringRef Recipe = "8 " LLVM_VERSION_STRING;
+constexpr llvm::StringRef Recipe = "13 " LLVM_VERSION_STRING;
 
 /// A file to compile, and its name in the end.
 struct Source
@@ -43,11 +45,6 @@ struct Source
     std::string object;
     std::vector<std::string> flags;
 };
-
-std::string processorOf(const llvm::Triple& triple)
-{
-    return triple.isWasm() ? "wasm32" : triple.isAArch64() ? "aarch64" : "x86_64";
-}
 
 /// A name for the object file of a source file, without folders.
 std::string objectName(llvm::StringRef path)
@@ -58,9 +55,10 @@ std::string objectName(llvm::StringRef path)
 }
 
 /// Adds the C and assembly files in one of these folders. A file for one processor
-/// takes the place of the general one with the same name.
-void addFolders(const std::vector<llvm::StringRef>& folders, const std::string& processor, const std::vector<std::string>& flags,
-    std::vector<Source>& sources)
+/// takes the place of the general one with the same name, if `fits` accepts its name.
+void addFolders(
+    const std::vector<llvm::StringRef>& folders, const std::string& processor, const std::vector<std::string>& flags,
+    std::vector<Source>& sources, llvm::function_ref<bool(llvm::StringRef)> fits = [](llvm::StringRef) { return true; })
 {
     llvm::StringSet<> replaced;
     const auto forEachSource = [&](const auto& visit)
@@ -79,12 +77,12 @@ void addFolders(const std::vector<llvm::StringRef>& folders, const std::string& 
     const auto ownerOf = [](llvm::StringRef name)
     {
         const llvm::StringRef folder = llvm::sys::path::filename(llvm::sys::path::parent_path(name));
-        return folder == "x86_64" || folder == "aarch64" ? folder : "";
+        return llvm::is_contained({"x86_64", "aarch64", "i386", "arm"}, folder) ? folder : "";
     };
     forEachSource(
         [&](llvm::StringRef name)
         {
-            if (ownerOf(name) == processor)
+            if (ownerOf(name) == processor && fits(llvm::sys::path::stem(name)))
             {
                 const llvm::StringRef folder = llvm::sys::path::parent_path(llvm::sys::path::parent_path(name));
                 replaced.insert((folder + "/" + llvm::sys::path::stem(name)).str());
@@ -94,29 +92,66 @@ void addFolders(const std::vector<llvm::StringRef>& folders, const std::string& 
         [&](llvm::StringRef name)
         {
             const llvm::StringRef own = ownerOf(name);
-            if (own == processor || (own.empty() && !replaced.contains(name.drop_back(2))))
+            if ((own == processor && fits(llvm::sys::path::stem(name))) || (own.empty() && !replaced.contains(name.drop_back(2))))
             {
                 sources.push_back({"linux/" + name.str(), objectName(name), flags});
             }
         });
 }
 
+/// Whether an ARM32 has the instructions that a file of the compiler library uses.
+bool fitsArm(const llvm::Triple& triple, llvm::StringRef name)
+{
+    if (triple.getOS() != llvm::Triple::UnknownOS)
+    {
+        return true;
+    }
+    // Without a system there may be no registers for floats, and nobody else who shares the memory.
+    if (name.contains("_vfp_") || name.starts_with("sync_"))
+    {
+        return false;
+    }
+    const llvm::Triple::SubArchType kind = triple.getSubArch();
+    const bool isSmall = kind == llvm::Triple::ARMSubArch_v6m || kind == llvm::Triple::ARMSubArch_v8m_baseline;
+    return !isSmall ||
+        !(name.starts_with("clz") || name.starts_with("switch") || name.starts_with("bswap") || name.contains("divmodsi4") ||
+            name.contains("modsi3") || name == "fp_mode");
+}
+
 /// The functions of the compiler library, for numbers that processors cannot
 /// handle by themselves.
-void addBuiltins(const std::string& processor, bool hasLong80, const std::vector<std::string>& common, std::vector<Source>& sources)
+void addBuiltins(const llvm::Triple& triple, const std::vector<std::string>& common, std::vector<Source>& sources)
 {
+    const std::string processor = processorOf(triple);
     std::vector<std::string> flags = common;
     flags.insert(flags.end(), {"-std=c11", "-fno-builtin", "-DCRT_HAS_128BIT", "-fvisibility=hidden"});
     if (processor != "wasm32")
     {
         flags.emplace_back("-DCOMPILER_RT_HAS_FLOAT16");
     }
+    // Clang only has a name for a float128 where programs in C have one too.
+    const bool isNamed = triple.isX86() || triple.isAArch64() ? triple.isOSLinux() || triple.isWindowsGNUEnvironment() : triple.isWasm();
+    const bool hasName = isNamed && !(triple.isAArch64() && triple.isOSWindows());
+    if (!hasName)
+    {
+        flags.insert(flags.end(), {"-Xclang", "-mlong-double-128"});
+    }
+    if ((triple.isARM() || triple.isThumb()) && triple.getEnvironmentName().ends_with("hf"))
+    {
+        flags.emplace_back("-DCOMPILER_RT_ARMHF_TARGET");
+    }
+    // Numbers with 80 bits exist only on x86, and not on Android.
+    const bool hasLong80 = triple.isX86() && hasName && !triple.isAndroid();
     std::vector<Source> all;
-    addFolders({"builtins/"}, processor, flags, all);
+    addFolders({"builtins/"}, processor, flags, all, [&](llvm::StringRef name) { return processor != "arm" || fitsArm(triple, name); });
     for (Source& source : all)
     {
-        // Numbers with 80 bits exist only on x86, and not on Android.
         const llvm::StringRef name(source.object);
+        if (triple.isWasm() && (name.contains("extendhftf") || name.contains("trunctfhf")))
+        {
+            // There, a float16 is passed on as the whole number with its bits.
+            source.flags.insert(source.flags.end(), {"-DCOMPILER_RT_HAS_FLOAT16", "-D_Float16=__UINT16_TYPE__"});
+        }
         if (hasLong80 || !(name.contains("xf") || name.contains("xc3")))
         {
             sources.push_back(std::move(source));
@@ -125,10 +160,11 @@ void addBuiltins(const std::string& processor, bool hasLong80, const std::vector
     sources.push_back({"linux/runtime.c", "tempra.o", flags});
 }
 
-std::vector<Source> linuxSources(const std::string& processor, const std::vector<std::string>& common)
+std::vector<Source> linuxSources(const llvm::Triple& triple, const std::vector<std::string>& common)
 {
+    const std::string processor = processorOf(triple);
     std::vector<Source> sources;
-    addBuiltins(processor, processor == "x86_64", common, sources);
+    addBuiltins(triple, common, sources);
     std::vector<std::string> flags = common;
     flags.insert(flags.end(), {"-std=c99", "-ffreestanding", "-frounding-math", "-fno-strict-aliasing", "-D_XOPEN_SOURCE=700"});
     // In this order the headers inside of musl hide those for everyone.
@@ -138,18 +174,25 @@ std::vector<Source> linuxSources(const std::string& processor, const std::vector
         flags.push_back("-I" + std::string(VirtualFolder) + "/linux/musl/" + path);
     }
     addFolders({"musl/src/"}, processor, flags, sources);
+    if (processor == "i386" || processor == "arm")
+    {
+        addFolders({"musl/compat/"}, processor, flags, sources); // Functions for times with 32 bits.
+    }
     // Slow parts of musl, which `memory.c` and `allocator.c` stand in for.
     static constexpr llvm::StringRef slow[] = {"string/memcpy.", "string/memmove.", "string/memset.", "string/memcmp.", "string/bcmp.",
-        "malloc/mallocng/", "malloc/lite_malloc.", "malloc/malloc.", "malloc/free.", "malloc/calloc.", "malloc/libc_calloc.", "malloc/realloc."};
-    std::erase_if(sources, [&](const Source& source) {
-        std::string name = source.path;
-        const size_t folder = name.find("/" + processor + "/");
-        if (folder != std::string::npos)
+        "malloc/mallocng/", "malloc/lite_malloc.", "malloc/malloc.", "malloc/free.", "malloc/calloc.", "malloc/libc_calloc.",
+        "malloc/realloc."};
+    std::erase_if(sources,
+        [&](const Source& source)
         {
-            name.erase(folder, processor.size() + 1);
-        }
-        return llvm::any_of(slow, [&](llvm::StringRef each) { return llvm::StringRef(name).contains("/musl/src/" + each.str()); });
-    });
+            std::string name = source.path;
+            const size_t folder = name.find("/" + processor + "/");
+            if (folder != std::string::npos)
+            {
+                name.erase(folder, processor.size() + 1);
+            }
+            return llvm::any_of(slow, [&](llvm::StringRef each) { return llvm::StringRef(name).contains("/musl/src/" + each.str()); });
+        });
     sources.push_back({"linux/memory.c", "memory.o", flags});
     sources.push_back({"linux/allocator.c", "allocator.o", flags});
     sources.back().flags.emplace_back("-DIN_MUSL");
@@ -159,14 +202,14 @@ std::vector<Source> linuxSources(const std::string& processor, const std::vector
 
 /// musl again, with the few parts that ask a system replaced. Its headers for arm64 also fit
 /// processors with 32 bits, where they differ.
-std::vector<Source> webSources(const std::vector<std::string>& common)
+std::vector<Source> webSources(const llvm::Triple& triple, const std::vector<std::string>& common)
 {
     std::vector<Source> sources;
-    addBuiltins("wasm32", false, common, sources);
+    addBuiltins(triple, common, sources);
     std::vector<std::string> flags = common;
     flags.insert(flags.end(), {"-std=c99", "-ffreestanding", "-frounding-math", "-fno-strict-aliasing", "-D_XOPEN_SOURCE=700"});
-    for (const char* path : {"web/arch", "linux/musl/arch/generic", "linux/musl/arch/aarch64", "linux/musl/src/include",
-             "linux/musl/src/internal"})
+    for (const char* path :
+        {"web/arch", "linux/musl/arch/generic", "linux/musl/arch/aarch64", "linux/musl/src/include", "linux/musl/src/internal"})
     {
         flags.push_back("-I" + std::string(VirtualFolder) + "/" + path);
     }
@@ -181,10 +224,11 @@ std::vector<Source> webSources(const std::vector<std::string>& common)
 }
 
 /// What is in a program besides glibc, which is a part of the system.
-std::vector<Source> glibcSources(const std::string& processor, const std::vector<std::string>& common)
+std::vector<Source> glibcSources(const llvm::Triple& triple, const std::vector<std::string>& common)
 {
+    const std::string processor = processorOf(triple);
     std::vector<Source> sources;
-    addBuiltins(processor, processor == "x86_64", common, sources);
+    addBuiltins(triple, common, sources);
     std::vector<std::string> flags = common;
     flags.insert(flags.end(), {"-fno-builtin", "-fvisibility=hidden"});
     sources.push_back({"glibc/runtime.c", "glibc.o", flags});
@@ -196,10 +240,11 @@ std::vector<Source> glibcSources(const std::string& processor, const std::vector
 }
 
 /// What is in an app besides the C library, which is a part of the phone.
-std::vector<Source> androidSources(const std::string& processor, const std::vector<std::string>& common)
+std::vector<Source> androidSources(const llvm::Triple& triple, const std::vector<std::string>& common)
 {
+    const std::string processor = processorOf(triple);
     std::vector<Source> sources;
-    addBuiltins(processor, false, common, sources);
+    addBuiltins(triple, common, sources);
     std::vector<std::string> flags = common;
     flags.insert(flags.end(), {"-fno-builtin", "-fvisibility=hidden"});
     sources.push_back({"android/runtime.c", "android.o", flags});
@@ -209,8 +254,9 @@ std::vector<Source> androidSources(const std::string& processor, const std::vect
 }
 
 /// The files of mingw-w64 for a library, which is `c` or has a name for programs.
-std::vector<Source> windowsSources(const std::string& processor, const std::vector<std::string>& common, llvm::StringRef library)
+std::vector<Source> windowsSources(const llvm::Triple& triple, const std::vector<std::string>& common, llvm::StringRef library)
 {
+    const std::string processor = processorOf(triple);
     std::vector<Source> sources;
     // As in the makefile of mingw-w64.
     std::vector<std::string> flags = common;
@@ -244,7 +290,7 @@ std::vector<Source> windowsSources(const std::string& processor, const std::vect
     }
     if (library == "c")
     {
-        addBuiltins(processor, processor == "x86_64", common, sources);
+        addBuiltins(triple, common, sources);
         add("crt/crtexe.c", "start.o", "-D_SYSCRT=1");
         add("crt/crtdll.c", "startLibrary.o", "-D_SYSCRT=1");
     }
@@ -261,32 +307,38 @@ std::vector<Source> cppSources(const llvm::Triple& triple)
         common.emplace_back("-mno-outline-atomics");
     }
     std::vector<std::string> standard = common;
-    standard.insert(standard.end(), {"-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI", "-DLIBC_NAMESPACE=__llvm_libc_common_utils",
-        "-I" + folder + "libcxx/src", "-I" + folder + "libc"});
+    standard.insert(standard.end(),
+        {"-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI", "-DLIBC_NAMESPACE=__llvm_libc_common_utils",
+            "-I" + folder + "libcxx/src", "-I" + folder + "libc"});
     if (triple.isMusl() || triple.isWasm())
     {
         standard.push_back("-I" + folder + "musl");
     }
     std::vector<std::string> language = common;
-    language.insert(language.end(), {"-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS",
-        "-I" + folder + "libcxxabi/src", "-I" + folder + "libcxx/src"});
+    language.insert(language.end(),
+        {"-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS",
+            "-I" + folder + "libcxxabi/src", "-I" + folder + "libcxx/src"});
     if (triple.isAndroid() || usesGlibc(triple))
     {
         language.emplace_back("-DHAVE___CXA_THREAD_ATEXIT_IMPL");
     }
     std::vector<std::string> unwinding = common;
-    unwinding.insert(unwinding.end(), {"-D_LIBUNWIND_IS_NATIVE_ONLY", "-D_LIBUNWIND_HIDE_SYMBOLS", "-funwind-tables", "-I" + folder + "libunwind/include"});
+    unwinding.insert(unwinding.end(),
+        {"-D_LIBUNWIND_IS_NATIVE_ONLY", "-D_LIBUNWIND_HIDE_SYMBOLS", "-funwind-tables", "-I" + folder + "libunwind/include"});
 
     std::vector<Source> sources;
     for (const auto& [path, text] : cppFiles())
     {
         const llvm::StringRef name(path);
         const llvm::StringRef ending = llvm::sys::path::extension(name);
-        const std::vector<std::string>* flags = name.starts_with("libcxx/") ? &standard : name.starts_with("libcxxabi/") ? &language : &unwinding;
+        const std::vector<std::string>* flags = name.starts_with("libcxx/") ? &standard
+            : name.starts_with("libcxxabi/")                                ? &language
+                                                                            : &unwinding;
         const llvm::StringRef file = llvm::sys::path::filename(name);
         // The other part has these functions, too.
         const bool isTwice = name == "libcxx/src/new.cpp" || file == "cxa_noexception.cpp" || file == "int128_builtins.cpp";
-        const bool isElsewhere = (name.contains("/win32/") && !triple.isOSWindows()) || (file == "cxa_thread_atexit.cpp" && triple.isOSWindows());
+        const bool isElsewhere =
+            (name.contains("/win32/") && !triple.isOSWindows()) || (file == "cxa_thread_atexit.cpp" && triple.isOSWindows());
         if ((ending != ".cpp" && ending != ".c" && ending != ".S") || isTwice || isElsewhere)
         {
             continue;
@@ -360,22 +412,23 @@ std::vector<Source> sourcesOf(const llvm::Triple& triple, llvm::StringRef librar
     }
     if (triple.isAndroid())
     {
-        return androidSources(processorOf(triple), common);
+        return androidSources(triple, common);
     }
     if (triple.isWasm())
     {
-        return webSources(common);
+        return webSources(triple, common);
     }
     if (usesGlibc(triple))
     {
-        return glibcSources(processorOf(triple), common);
+        return glibcSources(triple, common);
     }
-    return triple.isOSLinux() ? linuxSources(processorOf(triple), common) : windowsSources(processorOf(triple), common, library);
+    return triple.isOSLinux() ? linuxSources(triple, common) : windowsSources(triple, common, library);
 }
 
 /// Compiles these files into a static library in this folder. Those whose names
 /// begin with `start` become files next to it.
-bool makeLibrary(const std::vector<Source>& sources, const std::string& folder, const llvm::Triple& triple, std::string& problem, bool isCpp = false)
+bool makeLibrary(
+    const std::vector<Source>& sources, const std::string& folder, const llvm::Triple& triple, std::string& problem, bool isCpp = false)
 {
     if (!compileAll(sources, triple, folder, isCpp, problem))
     {
@@ -433,9 +486,23 @@ bool makeFolder(const std::string& folder, std::string& problem, llvm::function_
 /// Makes the import library of a DLL from the names in it.
 bool makeImportLibrary(llvm::StringRef names, const std::string& path, const llvm::Triple& triple, std::string& problem)
 {
-    const auto machine = triple.isAArch64() ? llvm::COFF::IMAGE_FILE_MACHINE_ARM64 : llvm::COFF::IMAGE_FILE_MACHINE_AMD64;
+    const auto machine = triple.isAArch64() ? llvm::COFF::IMAGE_FILE_MACHINE_ARM64
+        : triple.isX86_64()                 ? llvm::COFF::IMAGE_FILE_MACHINE_AMD64
+                                            : llvm::COFF::IMAGE_FILE_MACHINE_I386;
     llvm::Expected<llvm::object::COFFModuleDefinition> read =
-        llvm::object::parseCOFFModuleDefinition(llvm::MemoryBufferRef(names, path), machine, true, false);
+        llvm::object::parseCOFFModuleDefinition(llvm::MemoryBufferRef(names, path), machine, true, true);
+    if (read && machine == llvm::COFF::IMAGE_FILE_MACHINE_I386)
+    {
+        // The object files have the size of the parameters at the end of most names, and the DLLs do not.
+        for (llvm::object::COFFShortExport& each : read->Exports)
+        {
+            if (each.ImportName.empty() && !llvm::StringRef(each.Name).starts_with("?"))
+            {
+                each.SymbolName = each.Name;
+                each.Name = each.Name.substr(0, each.Name.find('@', 1));
+            }
+        }
+    }
     llvm::Error failure = read ? llvm::object::writeImportLibrary(read->OutputFile, path, read->Exports, machine, true) : read.takeError();
     if (failure)
     {
@@ -547,7 +614,10 @@ std::string glibcName(llvm::StringRef library, const llvm::Triple& triple)
 {
     if (library == "ld")
     {
-        return triple.isAArch64() ? "ld-linux-aarch64.so.1" : "ld-linux-x86-64.so.2";
+        return triple.isAArch64() ? "ld-linux-aarch64.so.1"
+            : triple.isARM()      ? "ld-linux-armhf.so.3"
+            : triple.isX86_64()   ? "ld-linux-x86-64.so.2"
+                                  : "ld-linux.so.2";
     }
     return "lib" + library.str() +
         (library == "c" || library == "m"                ? ".so.6"
@@ -564,8 +634,8 @@ bool isPartOfGlibc(llvm::StringRef library)
 bool hasOwnLibrary(const llvm::Triple& triple)
 {
     return triple.isWasm() ||
-        ((triple.isOSLinux() || triple.isOSWindows() || triple.isMacOSX()) && triple.isArch64Bit() &&
-            (triple.isX86() || triple.isAArch64()));
+        ((triple.isOSLinux() || triple.isOSWindows() || triple.isMacOSX()) && (triple.isX86() || triple.isAArch64() || triple.isARM()) &&
+            !(triple.isMacOSX() && triple.isArch32Bit()) && !(triple.isOSWindows() && triple.isARM()));
 }
 
 bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::string& problem)
@@ -599,7 +669,8 @@ bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::str
     {
         llvm::sys::path::system_temp_directory(false, folder);
     }
-    llvm::sys::path::append(folder, "tempra", system + "-" + processorOf(triple) + "-" + id);
+    llvm::sys::path::append(
+        folder, "tempra", system + "-" + (triple.isARM() ? triple.getArchName().str() : processorOf(triple)) + "-" + id);
     result = folder.str();
     if (llvm::sys::fs::exists(folder))
     {
@@ -623,6 +694,62 @@ bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::str
         });
 }
 
+std::set<std::string, std::less<>> windowsFunctions(const std::vector<std::string>& libraries)
+{
+    std::set<std::string, std::less<>> found;
+    for (const auto& [path, text] : windowsFiles())
+    {
+        llvm::StringRef name(path);
+        if (!name.consume_front("names/i386/") || !name.consume_back(".def") || !llvm::is_contained(libraries, name))
+        {
+            continue;
+        }
+        llvm::SmallVector<llvm::StringRef> lines;
+        text.split(lines, '\n', -1, false);
+        for (const llvm::StringRef line : lines)
+        {
+            // Such as `Beep@8`. A number behind a space is only another name.
+            const auto [function, size] = line.substr(0, line.find_first_of(" \t")).split('@');
+            if (!function.empty() && !size.empty())
+            {
+                found.insert(function.str());
+            }
+        }
+    }
+    return found;
+}
+
+bool findNumberLibrary(const llvm::Triple& given, std::string& path, std::string& problem)
+{
+    llvm::Triple triple = given;
+    if (triple.isWindowsMSVCEnvironment())
+    {
+        triple.setEnvironment(llvm::Triple::GNU); // Clang says less about large numbers to those who expect the compiler of Microsoft.
+    }
+    const llvm::XXH128_hash_t hash =
+        llvm::xxh3_128bits(llvm::ArrayRef(reinterpret_cast<const uint8_t*>(PackedLinux.bytes), PackedLinux.packedSize));
+    const std::string all = Recipe.str() + LinuxRuntime + triple.str() + llvm::utohexstr(hash.high64) + llvm::utohexstr(hash.low64);
+    llvm::SmallString<128> folder;
+    if (!llvm::sys::path::cache_directory(folder))
+    {
+        llvm::sys::path::system_temp_directory(false, folder);
+    }
+    llvm::sys::path::append(folder, "tempra", "numbers-" + processorOf(triple) + "-" + llvm::utohexstr(llvm::xxh3_64bits(all), true, 16));
+    path = folder.str().str() + "/libc.a";
+    if (llvm::sys::fs::exists(folder))
+    {
+        return true;
+    }
+    if (Progress::isShown)
+    {
+        std::cerr << "Compiling the functions for large numbers on " << processorOf(triple) << ", which happens only once.\n";
+    }
+    std::vector<Source> sources;
+    addBuiltins(triple, {"-w", "-O2", "-ffreestanding", "-fno-stack-protector", "-fomit-frame-pointer"}, sources);
+    return makeFolder(
+        folder.str().str(), problem, [&](const std::string& unfinished) { return makeLibrary(sources, unfinished, triple, problem); });
+}
+
 bool findCppLibrary(const llvm::Triple& triple, const std::string& folder, std::string& path, std::string& problem)
 {
     static const std::string id = []
@@ -640,7 +767,8 @@ bool findCppLibrary(const llvm::Triple& triple, const std::string& folder, std::
     {
         std::cerr << "Compiling the library of C++, which happens only once.\n";
     }
-    return makeFolder(own, problem, [&](const std::string& unfinished) { return makeLibrary(cppSources(triple), unfinished, triple, problem, true); });
+    return makeFolder(
+        own, problem, [&](const std::string& unfinished) { return makeLibrary(cppSources(triple), unfinished, triple, problem, true); });
 }
 
 bool findWindowsLibrary(
