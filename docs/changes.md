@@ -35,6 +35,9 @@ Each of these could use memory that was gone, or crash, without `unsafe` in the 
 
 **Editor**
 
+- *Run > Build options…*, also at the end of the list next to Run, builds for another system or processor, strips the program, adds debug information, links it static or not, checks for overflow, and takes any other option of `tempra build`. Each project has its own. CMake and makefile projects get their variables there.
+- Debug always builds with debug information, also in the fast ways to build, so that breakpoints work there. Those in `main` were skipped before in every program that was built with `-O1` or more and `-g`.
+- Programs for the web run in Node.
 - Suggestions, renaming, and what the mouse shows work for all of this, and also for the names of the data of an enum.
 
 ## 0.1.3

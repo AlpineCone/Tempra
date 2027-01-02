@@ -1,0 +1,53 @@
+# Chooses how a project is built. Run it with tests/editor.sh.
+expect void main()
+
+# The way to everything is below the ways to build.
+press How the program is built
+picture buildChoices.png
+press Build options…
+expectSeen Android
+press Strip
+press Windows
+press arm64
+press Such as: -DLIMIT=8 --warnings all
+type --warnings all
+wait 100
+picture buildOptions.png
+press Set
+expectSeen Build: Debug, arm64-windows
+press Menu Run
+press Build
+expectOutput built build/arm64-windows/O0/sample.exe
+
+# That cannot start here, so Run makes a program for this computer.
+press Run
+expectOutput This is built for this computer, and not for arm64-windows
+expectOutput Running: done
+picture buildForHere.png
+
+# What was chosen is there again, and Cancel changes nothing.
+press Menu Run
+press Build options…
+press Usual
+press Cancel
+expectSeen Build: Debug, arm64-windows
+press Menu Run
+press Build options…
+press Usual
+press Strip
+press Static
+press Set
+expectSeen Build: Debug
+press Run
+expectOutput Running: done
+
+# Programs for the web run in Node.
+press Menu Run
+press Build options…
+press Web
+press Set
+press Run
+expectOutput built build/web/O0/
+expectOutput The area of all 3 shapes is 14.00
+picture buildForWeb.png
+close

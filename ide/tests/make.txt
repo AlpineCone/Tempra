@@ -22,4 +22,14 @@ expectSeen What Make builds
 press Run
 expectMessage no program
 picture makeTargets.png
+
+# Variables of the makefile.
+press Menu Run
+press Build options…
+press Such as: CC=clang
+type LDFLAGS=-s
+key enter
+press Menu Run
+press Build
+expectOutput LDFLAGS=-s clean
 close

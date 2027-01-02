@@ -649,11 +649,11 @@ void useMargin(this var app.App editor, textView.Margin margin, widgets.Touch to
             if (name != null)
             {
                 val title = string((name.after.cut("\"") ?? return).before);
-                editor.start("test", "Testing", title);
+                editor.start("test", "Testing", title, .Test);
             }
             else
             {
-                editor.start("run", "Running");
+                editor.start("run", "Running", "", .Run);
             }
         }
     }

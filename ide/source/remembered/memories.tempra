@@ -1,4 +1,5 @@
 // How a project was left: its open files, breakpoints and watched values.
+import building.options;
 import remembered.starts;
 import std.files;
 import std.json;
@@ -31,6 +32,7 @@ public struct Memory
     public string mode = "";
     public string target = ""; // Of a makefile.
     public starts.Start start = starts.Start {};
+    public options.Options build = options.Options {};
 }
 
 /// The name of the file about a file or folder: always the same one for the same path.
@@ -78,9 +80,12 @@ test "how a project was left"
     var memory = Memory { folder = string("/some/game") };
     memory.files.add(OpenFile { path = string("/some/game/a.tempra"), line = 3 });
     memory.stops.add(Stop { path = string("/some/game/a.tempra"), line = 7, condition = string("x > 1") });
+    memory.build.system = string("web");
+    memory.build.isStatic = false;
     save(folder, memory);
     val again = load(folder, "/some/game");
     expect(again.files[0].line == 3 && again.stops[0].condition == "x > 1" && again.stops[0].isEnabled);
+    expect(again.build.system == "web" && !again.build.isStatic && load(folder, "/other/game").build.isStatic);
     expect(load(folder, "/other/game").files.isEmpty);
     try files.deleteFolder(folder);
 }

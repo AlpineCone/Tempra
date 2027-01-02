@@ -1,4 +1,6 @@
 // The open projects: opening and closing them, and making, renaming and deleting their files.
+import building.options;
+import building.tools;
 import app;
 import language.addresses;
 import pages.dialogs;
@@ -88,6 +90,7 @@ void addProject(this var app.App editor, str folder)
         editor.targets.set(string(folder), memory.target.clone());
     }
     editor.starts.set(string(folder), memory.start.clone());
+    editor.builds.set(string(folder), memory.build.clone());
     if (editor.folders.length == 1)
     {
         editor.mode = app.modeCalled(memory.mode);
@@ -296,7 +299,7 @@ internal void rememberProjects(this app.App editor)
     }
     for (index, folder in editor.folders)
     {
-        var memory = memories.Memory { folder = folder.clone(), mode = string(editor.mode.title()), start = editor.startOf(folder), target = editor.targetOf(folder) };
+        var memory = memories.Memory { folder = folder.clone(), mode = string(editor.mode.title()), start = editor.startOf(folder), target = editor.targetOf(folder), build = editor.buildOptionsOf(folder) };
         for (i, view in editor.views)
         {
             // What belongs to none, such as the standard library, goes with the chosen one.
@@ -336,6 +339,24 @@ internal starts.Start startOf(this app.App editor, str folder)
 {
     val known = editor.starts.get(folder) ?? return starts.Start {};
     return known.clone();
+}
+
+/// What is not as usual when a project is built.
+internal options.Options buildOptionsOf(this app.App editor, str folder)
+{
+    val known = editor.builds.get(folder) ?? return options.Options {};
+    return known.clone();
+}
+
+/// How the chosen project is built, such as 'Fast, arm64-windows'.
+internal string buildTitle(this app.App editor)
+{
+    if (editor.folders.isEmpty || tools.builderOf(editor.folder()) != .Tempra)
+    {
+        return string(editor.mode.title());
+    }
+    val chosen = editor.buildOptionsOf(editor.folder()).targetName();
+    return if (chosen == "") string(editor.mode.title()) else "{editor.mode.title()}, {chosen}";
 }
 
 void addStops(var memories.Memory memory, str path, []editing.Breakpoint stops)

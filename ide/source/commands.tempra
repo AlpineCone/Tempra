@@ -80,6 +80,7 @@ public enum Command
     StepOut,
     RunToLine,
     StartOptions,
+    BuildOptions,
     Test,
     Build,
     ToggleBreakpoint,
@@ -197,6 +198,7 @@ public []Entry entries = [
     Entry { command = .StepOut, title = "Out of the function", icon = .StepOut, key = .Function(11), modifiers = shift },
     Entry { command = .RunToLine, title = "Run to this line", icon = .Forward },
     Entry { command = .StartOptions, title = "Arguments and folder…", icon = .Play },
+    Entry { command = .BuildOptions, title = "Build options…", icon = .Hammer },
     Entry { command = .Test, title = "Run all tests", icon = .Test, key = .Function(7), modifiers = none },
     Entry { command = .Build, title = "Build", icon = .Hammer, key = .Letter('b'), modifiers = controlShift },
     Entry { command = .ToggleBreakpoint, title = "Stop at this line", icon = .Dot, key = .Function(9), modifiers = none },
@@ -293,7 +295,7 @@ public []?Command commandsOf(Menu menu)
 ];
 []?Command inRun = [
     .Run, .Debug, .Stop, null, .Continue, .Pause, .StepOver, .StepInto, .StepOut, .RunToLine, null, .StartOptions, null, .ToggleBreakpoint, .BreakpointCondition,
-    .BreakpointMessage, .RemoveBreakpoints, null, .Test, .Build,
+    .BreakpointMessage, .RemoveBreakpoints, null, .Test, .Build, .BuildOptions,
 ];
 []?Command inHelp = [.ShowCommands, .FindCompiler, null, .About];
 []?Command atCode = [

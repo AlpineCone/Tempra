@@ -840,6 +840,11 @@ void Generator::defineStart()
         callFunction(codeOf(starter), signatureOf(starter), {}, &list);
         arguments.push_back(carry(list));
     }
+    if (debugUnit != nullptr && !main->hasFnAttribute(llvm::Attribute::AlwaysInline))
+    {
+        // LLVM forgets the lines of what becomes a part of a function that has none itself, as this one.
+        main->addFnAttr(llvm::Attribute::NoInline);
+    }
     callFunction(main, signature, std::move(arguments), to ? &*to : nullptr);
     if (type->is(TypeKind::Never))
     {

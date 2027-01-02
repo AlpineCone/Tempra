@@ -45,4 +45,26 @@ press Run
 expectSeen check
 key enter
 expectOutput The area is 24
+
+# Variables of the project, which CMake forgets again when they are gone.
+press How the program is built
+press Build options…
+press Such as: -DWITH_SOUND=ON
+type -DCMAKE_CXX_STANDARD=23
+picture cmakeOptions.png
+press Set
+press Menu Run
+press Build
+expectOutput -DCMAKE_CXX_STANDARD=23
+expectOutput Building: done
+press How the program is built
+press Build options…
+press Such as: -DWITH_SOUND=ON
+key ctrl+a
+key delete
+press Set
+press Menu Run
+press Build
+expectOutput -DCMAKE_BUILD_TYPE=Release
+expectOutput Building: done
 close
