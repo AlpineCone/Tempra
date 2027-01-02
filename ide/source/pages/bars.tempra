@@ -106,7 +106,7 @@ float32 widthOfProgramButtons(this app.App editor)
         {
             titles.add(string(commands.entryOf(command).title));
         }
-        titles.add("Build: {editor.mode.title()}");
+        titles.add("Build: {editor.buildTitle()}");
         if (editor.folders.length > 1)
         {
             titles.add(string(paths.fileName(editor.folder())));
@@ -165,7 +165,7 @@ void showProgramButtons(this var app.App editor, var shapes.Area bar)
         return;
     }
     editor.showButton(var bar, hasNames, .Test, widgets.ButtonLook { isSolid = true, hint = "Run all tests of the project" });
-    val mode = editor.mode;
+    val built = editor.buildTitle();
     if (!editor.folders.isEmpty && tools.builderOf(editor.folder()) == .Make)
     {
         val wanted = editor.targetOf(editor.folder());
@@ -182,7 +182,7 @@ void showProgramButtons(this var app.App editor, var shapes.Area bar)
             return;
         }
     }
-    else if (editor.showChoice(var bar, if (hasNames) "Build: {mode.title()}" else string(mode.title()), "How the program is built", editor.popup == .Modes, .Modes))
+    else if (editor.showChoice(var bar, if (hasNames) "Build: {built}" else built.clone(), "How the program is built", editor.popup == .Modes, .Modes))
     {
         return;
     }
@@ -481,8 +481,16 @@ void showModes(this var app.App editor, shapes.Area whole)
         abouts.add(if (isCMake) "CMake calls this {mode.nameInCMake()}" else string(mode.about()));
     }
     val current = app.modes.find(editor.mode);
+    // Below them is the way to everything else that can be chosen.
+    titles.add(string(commands.entryOf(.BuildOptions).title));
+    val summary = if (editor.folders.isEmpty) string("") else editor.summaryOfBuild(editor.folder());
+    abouts.add(if (summary != "") summary else if (isCMake) string("Variables for CMake") else string("Target, stripping, static linking and more"));
     val chosen = editor.showChoices(whole, "mode", titles, abouts, current);
-    if (chosen != null)
+    if (chosen == app.modes.length)
+    {
+        editor.runHere(.BuildOptions);
+    }
+    else if (chosen != null)
     {
         editor.mode = app.modes[chosen];
     }

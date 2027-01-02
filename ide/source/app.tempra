@@ -1,4 +1,5 @@
 // The editor as a whole: what is open, and what each command does.
+import building.options;
 import building.tools;
 import commands;
 import compilers;
@@ -287,6 +288,8 @@ public struct App
     internal bool startsForDebugger = false; // The program that is chosen in a list.
     /// How the programs of the projects are started, by the folders of the projects.
     internal Map<string, starts.Start> starts = Map<string, starts.Start>();
+    /// What is not as usual when they are built, in the same way.
+    internal Map<string, options.Options> builds = Map<string, options.Options>();
     /// The breakpoints of files that are not open, by path.
     internal Map<string, List<editing.Breakpoint>> closedBreakpoints = Map<string, List<editing.Breakpoint>>();
     /// Where the program should stop once.
@@ -939,7 +942,7 @@ public struct App
         }
         switch (command)
         {
-            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .Packages, .StartOptions, .BreakpointCondition, .BreakpointMessage, .About, .FindCompiler =>
+            .NewProject, .OpenFolder, .NewFile, .NewFolder, .RenameFile, .DeleteFile, .Packages, .StartOptions, .BuildOptions, .BreakpointCondition, .BreakpointMessage, .About, .FindCompiler =>
                 this.openDialogFor(command),
             .Settings =>
             {
@@ -957,7 +960,7 @@ public struct App
             .TestProject =>
             {
                 this.chooseProjectOf(subject.clone());
-                this.start("test", "Testing");
+                this.start("test", "Testing", "", .Test);
             }
             .CopyPath => window.copyText(if (target.system == .Windows) subject.replace("/", "\\") else subject.clone()),
             .ShowInSystem => window.openInSystem(if (files.isFolder(subject)) subject.view() else paths.folder(subject)),
@@ -1030,7 +1033,7 @@ public struct App
             .NextProblem => goToNextProblem(),
             .Build => this.start("build", "Building"),
             .Run => this.buildFor(.Run),
-            .Test => this.start("test", "Testing"),
+            .Test => this.start("test", "Testing", "", .Test),
             .Stop => this.stopPrograms(),
             .Debug => this.buildFor(.Debug),
             .Continue, .Pause, .StepOver, .StepInto, .StepOut => this.step(command),
@@ -1154,7 +1157,7 @@ public struct App
             .Watch => hasFile,
             .RemoveBreakpoints => !closedBreakpoints.isEmpty || views.any((each) => !each.file.breakpoints.isEmpty),
             .Packages => hasProject && tools.builderOf(folder()) == .Tempra,
-            .StartOptions => hasProject,
+            .StartOptions, .BuildOptions => hasProject,
             else => true,
         };
     }

@@ -111,6 +111,11 @@ def main():
         if shutil.which("gdb") and not stopsAt(compiler, f"{folder}/values", stop):
             problems += 1
             print("a breakpoint of an editor is not hit")
+        # The function 'main' of the program keeps its lines in fast programs, too.
+        subprocess.run([compiler, "build", "-O2", "-g", SOURCE, "-o", f"{folder}/fast"], check=True)
+        if shutil.which("gdb") and not stopsAt(compiler, f"{folder}/fast", stop):
+            problems += 1
+            print("a breakpoint in a fast program is not hit")
     print(f"debugger: {problems} problems")
     return 1 if problems else 0
 
