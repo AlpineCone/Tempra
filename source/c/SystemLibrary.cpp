@@ -35,7 +35,7 @@ namespace
 
 /// Changes whenever the same sources are compiled in another way, so that old
 /// results are not used again.
-constexpr llvm::StringRef Recipe = "11 " LLVM_VERSION_STRING;
+constexpr llvm::StringRef Recipe = "12 " LLVM_VERSION_STRING;
 
 /// A file to compile, and its name in the end.
 struct Source
@@ -54,9 +54,9 @@ std::string objectName(llvm::StringRef path)
 }
 
 /// Adds the C and assembly files in one of these folders. A file for one processor
-/// takes the place of the general one with the same name.
+/// takes the place of the general one with the same name, if `fits` accepts its name.
 void addFolders(const std::vector<llvm::StringRef>& folders, const std::string& processor, const std::vector<std::string>& flags,
-    std::vector<Source>& sources)
+    std::vector<Source>& sources, llvm::function_ref<bool(llvm::StringRef)> fits = [](llvm::StringRef) { return true; })
 {
     llvm::StringSet<> replaced;
     const auto forEachSource = [&](const auto& visit)
@@ -80,7 +80,7 @@ void addFolders(const std::vector<llvm::StringRef>& folders, const std::string& 
     forEachSource(
         [&](llvm::StringRef name)
         {
-            if (ownerOf(name) == processor)
+            if (ownerOf(name) == processor && fits(llvm::sys::path::stem(name)))
             {
                 const llvm::StringRef folder = llvm::sys::path::parent_path(llvm::sys::path::parent_path(name));
                 replaced.insert((folder + "/" + llvm::sys::path::stem(name)).str());
@@ -90,11 +90,30 @@ void addFolders(const std::vector<llvm::StringRef>& folders, const std::string& 
         [&](llvm::StringRef name)
         {
             const llvm::StringRef own = ownerOf(name);
-            if (own == processor || (own.empty() && !replaced.contains(name.drop_back(2))))
+            if ((own == processor && fits(llvm::sys::path::stem(name))) || (own.empty() && !replaced.contains(name.drop_back(2))))
             {
                 sources.push_back({"linux/" + name.str(), objectName(name), flags});
             }
         });
+}
+
+/// Whether an ARM32 has the instructions that a file of the compiler library uses.
+bool fitsArm(const llvm::Triple& triple, llvm::StringRef name)
+{
+    if (triple.getOS() != llvm::Triple::UnknownOS)
+    {
+        return true;
+    }
+    // Without a system there may be no registers for floats, and nobody else who shares the memory.
+    if (name.contains("_vfp_") || name.starts_with("sync_"))
+    {
+        return false;
+    }
+    const llvm::Triple::SubArchType kind = triple.getSubArch();
+    const bool isSmall = kind == llvm::Triple::ARMSubArch_v6m || kind == llvm::Triple::ARMSubArch_v8m_baseline;
+    return !isSmall ||
+        !(name.starts_with("clz") || name.starts_with("switch") || name.starts_with("bswap") || name.contains("divmodsi4") ||
+            name.contains("modsi3") || name == "fp_mode");
 }
 
 /// The functions of the compiler library, for numbers that processors cannot
@@ -122,7 +141,7 @@ void addBuiltins(const llvm::Triple& triple, const std::vector<std::string>& com
     // Numbers with 80 bits exist only on x86, and not on Android.
     const bool hasLong80 = triple.isX86() && hasName && !triple.isAndroid();
     std::vector<Source> all;
-    addFolders({"builtins/"}, processor, flags, all);
+    addFolders({"builtins/"}, processor, flags, all, [&](llvm::StringRef name) { return processor != "arm" || fitsArm(triple, name); });
     for (Source& source : all)
     {
         const llvm::StringRef name(source.object);
