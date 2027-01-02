@@ -548,7 +548,7 @@ void FixFinder::addWords()
     const std::string& message = problem.message;
     const uint32_t begin = problem.range.begin;
     const FunctionDecl* const function = functionAround(module, begin);
-    if (hint.starts_with("write 'try' before") || hint.contains("; write 'try' before"))
+    if (hint.starts_with("write 'try' before") || hint.contains(". Write 'try' before"))
     {
         insert("Write 'try'", begin, "try ");
         if (function != nullptr && function->result != nullptr && function->function == FunctionKind::Plain)
@@ -562,7 +562,7 @@ void FixFinder::addWords()
         insert("Write 'try'", begin, "try ");
         insert("Write 'return try'", begin, "return try ");
     }
-    if (hint.starts_with("write 'unsafe' before") || hint.contains("; write 'unsafe' before"))
+    if (hint.starts_with("write 'unsafe' before") || hint.contains(". Write 'unsafe' before"))
     {
         insert("Write 'unsafe'", begin, "unsafe ");
     }
@@ -574,7 +574,7 @@ void FixFinder::addWords()
     {
         insert("Write 'new'", begin, "new ");
     }
-    if (message == "this call can change the argument")
+    if (message == "this call can change the argument, so the argument needs 'var'")
     {
         insert("Write 'var'", begin, "var ");
         for (const Fix& fix : declaredWithVar())

@@ -72,7 +72,7 @@ void Checker::checkModifiers(const Modifiers& modifiers, std::initializer_list<s
             continue;
         }
         error(rangeOf(attribute.name), "there is no attribute '{}'", attribute.name.text)
-            .help("the reference lists the attributes; check the spelling");
+            .help("the reference lists the attributes. Check the spelling");
     }
 }
 
@@ -496,7 +496,7 @@ void Checker::declareVariant(
     if (named != nullptr && !fits(value, named))
     {
         error(rangeOf(declaration.name), "the number of '{}' does not fit in {}", variant.name, quoted(named))
-            .help("choose a wider type behind the name of the enum")
+            .help("choose a wider type after the name of the enum")
             .explain("number-range");
     }
     if (std::ranges::contains(values, value))
@@ -760,9 +760,9 @@ void Checker::giveSlot(StructInfo& info, Function& method)
         {
             errorWithHint(place, std::format("'{}' has nothing to override", method.name),
                 info.base == nullptr ? std::format("remove 'override', because '{}' has no base class{}", info.name,
-                                           info.interfaces.empty() ? "" : "; methods of an interface are written without it")
+                                           info.interfaces.empty() ? "" : ". Methods of an interface are written without it")
                     : other == nullptr
-                    ? std::format("remove 'override', or check the name; '{}' has no method '{}'", info.base->name, method.name)
+                    ? std::format("remove 'override', or check the name. '{}' has no method '{}'", info.base->name, method.name)
                     : other->isVirtual ? describe(*other)
                                        : std::format("write 'virtual' before '{}' of '{}'", method.name, other->owner->name))
                 .explain("override");
@@ -1063,7 +1063,7 @@ void Checker::declareThis(Function& function)
         {
             error(rangeOf(declaration.name), "'{}' has no 'this' that it could {}", function.name,
                 declaration.receiver == PassMode::Change ? "change" : "take over")
-                .help("remove the word behind the parameters");
+                .help("remove the word after the parameters");
         }
         return;
     }
@@ -1197,7 +1197,7 @@ void Checker::findSources(Function& function)
             if (!isThis && found == function.parameters.end())
             {
                 error(rangeOf(name), "'{}' has no parameter named '{}'", function.name, name.text)
-                    .help("name one of its parameters behind 'from'")
+                    .help("name one of its parameters after 'from'")
                     .explain("missing-from");
                 continue;
             }
@@ -1266,7 +1266,7 @@ void Checker::checkTrapHandler(Function& function)
     const Type* wanted = coreType("TrapInfo");
     if (program.trapHandler != nullptr)
     {
-        error(name, "'{}' already has '@trapHandler'", program.trapHandler->name).help("remove one of them; a program can have only one");
+        error(name, "'{}' already has '@trapHandler'", program.trapHandler->name).help("remove one of them. A program can have only one");
     }
     else if (function.parameters.size() != 1 || function.parameters[0]->type != wanted || !function.result->is(TypeKind::Never) ||
         function.isExtern || function.isExported || function.isTemplate || function.owner != nullptr ||

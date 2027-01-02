@@ -665,8 +665,8 @@ bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::str
     }
     if (Progress::isShown)
     {
-        std::cerr << "compiling the system library for " << (isGlibc ? "linux" : system) << " on " << processorOf(triple)
-                  << ", which happens only once\n";
+        std::cerr << "Compiling the system library for " << (isGlibc ? "linux" : system) << " on " << processorOf(triple)
+                  << ", which happens only once.\n";
     }
     return makeFolder(result, problem,
         [&](const std::string& unfinished)
@@ -746,7 +746,7 @@ bool findCppLibrary(const llvm::Triple& triple, const std::string& folder, std::
     }
     if (Progress::isShown)
     {
-        std::cerr << "compiling the library of C++, which happens only once\n";
+        std::cerr << "Compiling the library of C++, which happens only once.\n";
     }
     return makeFolder(own, problem, [&](const std::string& unfinished) { return makeLibrary(cppSources(triple), unfinished, triple, problem, true); });
 }

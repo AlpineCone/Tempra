@@ -14,7 +14,7 @@ A game is easier to write if its rules know nothing about windows and keys. Then
 
 ```console
 $ tempra new bricks
-made 'bricks'; go there and use 'tempra run'
+Made 'bricks'. Go there and use 'tempra run'.
 $ cd bricks
 ```
 

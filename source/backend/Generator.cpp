@@ -841,6 +841,11 @@ void Generator::defineStart()
         callFunction(codeOf(starter), signatureOf(starter), {}, &list);
         arguments.push_back(carry(list));
     }
+    if (debugUnit != nullptr && !main->hasFnAttribute(llvm::Attribute::AlwaysInline))
+    {
+        // LLVM forgets the lines of what becomes a part of a function that has none itself, as this one.
+        main->addFnAttr(llvm::Attribute::NoInline);
+    }
     callFunction(main, signature, std::move(arguments), to ? &*to : nullptr);
     if (type->is(TypeKind::Never))
     {
@@ -884,7 +889,7 @@ void Generator::runTests()
         callFunction(codeOf(*test), signatureOf(*test), {}, &result);
         if (test->result->is(TypeKind::Result))
         {
-            printFailure(test->result, result.address, "the test ended with the error ", ended);
+            printFailure(test->result, result.address, "The test ended with the error ", ended);
             store(builder.getTrue(), hasFailed);
         }
         builder.CreateBr(ended);

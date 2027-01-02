@@ -85,4 +85,13 @@ press Run to this line
 expectStop 9
 press Stop
 expectSeen Debug
+
+# A fast program stops, too.
+line 7
+press How the program is built
+press Fast
+line 13
+press Debug
+expectStop 13
+press Stop
 close

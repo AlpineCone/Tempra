@@ -2,6 +2,7 @@
 import app;
 import building.cmake;
 import building.make;
+import building.options;
 import building.tools;
 import commands;
 import debugging.messages;
@@ -22,7 +23,7 @@ import workspace;
 
 /// Saves everything, and lets the compiler do something with the chosen project. 'title' is
 /// the test that should run, or empty for all of them.
-internal void start(this var app.App editor, str what, str about, str title = "")
+internal void start(this var app.App editor, str what, str about, str title = "", options.Purpose purpose = .Build)
 {
     if (editor.folders.isEmpty)
     {
@@ -45,11 +46,16 @@ internal void start(this var app.App editor, str what, str about, str title = ""
         return;
     }
     val compiler = editor.compiler.clone();
-    val mode = editor.mode;
-    var List<str> command = [compiler, what];
-    if (what != "test")
+    val chosen = editor.buildOptionsOf(folder);
+    val given = chosen.wordsFor(purpose, editor.mode.option());
+    if (!chosen.keepsTarget(purpose))
     {
-        command.add(mode.option());
+        editor.panel.addOutput("This is built for this computer, and not for {chosen.targetName()}. Build makes that\n", editor.runsIn);
+    }
+    var List<str> command = [compiler, what];
+    for (word in given)
+    {
+        command.add(word);
     }
     if (title != "")
     {
@@ -74,9 +80,10 @@ void startOther(this var app.App editor, tools.Builder builder, str folder, bool
                 else "This project needs Make, which is not here. It comes with the packages of the system, and with MSYS2 on Windows", false);
         return;
     }
+    val more = starts.splitWords(editor.buildOptionsOf(folder).more);
     if (isCMake)
     {
-        editor.nextSteps = cmake.commandsFor(tool, folder, editor.mode.nameInCMake(), tests);
+        editor.nextSteps = cmake.commandsFor(tool, folder, editor.mode.nameInCMake(), tests, more);
     }
     else
     {
@@ -91,7 +98,7 @@ void startOther(this var app.App editor, tools.Builder builder, str folder, bool
                 return;
             }
         }
-        editor.nextSteps = make.commandsFor(tool, wanted);
+        editor.nextSteps = make.commandsFor(tool, wanted, more);
     }
     // Reading how files are compiled can start programs of the project, so that waits until somebody builds it.
     if (!editor.builtFolders.contains(folder))
@@ -110,7 +117,7 @@ void startNextStep(this var app.App editor)
     {
         words.add(word);
     }
-    editor.panel.addOutput("> {paths.fileName(command[0])} {joined(command[1..])}\n", editor.runsIn);
+    editor.panel.addOutput("> {paths.fileName(command[0])} {options.joined(command[1..])}\n", editor.runsIn);
     editor.job = jobs.Job(words, editor.runsIn, Map<string, string>()) catch (error)
     {
         editor.nextSteps.clear();
@@ -119,15 +126,11 @@ void startNextStep(this var app.App editor)
     };
 }
 
-string joined([]string words)
+/// What is not as usual when a project is built, in a few words, or an empty text.
+internal string summaryOfBuild(this app.App editor, str folder)
 {
-    var text = string("");
-    for (word in words)
-    {
-        text.append(if (text.isEmpty) "" else " ");
-        text.append(if (word.contains(" ")) "\"{word}\"" else word.clone());
-    }
-    return text;
+    val chosen = editor.buildOptionsOf(folder);
+    return if (tools.builderOf(folder) == .Tempra) chosen.summary() else chosen.more.clone();
 }
 
 /// The target of the makefile that Build makes, or an empty text for the first one.
@@ -230,7 +233,7 @@ internal void writeToProgram(this var app.App editor, str line)
 /// Builds the program, and starts it by itself or in the debugger.
 internal void buildFor(this var app.App editor, app.AfterBuild next)
 {
-    editor.start("build", "Building");
+    editor.start("build", "Building", "", if (next == .Debug) .Debug else .Run);
     editor.afterBuild = if (editor.job != null) next else .Nothing;
 }
 
@@ -370,10 +373,16 @@ internal void startBuilt(this var app.App editor, str program)
     }
     val start = editor.startOf(project);
     val given = starts.splitWords(start.arguments);
-    val compiler = editor.compiler.clone();
-    val mode = editor.mode;
-    // Those for the web run in something else, which the compiler knows.
-    var List<str> command = if (program.endsWith(".js") || program.endsWith(".wasm")) [compiler, "run", mode.option()] else [program];
+    // Those for the web run in Node, which starts the script next to the program.
+    val isForWeb = program.endsWith(".js") || program.endsWith(".wasm");
+    val node = if (isForWeb) tools.findTool(["node"]) else null;
+    if (isForWeb && node == null)
+    {
+        editor.panel.addEnd("Programs for the web need Node to run here, which is not installed. In a browser, open the page next to '{program}' from a server", false);
+        return;
+    }
+    val script = "{paths.withoutExtension(program)}.js";
+    var List<str> command = if (node != null) [node, script] else [program];
     for (each in given)
     {
         command.add(each);

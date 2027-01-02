@@ -325,7 +325,7 @@ public struct Outcome
 public ProcessError!Outcome runForOutput([]str command)
 {
     var program = try start(command, StartOptions { connectsOutput = true });
-    var output = exchange(var program.output, null) ?? panic("there is a pipe for the output");
+    var output = exchange(var program.output, null) ?? panic("There is a pipe for the output.");
     val text = try output.readText();
     return Outcome { exitCode = try program.wait(), output = text };
 }

@@ -9,7 +9,7 @@ import cpp "set" as t;
 str escaping()
 {
     val text = new s.std.string("abc");
-    return text; //! the result would point to 'text', which ends with the function
+    return text; //! The result would point to 'text', which ends with the function
 }
 
 void take(own *x.shapes.Square square) {}
@@ -42,7 +42,7 @@ void main()
     }
     var names = new v.std.vector<s.std.string>();
     names.push_back("a");
-    val name = names[0]; //! an element cannot be moved out of its list, because that would leave a gap
+    val name = names[0]; //! An element cannot be moved out of its list, because that would leave a gap
     names.clear();
     c.printLine(name);
     var all = new t.std.set<int32>();

@@ -239,7 +239,7 @@ std::string Checker::instanceName() const
 void Checker::unsupported(const Node* node, std::string_view what)
 {
     errorWithHint(rangeOf(node), std::format("{} not supported by the compiler yet", what),
-        "write it in another way for now; it is part of the language, and a later version will support it");
+        "write it in another way for now. It is part of the language, and a later version will support it");
 }
 
 Expr* Checker::make(ExprKind kind, const Type* type, SourceRange range)

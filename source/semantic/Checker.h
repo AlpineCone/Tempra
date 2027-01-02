@@ -1189,7 +1189,7 @@ private:
         }
         if (at == end)
         {
-            fail({begin, begin + 1}, "this '{' has no matching '}'", "add a '}' behind the value, or write '{{' for a brace in the text");
+            fail({begin, begin + 1}, "this '{' has no matching '}'", "add a '}' after the value, or write '{{' for a brace in the text");
             return end;
         }
         if (tokens[first].range.begin == at)

@@ -13,10 +13,12 @@ public string buildFolder(str project, str kind)
     return paths.join(project, "build/editor/{kind}");
 }
 
-/// The commands that build a project, and run its tests if 'tests' is true.
-public List<List<string>> commandsFor(str cmake, str project, str kind, bool tests)
+/// The commands that build a project, and run its tests if 'tests' is true. 'more' is what CMake
+/// gets besides the usual when it reads the project, such as '-DWITH_SOUND=ON'.
+public List<List<string>> commandsFor(str cmake, str project, str kind, bool tests, []string more)
 {
     val folder = buildFolder(project, kind);
+    forgetOthers(folder, more);
     var all = List<List<string>>();
     if (!files.isFile(paths.join(folder, "CMakeCache.txt")) || newestReply(folder) == null)
     {
@@ -24,6 +26,10 @@ public List<List<string>> commandsFor(str cmake, str project, str kind, bool tes
         var List<string> first = [string(cmake), string("-S"), string(project), string("-B"), folder.clone()];
         first.add("-DCMAKE_BUILD_TYPE={kind}");
         first.add(string("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"));
+        for (each in more)
+        {
+            first.add(each.clone());
+        }
         val ninja = tools.findTool(["ninja"]);
         // Visual Studio has its own way to build, and CMake finds it. Ninja needs a compiler in 'PATH'.
         val hasCompiler = target.system != .Windows || tools.findTool(["cl", "clang-cl", "clang", "gcc"]) != null;
@@ -43,6 +49,32 @@ public List<List<string>> commandsFor(str cmake, str project, str kind, bool tes
         all.add([ctest, string("--test-dir"), folder.clone(), string("-C"), string(kind), string("--output-on-failure"), string("--no-tests=error"), string("-j"), count.clone()]);
     }
     return all;
+}
+
+/// Lets CMake begin again if it has read the project with other options, because it remembers those that
+/// are not given anymore.
+void forgetOthers(str folder, []string more)
+{
+    val path = paths.join(folder, "editorOptions.json");
+    val wanted = json.write(more);
+    val before = files.readText(path) catch (_) string("[]");
+    if (wanted == before)
+    {
+        return;
+    }
+    files.delete(paths.join(folder, "CMakeCache.txt")) catch (_)
+    {
+    }
+    for (each in ["CMakeFiles", ".cmake"])
+    {
+        files.deleteFolder(paths.join(folder, each)) catch (_)
+        {
+        }
+    }
+    files.createFolders(folder) catch (_) return;
+    files.writeText(path, wanted) catch (_)
+    {
+    }
 }
 
 /// Lets CMake write down what it builds, whenever it reads the files of the project.

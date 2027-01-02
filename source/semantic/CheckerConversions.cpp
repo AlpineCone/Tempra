@@ -161,7 +161,7 @@ Expr* Checker::coerceLiteral(Expr* value, const Type* type)
             };
             error(range, "{} does not fit in {}", std::string_view(digits), quoted(type))
                 .help("{}",
-                    number.isNegative() && type == types.usize ? "an index or a length is never negative; the last index is one less than "
+                    number.isNegative() && type == types.usize ? "an index or a length is never negative. The last index is one less than "
                                                                  "the length, as in 'items[items.length - 1]'"
                         : number.isNegative() && !type->isSigned ? "use a type with a sign, such as 'int32'"
                                                                  : "use a wider type, or a smaller number")
@@ -221,7 +221,7 @@ Expr* Checker::relax(Expr* value, const Type* type)
     const Type* to = type->isNullable() ? type->element : type;
     // Lending is a use of the place where the owner is, and not a move.
     const bool isLent = from->ownership != to->ownership || (!from->isOwned() && !from->isRaw() && from->isMutable);
-    if (from->isOwned() && !to->isOwned() && to->isMutable && isPlace(value) && !requireMutable(value, "change what is behind"))
+    if (from->isOwned() && !to->isOwned() && to->isMutable && isPlace(value) && !requireMutable(value, "change the target of"))
     {
         return errorExpr(value->range);
     }
@@ -466,11 +466,11 @@ Expr* Checker::coerce(Expr* value, const Type* type)
     else if (from->is(TypeKind::Pointer) && from->element->is(TypeKind::Array) && type->is(TypeKind::Slice) &&
         from->element->element == type->element)
     {
-        hint = type->isMutable ? "write '[..]' behind the name, as in '&var name[..]'" : "write '[..]' behind the name, as in 'name[..]'";
+        hint = type->isMutable ? "write '[..]' after the name, as in '&var name[..]'" : "write '[..]' after the name, as in 'name[..]'";
     }
     else if (toString(from) == toString(type))
     {
-        hint = "use the type from the other module; both have the same name, but are different types";
+        hint = "use the type from the other module. Both have the same name, but are different types";
     }
     else if (from->is(TypeKind::Pointer) && type->is(TypeKind::InterfacePointer) && !hasMethodsOf(from->element, *type->element->info))
     {
@@ -479,11 +479,11 @@ Expr* Checker::coerce(Expr* value, const Type* type)
     else if (from->isReference() && type->isReference() && type->isOwned() && !from->isOwned())
     {
         hint = value->kind == ExprKind::Closure ? "write 'own' before its parameters, so that it owns the variables that it uses"
-                                                : "pass a value that is owned, such as the result of 'new'; this one only borrows it";
+                                                : "pass a value that is owned, such as the result of 'new'. This one only borrows it";
     }
     else if (from->isReference() && type->isReference() && type->isMutable && !from->isMutable)
     {
-        hint = "take the address with '&var', which allows changes; this one can only read";
+        hint = "take the address with '&var', which allows changes. This one is read-only";
     }
     else if (type == coreType("string") && from == types.text)
     {

@@ -304,7 +304,7 @@ private:
     std::string others() const
     {
         const std::vector<std::string> all = names();
-        return all.empty() ? "" : "; it has " + llvm::join(all, ", ");
+        return all.empty() ? "" : ". It has " + llvm::join(all, ", ");
     }
 };
 
@@ -460,7 +460,7 @@ bool list(const fs::path& project, const std::vector<ProjectPackage>& packages)
     }
     if (!left.empty())
     {
-        std::cout << "'project.tempra' makes its list of packages in a way of its own, so add this to 'packages' yourself:\n" << left;
+        std::cout << "'project.tempra' does not write its packages as a plain list, so add this to 'packages' yourself:\n" << left;
         return true;
     }
     return file.save();
@@ -530,7 +530,7 @@ int addFolder(const Project& project, const fs::path& folder, const std::string&
     {
         return 1;
     }
-    std::cout << std::format("the project '{}' uses '{}' now\n", project.name, name);
+    std::cout << std::format("The project '{}' uses '{}' now.\n", project.name, name);
     return 0;
 }
 
@@ -573,7 +573,7 @@ int addCopy(const Project& project, ProjectPackage wanted, bool wantsPrebuilt, c
     if (const std::string setting = settingAmong(project, parts); !setting.empty())
     {
         std::cout << std::format(
-            "the project defines '{}', which changes the package, so this gets source files and no libraries\n", setting);
+            "The project defines '{}', which changes the package, so this gets source files and no libraries.\n", setting);
         wantsPrebuilt = false;
         parts.clear();
         checkout.reset();
@@ -619,15 +619,15 @@ int addCopy(const Project& project, ProjectPackage wanted, bool wantsPrebuilt, c
     {
         return 1;
     }
-    std::cout << std::format("added {} to '{}'", nameAndVersion(parts.front()), parts.front().listed.path);
-    std::cout << (along.empty() ? "" : ", and what it needs: " + joined(along)) << "\n";
+    std::cout << std::format("Added {} to '{}'{}.\n", nameAndVersion(parts.front()), parts.front().listed.path,
+        along.empty() ? "" : ", and what it needs: " + joined(along));
     if (wantsPrebuilt && couldBePrebuilt(parts.front()))
     {
-        std::cout << "there are no libraries of this version, so its source files are compiled with the program\n";
+        std::cout << "There are no libraries of this version, so its source files are compiled with the program.\n";
     }
     if (!parts.front().isProject)
     {
-        std::cout << "it has no 'project.tempra', so add its C files to 'files' and its headers to 'includeFolders' yourself\n";
+        std::cout << "It has no 'project.tempra', so add its C files to 'files' and its headers to 'includeFolders' yourself.\n";
     }
     return 0;
 }
@@ -768,7 +768,8 @@ bool chooseVersion(Update& update, std::map<std::string, Versions>& known)
     const Version* const highest = versions->second.newest(now->prefix);
     if (highest->numbers[0] != now->numbers[0])
     {
-        std::cout << std::format("there is also version {0} of '{1}', which may need changes in your code: tempra update {1} {0}\n",
+        std::cout << std::format(
+            "There is also version {0} of '{1}', which may need changes in your code. Write 'tempra update {1} {0}' to get it.\n",
             highest->name, package.name);
     }
     return true;
@@ -808,10 +809,10 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
         if (!isThere)
         {
             return fail(std::format("cannot get the libraries of {}", shown),
-                std::format("check the connection to the internet; 'tempra update {} --sources' gets its source files", package.name));
+                std::format("check the connection to the internet. 'tempra update {} --sources' gets its source files", package.name));
         }
-        std::cout << std::format("there is a newer '{0}', but nobody has made its libraries yet, so this one stays; 'tempra update {0} "
-                                 "--sources' gets its source files\n",
+        std::cout << std::format("There is a newer '{0}', but nobody has made its libraries yet, so this one stays. 'tempra update {0} "
+                                 "--sources' gets its source files.\n",
             package.name);
         return getLibraries(package, package.path, wanted.targets, count);
     }
@@ -821,7 +822,7 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
         {
             return false;
         }
-        std::cout << std::format("{} is up to date\n", nameAndVersion(made));
+        std::cout << std::format("{} is up to date.\n", nameAndVersion(made));
         return true;
     }
     PackageList file(project.folder);
@@ -838,10 +839,10 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
         return false;
     }
     const bool isOther = !before.empty() && before != made.version;
-    std::cout << (isThere ? "updated " : "got ") << nameAndVersion(made) << (isOther ? ", which was " + before : "") << "\n";
+    std::cout << (isThere ? "Updated " : "Got ") << nameAndVersion(made) << (isOther ? ", which was " + before : "") << ".\n";
     if (wanted.wantsPrebuilt && couldBePrebuilt(made))
     {
-        std::cout << "there are no libraries of this version, so its source files are compiled with the program\n";
+        std::cout << "There are no libraries of this version, so its source files are compiled with the program.\n";
     }
     // A newer version may need more than before.
     for (size_t i = 1; i < parts.size(); ++i)
@@ -867,7 +868,7 @@ bool update(const Project& project, const Update& wanted, bool isForced, std::ve
             return false;
         }
         added.push_back(name);
-        std::cout << std::format("added {}, which it needs now\n", nameAndVersion(parts[i]));
+        std::cout << std::format("Added {}, which it needs now.\n", nameAndVersion(parts[i]));
     }
     return true;
 }
@@ -884,7 +885,7 @@ bool takeOption(std::vector<std::string>& arguments, std::string_view name, std:
     if (found + 1 == arguments.end())
     {
         return fail(
-            "the option '" + std::string(name) + "' needs a value", "write it behind the option, as in '" + std::string(name) + " 1.2.0'");
+            "the option '" + std::string(name) + "' needs a value", "write it after the option, as in '" + std::string(name) + " 1.2.0'");
     }
     value = found[1];
     arguments.erase(found, found + 2);
@@ -975,7 +976,7 @@ int addPackage(const std::vector<std::string>& given)
         fail(arguments.empty() ? "'tempra add' needs the package to add" : "'tempra add' takes only one package",
             "write 'tempra add <name>', where 'tempra add --list' shows the names, 'tempra add <address of a Git repository> [folder in "
             "it]', "
-            "or 'tempra add <folder on this computer>'; '--version <tag, branch or commit>' asks for a certain version, and '--sources' "
+            "or 'tempra add <folder on this computer>'. '--version <tag, branch or commit>' asks for a certain version, and '--sources' "
             "for source files in place of libraries");
         return 2;
     }
@@ -1011,10 +1012,10 @@ int updatePackages(const std::vector<std::string>& given)
     if ((wantsSources && wantsPrebuilt) || (isMissing && (wantsSources || wantsPrebuilt)) || arguments.size() > 2 ||
         hasOptions(arguments) || (isMissing && !arguments.empty()))
     {
-        fail("these arguments do not fit 'tempra update'",
+        fail("'tempra update' does not take these arguments",
             "write 'tempra update' for all packages, 'tempra update <name> [tag, branch or commit]' for one, or 'tempra update --missing' "
             "for those "
-            "that are not in 'libraries'; '--sources' changes to source files, and '--prebuilt' to libraries");
+            "that are not in 'libraries'. '--sources' changes to source files, and '--prebuilt' to libraries");
         return 2;
     }
     const std::optional<Project> project = openOwn();
@@ -1058,7 +1059,7 @@ int updatePackages(const std::vector<std::string>& given)
                 }
                 if (count != 0)
                 {
-                    std::cout << std::format("got what was missing of '{}'\n", package.name);
+                    std::cout << std::format("Got what was missing of '{}'.\n", package.name);
                     isComplete = false;
                 }
             }
@@ -1073,12 +1074,13 @@ int updatePackages(const std::vector<std::string>& given)
         }
         if (updates.empty() && isMissing)
         {
-            std::cout << (isComplete ? "nothing is missing\n" : "");
+            std::cout << (isComplete ? "Nothing is missing.\n" : "");
             return 0;
         }
         if (updates.empty())
         {
-            std::cout << (project->packages.empty() ? "the project uses no packages\n" : "no package has an 'address' in 'project.tempra'\n");
+            std::cout << (project->packages.empty() ? "The project uses no packages.\n"
+                                                    : "No package has an 'address' in 'project.tempra'.\n");
             return 0;
         }
     }
@@ -1121,7 +1123,7 @@ int removePackage(const std::vector<std::string>& arguments)
 {
     if (arguments.size() != 1 || hasOptions(arguments))
     {
-        fail("'tempra remove' needs the name of one package", "write 'tempra remove <name>'; 'tempra packages' lists the names");
+        fail("'tempra remove' needs the name of one package", "write 'tempra remove <name>'. 'tempra packages' lists the names");
         return 2;
     }
     const std::optional<Project> project = openOwn();
@@ -1170,8 +1172,8 @@ int removePackage(const std::vector<std::string>& arguments)
         removeFolder(package->path);
         fs::remove(project->folder / "libraries", failure); // Only if it is empty.
     }
-    std::cout << std::format("the project '{}' does not use '{}' anymore{}\n", project->name, name,
-        isGone || !isCopy || !fs::exists(package->path, failure) ? "" : "; its folder '" + package->path + "' is still there");
+    std::cout << std::format("The project '{}' does not use '{}' anymore{}.\n", project->name, name,
+        isGone || !isCopy || !fs::exists(package->path, failure) ? "" : ". Its folder '" + package->path + "' is still there");
     return 0;
 }
 

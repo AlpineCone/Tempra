@@ -491,8 +491,8 @@ json::Value Answers::rename(const std::string& path, EditorPosition position, co
             {
                 if (each.severity == Severity::Error && module.file->path() != view.made)
                 {
-                    result.insert(std::format(
-                        "line {} of '{}' has an error: {}", module.file->lineColumn(each.range.begin).line, module.name, each.message));
+                    result.insert(std::format("line {} of '{}' has an error: {}", module.file->lineColumn(each.range.begin).line,
+                        module.name, each.shownMessage()));
                 }
             }
         }
@@ -1461,8 +1461,8 @@ void Answers::addProblems(const View& view, bool ofOwn, std::map<std::string, js
             json::Object item{{"range", rangeOf(module, each.range)}, {"severity", each.severity == Severity::Error ? 1 : 2},
                 {"source", "tempra"},
                 {"message",
-                    json::fixUTF8(each.message + (each.hint.empty() ? "" : "\nhelp: " + each.hint) +
-                        (each.note.empty() ? "" : "\nnote: " + each.note))}};
+                    json::fixUTF8(each.shownMessage() + (each.hint.empty() ? "" : "\nhelp: " + sentence(each.hint)) +
+                        (each.note.empty() ? "" : "\nnote: " + sentence(each.note)))}};
             if (!each.topic.empty())
             {
                 item["code"] = std::string(each.topic);
@@ -1477,7 +1477,7 @@ void Answers::addProblems(const View& view, bool ofOwn, std::map<std::string, js
                 if (label.file == nullptr || where != view.analysis.set.modules.end())
                 {
                     related.push_back(json::Object{{"location", locationOf(label.file == nullptr ? module : *where, label.range)},
-                        {"message", json::fixUTF8(label.text)}});
+                        {"message", json::fixUTF8(sentence(label.text))}});
                 }
             }
             if (!related.empty())

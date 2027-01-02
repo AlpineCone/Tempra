@@ -267,7 +267,7 @@ void writeValue<T>(var Writer writer, *T value)
     }
     else
     {
-        compileError("'{info.name}' cannot be written as JSON; use numbers, texts, 'bool', enums without data, lists, maps, and structs of these");
+        compileError("'{info.name}' cannot be written as JSON. Use numbers, texts, 'bool', enums without data, lists, maps, and structs of these.");
     }
 }
 
@@ -774,7 +774,7 @@ unsafe Error!void readInto<T>(var Reader reader, raw *var T place)
     }
     else
     {
-        compileError("'{info.name}' cannot be read from JSON; use numbers, 'string', 'bool', enums without data, lists, maps, and structs of these");
+        compileError("'{info.name}' cannot be read from JSON. Use numbers, 'string', 'bool', enums without data, lists, maps, and structs of these.");
     }
 }
 
@@ -835,7 +835,7 @@ unsafe Error!void readStruct<T>(var Reader reader, raw *var T place)
             }
             else if (!field.isPublic)
             {
-                compileError("'{typeInfo<T>().name}' cannot be read from JSON, because its field '{field.name}' is private; make it public, or give it a default value");
+                compileError("'{typeInfo<T>().name}' cannot be read from JSON, because its field '{field.name}' is private. Make it public, or give it a default value.");
             }
             else if (typeInfo<field.Type>().kind == .Optional)
             {

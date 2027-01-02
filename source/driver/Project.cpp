@@ -72,7 +72,7 @@ private:
 
     bool wrong(const std::string& message, const std::string& help = {}) const
     {
-        return fail((folder / "project.tempra").generic_string() + ": " + message, help);
+        return fail((folder / "project.tempra").generic_string() + ": " + sentence(message), help);
     }
 
     std::string inFolder(const std::string& path) const
@@ -422,7 +422,7 @@ private:
             fail(std::format("the files in '{}' were changed, and no longer fit the 'hash' of the package '{}' in 'project.tempra'",
                      listed.path, listed.name),
                 std::format(
-                    "'tempra update {} --force' brings back the original files; to keep the changes, remove the 'hash'", listed.name));
+                    "'tempra update {} --force' brings back the original files. To keep the changes, remove the 'hash'", listed.name));
             return nullptr;
         }
         for (const Known& other : all)
@@ -750,7 +750,7 @@ int createProject(const std::vector<std::string>& arguments)
         return 1;
     }
     const std::string_view next = !isLibrary ? "run" : isC || isCpp ? "build" : "test";
-    std::cout << std::format("made '{}'; go there and use 'tempra {}'\n", folder.generic_string(), next);
+    std::cout << std::format("Made '{}'. Go there and use 'tempra {}'.\n", folder.generic_string(), next);
     return 0;
 }
 

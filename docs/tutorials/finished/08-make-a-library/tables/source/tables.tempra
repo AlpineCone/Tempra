@@ -57,7 +57,7 @@ List<Column> columnsOf<T>()
 {
     comptime if (typeInfo<T>().kind != .Struct)
     {
-        compileError("a table needs a list of structs, because each field is a column");
+        compileError("A table needs a list of structs, because each field is a column.");
     }
     var columns = List<Column>();
     comptime for (field in typeInfo<T>().fields)

@@ -1,5 +1,5 @@
 import std.console;
-import std.math; //! the import 'math' is not used
+import std.math; //! The import 'math' is not used
 
 struct Guard
 {
@@ -24,17 +24,17 @@ enum Place
     Middle(int32 line),
 }
 
-struct Unseen //! nothing in this file uses 'Unseen'
+struct Unseen //! Nothing in this file uses 'Unseen'
 {
     int32 x;
 }
 
-int32 first(int32 a, int32 b) //! the parameter 'b' is not used
+int32 first(int32 a, int32 b) //! The parameter 'b' is not used
 {
     return a;
 }
 
-void lonely() //! nothing in this file uses 'lonely'
+void lonely() //! Nothing in this file uses 'lonely'
 {
     lonely();
 }
@@ -63,7 +63,7 @@ void main()
     val unused = 5; //! 'unused' is not used
     val shown = 6;
     val guard = Guard { id = 1 };
-    var count = 0; //! the value of 'count' is never read
+    var count = 0; //! The value of 'count' is never read
     count = 3;
     count += 1;
     var List<int32> list = [1, 2];

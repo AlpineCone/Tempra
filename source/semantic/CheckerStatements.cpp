@@ -450,7 +450,7 @@ Stmt* Checker::checkShortBody(Function& function, const Node* node)
         if (!function.success->is(TypeKind::Void) && !function.success->isError())
         {
             error(range, "{} must return {}, and an assignment gives no value", described(function), quoted(function.success))
-                .help("write the value behind '=>', or change the result to 'void'")
+                .help("write the value after '=>', or change the result to 'void'")
                 .explain("missing-return");
         }
         inner = checkAssign(*assignment);
@@ -953,7 +953,7 @@ Stmt* Checker::checkTakeApart(const TakeApartStmt& node)
         error(value->range, "{} cannot be taken apart", quoted(type))
             .help("{}",
                 type->is(TypeKind::Enum) ? "write 'if (value is .Name(data))' for the data of an enum"
-                                         : "this is only for structs; declare each variable in a statement of its own")
+                                         : "this is only for structs. Declare each variable in a statement of its own")
             .explain("declaration");
         return declareAll();
     }
@@ -1062,7 +1062,7 @@ Stmt* Checker::checkUnpack(const UnpackStmt& node)
         stmt->elseBody->value = checkValue(node.otherwise, nullptr);
         if (!stmt->elseBody->value->type->is(TypeKind::Never) && !stmt->elseBody->value->type->isError())
         {
-            errorWithHint(rangeOf(node.otherwise), "what follows 'else' has to leave",
+            errorWithHint(rangeOf(node.otherwise), "the code after 'else' must leave the function or the loop",
                 "write 'return', 'fail', 'break' or 'continue', alone or at the end of a block")
                 .note("the names have no data if the value is not '.{}'", node.pattern.variant.text)
                 .explain("missing-case");
@@ -1071,7 +1071,7 @@ Stmt* Checker::checkUnpack(const UnpackStmt& node)
     }
     if (body.isReachable && !body.isUncertain)
     {
-        errorWithHint(rangeOf(node.otherwise), "the block behind 'else' has to leave",
+        errorWithHint(rangeOf(node.otherwise), "the block after 'else' must leave the function or the loop",
             "end it with 'return', 'fail', 'break' or 'continue'")
             .note("the names have no data if the value is not '.{}'", node.pattern.variant.text)
             .explain("missing-case");
@@ -1279,7 +1279,7 @@ bool Checker::checkAssemblyText(const Stmt& stmt, SourceRange range)
         if (found && (found->operand >= stmt.operands.size() || stmt.operands[found->operand].value == nullptr))
         {
             error(range, "this assembly has no operand {}", stmt.code.substr(at, found->length))
-                .help("name one of the operands behind the code");
+                .help("name one of the operands after the code");
             return false;
         }
     }
@@ -1571,7 +1571,7 @@ void Checker::requireForward(const ForStmt& node, const Expr* sequence)
     if (node.isReversed || node.step != nullptr)
     {
         errorWithHint(sequence->range,
-            std::format("{} gives one item after the other, so it cannot have a step or be reversed", quoted(sequence->type)),
+            std::format("{} gives its items one by one, so it cannot have a step or be reversed", quoted(sequence->type)),
             "put the items into a list first")
             .explain("for-loop");
     }
@@ -1909,7 +1909,7 @@ Stmt* Checker::checkReturn(const JumpExpr& node)
         if (!result->is(TypeKind::Void) && !result->is(TypeKind::Never) && !result->isError())
         {
             error(range, "'{}' must return {}", body.function->name, quoted(result))
-                .help("write a value behind 'return'")
+                .help("write a value after 'return'")
                 .explain("missing-return");
         }
         return stmt;

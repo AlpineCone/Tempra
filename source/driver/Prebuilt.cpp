@@ -297,7 +297,7 @@ bool getLibraries(const std::string& address, const fs::path& folder, const std:
         std::error_code failure;
         fs::create_directories(archive.parent_path(), failure);
         const llvm::scope_exit cleanup([&] { fs::remove(archive, failure); });
-        std::cout << std::format("getting the library of '{}' for {}\n", prebuilt.name, target) << std::flush;
+        std::cout << std::format("Getting the library of '{}' for {}.\n", prebuilt.name, target) << std::flush;
         if (!download(address + "/" + target + ".tar.gz", archive, true) || !unpackArchive(archive, folder))
         {
             return fail(std::format("cannot get the library of '{}' for {}", prebuilt.name, target),
@@ -333,8 +333,8 @@ int packPackage(const std::vector<std::string>& given)
     }
     if (!arguments.empty())
     {
-        fail("these arguments do not fit 'tempra pack'",
-            "write 'tempra pack [--target <target>] [-o <folder>]' in the folder of the package; '--setting <macro>' names one that would "
+        fail("'tempra pack' does not take these arguments",
+            "write 'tempra pack [--target <target>] [-o <folder>]' in the folder of the package. '--setting <macro>' names one that would "
             "change it");
         return 2;
     }
@@ -411,7 +411,7 @@ int packPackage(const std::vector<std::string>& given)
     {
         return 1;
     }
-    std::cout << std::format("packed '{}' for {} into '{}'\n", own.name, name, goal.generic_string());
+    std::cout << std::format("Packed '{}' for {} into '{}'.\n", own.name, name, goal.generic_string());
     return 0;
 }
 

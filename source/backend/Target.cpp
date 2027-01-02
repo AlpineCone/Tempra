@@ -159,7 +159,7 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
     const bool isOldArm = (triple.isARM() || triple.isThumb()) && llvm::ARM::parseArchVersion(triple.getArchName()) < 6;
     if (!std::ranges::contains(supported, triple.getArch()) || isOldArm)
     {
-        problem = std::format("the target '{}' is not supported; use x64, arm64, x86, arm32 or web", triple.str());
+        problem = std::format("the target '{}' is not supported. Use x64, arm64, x86, arm32 or web", triple.str());
         return nullptr;
     }
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, problem);
@@ -197,7 +197,7 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
         const std::unique_ptr<llvm::MCSubtargetInfo> known(target->createMCSubtargetInfo(triple, "", ""));
         if (isWeb(triple) || !known->isCPUStringValid(options.processor))
         {
-            problem = std::format("LLVM knows no processor '{}' for this target; 'native' is the one of this machine", options.processor);
+            problem = std::format("LLVM knows no processor '{}' for this target. 'native' is the one of this machine", options.processor);
             return nullptr;
         }
         processor = options.processor;
@@ -210,7 +210,7 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
         const std::unique_ptr<llvm::MCSubtargetInfo> chosen(target->createMCSubtargetInfo(triple, processor, features));
         if (!chosen->checkFeatures("+sse2"))
         {
-            problem = std::format("the processor '{}' has no SSE2, which numbers with a fraction need; the first ones with it are 'pentium4' "
+            problem = std::format("the processor '{}' has no SSE2, which numbers with a fraction need. The first ones with it are 'pentium4' "
                                   "and 'athlon64'", processor);
             return nullptr;
         }

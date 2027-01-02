@@ -29,12 +29,20 @@ Each of these could use memory that was gone, or crash, without `unsafe` in the 
 - A `virtual` method in a class that is not `open` crashed the program when it was called.
 - A pointer to the data of an enum in a `packed struct` is refused now, as one to its fields has been. The address may not fit the type.
 
+**Errors**
+
+- Every message of the compiler, with its notes, its help and the texts in the code, is a full sentence with a capital letter and a period. Long ones are split, and many say the same in simpler words. This also goes for the messages of `tempra` itself and of programs that stop.
+- A program that reads the output of the compiler may have to follow: the texts after `error: ` have changed, and the places and words in front of them have not. `built ...` is as before.
+
 **Library**
 
 - `List`, `Map` and `Set` have `clone()`, as `string` does.
 
 **Editor**
 
+- *Run > Build options…*, also at the end of the list next to Run, builds for another system or processor, strips the program, adds debug information, links it static or not, checks for overflow, and takes any other option of `tempra build`. Each project has its own. CMake and makefile projects get their variables there.
+- Debug always builds with debug information, also in the fast ways to build, so that breakpoints work there. Those in `main` were skipped before in every program that was built with `-O1` or more and `-g`.
+- Programs for the web run in Node.
 - Suggestions, renaming, and what the mouse shows work for all of this, and also for the names of the data of an enum.
 
 ## 0.1.3

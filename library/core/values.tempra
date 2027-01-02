@@ -21,7 +21,7 @@ void formatFields<T>(*var TextWriter writer, *T value, FormatOptions options)
     }
     else
     {
-        compileError("'{info.name}' needs the method 'void format(*var TextWriter writer, FormatOptions options)'");
+        compileError("'{info.name}' needs the method 'void format(*var TextWriter writer, FormatOptions options)'.");
     }
 }
 
@@ -56,11 +56,11 @@ void formatValue<T>(*var TextWriter writer, *T value, FormatOptions options)
     comptime val info = typeInfo<T>();
     comptime if (info.kind == .Struct || info.kind == .Enum)
     {
-        compileError("'{info.name}' cannot be written as text, but a part of a type with 'Formattable' has this type; write ': Formattable' behind '{info.name}' where it is declared");
+        compileError("'{info.name}' cannot be written as text, but a part of a type with 'Formattable' has this type. Write ': Formattable' after '{info.name}' where it is declared.");
     }
     else
     {
-        compileError("'{info.name}' cannot be written as text, but a part of a type with 'Formattable' has this type; give that type a method 'void format(*var TextWriter writer, FormatOptions options)' of its own");
+        compileError("'{info.name}' cannot be written as text, but a part of a type with 'Formattable' has this type. Give that type a method 'void format(*var TextWriter writer, FormatOptions options)' of its own.");
     }
 }
 
@@ -184,7 +184,7 @@ T cloneValue<T>(*T value)
     }
     else
     {
-        compileError("'{info.name}' cannot be copied; write ': Cloneable' behind its name where it is declared, or give it a method 'clone' of its own");
+        compileError("'{info.name}' cannot be copied. Write ': Cloneable' after its name where it is declared, or give it a method 'clone' of its own.");
     }
 }
 

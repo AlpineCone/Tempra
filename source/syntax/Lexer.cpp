@@ -213,9 +213,9 @@ private:
         {
             const bool isForeign = static_cast<unsigned char>(c) >= 0x80;
             error(begin, isForeign ? "this character is not allowed in a name" : "this character has no meaning in Tempra",
-                isForeign ? "use only the letters a to z, digits and '_'; every other character can be in a text"
+                isForeign ? "use only the letters a to z, digits and '_'. Every other character can be in a text"
                     : c == '#'
-                    ? "there is no preprocessor; write 'import c \"header.h\" as name;' for a header, and 'comptime if' for '#if'"
+                    ? "there is no preprocessor. Write 'import c \"header.h\" as name;' for a header, and 'comptime if' for '#if'"
                     : c == '`' ? "write a text with \"...\", or with \"\"\" for several lines"
                                : "remove it");
         }
@@ -277,7 +277,7 @@ private:
             const int base = prefix == 'x' ? 16 : prefix == 'b' ? 2 : 8;
             if (!digits(base))
             {
-                finishBadNumber(begin, "this number has no digits", "write digits behind the letter, as in '0xFF'");
+                finishBadNumber(begin, "this number has no digits", "write digits after the letter, as in '0xFF'");
                 return kind;
             }
         }
@@ -327,7 +327,7 @@ private:
         else if (!suffix.empty())
         {
             finishBadNumber(begin, "this is not a valid number",
-                "write it as in '42', '0xFF', '0b1010', '1.5' or '1_000_000'; a name cannot begin with a digit");
+                "write it as in '42', '0xFF', '0b1010', '1.5' or '1_000_000'. A name cannot begin with a digit");
         }
         return kind;
     }
@@ -414,7 +414,7 @@ private:
                 skipCodePoint();
             }
             error(begin, "unknown escape sequence",
-                "write '\\\\' for a backslash; the others are '\\n', '\\t', '\\r', '\\0', '\\\"', '\\'', '\\x41' and '\\u{1F600}'");
+                "write '\\\\' for a backslash. The others are '\\n', '\\t', '\\r', '\\0', '\\\"', '\\'', '\\x41' and '\\u{1F600}'");
         }
     }
 

@@ -188,6 +188,6 @@ test "the packages that the compiler lists"
 
 test "what is said about a change"
 {
-    expect(messageIn("fatal: no\ntempra: cannot reach 'x'\nmore\n", false) == "cannot reach 'x'");
-    expect(messageIn("there is also 2.0\nupdated 'a' 1.1\n\n", true) == "updated 'a' 1.1");
+    expect(messageIn("fatal: no\ntempra: Cannot reach 'x'.\nmore\n", false) == "Cannot reach 'x'.");
+    expect(messageIn("There is also 2.0.\nUpdated 'a' 1.1.\n\n", true) == "Updated 'a' 1.1.");
 }

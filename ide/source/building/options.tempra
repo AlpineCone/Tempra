@@ -1,0 +1,227 @@
+// What the compiler does besides the usual when it builds a project: for which system, and what goes into
+// the program.
+import remembered.starts;
+
+/// What a build is for.
+public enum Purpose
+{
+    Build,
+    Run, // On this computer.
+    Debug, // The same.
+    Test, // The same.
+}
+
+/// A system that programs can be built for.
+public ref struct System
+{
+    public str name; // For the compiler, or an empty text for what the project says.
+    public str title;
+    public str about;
+    public []str processors = []; // As the compiler calls them. Empty if there is nothing to choose.
+}
+
+/// What the dialog offers. A target that is new in the compiler only has to be added here.
+public []System systems = [
+    System { name = "", title = "Usual", about = "This computer, or the targets that project.tempra lists" },
+    System { name = "linux", title = "Linux", about = "Runs on every distribution if it is static", processors = ["x64", "arm64", "x86", "arm32"] },
+    System { name = "windows", title = "Windows", about = "Makes an .exe", processors = ["x64", "arm64", "x86"] },
+    System { name = "macos", title = "macOS", about = "C code that uses Apple's own headers needs those, with --sysroot", processors = ["x64", "arm64"] },
+    System { name = "android", title = "Android", about = "Android 10 and newer", processors = ["x64", "arm64", "x86", "arm32"] },
+    System { name = "web", title = "Web", about = "WebAssembly with a page around it. Run starts it in Node" },
+];
+
+public System systemCalled(str name)
+{
+    return systems[systems.findWhere((each) => each.name == name) ?? 0];
+}
+
+str ownSystem = if (target.system == .Windows) "windows" else if (target.system == .MacOs) "macos" else "linux";
+public str ownProcessor = if (target.architecture == .Arm64) "arm64" else "x64";
+
+public struct Options
+{
+    public string system = ""; // One of 'systems'.
+    public string processor = ""; // One of those of the system, if it has several.
+    public string cpu = ""; // The oldest one that has to run the program, such as 'x86-64-v3'.
+    public bool isStripped = false;
+    public bool hasDebugInfo = false; // Also in fast programs.
+    public bool isStatic = true; // On Linux.
+    public bool checksOverflow = false; // Also in fast programs.
+    public string more = ""; // As on the command line.
+
+    public Options clone()
+    {
+        return Options
+        {
+            system = system.clone(),
+            processor = processor.clone(),
+            cpu = cpu.clone(),
+            isStripped = isStripped,
+            hasDebugInfo = hasDebugInfo,
+            isStatic = isStatic,
+            checksOverflow = checksOverflow,
+            more = more.clone(),
+        };
+    }
+
+    /// Changes the system, and the processor if the new one does not have it.
+    public void choose(System chosen) var
+    {
+        system = string(chosen.name);
+        if (!chosen.processors.isEmpty && !chosen.processors.contains(processor))
+        {
+            processor = string(if (chosen.processors.contains(ownProcessor)) ownProcessor else chosen.processors[0]);
+        }
+    }
+
+    /// The name that the compiler has for the chosen target, or an empty text for the usual one.
+    public string targetName()
+    {
+        return if (systemCalled(system).processors.isEmpty) system.clone() else "{if (processor == "") ownProcessor else processor.view()}-{system}";
+    }
+
+    /// Whether this computer can start what is built. Node does it for the web.
+    public bool canRunHere()
+    {
+        return system == "" || system == "web" || targetName() == "{ownProcessor}-{ownSystem}" ||
+            (ownProcessor == "x64" && ownSystem != "macos" && targetName() == "x86-{ownSystem}"); // These processors do both.
+    }
+
+    /// Whether the choice of the target counts. Programs that have to run here are built for this computer
+    /// if another target is chosen, and neither the debugger nor the tests know the web.
+    public bool keepsTarget(Purpose purpose)
+    {
+        return purpose == .Build || canRunHere() && (purpose == .Run || system != "web");
+    }
+
+    /// What stands behind 'tempra build' and the like. 'level' is how much to optimize.
+    public List<string> wordsFor(Purpose purpose, str level)
+    {
+        var words = List<string>();
+        if (purpose != .Test)
+        {
+            words.add(string(level));
+        }
+        if (keepsTarget(purpose))
+        {
+            if (system != "")
+            {
+                words.add(string("--target"));
+                words.add(targetName());
+            }
+            if (cpu != "")
+            {
+                words.add(string("--cpu"));
+                words.add(cpu.clone());
+            }
+        }
+        // A debugger can do nothing without the names.
+        if (purpose == .Debug || hasDebugInfo && purpose != .Test)
+        {
+            words.add(string("-g"));
+        }
+        else if (isStripped && purpose != .Test)
+        {
+            words.add(string("--strip"));
+        }
+        if (!isStatic)
+        {
+            words.add(string("--dynamic"));
+        }
+        if (checksOverflow)
+        {
+            words.add(string("--overflow"));
+            words.add(string("stop"));
+        }
+        for (word in starts.splitWords(more))
+        {
+            words.add(word.clone());
+        }
+        return words;
+    }
+
+    /// What is not as usual, in a few words, or an empty text.
+    public string summary()
+    {
+        var parts = List<string>();
+        if (system != "")
+        {
+            parts.add(targetName());
+        }
+        if (cpu != "")
+        {
+            parts.add(cpu.clone());
+        }
+        if (isStripped)
+        {
+            parts.add(string("stripped"));
+        }
+        if (hasDebugInfo)
+        {
+            parts.add(string("debug information"));
+        }
+        if (!isStatic)
+        {
+            parts.add(string("not static"));
+        }
+        if (checksOverflow)
+        {
+            parts.add(string("checks overflow"));
+        }
+        if (more != "")
+        {
+            parts.add(more.clone());
+        }
+        var text = string("");
+        for (part in parts)
+        {
+            text.append(if (text.isEmpty) "" else ", ");
+            text.append(part);
+        }
+        return text;
+    }
+}
+
+/// The words with a space between them, and quotes around those that have one.
+public string joined([]string words)
+{
+    var text = string("");
+    for (word in words)
+    {
+        text.append(if (text.isEmpty) "" else " ");
+        text.append(if (word.contains(" ")) "\"{word}\"" else word.clone());
+    }
+    return text;
+}
+
+test "what the compiler gets"
+{
+    expect(joined(Options {}.wordsFor(.Build, "-O2")) == "-O2" && Options {}.wordsFor(.Test, "-O2").isEmpty && Options {}.summary() == "");
+    val all = Options
+    {
+        system = string(if (ownSystem == "windows") "linux" else "windows"),
+        processor = string("arm64"),
+        cpu = string("cortex-a72"),
+        isStripped = true,
+        isStatic = false,
+        checksOverflow = true,
+        more = string("-DNAME=\"two words\" -lm"),
+    };
+    val end = "--dynamic --overflow stop \"-DNAME=two words\" -lm";
+    expect(joined(all.wordsFor(.Build, "-O3")) == "-O3 --target {all.targetName()} --cpu cortex-a72 --strip {end}");
+    // That cannot run here, so Run builds for this computer.
+    expect(joined(all.wordsFor(.Run, "-O3")) == "-O3 --strip {end}");
+    expect(joined(all.wordsFor(.Debug, "-O3")) == "-O3 -g {end}");
+    expect(joined(all.wordsFor(.Test, "-O3")) == end);
+}
+
+test "targets"
+{
+    val web = Options { system = string("web"), processor = string("arm64") };
+    expect(web.targetName() == "web" && web.keepsTarget(.Run) && !web.keepsTarget(.Debug) && !web.keepsTarget(.Test));
+    var chosen = Options {};
+    chosen.choose(systemCalled("linux"));
+    expect(chosen.targetName() == "{ownProcessor}-linux");
+    val mine = Options { system = string(ownSystem) };
+    expect(mine.targetName() == "{ownProcessor}-{ownSystem}" && mine.keepsTarget(.Debug));
+}

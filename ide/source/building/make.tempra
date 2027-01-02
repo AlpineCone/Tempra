@@ -11,10 +11,15 @@ import std.threads;
 /// The programs that are called Make on some system.
 public []str names = ["make", "gmake", "mingw32-make"];
 
-/// The commands that build a target, or the first one of the makefile if it is empty.
-public List<List<string>> commandsFor(str make, str wanted)
+/// The commands that build a target, or the first one of the makefile if it is empty. 'more' is
+/// what people add, such as 'CC=clang'.
+public List<List<string>> commandsFor(str make, str wanted, []string more)
 {
     var List<string> command = [string(make), "-j{threads.processorCount()}"];
+    for (each in more)
+    {
+        command.add(each.clone());
+    }
     if (wanted != "")
     {
         command.add(string(wanted));

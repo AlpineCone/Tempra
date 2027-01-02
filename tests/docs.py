@@ -58,7 +58,7 @@ def check(compiler: str, sample: Sample) -> str:
     wanted = {}
     for number, line in enumerate(code.split("\n"), 1):
         if "// Error: " in line:
-            wanted[number] = line.split("// Error: ")[1].strip()
+            wanted[number] = line.split("// Error: ")[1].strip().removesuffix(".")  # The message may go on.
     with tempfile.TemporaryDirectory() as made:
         folder = pathlib.Path(made)
         messages = []
@@ -79,7 +79,7 @@ def check(compiler: str, sample: Sample) -> str:
             messages.append(done.stderr + done.stdout)
         else:
             # Statements between declarations are errors about the syntax.
-            return messages["expected a declaration" in messages[0]] or "the expected error is missing"
+            return messages["Expected a declaration" in messages[0]] or "the expected error is missing"
         if wanted or not isProgram or sample.output is None:
             return ""
         done = run([compiler, "run", "sample.tempra"], folder)

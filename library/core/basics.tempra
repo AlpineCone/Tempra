@@ -108,7 +108,7 @@ public interface Cloneable
     /// A second value that shares nothing with this one that can change.
     Self clone()
     {
-        panic("the compiler writes this method for each type");
+        panic("The compiler writes this method for each type.");
     }
 }
 
@@ -421,7 +421,7 @@ unsafe ?raw *var void tryAllocateMemory(usize size, usize alignment)
 /// The same, but the program stops if there is no memory.
 unsafe raw *var void allocateMemory(usize size, usize alignment)
 {
-    return unsafe tryAllocateMemory(size, alignment) ?? panic("there is no more memory");
+    return unsafe tryAllocateMemory(size, alignment) ?? panic("There is no more memory.");
 }
 
 unsafe void releaseMemory(raw *var void memory, usize alignment)
@@ -552,7 +552,7 @@ public struct string : unsafe Sendable, TextWriter, Formattable, Cloneable, Hash
     {
         val size = max(length, max(usedLength * 2, 16));
         // What is in a literal stays there.
-        val memory = unsafe (if (capacity == 0) malloc(size) else realloc(data, size)) ?? panic("there is no more memory");
+        val memory = unsafe (if (capacity == 0) malloc(size) else realloc(data, size)) ?? panic("There is no more memory.");
         if (capacity == 0)
         {
             unsafe copyMemory(memory, data, usedLength);

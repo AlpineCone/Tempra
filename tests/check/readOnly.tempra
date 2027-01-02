@@ -46,8 +46,8 @@ int32 fromVariant()
     if (*left is .Some(a) && *right is .Some(b))
     {
         val item = &a[0];
-        b.clear(); //! cannot call 'clear' on 'b', because it is reached through a pointer that can only read
-        b.reserve(1000); //! cannot call 'reserve' on 'b', because it is reached through a pointer that can only read
+        b.clear(); //! Cannot call 'clear' on 'b', because it is reached through a read-only pointer
+        b.reserve(1000); //! Cannot call 'reserve' on 'b', because it is reached through a read-only pointer
         return *item;
     }
     return 0;
@@ -59,7 +59,7 @@ int32 sliceInside()
     var List<int32> items = [1, 2, 3];
     val part = Pieces { items = items.varView(), number = &var n };
     val a = &part;
-    a.items[0] = 5; //! cannot assign to 'a.items[0]', because it is reached through a pointer that can only read
+    a.items[0] = 5; //! Cannot assign to 'a.items[0]', because it is reached through a read-only pointer
     return 1;
 }
 
@@ -78,7 +78,7 @@ int32 calledInside()
     var n = 0;
     val runs = Runs { work = () => { n += 1; } };
     val a = &runs;
-    a.work(); //! this function can change its variables, but it can only be read here
+    a.work(); //! This function can change its variables, but it can only be read here
     return n;
 }
 

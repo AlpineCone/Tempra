@@ -9,15 +9,15 @@ import cpp "vector" as v;
 own *x.Keeper made()
 {
     val box = new x.Box(7);
-    return new x.Keeper(box); //! calling 'Keeper' is unsafe
+    return new x.Keeper(box); //! Calling 'Keeper' is unsafe
 }
 
 void kept()
 {
     var keeper = new x.Keeper();
     val box = new x.Box(7);
-    keeper.keep(box); //! calling 'keep' is unsafe
-    x.link(keeper, box); //! calling 'link' is unsafe
+    keeper.keep(box); //! Calling 'keep' is unsafe
+    x.link(keeper, box); //! Calling 'link' is unsafe
     unsafe
     {
         keeper.keep(box);
@@ -27,7 +27,7 @@ void kept()
 
 void text()
 {
-    val label = new x.Label("abc"); //! calling 'Label' is unsafe
+    val label = new x.Label("abc"); //! Calling 'Label' is unsafe
 }
 
 void opened()
@@ -35,26 +35,26 @@ void opened()
     var shelf = new x.Shelf();
     val box = new x.Box(7);
     shelf.add(box);
-    val cursor = shelf.open(); //! calling 'open' is unsafe
+    val cursor = shelf.open(); //! Calling 'open' is unsafe
     c.printLine("{cursor.get()}");
 }
 
 void locks()
 {
     var mutex = new m.std.mutex();
-    val lock = new m.std.unique_lock<m.std.mutex>(mutex); //! calling 'unique_lock<mutex>' is unsafe
+    val lock = new m.std.unique_lock<m.std.mutex>(mutex); //! Calling 'unique_lock<mutex>' is unsafe
 }
 
 void changed()
 {
     val box = new x.Box(7);
-    val same = box.changed(); //! calling 'changed' is unsafe
+    val same = box.changed(); //! Calling 'changed' is unsafe
 }
 
 void globals()
 {
-    x.total += 1; //! using 'total' is unsafe, because all threads can change it at once
-    x.list.push_back(x.limit); //! using 'list' is unsafe, because all threads can change it at once
+    x.total += 1; //! Using 'total' is unsafe, because all threads can change it at once
+    x.list.push_back(x.limit); //! Using 'list' is unsafe, because all threads can change it at once
     unsafe
     {
         x.total += 1;
@@ -67,8 +67,8 @@ void inThreads()
     var plain = new x.Plain();
     var counters = new v.std.vector<x.Counter>();
     var names = new v.std.vector<s.std.string>();
-    threads.together(() => counter.add(), () => {}); //! 'counter' cannot be used by another thread, because 'Counter' of C++ may have a pointer, and the compiler cannot know who else uses what it leads to
-    threads.together(() => counters.clear(), () => {}); //! 'counters' cannot be used by another thread, because 'vector<Counter>' of C++ may have a pointer, and the compiler cannot know who else uses what it leads to
+    threads.together(() => counter.add(), () => {}); //! 'counter' cannot be used by another thread, because 'Counter' of C++ may have a pointer, and the compiler cannot know who else uses what it points to
+    threads.together(() => counters.clear(), () => {}); //! 'counters' cannot be used by another thread, because 'vector<Counter>' of C++ may have a pointer, and the compiler cannot know who else uses what it points to
     threads.together(() => { plain.count += 1; }, () => names.push_back("a"));
 }
 
