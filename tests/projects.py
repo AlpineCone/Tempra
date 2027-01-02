@@ -4,6 +4,7 @@
 import json
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -135,6 +136,7 @@ def main() -> int:
         test_clangd(folder, expect, change, problems)
         test_prebuilt(folder / "ready", expect, change, problems)
         test_projects_in_c(folder, expect, change, problems)
+        test_without_system(folder, expect, problems)
 
         # What is kept of C++ headers must follow them when they change.
         headers = folder / "headers"
@@ -154,6 +156,18 @@ def main() -> int:
 
     print("\n".join(problems + [f"projects: {len(problems)} problems"]))
     return 1 if problems else 0
+
+
+def test_without_system(folder: pathlib.Path, expect, problems) -> None:
+    """Numbers of all sizes without an operating system. The kernel of Linux runs these programs as well."""
+    source = str(ROOT / "withoutSystem.tempra")
+    for target in ["x64-none", "x86-none", "arm64-none", "arm32-none", "armv6m-none"]:
+        for level in ["-O0", "-O2"]:
+            expect(folder, ["build", source, level, "--target", target, "-o", target], f"built {target}")
+            if sys.platform == "linux" and platform.machine() == "x86_64" and target.startswith("x"):
+                found = subprocess.run([folder / target], capture_output=True, text=True, timeout=60).stdout
+                if found != "int64 int128 uint100 int256 float16 bfloat16 float32 float64 float128 ":
+                    problems.append(f"{target} {level} writes '{found}'")
 
 
 def write_project(folder: pathlib.Path, text: str, **files: str) -> pathlib.Path:

@@ -105,15 +105,15 @@ TargetNames namesOf(const TargetOptions& options, const llvm::Triple& triple)
 {
     TargetNames names;
     names.operatingSystem = triple.isOSDarwin() ? "MacOs"
-        : triple.isOSWindows()                   ? "Windows"
-        : triple.isOSLinux()                     ? "Linux"
-        : isWeb(triple)                          ? "Web"
-                                                 : "None";
+        : triple.isOSWindows()                  ? "Windows"
+        : triple.isOSLinux()                    ? "Linux"
+        : isWeb(triple)                         ? "Web"
+                                                : "None";
     names.architecture = triple.isAArch64() ? "Arm64"
-        : isWeb(triple)                          ? "Wasm32"
-        : triple.isX86_64()                      ? "X64"
-        : triple.isX86()                         ? "X86"
-                                                 : "Arm32";
+        : isWeb(triple)                     ? "Wasm32"
+        : triple.isX86_64()                 ? "X64"
+        : triple.isX86()                    ? "X86"
+                                            : "Arm32";
     constexpr const char* levels[] = {"None", "Some", "More", "Most", "Small", "Smallest"};
     names.optimization = levels[static_cast<size_t>(options.optimization)];
     names.checksOverflow = options.checksOverflow;
@@ -155,7 +155,8 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
     static_cast<void>(isReady);
     const llvm::Triple triple(options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : llvm::Triple::normalize(options.triple));
     using Processor = llvm::Triple::ArchType;
-    constexpr Processor supported[] = {Processor::x86_64, Processor::aarch64, Processor::x86, Processor::arm, Processor::thumb, Processor::wasm32};
+    constexpr Processor supported[] = {
+        Processor::x86_64, Processor::aarch64, Processor::x86, Processor::arm, Processor::thumb, Processor::wasm32};
     const bool isOldArm = (triple.isARM() || triple.isThumb()) && llvm::ARM::parseArchVersion(triple.getArchName()) < 6;
     if (!std::ranges::contains(supported, triple.getArch()) || isOldArm)
     {
@@ -210,8 +211,10 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
         const std::unique_ptr<llvm::MCSubtargetInfo> chosen(target->createMCSubtargetInfo(triple, processor, features));
         if (!chosen->checkFeatures("+sse2"))
         {
-            problem = std::format("the processor '{}' has no SSE2, which numbers with a fraction need. The first ones with it are 'pentium4' "
-                                  "and 'athlon64'", processor);
+            problem =
+                std::format("the processor '{}' has no SSE2, which numbers with a fraction need. The first ones with it are 'pentium4' "
+                            "and 'athlon64'",
+                    processor);
             return nullptr;
         }
     }
@@ -219,8 +222,7 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
     machineOptions.UseInitArray = true; // Systems do not run the older `.ctors` any more.
     machineOptions.FunctionSections = true;
     machineOptions.DataSections = true;
-    return std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(
-        triple, processor, features, machineOptions,
+    return std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(triple, processor, features, machineOptions,
         hasNoSystem(triple) || isWeb(triple) ? llvm::Reloc::Static : llvm::Reloc::PIC_, std::nullopt, level));
 }
 

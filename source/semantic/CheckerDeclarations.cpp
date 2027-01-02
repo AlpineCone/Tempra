@@ -826,10 +826,9 @@ const Type* Checker::calledByWindows(const Type* type)
     {
         return types.optional(calledByWindows(type->element));
     }
-    return type->is(TypeKind::Function) && type->isRaw()
-        ? types.function(type->element, {type->parameters.begin(), type->parameters.end()}, {type->modes.begin(), type->modes.end()},
-              type->ownership, true)
-        : type;
+    return type->is(TypeKind::Function) && type->isRaw() ? types.function(type->element, {type->parameters.begin(), type->parameters.end()},
+                                                               {type->modes.begin(), type->modes.end()}, type->ownership, true)
+                                                         : type;
 }
 
 bool Checker::isFinite(const Type* type, const Node* node)

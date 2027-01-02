@@ -13,6 +13,7 @@
 #include <clang/Driver/Tool.h>
 #include <clang/Frontend/TextDiagnosticPrinter.h>
 #include <lld/Common/Driver.h>
+#include <llvm/ADT/StringExtras.h>
 #include <llvm/IR/MDBuilder.h>
 #include <llvm/Object/Archive.h>
 #include <llvm/Object/ArchiveWriter.h>
@@ -21,7 +22,6 @@
 #include <llvm/Object/MachO.h>
 #include <llvm/Object/ObjectFile.h>
 #include <llvm/Object/Wasm.h>
-#include <llvm/ADT/StringExtras.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/Path.h>
@@ -125,8 +125,8 @@ bool linkLinux(const LinkOptions& options, const llvm::Triple& triple, std::stri
     {
         return false;
     }
-    std::vector<std::string> command = {"ld.lld", "-static", "-pie", "--no-dynamic-linker", "--no-dependent-libraries", "-z", "text", "-z", "relro", "-z", "now",
-        "--gc-sections", "--eh-frame-hdr", "-o", options.output};
+    std::vector<std::string> command = {"ld.lld", "-static", "-pie", "--no-dynamic-linker", "--no-dependent-libraries", "-z", "text", "-z",
+        "relro", "-z", "now", "--gc-sections", "--eh-frame-hdr", "-o", options.output};
     if (!options.script.empty())
     {
         command.insert(command.end(), {"-T", options.script});
@@ -250,8 +250,11 @@ bool linkWindows(const LinkOptions& options, const llvm::Triple& triple, std::st
     {
         return false;
     }
-    std::vector<std::string> command = {
-        "ld.lld", "-m", triple.isAArch64() ? "arm64pe" : triple.isX86_64() ? "i386pep" : "i386pe", "-Bstatic", "--gc-sections", "-o", options.output};
+    std::vector<std::string> command = {"ld.lld", "-m",
+        triple.isAArch64()      ? "arm64pe"
+            : triple.isX86_64() ? "i386pep"
+                                : "i386pe",
+        "-Bstatic", "--gc-sections", "-o", options.output};
     if (!options.keepsDebugInfo)
     {
         command.emplace_back("-s");
@@ -317,7 +320,8 @@ bool hasWord(llvm::StringRef text, llvm::StringRef word)
 }
 
 /// Puts names into one of the files that go with a program for the web.
-bool writeWebFile(const char* name, const std::vector<std::pair<llvm::StringRef, std::string>>& words, const std::string& path, std::string& problem)
+bool writeWebFile(
+    const char* name, const std::vector<std::pair<llvm::StringRef, std::string>>& words, const std::string& path, std::string& problem)
 {
     const LibraryModule* file = WebFiles;
     while (llvm::StringRef(file->name) != name)
@@ -355,8 +359,8 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
     const std::string program = start.str().str() + ".wasm";
     // Running out of stack hits the start of the memory, and not something else.
     std::vector<std::string> command = {"wasm-ld", "--no-entry", "--gc-sections", "--stack-first", "-z", "stack-size=1048576",
-        "--max-memory=4294967296", "--export-table", "--growable-table", "--import-undefined", "--fatal-warnings",
-        "-o", program, folder + "/start.o"};
+        "--max-memory=4294967296", "--export-table", "--growable-table", "--import-undefined", "--fatal-warnings", "-o", program,
+        folder + "/start.o"};
     if (!options.keepsDebugInfo)
     {
         command.emplace_back("-s");
@@ -412,8 +416,8 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
     }
     for (const llvm::wasm::WasmImport& wanted : llvm::cast<llvm::object::WasmObjectFile>(made->getBinary())->imports())
     {
-        const bool isKnown =
-            wanted.Module != "env" || llvm::any_of(scripts, [&](const auto& script) { return hasWord(script.second->getBuffer(), wanted.Field); });
+        const bool isKnown = wanted.Module != "env" ||
+            llvm::any_of(scripts, [&](const auto& script) { return hasWord(script.second->getBuffer(), wanted.Field); });
         if (!isKnown)
         {
             problem += "undefined symbol: " + wanted.Field.str() + "\n";
@@ -430,7 +434,8 @@ bool linkWeb(const LinkOptions& options, const llvm::Triple& triple, std::string
     for (const auto& [path, text] : scripts)
     {
         const std::string part = name + "." + llvm::sys::path::filename(path).str();
-        const std::string target = (llvm::sys::path::parent_path(start) + (llvm::sys::path::has_parent_path(start) ? "/" : "") + part).str();
+        const std::string target =
+            (llvm::sys::path::parent_path(start) + (llvm::sys::path::has_parent_path(start) ? "/" : "") + part).str();
         if (const std::error_code failure = llvm::sys::fs::copy_file(path, target))
         {
             problem = "cannot write '" + target + "': " + failure.message();

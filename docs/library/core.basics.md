@@ -338,11 +338,17 @@ enum Architecture
 {
     X64,
     Arm64,
-    Wasm32, // Its addresses have 32 bits.
+    Wasm32,
+    X86, // The older kind of X64, with 32 bits.
+    Arm32,
 }
 ```
 
 The kind of processor.
+
+- `int32 addressBits`
+
+  How many bits an address has, and with it `usize`.
 
 ### Optimization
 

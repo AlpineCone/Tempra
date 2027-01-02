@@ -19,7 +19,8 @@ void main()
 ```
 
 Most of these are called on a number, as if they were its methods. They work for every type
-with a fraction, and give the same type.
+with a fraction, and give the same type. Types with more than 64 bits are calculated with the
+precision of a `float128`, apart from the last digits. Only angles beyond 10^40 have less.
 
 | Name | What it is |
 |---|---|

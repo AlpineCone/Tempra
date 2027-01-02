@@ -1207,7 +1207,8 @@ private:
         // The last tokens are the '=', what follows it, and the end.
         if (const size_t sign = tokens.size() - 3; sign > first && tokens[sign].kind == TokenKind::Assign)
         {
-            piece.label = std::string(source.substr(tokens[first].range.begin, tokens[sign - 1].range.end - tokens[first].range.begin)) + " = ";
+            piece.label =
+                std::string(source.substr(tokens[first].range.begin, tokens[sign - 1].range.end - tokens[first].range.begin)) + " = ";
         }
         if (source[at] == ':')
         {

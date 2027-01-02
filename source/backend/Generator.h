@@ -403,6 +403,7 @@ private:
         uint32_t parent;
         llvm::DIScope* scope;
     };
+
     std::vector<DebugBlock> debugBlocks; ///< In the order in which they begin. The first one is the function.
     uint32_t blockOf(uint32_t variable) const;
 

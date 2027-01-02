@@ -345,22 +345,20 @@ std::vector<std::string> clangCommand(const COptions& options)
     if (options.isSelfContained && triple.isAndroid())
     {
         const std::string folder = std::string(VirtualFolder) + "/android/";
-        command.insert(command.end(),
-            {"-nostdlibinc", "-isystem", folder + "processors/" + processorOf(triple), "-isystem",
-                folder + "include"});
+        command.insert(
+            command.end(), {"-nostdlibinc", "-isystem", folder + "processors/" + processorOf(triple), "-isystem", folder + "include"});
     }
     else if (options.isSelfContained && usesGlibc(triple))
     {
         const std::string folder = std::string(VirtualFolder) + "/glibc/";
         command.insert(command.end(),
-            {"-nostdlibinc", "-isystem", folder + "processors/" + processorOf(triple), "-isystem",
-                folder + "include", std::string("-D__GLIBC_MINOR__=") + GlibcVersion});
+            {"-nostdlibinc", "-isystem", folder + "processors/" + processorOf(triple), "-isystem", folder + "include",
+                std::string("-D__GLIBC_MINOR__=") + GlibcVersion});
     }
     else if (options.isSelfContained && triple.isOSLinux())
     {
         const std::string folder = std::string(VirtualFolder) + "/linux/musl/";
-        command.insert(command.end(),
-            {"-nostdlibinc", "-isystem", folder + "bits/" + processorOf(triple), "-isystem", folder + "include"});
+        command.insert(command.end(), {"-nostdlibinc", "-isystem", folder + "bits/" + processorOf(triple), "-isystem", folder + "include"});
     }
     if (options.isSelfContained && triple.isWasm())
     {

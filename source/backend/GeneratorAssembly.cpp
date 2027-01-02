@@ -137,7 +137,8 @@ void Generator::assembly(const Stmt& stmt, const std::vector<Operand>& operands,
     }
     llvm::Type* result = results.empty() ? builder.getVoidTy() : results.size() == 1 ? results[0] : llvm::StructType::get(context, results);
     llvm::InlineAsm* instructions = llvm::InlineAsm::get(llvm::FunctionType::get(result, parameters, false),
-        assemblyText(stmt, numbers, module->getTargetTriple().isAArch64()), constraints, true, false, isX86 ? llvm::InlineAsm::AD_Intel : llvm::InlineAsm::AD_ATT);
+        assemblyText(stmt, numbers, module->getTargetTriple().isAArch64()), constraints, true, false,
+        isX86 ? llvm::InlineAsm::AD_Intel : llvm::InlineAsm::AD_ATT);
     setLocation(stmt.range);
     llvm::CallInst* call = builder.CreateCall(instructions, arguments);
     // Errors in the code come up when the object file is written.

@@ -55,7 +55,8 @@ std::string objectName(llvm::StringRef path)
 
 /// Adds the C and assembly files in one of these folders. A file for one processor
 /// takes the place of the general one with the same name, if `fits` accepts its name.
-void addFolders(const std::vector<llvm::StringRef>& folders, const std::string& processor, const std::vector<std::string>& flags,
+void addFolders(
+    const std::vector<llvm::StringRef>& folders, const std::string& processor, const std::vector<std::string>& flags,
     std::vector<Source>& sources, llvm::function_ref<bool(llvm::StringRef)> fits = [](llvm::StringRef) { return true; })
 {
     llvm::StringSet<> replaced;
@@ -178,16 +179,19 @@ std::vector<Source> linuxSources(const llvm::Triple& triple, const std::vector<s
     }
     // Slow parts of musl, which `memory.c` and `allocator.c` stand in for.
     static constexpr llvm::StringRef slow[] = {"string/memcpy.", "string/memmove.", "string/memset.", "string/memcmp.", "string/bcmp.",
-        "malloc/mallocng/", "malloc/lite_malloc.", "malloc/malloc.", "malloc/free.", "malloc/calloc.", "malloc/libc_calloc.", "malloc/realloc."};
-    std::erase_if(sources, [&](const Source& source) {
-        std::string name = source.path;
-        const size_t folder = name.find("/" + processor + "/");
-        if (folder != std::string::npos)
+        "malloc/mallocng/", "malloc/lite_malloc.", "malloc/malloc.", "malloc/free.", "malloc/calloc.", "malloc/libc_calloc.",
+        "malloc/realloc."};
+    std::erase_if(sources,
+        [&](const Source& source)
         {
-            name.erase(folder, processor.size() + 1);
-        }
-        return llvm::any_of(slow, [&](llvm::StringRef each) { return llvm::StringRef(name).contains("/musl/src/" + each.str()); });
-    });
+            std::string name = source.path;
+            const size_t folder = name.find("/" + processor + "/");
+            if (folder != std::string::npos)
+            {
+                name.erase(folder, processor.size() + 1);
+            }
+            return llvm::any_of(slow, [&](llvm::StringRef each) { return llvm::StringRef(name).contains("/musl/src/" + each.str()); });
+        });
     sources.push_back({"linux/memory.c", "memory.o", flags});
     sources.push_back({"linux/allocator.c", "allocator.o", flags});
     sources.back().flags.emplace_back("-DIN_MUSL");
@@ -203,8 +207,8 @@ std::vector<Source> webSources(const llvm::Triple& triple, const std::vector<std
     addBuiltins(triple, common, sources);
     std::vector<std::string> flags = common;
     flags.insert(flags.end(), {"-std=c99", "-ffreestanding", "-frounding-math", "-fno-strict-aliasing", "-D_XOPEN_SOURCE=700"});
-    for (const char* path : {"web/arch", "linux/musl/arch/generic", "linux/musl/arch/aarch64", "linux/musl/src/include",
-             "linux/musl/src/internal"})
+    for (const char* path :
+        {"web/arch", "linux/musl/arch/generic", "linux/musl/arch/aarch64", "linux/musl/src/include", "linux/musl/src/internal"})
     {
         flags.push_back("-I" + std::string(VirtualFolder) + "/" + path);
     }
@@ -302,32 +306,38 @@ std::vector<Source> cppSources(const llvm::Triple& triple)
         common.emplace_back("-mno-outline-atomics");
     }
     std::vector<std::string> standard = common;
-    standard.insert(standard.end(), {"-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI", "-DLIBC_NAMESPACE=__llvm_libc_common_utils",
-        "-I" + folder + "libcxx/src", "-I" + folder + "libc"});
+    standard.insert(standard.end(),
+        {"-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI", "-DLIBC_NAMESPACE=__llvm_libc_common_utils",
+            "-I" + folder + "libcxx/src", "-I" + folder + "libc"});
     if (triple.isMusl() || triple.isWasm())
     {
         standard.push_back("-I" + folder + "musl");
     }
     std::vector<std::string> language = common;
-    language.insert(language.end(), {"-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS",
-        "-I" + folder + "libcxxabi/src", "-I" + folder + "libcxx/src"});
+    language.insert(language.end(),
+        {"-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS",
+            "-I" + folder + "libcxxabi/src", "-I" + folder + "libcxx/src"});
     if (triple.isAndroid() || usesGlibc(triple))
     {
         language.emplace_back("-DHAVE___CXA_THREAD_ATEXIT_IMPL");
     }
     std::vector<std::string> unwinding = common;
-    unwinding.insert(unwinding.end(), {"-D_LIBUNWIND_IS_NATIVE_ONLY", "-D_LIBUNWIND_HIDE_SYMBOLS", "-funwind-tables", "-I" + folder + "libunwind/include"});
+    unwinding.insert(unwinding.end(),
+        {"-D_LIBUNWIND_IS_NATIVE_ONLY", "-D_LIBUNWIND_HIDE_SYMBOLS", "-funwind-tables", "-I" + folder + "libunwind/include"});
 
     std::vector<Source> sources;
     for (const auto& [path, text] : cppFiles())
     {
         const llvm::StringRef name(path);
         const llvm::StringRef ending = llvm::sys::path::extension(name);
-        const std::vector<std::string>* flags = name.starts_with("libcxx/") ? &standard : name.starts_with("libcxxabi/") ? &language : &unwinding;
+        const std::vector<std::string>* flags = name.starts_with("libcxx/") ? &standard
+            : name.starts_with("libcxxabi/")                                ? &language
+                                                                            : &unwinding;
         const llvm::StringRef file = llvm::sys::path::filename(name);
         // The other part has these functions, too.
         const bool isTwice = name == "libcxx/src/new.cpp" || file == "cxa_noexception.cpp" || file == "int128_builtins.cpp";
-        const bool isElsewhere = (name.contains("/win32/") && !triple.isOSWindows()) || (file == "cxa_thread_atexit.cpp" && triple.isOSWindows());
+        const bool isElsewhere =
+            (name.contains("/win32/") && !triple.isOSWindows()) || (file == "cxa_thread_atexit.cpp" && triple.isOSWindows());
         if ((ending != ".cpp" && ending != ".c" && ending != ".S") || isTwice || isElsewhere)
         {
             continue;
@@ -416,7 +426,8 @@ std::vector<Source> sourcesOf(const llvm::Triple& triple, llvm::StringRef librar
 
 /// Compiles these files into a static library in this folder. Those whose names
 /// begin with `start` become files next to it.
-bool makeLibrary(const std::vector<Source>& sources, const std::string& folder, const llvm::Triple& triple, std::string& problem, bool isCpp = false)
+bool makeLibrary(
+    const std::vector<Source>& sources, const std::string& folder, const llvm::Triple& triple, std::string& problem, bool isCpp = false)
 {
     if (!compileAll(sources, triple, folder, isCpp, problem))
     {
@@ -475,8 +486,8 @@ bool makeFolder(const std::string& folder, std::string& problem, llvm::function_
 bool makeImportLibrary(llvm::StringRef names, const std::string& path, const llvm::Triple& triple, std::string& problem)
 {
     const auto machine = triple.isAArch64() ? llvm::COFF::IMAGE_FILE_MACHINE_ARM64
-        : triple.isX86_64()                     ? llvm::COFF::IMAGE_FILE_MACHINE_AMD64
-                                                : llvm::COFF::IMAGE_FILE_MACHINE_I386;
+        : triple.isX86_64()                 ? llvm::COFF::IMAGE_FILE_MACHINE_AMD64
+                                            : llvm::COFF::IMAGE_FILE_MACHINE_I386;
     llvm::Expected<llvm::object::COFFModuleDefinition> read =
         llvm::object::parseCOFFModuleDefinition(llvm::MemoryBufferRef(names, path), machine, true, true);
     if (read && machine == llvm::COFF::IMAGE_FILE_MACHINE_I386)
@@ -657,7 +668,8 @@ bool findSystemLibrary(const llvm::Triple& triple, std::string& result, std::str
     {
         llvm::sys::path::system_temp_directory(false, folder);
     }
-    llvm::sys::path::append(folder, "tempra", system + "-" + (triple.isARM() ? triple.getArchName().str() : processorOf(triple)) + "-" + id);
+    llvm::sys::path::append(
+        folder, "tempra", system + "-" + (triple.isARM() ? triple.getArchName().str() : processorOf(triple)) + "-" + id);
     result = folder.str();
     if (llvm::sys::fs::exists(folder))
     {
@@ -729,11 +741,12 @@ bool findNumberLibrary(const llvm::Triple& given, std::string& path, std::string
     }
     if (Progress::isShown)
     {
-        std::cerr << "compiling the functions for large numbers on " << processorOf(triple) << ", which happens only once\n";
+        std::cerr << "Compiling the functions for large numbers on " << processorOf(triple) << ", which happens only once.\n";
     }
     std::vector<Source> sources;
     addBuiltins(triple, {"-w", "-O2", "-ffreestanding", "-fno-stack-protector", "-fomit-frame-pointer"}, sources);
-    return makeFolder(folder.str().str(), problem, [&](const std::string& unfinished) { return makeLibrary(sources, unfinished, triple, problem); });
+    return makeFolder(
+        folder.str().str(), problem, [&](const std::string& unfinished) { return makeLibrary(sources, unfinished, triple, problem); });
 }
 
 bool findCppLibrary(const llvm::Triple& triple, const std::string& folder, std::string& path, std::string& problem)
@@ -753,7 +766,8 @@ bool findCppLibrary(const llvm::Triple& triple, const std::string& folder, std::
     {
         std::cerr << "Compiling the library of C++, which happens only once.\n";
     }
-    return makeFolder(own, problem, [&](const std::string& unfinished) { return makeLibrary(cppSources(triple), unfinished, triple, problem, true); });
+    return makeFolder(
+        own, problem, [&](const std::string& unfinished) { return makeLibrary(cppSources(triple), unfinished, triple, problem, true); });
 }
 
 bool findWindowsLibrary(

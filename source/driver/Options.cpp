@@ -131,6 +131,7 @@ std::string fullTriple(const std::string& name)
             .Case("x64", "x86_64")
             .Case("arm64", "aarch64")
             .Case("x86", "i686")
+            .Case("armv6", system == "linux" ? "armv6k" : "armv6") // As in the Raspberry Pi, with atomics of all sizes.
             .Case("arm32", system == "none" ? "thumbv7m" : "armv7a")
             .Default(processor.str());
     const llvm::Triple::ArchType kind = llvm::Triple(architecture).getArch();

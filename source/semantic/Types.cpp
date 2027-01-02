@@ -149,9 +149,8 @@ const Type* TypeTable::withOwnership(const Type* type, Ownership ownership)
         : unique(type->kind, type->isMutable || ownership == Ownership::Owned, ownership, type->element, type->length);
 }
 
-const Type* TypeTable::function(
-    const Type* result, const std::vector<const Type*>& parameters, const std::vector<PassMode>& wantedModes, Ownership ownership,
-    bool isOfWindows)
+const Type* TypeTable::function(const Type* result, const std::vector<const Type*>& parameters, const std::vector<PassMode>& wantedModes,
+    Ownership ownership, bool isOfWindows)
 {
     if (result->isError())
     {

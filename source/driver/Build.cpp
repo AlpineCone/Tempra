@@ -576,8 +576,7 @@ bool canRun(const Options& options)
     const llvm::Triple own(llvm::sys::getDefaultTargetTriple());
     // Linux and Windows for x64 run older programs too.
     const bool isSameKind = triple.getArch() == own.getArch() || (own.isX86_64() && triple.isX86());
-    return !options.runner.empty() ||
-        (isSameKind && triple.getOS() == own.getOS() && triple.isAndroid() == own.isAndroid()) ||
+    return !options.runner.empty() || (isSameKind && triple.getOS() == own.getOS() && triple.isAndroid() == own.isAndroid()) ||
         fail("a program for '" + options.targetName + "' cannot run on this computer",
             "name an emulator with '--runner', or use 'tempra build' and start it on such a system");
 }

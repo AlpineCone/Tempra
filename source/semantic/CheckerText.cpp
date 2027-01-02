@@ -327,8 +327,7 @@ Expr* Checker::formatPart(Expr* value, Expr* options)
     }
     if (!isWritable(type))
     {
-        std::string hint = std::format(
-            "declare the interface 'Formattable' on '{}', or write its parts one by one", toString(type));
+        std::string hint = std::format("declare the interface 'Formattable' on '{}', or write its parts one by one", toString(type));
         if (type->is(TypeKind::Pointer))
         {
             hint = std::format("write '*{}' for the value that it points to", shown(range));

@@ -794,10 +794,15 @@ void Generator::defineNaked(const Function& function)
 {
     begin(*functions.at(&function));
     file = function.file;
-    for (const Stmt* each : function.body->statements)
+    const auto define = [&](const auto& again, const Stmt& block) -> void
     {
-        assembly(*each, {}, {});
-    }
+        for (const Stmt* each : block.statements)
+        {
+            // What a `comptime if` has chosen is a block.
+            each->kind == StmtKind::Block || each->kind == StmtKind::Group ? again(again, *each) : assembly(*each, {}, {});
+        }
+    };
+    define(define, *function.body);
     builder.CreateUnreachable();
     finishFunction();
 }
@@ -1149,7 +1154,8 @@ llvm::Function* Generator::closureEnder(const Type* captures)
     {
         return made;
     }
-    made = makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false), "end " + toString(captures) + suffixFor(captures));
+    made =
+        makeInternal(llvm::FunctionType::get(builder.getVoidTy(), {pointerType}, false), "end " + toString(captures) + suffixFor(captures));
     llvm::Function* function = made;
     const Aside aside(*this, *function);
     if (middle.properties.needsDrop(captures))
