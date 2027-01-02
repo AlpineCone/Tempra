@@ -146,7 +146,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     {
         if (!tryReserve(length))
         {
-            panic("there is no more memory");
+            panic("There is no more memory.");
         }
     }
 
@@ -207,7 +207,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     {
         if (index > usedLength)
         {
-            panic("the index is outside of the list");
+            panic("The index is outside of the list.");
         }
         reserve(usedLength + 1);
         unsafe
@@ -224,7 +224,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     {
         if (index > usedLength)
         {
-            panic("the index is outside of the list");
+            panic("The index is outside of the list.");
         }
         var added = items;
         val count = added.usedLength;
@@ -245,7 +245,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     {
         if (index >= usedLength)
         {
-            panic("the index is outside of the list");
+            panic("The index is outside of the list.");
         }
         unsafe
         {
@@ -262,7 +262,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     {
         if (first > end || end > usedLength)
         {
-            panic("the range is outside of the list");
+            panic("The range is outside of the list.");
         }
         val rest = usedLength - end;
         usedLength = first; // Were a destructor to stop the program, no item would be there twice.
@@ -281,7 +281,7 @@ public struct List<T> : unsafe Sendable, VarSequence<T>
     {
         if (index >= usedLength)
         {
-            panic("the index is outside of the list");
+            panic("The index is outside of the list.");
         }
         usedLength -= 1;
         unsafe
@@ -664,7 +664,7 @@ public struct Map<K : Hashable, V>
         val slotCount = if (slots.length == 0) 8 else slots.length * 2;
         if (slotCount > 0xFFFF_FFFF)
         {
-            panic("the map is full");
+            panic("The map is full.");
         }
         val old = exchange(var slots, List<Slot>(new [Slot { position = 0, hash = 0 }; slotCount]));
         for (each in old)

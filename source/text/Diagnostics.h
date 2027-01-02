@@ -25,6 +25,11 @@ enum class WarningLevel
     All ///< Also parameters, and what is private to a file.
 };
 
+/// Finishes a text for the user as a sentence, with a capital letter and a period. In the code,
+/// texts have neither, because many of them also become a part of others. A text that begins with
+/// a path or a quoted name keeps its first letter, and of several lines only the first changes.
+std::string sentence(std::string_view text);
+
 /// Another place in the code that has to do with a problem.
 struct DiagnosticLabel
 {
@@ -45,6 +50,11 @@ struct Diagnostic
     std::vector<DiagnosticLabel> labels;
     /// The section of `docs/errors.md` about it, which `tempra explain` shows. May be empty.
     std::string_view topic;
+    /// Whether the message was written by the user, for `compileError`, and is shown as it is.
+    bool isOfUser = false;
+
+    /// The message as it is shown.
+    std::string shownMessage() const { return isOfUser ? message : sentence(message); }
 };
 
 /// Adds to a problem that was just reported. Does nothing if that is not shown.
@@ -89,6 +99,16 @@ public:
         return *this;
     }
 
+    /// The message is from the user, who decides how it is written.
+    Report& ofUser()
+    {
+        if (problem != nullptr)
+        {
+            problem->isOfUser = true;
+        }
+        return *this;
+    }
+
 private:
     Diagnostic* problem;
 
@@ -97,7 +117,7 @@ private:
         if (problem != nullptr && !text.empty())
         {
             std::string& all = problem->*part;
-            all += (all.empty() ? "" : "; ") + text;
+            all = all.empty() ? std::move(text) : sentence(all) + " " + sentence(text);
         }
         return *this;
     }

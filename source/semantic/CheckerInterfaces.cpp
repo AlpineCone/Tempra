@@ -62,7 +62,7 @@ void Checker::resolveBases(TypeInfo& info)
         noteVouched(info, *type->info, *as<NamedType>(node));
         if (type->info->bases == State::Busy)
         {
-            error(rangeOf(node), "the interface '{}' includes itself", type->name).help("remove one of the interfaces behind ':'");
+            error(rangeOf(node), "the interface '{}' includes itself", type->name).help("remove one of the interfaces after ':'");
             continue;
         }
         for (TypeInfo* inherited : type->info->interfaces)
@@ -125,7 +125,7 @@ void Checker::setBase(StructInfo& info, StructInfo& base, const Node* node)
     if (base.bases == State::Busy)
     {
         error(rangeOf(node), "the class '{}' is its own base class", base.name)
-            .help("remove it from the list behind ':'")
+            .help("remove it from the list after ':'")
             .explain("base-class");
         return;
     }

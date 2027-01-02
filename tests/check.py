@@ -3,6 +3,7 @@
 programs expect. A line that ends with `//! text` must have an error that
 contains the text, and no other line may have one. What follows ` | ` in the text has to be in the
 help, the notes or the labels of the error. A last line `// options: ...` gives the compiler more.
+Every text has to be a sentence, with a capital letter and a period.
 The programs in `broken` have errors in their syntax, so that they cannot be formatted."""
 
 import concurrent.futures
@@ -14,6 +15,8 @@ import sys
 ROOT = pathlib.Path(__file__).parent / "check"
 BROKEN = pathlib.Path(__file__).parent / "broken"
 MARK = re.compile(r"//! (.*)$")
+# The texts of a problem: its message, its advice and its labels.
+TEXT = re.compile(r"^(?:[^\n]*?:\d+:\d+: (?:error|warning|note): |\s+= (?:help|note): |\s+\| +-+ )(.*?)(?: \[[a-z-]+\])?$", re.M)
 ERROR = re.compile(r"^(?P<file>[^\n]*?):(?P<line>\d+):\d+: (?:error|warning): (?P<text>.*)$", re.M)
 
 
@@ -38,6 +41,9 @@ def run(compiler: str, path: pathlib.Path) -> list[str]:
         # The code that it shows has the mark, too.
         text = re.sub(r"//! .*", "", done.stderr[error.start():after.start() if after else None])
         found.setdefault(line, []).append(text.strip())
+    for text in TEXT.findall(done.stderr):
+        if text[:1].islower() or not text.endswith((".", "!", "?")):
+            problems.append(f"{path.name}: this is no sentence: {text}")
     for number, text in expected.items():
         first, *others = text.split(" | ")
         if not any(first in error.splitlines()[0] and all(each in error for each in others) for error in found.get(number, [])):

@@ -174,7 +174,7 @@ public struct Task<R : Sendable>
     public R result() own
     {
         thread = null;
-        return exchange(var place.value, null) ?? panic("the task has no result");
+        return exchange(var place.value, null) ?? panic("The task has no result.");
     }
 
     ~this()

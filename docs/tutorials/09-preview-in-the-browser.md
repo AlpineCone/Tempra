@@ -16,7 +16,7 @@ Browsers can run WebAssembly, a kind of machine code that is the same on every c
 
 ```console
 $ tempra new preview
-made 'preview'; go there and use 'tempra run'
+Made 'preview'. Go there and use 'tempra run'.
 $ cd preview
 ```
 

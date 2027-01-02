@@ -10,7 +10,7 @@ Many websites are a folder of text files and a program that turns them into page
 
 ```console
 $ tempra new sitemaker
-made 'sitemaker'; go there and use 'tempra run'
+Made 'sitemaker'. Go there and use 'tempra run'.
 $ cd sitemaker
 ```
 
@@ -147,10 +147,10 @@ void main()
 ```
 ```console
 $ tempra test
-/home/ada/sitemaker/source/markdown.tempra:90:5: expected blocks.length == 3
+/home/ada/sitemaker/source/markdown.tempra:90:5: Expected blocks.length == 3
     left:  2
     right: 3
-failed: blocks
+Failed: blocks
 
 1 test, 1 failed
 ```

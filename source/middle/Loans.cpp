@@ -870,7 +870,7 @@ private:
                                   : std::format("{} cannot be kept here, because this method belongs to an interface", name),
                     "store a copy instead")
                     .note(
-                        "{}", isFromOutside ? "" : "who calls the method through the interface cannot know that the object keeps a pointer")
+                        "{}", isFromOutside ? "" : "code that calls the method through the interface cannot know that the object keeps a pointer")
                     .explain("dangling-pointer");
                 return;
             }
@@ -1128,13 +1128,13 @@ private:
         if (reference(value.type)->is(TypeKind::Function))
         {
             complain(range, std::format("{} can change its variables, but it can only be read here", name),
-                "reach it through something that can be changed, such as a parameter with 'var' or a method that ends with 'var'")
+                "reach it through something that can change, such as a 'var' parameter or a method that ends with 'var'")
                 .explain("immutable");
             return;
         }
-        complain(range, std::format("{} can only be read here, because it is reached through a pointer that can only read", name),
-            "reach it through something that can be changed, such as a parameter with 'var' or a method that ends with 'var'")
-            .note("others may reach it in the same way, and then two pointers could change the same value")
+        complain(range, std::format("{} can only be read here, because it is reached through a read-only pointer", name),
+            "reach it through something that can change, such as a 'var' parameter or a method that ends with 'var'")
+            .note("other pointers may lead to the same value, and only one at a time may change it")
             .explain("immutable");
     }
 

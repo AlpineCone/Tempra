@@ -13,7 +13,7 @@ void main()
     }
 }
 
-// stops: 8: a loop needs a step above 0
+// stops: 8: A loop needs a step above 0
 // prints:
 // 0
 // 2

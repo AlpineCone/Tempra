@@ -32,7 +32,7 @@ public void swap<T>(this []var T items, usize first, usize second)
 {
     if (first >= items.length || second >= items.length)
     {
-        panic("the index is outside of the slice");
+        panic("The index is outside of the slice.");
     }
     unsafe
     {
@@ -357,7 +357,7 @@ unsafe void merge<T>(raw *T items, raw *var T target, usize half, usize count, b
         if (left != leftEnd || right != rightEnd)
         {
             // Otherwise an item would be there twice.
-            panic("the function for the order says that a comes before b, and also that b comes before a");
+            panic("The function for the order says that a comes before b, and also that b comes before a.");
         }
     }
 }

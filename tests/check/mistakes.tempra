@@ -24,35 +24,35 @@ void same(int32 a)
 {
 }
 
-void same(int32 b) //! this 'same' takes the same parameters as the one on line 23
+void same(int32 b) //! This 'same' takes the same parameters as the one on line 23
 {
 }
 
 void main()
 {
-    val p = Point(1, 2); //! too many arguments
-    print("x"); //! no 'print' takes these arguments
-    _ = "text".find(); //! no 'find' takes these arguments
+    val p = Point(1, 2); //! Too many arguments
+    print("x"); //! No 'print' takes these arguments
+    _ = "text".find(); //! No 'find' takes these arguments
     val q = Point(1);
     q.x = 4; //! 'q' is immutable
     var a = 5;
-    rename(a); //! this call can change the argument
+    rename(a); //! This call can change the argument, so the argument needs 'var'
     rename(var q.x); //! 'q' is immutable
     print(1);
     uint8 z = 300; //! 300 does not fit in 'uint8'
-    own *Point h = q; //! expected 'own *Point', found 'Point'
-    foo(); //! there is nothing named 'foo' here
-    print("{a}"); //! no 'print' takes these arguments
+    own *Point h = q; //! Expected 'own *Point', found 'Point'
+    foo(); //! There is nothing named 'foo' here
+    print("{a}"); //! No 'print' takes these arguments
     val t = "a{a}b";
-    t = "c"; //! cannot assign to 't', because it is immutable
-    str bad = 5; //! expected 'str', found a whole number
-    comptime int32 missing; //! a compile-time variable needs a value
+    t = "c"; //! Cannot assign to 't', because it is immutable
+    str bad = 5; //! Expected 'str', found a whole number
+    comptime int32 missing; //! A compile-time variable needs a value
 }
 
 void shortFunctions()
 {
-    missing((x) => x + 1); //! there is nothing named 'missing' here
-    val f = (x) => x; //! the type of 'x' cannot be inferred here
+    missing((x) => x + 1); //! There is nothing named 'missing' here
+    val f = (x) => x; //! The type of 'x' cannot be inferred here
 }
 
 enum Shape
@@ -71,7 +71,7 @@ void takenValues(own Shape shape)
     }
     switch (own shape)
     {
-        .Named(*name) => //! a pointer into this value would outlive it
+        .Named(*name) => //! A pointer into this value would outlive it
         {
         }
         else =>
@@ -93,5 +93,5 @@ void visit<T>(var T value, void(var T) work)
 void changedInside()
 {
     var count = 1;
-    visit(count, (int32 number) => { number += 1; }); //! cannot assign to 'number', because it is immutable
+    visit(count, (int32 number) => { number += 1; }); //! Cannot assign to 'number', because it is immutable
 }

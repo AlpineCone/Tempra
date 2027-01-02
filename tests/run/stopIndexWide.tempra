@@ -27,4 +27,4 @@ void main()
 
 // prints:
 // 1200
-// stops: 10: the index is out of range
+// stops: 10: The index is out of range

@@ -242,7 +242,7 @@ private:
         {
             from.diagnostics
                 .error(range, std::format("there is no module named '{}'", name),
-                    std::format("the file '{}' does not exist; check the name, or create it", path.generic_string()))
+                    std::format("the file '{}' does not exist. Check the name, or create it", path.generic_string()))
                 .explain("unknown-module");
         }
         return module;

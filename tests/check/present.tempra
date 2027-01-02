@@ -158,5 +158,5 @@ int32 argumentsComeFirst()
         return 0;
     }
     changeWith(var holder, holder.number);
-    return holder.number; //! expected 'int32', found '?int32'
+    return holder.number; //! Expected 'int32', found '?int32'
 }

@@ -120,7 +120,7 @@ If you try to change a `val`, the compiler says so before the program ever runs:
 
 ```tempra
 val count = 1;
-count = 5; // Error: cannot assign to 'count', because it is immutable
+count = 5; // Error: Cannot assign to 'count', because it is immutable.
 ```
 
 That is on purpose. Most values never change, and whoever reads the code later can see at once which ones do.
@@ -128,13 +128,13 @@ That is on purpose. Most values never change, and whoever reads the code later c
 A message of the compiler has more than that. It shows the code, points at other places that have to do with the error, and says what to write instead:
 
 ```text
-hello.tempra:4:5: error: cannot assign to 'count', because it is immutable [immutable]
+hello.tempra:4:5: error: Cannot assign to 'count', because it is immutable. [immutable]
   3 |     val count = 1;
-    |         ----- 'count' is declared here without 'var'
+    |         ----- 'count' is declared here without 'var'.
   4 |     count = 5;
     |     ^^^^^
-    = help: declare 'count' with 'var' instead of 'val'
-1 error; 'tempra explain immutable' says more
+    = help: Declare 'count' with 'var' instead of 'val'.
+1 error. Run 'tempra explain immutable' to learn more.
 ```
 
 If that does not make it clear, `tempra explain immutable` tells the rule behind it, with an example. The word is the one in brackets.
@@ -195,7 +195,7 @@ If you forget it, the compiler does not guess:
 
 ```tempra
 int64 large = 7;
-int32 small = large; // Error: expected 'int32', found 'int64'
+int32 small = large; // Error: Expected 'int32', found 'int64'.
 ```
 
 A `cast` checks the number. `cast<int8>(300)` would stop the program, because an `int8` ends at 127.
@@ -1067,7 +1067,7 @@ You cannot use such a value until you have checked it. After `if (place != null)
 
 ```tempra
 ?int32 maybe = null;
-val next = maybe + 1; // Error: '+' does not work on '?int32'
+val next = maybe + 1; // Error: '+' does not work on '?int32'.
 ```
 
 To check a value and give it a name in one step, put `val` into the condition:
@@ -1198,7 +1198,7 @@ import std.files;
 
 void main()
 {
-    files.delete("old.txt"); // Error: this call can fail, but its error is not handled
+    files.delete("old.txt"); // Error: This call can fail, but its error is not handled.
 }
 ```
 
@@ -1244,7 +1244,7 @@ If you give a value to another variable, it has a new owner. It *moves*:
 val first = string("Ada");
 val second = first;
 console.printLine(second);
-console.printLine(first); // Error: 'first' was moved
+console.printLine(first); // Error: 'first' was moved.
 ```
 
 There was only ever one text, and now `second` has it. If you want two, say so:
@@ -1297,7 +1297,7 @@ The second rule says that nobody may change a value while somebody else looks at
 ```tempra
 var List<string> names = ["Ada", "Bob"];
 val first = &names[0];
-names.add("Cleo"); // Error: 'names' cannot be changed here, because it is borrowed
+names.add("Cleo"); // Error: 'names' cannot be changed here, because it is borrowed.
 console.printLine("{*first}");
 ```
 
@@ -1321,7 +1321,7 @@ The third rule is about the end of things:
 str firstWord()
 {
     val text = string("one two");
-    return text[..3]; // Error: the result would point to 'text', which ends with the function
+    return text[..3]; // Error: The result would point to 'text', which ends with the function.
 }
 ```
 
@@ -1920,7 +1920,7 @@ import std.threads;
 void main()
 {
     var total = 0;
-    threads.forEachIndex(100, (index) => { total += 1; }); // Error: several threads run this function at once, but it changes 'total'
+    threads.forEachIndex(100, (index) => { total += 1; }); // Error: Several threads run this function at once, but it changes 'total'.
 }
 ```
 

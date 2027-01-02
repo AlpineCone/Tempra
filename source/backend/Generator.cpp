@@ -883,7 +883,7 @@ void Generator::runTests()
         callFunction(codeOf(*test), signatureOf(*test), {}, &result);
         if (test->result->is(TypeKind::Result))
         {
-            printFailure(test->result, result.address, "the test ended with the error ", ended);
+            printFailure(test->result, result.address, "The test ended with the error ", ended);
             store(builder.getTrue(), hasFailed);
         }
         builder.CreateBr(ended);

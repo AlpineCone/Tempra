@@ -86,7 +86,7 @@ int upgrade(const std::vector<std::string>& arguments)
     const bool onlyLooks = arguments == std::vector<std::string>{"--check"};
     if (!arguments.empty() && !onlyLooks)
     {
-        fail("these arguments do not fit 'tempra upgrade'",
+        fail("'tempra upgrade' does not take these arguments",
             "write 'tempra upgrade', or 'tempra upgrade --check' to only look for a newer version");
         return 2;
     }
@@ -123,13 +123,13 @@ int upgrade(const std::vector<std::string>& arguments)
     }
     if (there <= here)
     {
-        std::cout << "Tempra " << TEMPRA_VERSION << " is the newest version\n";
+        std::cout << "Tempra " << TEMPRA_VERSION << " is the newest version.\n";
         return 0;
     }
-    std::cout << "Tempra " << newest.str() << " is available. The currently installed version is " << TEMPRA_VERSION << "\n";
+    std::cout << "Tempra " << newest.str() << " is available. The currently installed version is " << TEMPRA_VERSION << ".\n";
     if (onlyLooks)
     {
-        std::cout << "'tempra upgrade' gets it\n";
+        std::cout << "'tempra upgrade' gets it.\n";
         return 0;
     }
     const bool isWindows = compiler.extension() == ".exe";
@@ -158,7 +158,7 @@ int upgrade(const std::vector<std::string>& arguments)
     {
         return 1;
     }
-    std::cout << "This is Tempra " << newest.str() << " now\n";
+    std::cout << "This is Tempra " << newest.str() << " now.\n";
     return 0;
 }
 

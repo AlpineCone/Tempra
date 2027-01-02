@@ -55,7 +55,7 @@ void guards(own Shape first, var Shape second, own Shape third)
 {
     switch (own first)
     {
-        .Named(a) if (eats(a)) => {} //! 'a' is only borrowed here and cannot be moved | behind the '=>'
+        .Named(a) if (eats(a)) => {} //! 'a' is only borrowed here and cannot be moved | after the '=>'
         else => {}
     }
     switch (second)
@@ -89,7 +89,7 @@ void updates(*Size pointer, List<Size> list)
     console.printLine("{a.width} {b.width}");
     console.printLine(a.name); //! 'a.name' was moved
     _ = Size { width = 3, ..*pointer }; //! cannot be moved
-    _ = Size { width = 3, ..list[0] }; //! an element cannot be moved out of its list
+    _ = Size { width = 3, ..list[0] }; //! An element cannot be moved out of its list
 }
 
 void loops(var List<Size> sizes)
@@ -102,6 +102,6 @@ ref struct View : Cloneable { str text; }
 View escapes()
 {
     val text = string("text");
-    val view = View { text = text }; //! the result would point to 'text'
+    val view = View { text = text }; //! The result would point to 'text'
     return view.clone();
 }

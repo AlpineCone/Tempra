@@ -44,18 +44,18 @@ test "adds again"
 
 // tests: 5 tests, 3 failed
 // reports:
-// testBlocks.tempra:25:5: expected add(1, 2) == 4
+// testBlocks.tempra:25:5: Expected add(1, 2) == 4
 //     left:  3
 //     right: 4
-// testBlocks.tempra:26:5: expected add(1, 2) > 4 || false
-// testBlocks.tempra:27:5: expected "a" == "b"
+// testBlocks.tempra:26:5: Expected add(1, 2) > 4 || false
+// testBlocks.tempra:27:5: Expected "a" == "b"
 //     left:  a
 //     right: b
-// failed: wrong
+// Failed: wrong
 //
-// the test ended with the error Problem.Wrong
-// failed: fails
+// The test ended with the error Problem.Wrong
+// Failed: fails
 //
-// testBlocks.tempra:37:5: the program stopped: no
-// the test stopped the program
+// testBlocks.tempra:37:5: The program stopped: no
+// The test stopped the program.
 //

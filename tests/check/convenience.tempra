@@ -3,7 +3,7 @@
 // and borrow is in convenienceLoans.tempra.
 import std.console;
 import std.threads { Locked, Locked }; //! 'Locked' is already declared
-import std.math { sqrt, nothing }; //! the module 'std.math' has no 'nothing'
+import std.math { sqrt, nothing }; //! The module 'std.math' has no 'nothing'
 
 enum Shape { Circle(float64 radius), Box(int32 width, int32 height), Named(string name), Empty }
 enum Group { Pair(Shape a, Shape b), Link(own *Shape shape), Maybe(?Shape shape), End }
@@ -15,39 +15,39 @@ enum Number { Small(int32 n), Large(uint8 a, int64 b) }
 ?int32 find(int32 n) => if (n > 3) n else null;
 bool grows(var string text) { text.append("!"); return true; }
 
-int32 wrong() => "text"; //! expected 'int32', found 'str'
+int32 wrong() => "text"; //! Expected 'int32', found 'str'
 int32 assigns(var int32 n) => n = 3; //! 'assigns' must return 'int32', and an assignment gives no value
 void gives() => 3; //! 'gives' returns nothing, but a value is given
 
 void conditions(int32 n)
 {
-    if (!(val a = find(n))) {} //! 'a' could stand for nothing here
-    if (val b = find(n) || n > 3) {} //! 'b' could stand for nothing here
-    val c = (val d = find(n)); //! 'd' could stand for nothing here
-    while (val e = n) { _ = e; } //! a condition can only name a value that may be null, but this is 'int32'
-    if (val _ = find(n)) {} //! '_' gives the value no name | find(n) != null
-    if (val f = find(n)) { _ = f; } else { console.printLine("{f}"); } //! there is nothing named 'f' here
+    if (!(val a = find(n))) {} //! 'a' might not have a value here
+    if (val b = find(n) || n > 3) {} //! 'b' might not have a value here
+    val c = (val d = find(n)); //! 'd' might not have a value here
+    while (val e = n) { _ = e; } //! A condition can only name a value that may be null, but this is 'int32'
+    if (val _ = find(n)) {} //! '_' does not give the value a name | find(n) != null
+    if (val f = find(n)) { _ = f; } else { console.printLine("{f}"); } //! There is nothing named 'f' here
     _ = c;
 }
 
 void ranges(uint8 small, ?int32 maybe, Shape shape)
 {
     _ = small in 0..300; //! 300 does not fit in 'uint8'
-    _ = small in 5..5; //! this range is empty | ..=
-    _ = small in 9..=1; //! this range is empty | smaller number first
-    _ = maybe in 0..3; //! this may be null | maybe != null && maybe in
-    _ = "b" in "a".."c"; //! a range has numbers or characters of one type, found 'str'
-    _ = shape in shape..shape; //! a range has numbers or characters of one type, found 'Shape'
+    _ = small in 5..5; //! This range is empty | ..=
+    _ = small in 9..=1; //! This range is empty | smaller number first
+    _ = maybe in 0..3; //! This may be null | maybe != null && maybe in
+    _ = "b" in "a".."c"; //! A range has numbers or characters of one type, found 'str'
+    _ = shape in shape..shape; //! A range has numbers or characters of one type, found 'Shape'
 }
 
 int32 unpacks(Shape shape, ?Shape maybe, int32 n)
 {
-    val .Box(a, _) = shape else {} //! the block behind 'else' has to leave
-    val .Box(b, _) = shape else 3; //! what follows 'else' has to leave
-    val .Box(c, _) = shape else { return c; } //! there is nothing named 'c' here
+    val .Box(a, _) = shape else {} //! The block after 'else' must leave the function or the loop
+    val .Box(b, _) = shape else 3; //! The code after 'else' must leave the function or the loop
+    val .Box(c, _) = shape else { return c; } //! There is nothing named 'c' here
     val .Square(d) = shape else return 0; //! 'Shape' has no value named 'Square'
-    val .Box(e, _) = maybe else return 0; //! only data can be unpacked from a value of an enum | (maybe ?? return)
-    val .Box(f, _) = n else return 0; //! only data can be unpacked from a value of an enum
+    val .Box(e, _) = maybe else return 0; //! Only data can be unpacked from a value of an enum | (maybe ?? return)
+    val .Box(f, _) = n else return 0; //! Only data can be unpacked from a value of an enum
     return a + b;
 }
 
@@ -55,20 +55,20 @@ void guards(var Shape second)
 {
     switch (second)
     {
-        .Named(var b) if (grows(var b)) => { b.append("?"); } //! cannot change 'b' | behind the '=>'
-        .Named(*var c) if (grows(var *c)) => { c.append("?"); } //! cannot change '*c' | behind the '=>'
+        .Named(var b) if (grows(var b)) => { b.append("?"); } //! Cannot change 'b' | Change it after the '=>'
+        .Named(*var c) if (grows(var *c)) => { c.append("?"); } //! Cannot change '*c' | Change it after the '=>'
         else => {}
     }
 }
 
 int32 covers(Shape shape, Group group, int32 n)
 {
-    val a = switch (shape) //! does not take every '.Box' | the condition may not hold
+    val a = switch (shape) //! does not handle every '.Box' | the condition may not hold
     {
         .Box(w, h) if (w == h) => 1,
         .Circle(_), .Named(_), .Empty => 2,
     };
-    val b = switch (group) //! does not take every '.Pair' | none of the patterns takes
+    val b = switch (group) //! does not handle every '.Pair' | matches none of the patterns
     {
         .Pair(.Box(_, _), _) => 1,
         .Pair(_, .Box(_, _)) => 2,
@@ -77,17 +77,17 @@ int32 covers(Shape shape, Group group, int32 n)
     val c = switch (group)
     {
         .Pair(.Box(_, _), _) => 1,
-        .Pair(.Box(_, _), .Empty) => 2, //! this case can never match
+        .Pair(.Box(_, _), .Empty) => 2, //! This case can never match
         .Link(.Empty) => 3,
         .Link(.Circle(_)), .Link(.Box(_, _)), .Link(.Named(_)) => 4,
-        .Link(_) => 5, //! this case can never match
+        .Link(_) => 5, //! This case can never match
         else => 6,
     };
     val d = switch (n)
     {
         1 if (c == 1) => 1,
         1 => 2,
-        1 if (c == 2) => 3, //! this case can never match
+        1 if (c == 2) => 3, //! This case can never match
         else => 4,
     };
     switch (group)
@@ -100,7 +100,7 @@ int32 covers(Shape shape, Group group, int32 n)
 
 void patterns(Group group)
 {
-    if (group is .Pair(.Named(a), _) || three() == 3) {} //! could stand for nothing here
+    if (group is .Pair(.Named(a), _) || three() == 3) {} //! might not have values here
 }
 int32 three() => 3;
 
@@ -117,16 +117,16 @@ void updates(Closed closed)
     val b = Size { width = 2, ..a };
     console.printLine("{a.width} {b.width}");
     _ = Closed { n = 3, ..closed }; //! 'Closed' has a destructor, so its fields cannot come from another value
-    _ = Size { width = 3, ..&b }; //! the other fields can only come from another 'Size', found '*Size'
-    _ = Size { width = 3, height = 4, name = "", ..b }; //! every field is given already
-    _ = Size { width = 3, ..3 }; //! the other fields can only come from another 'Size', found 'int32'
+    _ = Size { width = 3, ..&b }; //! The other fields can only come from another 'Size', found '*Size'
+    _ = Size { width = 3, height = 4, name = "", ..b }; //! Every field is given already
+    _ = Size { width = 3, ..3 }; //! The other fields can only come from another 'Size', found 'int32'
     _ = string { capacity = 1, ..string("a") }; //! 'string' has a destructor
 }
 
 void names()
 {
-    Shape a = .Box(height = 3, width = 4); //! the value 'width' of 'Box' is missing | before this one
-    Shape b = .Box(width = 3, width = 4); //! the value 'width' is given twice
+    Shape a = .Box(height = 3, width = 4); //! The value 'width' of 'Box' is missing | before this one
+    Shape b = .Box(width = 3, width = 4); //! The value 'width' is given twice
     Shape c = .Box(width = 3, size = 4); //! 'Box' has no value named 'size' | 'width', 'height'
     Shape e = .Box(width = 3); //! 'Box' holds 2 values
     List<Closed> list = [];
@@ -136,10 +136,10 @@ void names()
 
 struct Key<T : Hashable> { T value; }
 struct Defaults<T = int32, usize n = 4> { [n]T items; }
-struct Loop<T = List<Loop>> { T item; } //! the default of 'T' needs itself
+struct Loop<T = List<Loop>> { T item; } //! The default of 'T' needs itself
 struct Unfit<T : Hashable = float64> { T item; } //! 'float64' does not implement 'Hashable'
 struct Unsure<T : Copyable, K = Key<T>> { T item; K key; } //! 'T' does not implement 'Hashable'
-struct Wrong<usize n = true> { [n]int32 items; } //! expected 'usize', found 'bool'
+struct Wrong<usize n = true> { [n]int32 items; } //! Expected 'usize', found 'bool'
 struct Twin<A, B = A> { A a; B b; }
 void defaults(Twin<int32, int32, int32> a) {} //! 'Twin' takes 1 to 2 type arguments, but 3 are given
 void missing(Twin a, Defaults b) {} //! 'Twin' needs type arguments

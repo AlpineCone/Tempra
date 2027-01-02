@@ -271,7 +271,7 @@ Expr* Checker::thisValue(SourceRange range, bool isBase)
         if (base == nullptr)
         {
             error(range, "{} has no base class", quoted(type))
-                .help("name one behind it, as in 'class Circle : Shape'")
+                .help("name one after it, as in 'class Circle : Shape'")
                 .explain("base-class");
             return errorExpr(range);
         }
@@ -381,8 +381,8 @@ Expr* Checker::checkVariant(const Name& name, const Type* type, const CallExpr* 
         }
         else
         {
-            error(range, "'{}' holds {} value{}, but {} are given", name.text, variant.payload.size(),
-                variant.payload.size() == 1 ? "" : "s", given)
+            error(range, "'{}' holds {} value{}, but {} {} given", name.text, variant.payload.size(),
+                variant.payload.size() == 1 ? "" : "s", given, given == 1 ? "is" : "are")
                 .help("give one argument for each value")
                 .explain("wrong-arguments");
         }
@@ -606,7 +606,7 @@ Expr* Checker::checkName(const NameExpr& node)
         }
         types.find(name) != nullptr
             ? error(range, "expected a value, found the type '{}'", name)
-                  .help("a type is no value; write 'typeName<{}>()' for its name, or 'cast<{}>(...)' to convert one", name, name)
+                  .help("a type is no value. Write 'typeName<{}>()' for its name, or 'cast<{}>(...)' to convert one", name, name)
                   .explain("not-a-value")
             : error(range, "there is nothing named '{}' here", name).helpText(meantName(name)).explain("unknown-name");
         return errorExpr(range);
@@ -807,7 +807,7 @@ Expr* Checker::followPointer(Expr* value)
         if (value->type->isRaw() && !body.inUnsafe)
         {
             errorWithHint(value->range, "reading through a raw pointer is unsafe", "write 'unsafe' before it")
-                .note("nobody checks whether it still points to a value")
+                .note("the compiler cannot check whether it still points to a value")
                 .explain("unsafe-code");
         }
         value = make(ExprKind::Dereference, target, value->range, value);
@@ -1003,7 +1003,7 @@ Expr* Checker::memberOf(Expr* base, const Name& member, List<Node*> arguments, S
     std::string hint;
     if (isOpaque(type))
     {
-        hint = "only C knows what is in it; pass a pointer to it on to a function of C";
+        hint = "only C knows what is in it. Pass a pointer to it on to a function of C";
     }
     if (type->is(TypeKind::Result))
     {
@@ -1023,7 +1023,7 @@ Expr* Checker::memberOf(Expr* base, const Name& member, List<Node*> arguments, S
         constexpr std::string_view OfList[] = {
             "add", "append", "push", "push_back", "insert", "remove", "removeAt", "removeLast", "pop", "clear"};
         hint = std::ranges::contains(OfList, name)
-            ? std::format("use a 'List<{}>', which can grow and shrink; an array always has the same length", toString(type->element))
+            ? std::format("use a 'List<{}>', which can grow and shrink. An array always has the same length", toString(type->element))
             : "";
     }
     const bool isHidden = type->is(TypeKind::Optional) || type->is(TypeKind::Result);
@@ -1168,7 +1168,7 @@ Expr* Checker::checkIndex(const IndexExpr& node)
     {
         checkValue(node.index, nullptr);
         const std::string code = shown(base->range);
-        error(base->range, "{} has no elements that an index could select", quoted(base->type))
+        error(base->range, "{} cannot be indexed", quoted(base->type))
             .helpText(!methodsOf(base->type, "get").empty()
                     ? std::format("write '{0}.get(key)' to read a value, or '{0}.set(key, value)' to store one", code)
                     : base->type->is(TypeKind::Optional) ? std::format("check first that '{}' is not null", code)
@@ -1210,7 +1210,7 @@ Expr* Checker::checkIndex(const IndexExpr& node)
     {
         return make(ExprKind::SliceElement, type->element, range, base, index);
     }
-    error(base->range, "{} has no elements that an index could select", quoted(type));
+    error(base->range, "{} cannot be indexed", quoted(type));
     return errorExpr(range);
 }
 
@@ -1295,7 +1295,7 @@ Expr* Checker::checkSlice(const SliceExpr& node, bool isMutable)
     }
     else
     {
-        error(base->range, "{} has no elements that a slice could cover", quoted(type));
+        error(base->range, "{} cannot be sliced", quoted(type));
         return errorExpr(range);
     }
     Expr* slice = make(ExprKind::SliceOf, types.slice(type->element, isMutable), range, base, low);

@@ -289,7 +289,7 @@ void Checker::resolveAlias(std::string_view name, Symbol& symbol)
     }
     if (symbol.isBusy)
     {
-        error(symbol.range, "the alias '{}' refers to itself", name).help("name another type behind '='");
+        error(symbol.range, "the alias '{}' refers to itself", name).help("name another type after '='");
         symbol.type = types.error;
         return;
     }

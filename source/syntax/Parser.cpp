@@ -250,8 +250,8 @@ private:
         }
         if (at(TokenKind::Try) && next == TokenKind::LeftBrace)
         {
-            errorHere("there is no 'try' block", "write 'catch' behind each call that can fail, as in 'save() catch (e) { ... }'")
-                .note("'try' stands in front of one call, and passes its error on to the caller")
+            errorHere("there is no 'try' block", "write 'catch' after each call that can fail, as in 'save() catch (e) { ... }'")
+                .note("'try' goes before one call, and passes its error on to the caller")
                 .explain("unhandled-error");
             skipBlocks();
             return true;
@@ -287,7 +287,7 @@ private:
         if (isFunction && next == TokenKind::Name && (second == TokenKind::LeftParen || second == TokenKind::Less))
         {
             errorHere(std::format("there is no '{}'", word), "begin with the type of the result, as in 'int32 add(int32 a, int32 b)'")
-                .note("'void' stands for no result")
+                .note("'void' means that there is no result")
                 .explain("function-syntax");
             return true;
         }
@@ -311,7 +311,7 @@ private:
         }
         if (word == "template" && next == TokenKind::Less)
         {
-            errorHere("there is no 'template'", "write the parameters behind the name, as in 'T largest<T>(T a, T b)'")
+            errorHere("there is no 'template'", "write the parameters after the name, as in 'T largest<T>(T a, T b)'")
                 .explain("generic-arguments");
             return true;
         }
@@ -388,7 +388,7 @@ private:
         if (isKeyword(current()))
         {
             errorHere(std::format("{} is a keyword and cannot be {}", describe(current()), what),
-                "choose another name; a keyword has a fixed meaning in the language");
+                "choose another name. A keyword has a fixed meaning in the language");
             // Read on as if it were a name, unless it starts the next thing.
             if (peek() == TokenKind::Assign || peek() == TokenKind::LeftParen)
             {
@@ -960,7 +960,7 @@ private:
         bool isMutable = accept(TokenKind::Var);
         if (isMutable && ownership == Ownership::Owned)
         {
-            error(tokens[position - 1].range, "'var' is not needed behind 'own'", "remove 'var'")
+            error(tokens[position - 1].range, "'var' is not needed after 'own'", "remove 'var'")
                 .note("what an owned pointer leads to can change whenever the variable that holds the pointer can");
             isMutable = false;
         }
@@ -1218,7 +1218,7 @@ private:
         node->isTaken = isTaken;
         if (!at(TokenKind::Dot))
         {
-            errorHere("'is' asks for a value of an enum", std::format("write 'is .{}'", text(position))).explain("missing-case");
+            errorHere("'is' checks for a value of an enum", std::format("write 'is .{}'", text(position))).explain("missing-case");
             panicking = false;
         }
         accept(TokenKind::Dot);
@@ -1237,7 +1237,7 @@ private:
         if (!at(TokenKind::Range) && !at(TokenKind::RangeInclusive))
         {
             const std::string_view list = file.text({tokens[word + 1].range.begin, tokens[std::max(position, word + 2) - 1].range.end});
-            errorExpected("'..' or '..='", std::format("'in' asks whether a value is in a range; for a list, write '{}.contains(...)'", list));
+            errorExpected("'..' or '..='", std::format("'in' checks whether a value is in a range. For a list, write '{}.contains(...)'", list));
             node->high = errorNode();
             return finish(node, first);
         }
@@ -1256,7 +1256,7 @@ private:
         advance();
         if (at(TokenKind::Dot))
         {
-            errorHere("a condition asks for a value of an enum with 'is'", "write 'if (shape is .Circle(r))'").explain("missing-case");
+            errorHere("a condition checks for a value of an enum with 'is'", "write 'if (shape is .Circle(r))'").explain("missing-case");
         }
         node->name = parseName("a variable name");
         expect(TokenKind::Assign, "write the value that can be null, as in 'if (val found = find(x))'");
@@ -1588,7 +1588,7 @@ private:
         case TokenKind::Var:
             errorHere(std::format("{} cannot be used inside an expression", describe(current())),
                 at(TokenKind::Var) ? "put it in front of a whole argument, as in 'rename(var ada)'"
-                                   : "remove it; a value is moved into a function without a mark at the call");
+                                   : "remove it. A value is moved into a function without a mark at the call");
             return errorNode();
         case TokenKind::Async:
         case TokenKind::Await:
@@ -1614,7 +1614,7 @@ private:
             return errorNode();
         case TokenKind::LeftBrace:
             errorHere("expected an expression, found '{'",
-                "write the name of the type before the '{', as in 'Point { x = 1 }'; a list has brackets, as in '[1, 2]'")
+                "write the name of the type before the '{', as in 'Point { x = 1 }'. A list has brackets, as in '[1, 2]'")
                 .explain("missing-field");
             return errorNode();
         case TokenKind::Greater:
@@ -1683,7 +1683,7 @@ private:
             if (elements.size() == 1 ? at(TokenKind::Colon) : !keys.empty())
             {
                 keys.push_back(elements.back());
-                expect(TokenKind::Colon, "write a ':' and a value behind each key, as in '[\"Ada\": 36]'");
+                expect(TokenKind::Colon, "write a ':' and a value after each key, as in '[\"Ada\": 36]'");
                 elements.back() = parseExpr();
             }
             if (elements.size() == 1 && accept(TokenKind::Semicolon))
@@ -2115,7 +2115,7 @@ private:
             if (!at(TokenKind::This))
             {
                 errorExpected("'this'", "write 'discard this;'")
-                    .note("this is the only use of 'discard'; it leaves out the destructor of the object");
+                    .note("this is the only use of 'discard'. It leaves out the destructor of the object");
             }
             accept(TokenKind::This);
             return withSemicolon(make<DiscardStmt>(), first);
@@ -2123,7 +2123,7 @@ private:
         case TokenKind::Comptime: return parseComptime();
         case TokenKind::Else:
             errorHere("this 'else' does not belong to an 'if'",
-                "put it right behind the '}' of the 'if', and check that the braces before it match");
+                "put it right after the '}' of the 'if', and check that the braces before it match");
             return errorNode();
         case TokenKind::Semicolon: errorHere("there is no statement before this ';'", "remove the ';'"); return errorNode();
         case TokenKind::Name:
@@ -2179,7 +2179,7 @@ private:
         }
         else if (at(TokenKind::Else) && as<LocalStmt>(node) != nullptr)
         {
-            errorHere("'else' is only for the values of an enum here", "write '?? return' behind a value that can be null")
+            errorHere("'else' is only for the values of an enum here", "write '?? return' after a value that can be null")
                 .explain("null-check");
         }
         if (at(TokenKind::Semicolon) || !endsWithBlock(node))
@@ -2295,7 +2295,7 @@ private:
         auto* node = make<UnpackStmt>();
         if (at(TokenKind::Var))
         {
-            errorHere("'var' stands at the name that can change", "write 'val .Name(var x) = ...'").explain("declaration");
+            errorHere("'var' goes before the name that can change", "write 'val .Name(var x) = ...'").explain("declaration");
             panicking = false;
         }
         advance();
@@ -2347,7 +2347,7 @@ private:
         }
         else if (isVal && at(TokenKind::Colon))
         {
-            errorHere("a type is not written behind the name",
+            errorHere("a type is not written after the name",
                 std::format("write 'int32 {} = ...', with the type in front, or 'val {} = ...' without one", name.text, name.text))
                 .explain("type-syntax");
         }
@@ -2639,8 +2639,8 @@ private:
             node->item = parseBinding();
             if (node->item.inner != nullptr)
             {
-                error(tokens[position - 1].range, "a loop goes through all elements, and cannot ask for one value of an enum",
-                    "give the element a name, and ask with 'is' inside")
+                error(tokens[position - 1].range, "a loop goes through every element, and cannot pick out one value of an enum",
+                    "give the element a name, and check it with 'is' inside the loop")
                     .explain("for-loop");
                 panicking = false;
             }
@@ -3042,7 +3042,7 @@ private:
         if (end == None || kind(end) != TokenKind::Name)
         {
             errorExpected("a declaration",
-                "start with a type, 'val', 'var', 'struct', 'class', 'enum', 'interface' or 'import'; statements belong inside a function");
+                "start with a type, 'val', 'var', 'struct', 'class', 'enum', 'interface' or 'import'. Statements belong inside a function");
             return errorNode();
         }
         if (kind(end + 1) == TokenKind::LeftParen || kind(end + 1) == TokenKind::Less)
@@ -3428,7 +3428,7 @@ private:
             }
             if (startsJump())
             {
-                errorExpected("an expression behind '=>'", at(TokenKind::Return) ? "remove 'return'" : "put the body in braces")
+                errorExpected("an expression after '=>'", at(TokenKind::Return) ? "remove 'return'" : "put the body in braces")
                     .explain("function-syntax");
                 panicking = false;
                 advance();
@@ -3466,7 +3466,7 @@ private:
         {
             if (place == FunctionPlace::Module || node.modifiers.method == MethodKind::Static)
             {
-                errorHere(std::format("{} behind the parameters is only for methods", describe(current())), "remove it")
+                errorHere(std::format("{} after the parameters is only for methods", describe(current())), "remove it")
                     .note("it says what the method does with 'this'");
                 panicking = false;
             }
@@ -3820,7 +3820,7 @@ private:
                     {
                         errorHere(
                             needsComma ? "expected ',' before the first method" : "the values of an enum must come before its methods",
-                            needsComma ? "write ',' behind the last value" : "move this method below the values");
+                            needsComma ? "write ',' after the last value" : "move this method below the values");
                     }
                     inMethods = true;
                     needsComma = false;
@@ -3934,7 +3934,7 @@ private:
         node->name = parseName("a name");
         if (at(TokenKind::LeftParen))
         {
-            errorHere("a function cannot be 'var' or 'val'", "remove the word; write only the type of the result");
+            errorHere("a function cannot be 'var' or 'val'", "remove the word. Write only the type of the result");
         }
         // Without a value, C has the variable.
         if (!isExtern || inferred || !at(TokenKind::Semicolon))

@@ -65,13 +65,13 @@ void both(var int32 left, var int32 right)
 
 *int32 wrong(*int32 a, *int32 b) from a
 {
-    return b; //! the result may point into 'b', but the function does not say so
+    return b; //! The result may point into 'b', but the function does not say so
 }
 
 *int32 dangling()
 {
     val number = 4;
-    return &number; //! the result would point to 'number', which ends with the function
+    return &number; //! The result would point to 'number', which ends with the function
 }
 
 str cut(string text)
@@ -82,7 +82,7 @@ str cut(string text)
 str cutLocal()
 {
     val text = string("abc");
-    return text.view(); //! the result would point to 'text', which ends with the function
+    return text.view(); //! The result would point to 'text', which ends with the function
 }
 
 void inner()
@@ -249,7 +249,7 @@ ref struct Last : Sink
 
 void hide(str text)
 {
-    own *Sink sink = new Last { text = text }; //! this would hide that 'own *Sink' points to something that may end
+    own *Sink sink = new Last { text = text }; //! This would hide that 'own *Sink' points to something that may end
     val f = own () => print(text); //! 'f' is not used
 }
 
@@ -276,7 +276,7 @@ ref struct Loop
     public this()
     {
         value = 3;
-        pointer = &value; //! an object cannot point into itself, because it may move
+        pointer = &value; //! An object cannot point into itself, because it may move
     }
 }
 

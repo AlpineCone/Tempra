@@ -84,7 +84,7 @@ Expr* Checker::checkUnary(const UnaryExpr& node, const Type* wanted)
         if (pointer->type->isRaw() && !body.inUnsafe)
         {
             errorWithHint(range, "reading through a raw pointer is unsafe", "write 'unsafe' before it")
-                .note("nobody checks whether it still points to a value")
+                .note("the compiler cannot check whether it still points to a value")
                 .explain("unsafe-code");
         }
         if (pointer->type->element->is(TypeKind::Void))
@@ -254,9 +254,9 @@ const Type* Checker::impliedType(const ImpliedType& node, const Type* wanted)
     if (wanted->is(TypeKind::Pointer) || wanted->is(TypeKind::InterfacePointer))
     {
         const bool isMade = wanted->isOwned() && wanted->is(TypeKind::Pointer);
-        errorWithHint(range, std::format("expected {}, and this makes a value and no pointer", quoted(wanted)),
+        errorWithHint(range, std::format("expected {}, but this creates a value, not a pointer", quoted(wanted)),
             isMade ? "write 'new' in front of the '.'"
-                : wanted->isOwned() ? "write 'new' and the name of a type that has this interface"
+                : wanted->isOwned() ? "write 'new' and the name of a type that implements this interface"
                                     : "store the value in a variable first, and pass '&' and its name")
             .explain("type-mismatch");
         return types.error;
@@ -983,7 +983,7 @@ Expr* Checker::checkIfExpr(const IfExpr& node, const Type* wanted)
     if (thenValue->type->is(TypeKind::Void) || elseValue->type->is(TypeKind::Void))
     {
         error(range, "both branches must give a value")
-            .help("write a value behind 'else' as well, or use 'if' as a statement")
+            .help("write a value after 'else' as well, or use 'if' as a statement")
             .explain("conditional-value");
         return errorExpr(range);
     }

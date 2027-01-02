@@ -57,7 +57,7 @@ Expr* Checker::checkCall(const CallExpr& node, const Type* wanted)
     if (as<ThisExpr>(node.callee) != nullptr || as<BaseExpr>(node.callee) != nullptr)
     {
         errorWithHint(rangeOf(node.callee), "another constructor must be called before the body",
-            "write the call behind the parameters, as in 'this(int32 size) : base(size)'")
+            "write the call after the parameters, as in 'this(int32 size) : base(size)'")
             .explain("constructor");
         return errorExpr(range);
     }
@@ -1180,12 +1180,12 @@ const Type* Checker::newType(const NewExpr& node, const Type* wanted)
     if (wanted->is(TypeKind::InterfacePointer))
     {
         errorWithHint(range, std::format("{} can point to more than one type, so this '.' could be any of them", quoted(wanted)),
-            "write the name of a type that has this interface behind 'new'")
+            "write the name of a type that implements this interface after 'new'")
             .explain("cannot-infer");
     }
     else
     {
-        errorWithHint(range, std::format("expected {}, and 'new' gives an owned pointer", quoted(wanted)),
+        errorWithHint(range, std::format("expected {}, but 'new' creates an owned pointer", quoted(wanted)),
             wanted->is(TypeKind::Struct) && !wanted->structure->isClass ? "remove 'new'" : "")
             .explain("type-mismatch");
     }
@@ -1264,7 +1264,7 @@ Expr* Checker::checkNew(const NewExpr& node, const Type* wanted)
         else if (made->is(TypeKind::Interface) || made->is(TypeKind::Void) || made->is(TypeKind::Never) || node.arguments.size() != 1)
         {
             error(range, "{} has no constructor", quoted(made))
-                .help("'new' creates objects of a struct or a class; write 'new [0; count]' for an array");
+                .help("'new' creates objects of a struct or a class. Write 'new [0; count]' for an array");
             return errorExpr(range);
         }
         else
@@ -1285,7 +1285,7 @@ Expr* Checker::checkNew(const NewExpr& node, const Type* wanted)
     }
     if (node.allocator != nullptr)
     {
-        errorWithHint(rangeOf(node.allocator), "allocators are not supported by the compiler yet", "remove the parentheses behind 'new'");
+        errorWithHint(rangeOf(node.allocator), "allocators are not supported by the compiler yet", "remove the parentheses after 'new'");
         return errorExpr(range);
     }
     return expr;
@@ -1339,7 +1339,7 @@ Expr* Checker::passArgument(const Node* node, Expr* value, const Type* type, Pas
     }
     if (changed == nullptr && node != nullptr)
     {
-        errorWithHint(value->range, "this call can change the argument", "write 'var' before the argument to allow that")
+        errorWithHint(value->range, "this call can change the argument, so the argument needs 'var'", "write 'var' before the argument to allow that")
             .note("'var' at the call shows every reader that the variable can be different afterwards")
             .explain("mutable-argument");
         return errorExpr(value->range);
@@ -1622,7 +1622,7 @@ Expr* Checker::checkBuiltinCall(const CallExpr& node, const NameExpr& callee)
         if (sizeOf(from) != sizeOf(type) && layoutOf(from).size != layoutOf(type).size)
         {
             error(range, "{} and {} have different sizes: {} and {} bytes", quoted(from), quoted(type), sizeOf(from), sizeOf(type))
-                .help("'bitCast' needs a type of the same size; use 'cast' to convert the value");
+                .help("'bitCast' needs a type of the same size. Use 'cast' to convert the value");
             return errorExpr(range);
         }
         return place(convert(value, Conversion::Reinterpret, type), range);
@@ -1756,12 +1756,12 @@ Expr* Checker::checkComptimeCall(const CallExpr& node, const NameExpr& callee, s
             // The mistake is in the code that uses the library.
             Module* const inner = std::exchange(module, use->module);
             ++errorsFound;
-            module->diagnostics.error(use->range, std::string(text->text));
+            module->diagnostics.error(use->range, std::string(text->text)).ofUser();
             module = inner;
         }
         else if (!isGeneric)
         {
-            error(range, "{}", text->text);
+            error(range, "{}", text->text).ofUser();
         }
         body.isCutOff = true;
         return make(ExprKind::Unknown, types.never, range);

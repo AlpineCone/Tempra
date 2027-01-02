@@ -19,7 +19,7 @@ A library is a project without a `main`:
 
 ```console
 $ tempra new --library tables
-made 'tables'; go there and use 'tempra test'
+Made 'tables'. Go there and use 'tempra test'.
 $ cd tables
 $ tempra test
 1 test, 0 failed
@@ -276,7 +276,7 @@ List<Column> columnsOf<T>()
 {
     comptime if (typeInfo<T>().kind != .Struct)
     {
-        compileError("a table needs a list of structs, because each field is a column");
+        compileError("A table needs a list of structs, because each field is a column.");
     }
     var columns = List<Column>();
     comptime for (field in typeInfo<T>().fields)
@@ -299,14 +299,14 @@ test "numbers"
 ```
 ```console
 $ tempra test numbers
-/home/ada/tables/source/tables.tempra:47:9: error: a table needs a list of structs, because each field is a column
-   47 |         compileError("a table needs a list of structs, because each field is a column");
-      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/home/ada/tables/source/tables.tempra:47:9: error: A table needs a list of structs, because each field is a column.
+   47 |         compileError("A table needs a list of structs, because each field is a column.");
+      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   ...
   153 |     _ = tableOf([1, 2, 3][..]);
-      |         ---------------------- these type arguments come from here
-      = note: this happens in 'columnsOf<int32>'
-1 error
+      |         ---------------------- These type arguments come from here.
+      = note: This happens in 'columnsOf<int32>'.
+1 error.
 ```
 
 `comptime if` is an `if` that is decided while compiling. For a `City`, nothing of it is left.
@@ -402,10 +402,10 @@ Another project can use the library now. Go out of the folder, make one, and add
 ```console
 $ cd ..
 $ tempra new towns
-made 'towns'; go there and use 'tempra run'
+Made 'towns'. Go there and use 'tempra run'.
 $ cd towns
 $ tempra add ../tables
-the project 'towns' uses 'tables' now
+The project 'towns' uses 'tables' now.
 ```
 
 <!-- file towns/source/main.tempra -->

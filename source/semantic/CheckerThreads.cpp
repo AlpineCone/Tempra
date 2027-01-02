@@ -26,7 +26,7 @@ std::string Checker::whyNotSendable(const Type* type, const std::string& subject
     case TypeKind::Pointer:
     case TypeKind::Slice:
         // What can be changed has only one user at a time, on every thread.
-        return type->isRaw() ? subject + " has a raw pointer, and the compiler cannot know who else uses what it leads to"
+        return type->isRaw() ? subject + " has a raw pointer, and the compiler cannot know who else uses what it points to"
                              : whyNotSendable(type->element, subject, visited);
     case TypeKind::Array:
         if (type->length == 0)
@@ -79,7 +79,7 @@ std::string Checker::whyNotSendable(const Type* type, const std::string& subject
         }
         if (info.hidesRawPointer)
         {
-            return std::format("'{}' of C++ may have a pointer, and the compiler cannot know who else uses what it leads to", info.name);
+            return std::format("'{}' of C++ may have a pointer, and the compiler cannot know who else uses what it points to", info.name);
         }
         return whyNotSendable(info, visited);
     }

@@ -42,13 +42,13 @@ bool fail(const std::string& message, const std::string& help)
 {
     if (keptErrors != nullptr)
     {
-        keptErrors->text += (keptErrors->text.empty() ? "" : "\n") + message + (help.empty() ? "" : "; " + help);
+        keptErrors->text += (keptErrors->text.empty() ? "" : "\n") + sentence(message) + (help.empty() ? "" : " " + sentence(help));
         return false;
     }
-    std::cerr << (showsColors() ? "\x1b[1;31mtempra:\x1b[0m " : "tempra: ") << message << (message.ends_with('\n') ? "" : "\n");
+    std::cerr << (showsColors() ? "\x1b[1;31mtempra:\x1b[0m " : "tempra: ") << sentence(message) << (message.ends_with('\n') ? "" : "\n");
     if (!help.empty())
     {
-        std::cerr << (showsColors() ? "  \x1b[36mhelp:\x1b[0m " : "  help: ") << help << "\n";
+        std::cerr << (showsColors() ? "  \x1b[36mhelp:\x1b[0m " : "  help: ") << sentence(help) << "\n";
     }
     return false;
 }
@@ -296,7 +296,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
             else if (!options.source.empty())
             {
                 return fail("only one Tempra file can be given, but '" + options.source + "' and '" + argument + "' were",
-                    "name the file with 'main'; the others become part of the program when it imports them");
+                    "name the file with 'main'. The others become part of the program when it imports them");
             }
             else if (runs)
             {
@@ -380,7 +380,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
         }
         if (equals == std::string::npos && i + 1 == arguments.size())
         {
-            return fail("the option '" + name + "' needs a value", "write it behind the option, as in '" + exampleOf(name) + "'");
+            return fail("the option '" + name + "' needs a value", "write it after the option, as in '" + exampleOf(name) + "'");
         }
         const std::string value = equals != std::string::npos ? argument.substr(equals + 1) : arguments[++i];
         if (name == "-o")
@@ -442,7 +442,7 @@ bool parseOptions(const std::vector<std::string>& arguments, bool runs, Options&
     }
     if (!options.source.empty() && !options.outputNames.empty())
     {
-        return fail("'" + options.outputNames[0] + "' is not a file that the compiler knows",
+        return fail("'" + options.outputNames[0] + "' is not a kind of file that the compiler can use",
             "Tempra files end in '.tempra', and those of C and C++ in '.c' or '.cpp'");
     }
     if (options.source.empty() && options.outputNames.empty() && !options.cSources.empty())

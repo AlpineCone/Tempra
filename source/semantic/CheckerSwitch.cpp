@@ -96,14 +96,14 @@ Expr* Checker::checkNamedValue(const NamedValue& node)
     const bool isAllowed = namingConditions.contains(&node);
     if (!isAllowed)
     {
-        error(rangeOf(node.name), "'{}' could stand for nothing here", node.name.text)
+        error(rangeOf(node.name), "'{}' might not have a value here", node.name.text)
             .help("use this as the condition of an 'if' or a 'while', alone or with '&&'")
             .note("the variable exists only where it is certain that it has a value")
             .explain("optional");
     }
     if (node.name.text == "_")
     {
-        errorWithHint(rangeOf(node.name), "'_' gives the value no name", std::format("write '{} != null'", shown(value->range)))
+        errorWithHint(rangeOf(node.name), "'_' does not give the value a name", std::format("write '{} != null'", shown(value->range)))
             .explain("optional");
         found = types.error;
     }
@@ -184,7 +184,7 @@ Expr* Checker::checkIs(const IsExpr& node, bool isUnpacked)
         const bool isOptional = subject->type->is(TypeKind::Optional);
         const std::string code = shown(subject->range);
         errorWithHint(subject->range,
-            std::format("{} a value of an enum, but this is {}", isUnpacked ? "only data can be unpacked from" : "'is' asks for",
+            std::format("{} a value of an enum, but this is {}", isUnpacked ? "only data can be unpacked from" : "'is' checks for",
                 quoted(subject->type)),
             subject->type->is(TypeKind::Pointer) ? std::format("write '*{}{}'", code, isUnpacked ? "" : " is ...")
                 : isOptional && isUnpacked       ? std::format("write '({} ?? return)' for the value, or what else should happen", code)
@@ -195,7 +195,7 @@ Expr* Checker::checkIs(const IsExpr& node, bool isUnpacked)
     }
     if (givesNames(node.pattern) && !namingConditions.contains(&node))
     {
-        error(rangeOf(node.pattern.variant), "the names behind '.{}' could stand for nothing here", node.pattern.variant.text)
+        error(rangeOf(node.pattern.variant), "the names in '.{}' might not have values here", node.pattern.variant.text)
             .help("use this as the condition of an 'if' or a 'while', alone or with '&&'")
             .note("data has a name only where it is certain that it is there")
             .explain("missing-case");
@@ -659,7 +659,7 @@ void Checker::checkInner(const Pattern& pattern, const Type* type, SwitchPart pa
     {
         errorWithHint(range, std::format("'.{}' is a value of an enum, but this data is {}", pattern.variant.text, quoted(type)),
             type->is(TypeKind::Optional) ? "it may be null: give it a name, and look at it in the condition, as in 'if (val inner = name)'"
-                : type->isRaw()          ? "give it a name, and look behind the raw pointer in the body, with 'unsafe'"
+                : type->isRaw()          ? "give it a name, and look through the raw pointer in the body, with 'unsafe'"
                                          : "give it a name, or '_' if it is not needed")
             .explain("missing-case");
     }
@@ -680,8 +680,8 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
         index >= 0 ? place.type->enumeration->variants[static_cast<size_t>(index)].payload : List<const Type*>();
     if (index >= 0 && !pattern.bindings.empty() && pattern.bindings.size() != payload.size())
     {
-        error(rangeOf(pattern.variant), "'{}' holds {} value{}, but {} are named here", pattern.variant.text, payload.size(),
-            payload.size() == 1 ? "" : "s", pattern.bindings.size())
+        error(rangeOf(pattern.variant), "'{}' holds {} value{}, but {} {} named here", pattern.variant.text, payload.size(),
+            payload.size() == 1 ? "" : "s", pattern.bindings.size(), pattern.bindings.size() == 1 ? "is" : "are")
             .help("write one name for each value, or '_' for one that is not needed")
             .explain("missing-case");
         index = -1;
@@ -702,14 +702,14 @@ void Checker::bindData(const Pattern& pattern, int index, SwitchState& state, Ex
         const Type* type = index >= 0 ? payload[i] : types.error;
         if (place.isReadOnly && index >= 0 && (isMutable || (isChange && !state.isTaken)))
         {
-            error(rangeOf(binding.name), "'{}' cannot change, because a pointer that can only read leads to it", binding.name.text)
+            error(rangeOf(binding.name), "'{}' cannot change, because it is reached through a read-only pointer", binding.name.text)
                 .help("remove 'var'")
                 .explain("immutable");
             type = types.error;
         }
         else if (place.isBorrowed && !isPlace(subject) && !byPointer && index >= 0 && binding.name.text != "_" && !isCopyable(type) && !type->isError())
         {
-            error(rangeOf(binding.name), "'{}' would take something away that belongs to somebody else", binding.name.text)
+            error(rangeOf(binding.name), "'{}' would move something that has another owner", binding.name.text)
                 .help("give the pointer a name instead, and look at what it points to in the body")
                 .note("a pointer that does not own its value leads to this data")
                 .explain("moved-value");
@@ -808,7 +808,7 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
                 noted->missing[{module, word.begin}] = std::move(missing);
             }
             Report report = errorWithHint(word,
-                std::format("this 'switch' {} {}{}", isNarrow || isGuarded ? "does not take every" : "has no case for", names,
+                std::format("this 'switch' {} {}{}", isNarrow || isGuarded ? "does not handle every" : "has no case for", names,
                     count > 3 ? " and more" : ""),
                 "add a case for each, or 'else => ...' for all others");
             if (isGuarded)
@@ -817,7 +817,7 @@ void Checker::checkCoverage(const SwitchState& state, SourceRange range)
             }
             else if (isNarrow)
             {
-                report.note("there is data that none of the patterns takes");
+                report.note("some of its data matches none of the patterns");
             }
             report.explain("missing-case");
         }

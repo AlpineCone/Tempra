@@ -133,7 +133,7 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
     const llvm::Triple triple(options.triple.empty() ? llvm::sys::getDefaultTargetTriple() : llvm::Triple::normalize(options.triple));
     if (triple.getArch() != llvm::Triple::x86_64 && triple.getArch() != llvm::Triple::aarch64 && triple.getArch() != llvm::Triple::wasm32)
     {
-        problem = std::format("the target '{}' is not supported; use x86_64, aarch64 or wasm32", triple.str());
+        problem = std::format("the target '{}' is not supported. Use x86_64, aarch64 or wasm32", triple.str());
         return nullptr;
     }
     const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple, problem);
@@ -166,7 +166,7 @@ std::unique_ptr<llvm::TargetMachine> createTarget(const TargetOptions& options, 
         const std::unique_ptr<llvm::MCSubtargetInfo> known(target->createMCSubtargetInfo(triple, "", ""));
         if (isWeb(triple) || !known->isCPUStringValid(options.processor))
         {
-            problem = std::format("LLVM knows no processor '{}' for this target; 'native' is the one of this machine", options.processor);
+            problem = std::format("LLVM knows no processor '{}' for this target. 'native' is the one of this machine", options.processor);
             return nullptr;
         }
         processor = options.processor;
