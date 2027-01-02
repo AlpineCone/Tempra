@@ -120,6 +120,8 @@ TargetNames namesOf(const TargetOptions& options, const llvm::Triple& triple)
     names.isAndroid = triple.isAndroid();
     names.isProgram = options.kind == OutputKind::Executable;
     names.isThumb = triple.isThumb();
+    names.hasFloat128InC = triple.isWasm() || (triple.isAArch64() && !triple.isOSDarwin() && !triple.isOSWindows()) ||
+        (triple.isX86() && (triple.isOSLinux() || triple.isOSWindows()));
     return names;
 }
 

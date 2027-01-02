@@ -396,12 +396,15 @@ public unsafe void copyMemory(raw *var void to, raw *void from, usize size)
     _ = unsafe memmove(to, from, size);
 }
 
+/// The largest alignment that the memory of C always has. That of some systems with 32 bits
+/// does not fit an `int128`.
+usize allocationAlignment = if (target.architecture == .Arm32 || (target.architecture == .X86 && target.isAndroid)) 8 else 16;
+
 /// Memory for `new`. Null if there is none.
 unsafe ?raw *var void tryAllocateMemory(usize size, usize alignment)
 {
-    // The memory of C fits every type with an alignment up to 16. For others,
-    // the address that C needs again is right before the memory.
-    if (alignment <= 16)
+    // For types with a larger alignment, the address that C needs again is right before the memory.
+    if (alignment <= allocationAlignment)
     {
         return unsafe malloc(if (size == 0) 1 else size);
     }
@@ -423,7 +426,7 @@ unsafe raw *var void allocateMemory(usize size, usize alignment)
 
 unsafe void releaseMemory(raw *var void memory, usize alignment)
 {
-    if (alignment <= 16)
+    if (alignment <= allocationAlignment)
     {
         unsafe free(memory);
         return;

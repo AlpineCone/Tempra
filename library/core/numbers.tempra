@@ -52,8 +52,8 @@ public I maxValue<I : Integer>()
     {
         return if (isSigned<I>()) ~(~cast<I>(0) << (typeInfo<I>().bits - 1)) else ~cast<I>(0);
     }
-    uint32 signBits = if (isSigned<I>()) 1 else 0;
-    return cast<I>(~cast<uint128>(0) >> (128 - typeInfo<I>().bits + signBits));
+    val largest = ~cast<uint128>(0) >> (128 - typeInfo<I>().bits);
+    return cast<I>(if (isSigned<I>()) largest >> 1 else largest);
 }
 
 /// The smallest number that the type holds.
@@ -65,7 +65,7 @@ public I minValue<I : Integer>()
 /// Whether the type has negative numbers.
 public bool isSigned<I : Integer>()
 {
-    return cast<I>(0) -% 1 < 0;
+    return ~cast<I>(0) < 0;
 }
 
 /// The number as another type, or null if it does not fit there.

@@ -662,6 +662,12 @@ public NumberError!I parse<I : Integer>(this str text, uint32 radix)
 /// Reads what follows the sign and the prefix.
 NumberError!I parseDigits<I : Integer>(str text, usize start, uint32 radix, bool allowsSeparators)
 {
+    comptime if (typeInfo<I>().bits < 8)
+    {
+        // The base itself may not fit in so few bits.
+        val number = try parseDigits<int64>(text, start, radix, allowsSeparators);
+        return number.tryCast<I>() ?? fail .TooLarge;
+    }
     val isNegative = text.startsWith("-");
     if (text.length == start)
     {

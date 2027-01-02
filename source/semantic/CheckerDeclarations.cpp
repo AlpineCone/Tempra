@@ -1295,6 +1295,14 @@ void Checker::checkExternSignature(Function& function)
         const bool isPointer = inner->is(TypeKind::Pointer) || (inner->is(TypeKind::Function) && inner->isRaw());
         hasPointer |= isPointer;
         const Type* target = inner->is(TypeKind::Pointer) ? inner->element : nullptr;
+        if (type->is(TypeKind::Float) && type->bits != 16 && type->bits != 32 && type->bits != 64 &&
+            (type->bits != 128 || !program.target.hasFloat128InC))
+        {
+            errorWithHint(rangeOf(node),
+                std::format("C has no type that corresponds to {}{}", quoted(type), type->bits == 128 ? " on this target" : ""),
+                "pass a 'float64', or a pointer to it");
+            return;
+        }
         if (target != nullptr && target->is(TypeKind::Struct) && !target->structure->isClass)
         {
             resolveStruct(*target->structure);

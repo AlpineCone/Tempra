@@ -549,6 +549,7 @@ struct TargetNames
     bool isAndroid = false;
     bool isProgram = true;
     bool isThumb = false; ///< Whether an ARM32 uses its short instructions.
+    bool hasFloat128InC = true; ///< Whether a type of C has as many bits.
 };
 
 /// Everything that code generation needs from all modules.
