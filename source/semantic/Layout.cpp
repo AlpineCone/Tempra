@@ -23,7 +23,8 @@ Layout Layouts::of(const Type* type)
         // A number of any width has whole bytes, and an alignment that every
         // processor likes.
         const uint64_t size = (type->bits + 7u) / 8u;
-        const uint64_t alignment = std::min<uint64_t>(std::bit_ceil(size), 16);
+        const uint64_t whole = std::bit_ceil(size);
+        const uint64_t alignment = whole == 8 ? types.alignmentOfEight : std::min<uint64_t>(whole, 16);
         return {padded(size, alignment), alignment};
     }
     case TypeKind::Function: return {type->isRaw() ? address : 2 * address, address};

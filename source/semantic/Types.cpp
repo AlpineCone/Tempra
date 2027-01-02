@@ -47,7 +47,7 @@ TypeTable::TypeTable()
     builtins.emplace("str", text);
 }
 
-void TypeTable::adaptToWeb()
+void TypeTable::shortenAddresses()
 {
     for (const Type* type : {usize, isize})
     {

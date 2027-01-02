@@ -244,7 +244,12 @@ public enum Architecture
 {
     X64,
     Arm64,
-    Wasm32, // Its addresses have 32 bits.
+    Wasm32,
+    X86, // The older kind of X64, with 32 bits.
+    Arm32,
+
+    /// How many bits an address has, and with it `usize`.
+    public int32 addressBits => if (this == .X64 || this == .Arm64) 64 else 32;
 }
 
 /// How much the compiler works on speed or size. Without an option, this is `.None`.
@@ -273,6 +278,10 @@ public struct Target
     public bool isAndroid = false;
     /// Whether this makes a program, and not a library or an object file for another one.
     public bool isProgram = true;
+
+    /// Whether the functions of C use 32 bits for sizes of files and for times, so that others
+    /// are needed for large ones.
+    internal bool hasShortC => system == .Linux && architecture.addressBits == 32;
 }
 
 /// What a function with `@trapHandler` gets when a check fails.

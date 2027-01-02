@@ -34,7 +34,7 @@ bool Generator::defineAtomic(const Function& function)
     const Type* type = function.arguments[0].type;
     // These instructions work on whole bytes.
     llvm::Type* unit = builder.getIntNTy(static_cast<unsigned>(sizeOf(type) * 8));
-    const llvm::Align alignment = alignmentOf(type);
+    const llvm::Align alignment(std::bit_ceil(sizeOf(type)));
     const auto given = [&](size_t i) -> Code*
     {
         const uint32_t parameter = graph->parameters[i];

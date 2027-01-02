@@ -126,8 +126,11 @@ public:
     /// How many bytes an address takes.
     uint32_t addressSize() const { return usize->bits / 8; }
 
-    /// Changes the types to those of WebAssembly, before anything is made of them.
-    void adaptToWeb();
+    /// What the address of a number with 8 bytes is a multiple of.
+    uint64_t alignmentOfEight = 8;
+
+    /// Gives addresses 32 bits, before anything is made of the types.
+    void shortenAddresses();
 
     /// A built-in type by name, or null.
     const Type* find(std::string_view name) const;

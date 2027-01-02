@@ -859,11 +859,6 @@ const Type* Checker::resolveNamed(const NamedType& named)
         {
             return takesNone();
         }
-        if (builtin->is(TypeKind::Float) && builtin->bits == 128 && !program.hasFloat128)
-        {
-            error(rangeOf(&named), "'float128' is not supported on this system yet").help("use 'float64'");
-            return types.error;
-        }
         noteBuiltin(name, NameKind::Type, builtin);
         return builtin;
     }

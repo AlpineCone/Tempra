@@ -118,7 +118,7 @@ COptions cOptions(const Options& options, const SourceGroup& group)
 std::string fullTriple(const std::string& name)
 {
     auto [processor, system] = llvm::StringRef(name).split('-');
-    if (system == "x64" || system == "arm64")
+    if (llvm::is_contained({"x64", "arm64", "x86", "arm32"}, system))
     {
         std::swap(processor, system); // 'windows-x64' means the same as 'x64-windows'.
     }
@@ -127,13 +127,20 @@ std::string fullTriple(const std::string& name)
         return "wasm32-unknown-emscripten"; // Libraries in C know the web by this name.
     }
     const std::string architecture =
-        llvm::StringSwitch<std::string>(processor).Case("x64", "x86_64").Case("arm64", "aarch64").Default(processor.str());
+        llvm::StringSwitch<std::string>(processor)
+            .Case("x64", "x86_64")
+            .Case("arm64", "aarch64")
+            .Case("x86", "i686")
+            .Case("arm32", system == "none" ? "thumbv7m" : "armv7a")
+            .Default(processor.str());
+    const llvm::Triple::ArchType kind = llvm::Triple(architecture).getArch();
+    const bool isArm32 = kind == llvm::Triple::arm || kind == llvm::Triple::thumb;
     const std::string rest = llvm::StringSwitch<std::string>(system)
-                                 .Case("linux", "-unknown-linux-gnu")
-                                 .Case("android", "-unknown-linux-android29")
+                                 .Case("linux", isArm32 ? "-unknown-linux-gnueabihf" : "-unknown-linux-gnu")
+                                 .Case("android", isArm32 ? "-unknown-linux-androideabi29" : "-unknown-linux-android29")
                                  .Case("macos", "-apple-macosx12.0")
                                  .Case("windows", "-pc-windows-msvc")
-                                 .Case("none", "-unknown-none-elf")
+                                 .Case("none", isArm32 ? "-unknown-none-eabi" : "-unknown-none-elf")
                                  .Default("");
     return rest.empty() ? name : architecture + rest;
 }
@@ -255,7 +262,11 @@ void chooseLibrary(Options& options)
         triple.isMusl() || triple.isWindowsGNUEnvironment() || (triple.isOSLinux() && !needsSystem) || !hasSystemLibrary(triple);
     if (options.isSelfContained && !triple.isMacOSX())
     {
-        triple.setEnvironment(triple.isOSLinux() && !usesGlibc ? llvm::Triple::Musl : llvm::Triple::GNU);
+        const bool usesMusl = triple.isOSLinux() && !usesGlibc;
+        const bool isArm32 = triple.isARM() || triple.isThumb();
+        triple.setEnvironment(isArm32 ? (usesMusl ? llvm::Triple::MuslEABIHF : llvm::Triple::GNUEABIHF)
+                : usesMusl            ? llvm::Triple::Musl
+                                      : llvm::Triple::GNU);
         options.target.triple = triple.str();
     }
 }

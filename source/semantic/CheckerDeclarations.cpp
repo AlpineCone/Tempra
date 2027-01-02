@@ -641,6 +641,11 @@ void Checker::resolveStruct(StructInfo& info)
         error(rangeOf(info.declaration->name), "a union needs at least one field").help("add a field").explain("union");
     }
     info.alignment = wantedAlignment(info.declaration->modifiers);
+    if (info.module->isLibrary && info.module->name == "std.atomics" && info.name == "Atomic")
+    {
+        // Processors need this, also where the same value may be elsewhere outside of an atomic one.
+        info.alignment = std::min<uint64_t>(std::bit_ceil(layouts.of(info.arguments[0].type).size), 8);
+    }
     addDefaults(info);
     for (const Field& field : fields)
     {

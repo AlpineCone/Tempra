@@ -465,13 +465,17 @@ bool waitShortly(bool() condition)
                 return true;
             }
             // Tells the processor that this is only waiting.
-            comptime if (target.architecture == .X64)
+            comptime if (target.architecture == .X64 || target.architecture == .X86)
             {
                 unsafe asm("pause");
             }
             else if (target.architecture == .Arm64)
             {
                 unsafe asm("isb");
+            }
+            else if (target.architecture == .Arm32)
+            {
+                unsafe asm("yield");
             }
         }
     }
@@ -623,12 +627,15 @@ struct Lock : unsafe ThreadSafe
     }
 }
 
+/// The number of the call of Linux for both functions below.
+isize futexCall = if (target.architecture == .X64) 202 else if (target.hasShortC) 240 else 98;
+
 /// Lets the thread sleep while a number has this value. It may wake up without a reason.
 unsafe void waitWhile(raw *var uint32 place, uint32 value)
 {
     comptime if (target.system.isLikeLinux)
     {
-        _ = unsafe syscall(if (target.architecture == .X64) 202 else 98, place, 128, value, cast<usize>(0));
+        _ = unsafe syscall(futexCall, place, 128, value, cast<usize>(0));
     }
 }
 
@@ -636,7 +643,7 @@ unsafe void wake(raw *var uint32 place, int32 count)
 {
     comptime if (target.system.isLikeLinux)
     {
-        _ = unsafe syscall(if (target.architecture == .X64) 202 else 98, place, 129, count);
+        _ = unsafe syscall(futexCall, place, 129, count);
     }
 }
 

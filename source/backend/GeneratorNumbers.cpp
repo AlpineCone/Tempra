@@ -143,11 +143,14 @@ Code* Generator::remainder(Code* left, Code* right)
 {
     const llvm::Triple& triple = module->getTargetTriple();
     llvm::Type* type = left->getType();
-    if (!type->getScalarType()->isFP128Ty() || !triple.isMusl() || !triple.isX86())
+    // In these libraries of C, a 'long double' has 128 bits, or there is another function with the right name.
+    const bool isKnown = triple.isWasm() || (triple.isOSLinux() && triple.isAArch64()) ||
+        (triple.isOSLinux() && triple.isX86() && !triple.isMusl() && !triple.isAndroid());
+    if (!type->getScalarType()->isFP128Ty() || isKnown)
     {
         return builder.CreateFRem(left, right);
     }
-    // LLVM would call `fmodl`, which is for shorter numbers here. See runtime/linux.c.
+    // LLVM would call `fmodl`, which is for shorter numbers elsewhere. See runtime/linux.c.
     llvm::Type* number = type->getScalarType();
     const llvm::FunctionCallee function = module->getOrInsertFunction("__tempra_remainder128", number, number, number);
     if (!type->isVectorTy())

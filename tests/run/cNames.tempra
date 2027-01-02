@@ -4,11 +4,11 @@ import std.console;
 
 extern "C"
 {
-    @name("labs")
+    @name("llabs")
     int64 amountOf(int64 number);
-    @name("labs")
+    @name("llabs")
     int64 amountOfFirst(int64 number, int64 ignored);
-    @name("labs")
+    @name("llabs")
     ?raw *void nowhere(?raw *void place);
 }
 

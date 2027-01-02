@@ -1,6 +1,7 @@
 #include "c/Clang.h"
 
 #include "Library.h"
+#include "backend/Target.h"
 #include "c/Archives.h"
 #include "c/Cache.h"
 #include "c/SystemLibrary.h"
@@ -284,11 +285,25 @@ std::vector<std::string> clangCommand(const COptions& options)
     {
         command.push_back((triple.isX86() ? "-march=" : "-mcpu=") + options.processor);
     }
+    else if (const std::string unit = floatUnitOf(triple); !unit.empty())
+    {
+        command.push_back("-mfpu=" + (unit == "vfp3d16" ? "vfpv3-d16" : unit)); // As in createTarget().
+    }
+    else if (triple.isX86() && !triple.isX86_64())
+    {
+        command.push_back("-msse2");
+    }
+    if (triple.isArch32Bit() && !triple.isWasm() && !options.isCpp)
+    {
+        // Clang leaves such numbers out there, but the same library can calculate with them. The
+        // library of C++ does not expect them.
+        command.push_back("-fforce-enable-int128");
+    }
     if (triple.getOS() == llvm::Triple::UnknownOS)
     {
         // Without an operating system, there is no C library either.
         command.insert(command.end(), {"-ffreestanding", "-fno-pic", "-nostdlibinc"});
-        if (triple.isX86())
+        if (triple.isX86_64())
         {
             command.push_back("-mno-red-zone");
         }
@@ -331,21 +346,21 @@ std::vector<std::string> clangCommand(const COptions& options)
     {
         const std::string folder = std::string(VirtualFolder) + "/android/";
         command.insert(command.end(),
-            {"-nostdlibinc", "-isystem", folder + "processors/" + (triple.isAArch64() ? "aarch64" : "x86_64"), "-isystem",
+            {"-nostdlibinc", "-isystem", folder + "processors/" + processorOf(triple), "-isystem",
                 folder + "include"});
     }
     else if (options.isSelfContained && usesGlibc(triple))
     {
         const std::string folder = std::string(VirtualFolder) + "/glibc/";
         command.insert(command.end(),
-            {"-nostdlibinc", "-isystem", folder + "processors/" + (triple.isAArch64() ? "aarch64" : "x86_64"), "-isystem",
+            {"-nostdlibinc", "-isystem", folder + "processors/" + processorOf(triple), "-isystem",
                 folder + "include", std::string("-D__GLIBC_MINOR__=") + GlibcVersion});
     }
     else if (options.isSelfContained && triple.isOSLinux())
     {
         const std::string folder = std::string(VirtualFolder) + "/linux/musl/";
         command.insert(command.end(),
-            {"-nostdlibinc", "-isystem", folder + "bits/" + (triple.isAArch64() ? "aarch64" : "x86_64"), "-isystem", folder + "include"});
+            {"-nostdlibinc", "-isystem", folder + "bits/" + processorOf(triple), "-isystem", folder + "include"});
     }
     if (options.isSelfContained && triple.isWasm())
     {

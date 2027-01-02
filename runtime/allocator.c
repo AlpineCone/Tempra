@@ -56,15 +56,17 @@ typedef struct {
     void *state;
 } Lock[1];
 
-__declspec(dllimport) void *VirtualAlloc(void *start, size_t size, unsigned long kind, unsigned long access);
-__declspec(dllimport) int VirtualFree(void *start, size_t size, unsigned long kind);
-__declspec(dllimport) void AcquireSRWLockExclusive(void *lock);
-__declspec(dllimport) unsigned char TryAcquireSRWLockExclusive(void *lock);
-__declspec(dllimport) void ReleaseSRWLockExclusive(void *lock);
-__declspec(dllimport) int SwitchToThread(void);
-__declspec(dllimport) unsigned long FlsAlloc(void (*atEnd)(void *));
-__declspec(dllimport) int FlsSetValue(unsigned long key, void *value);
-__declspec(dllimport) int FlsFree(unsigned long key);
+#define SYSTEM __declspec(dllimport) __stdcall
+
+SYSTEM void *VirtualAlloc(void *start, size_t size, unsigned long kind, unsigned long access);
+SYSTEM int VirtualFree(void *start, size_t size, unsigned long kind);
+SYSTEM void AcquireSRWLockExclusive(void *lock);
+SYSTEM unsigned char TryAcquireSRWLockExclusive(void *lock);
+SYSTEM void ReleaseSRWLockExclusive(void *lock);
+SYSTEM int SwitchToThread(void);
+SYSTEM unsigned long FlsAlloc(void (__stdcall *atEnd)(void *));
+SYSTEM int FlsSetValue(unsigned long key, void *value);
+SYSTEM int FlsFree(unsigned long key);
 int atexit(void (*work)(void));
 
 #define LOCK(lock) AcquireSRWLockExclusive(lock)
@@ -189,7 +191,12 @@ static bool hasKey;
 static Chunk *keptChunks[KeptCount];
 static size_t keptSize;
 
-static void leaveHeap(void *value);
+#ifdef _WIN32
+#define AT_END __stdcall
+#else
+#define AT_END
+#endif
+static void AT_END leaveHeap(void *value);
 
 // So that the system calls `leaveHeap` at the end of a thread. A library that is unloaded has to take
 // that back, and then the heaps of its threads stay as they are.
@@ -596,7 +603,7 @@ static void takeReturned(Heap *heap) {
 // Heaps
 
 /// At the end of a thread: its heap waits for another one.
-static void leaveHeap(void *value) {
+static void AT_END leaveHeap(void *value) {
 #ifdef _WIN32
     if (isUnloaded) {
         return;

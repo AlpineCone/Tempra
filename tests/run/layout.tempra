@@ -1,5 +1,6 @@
 // How values are in memory: unions, packed structs, vectors, and views of bytes.
 // not on the web: addresses have 4 bytes
+// only with 64 bits: the sizes of pointers are different
 import std.console;
 
 packed struct Header

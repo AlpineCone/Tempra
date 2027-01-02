@@ -595,10 +595,16 @@ ProcessError!List<char16> changedEnvironment(Map<string, string> changes)
     return result;
 }
 
-/// STARTUPINFOEXW: the numbers of STARTUPINFOW, and a list of what else there is to say.
+/// STARTUPINFOEXW: what STARTUPINFOW has, and a list of what else there is to say.
 extern struct StartOnWindows
 {
-    [13]uint64 numbers = [0; 13];
+    uint32 size;
+    [3]usize names = [0; 3];
+    [7]uint32 window = [0; 7]; // Its place, size and colors.
+    uint32 flags = 0;
+    uint32 appearance = 0;
+    usize reserved = 0;
+    [3]isize handles = [0; 3];
     raw *void list;
 }
 
@@ -615,8 +621,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
     var output = if (options.connectsOutput) try openPipe() else Pipe {};
 
     var [16]uint64 list = [0; 16];
-    var start = StartOnWindows { list = &list };
-    start.numbers[0] = 104; // The size of the numbers.
+    var start = StartOnWindows { size = cast<uint32>(sizeOf<StartOnWindows>() - sizeOf<usize>()), list = &list }; // Without the list.
     var [3]isize given = [0; 3];
     var usize givenCount = 0;
     if (options.connectsInput || options.connectsOutput || options.joinsErrors)
@@ -626,7 +631,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
         val errorHandle = if (options.joinsErrors) outputHandle else system.standardHandle(2);
         for (i, handle in [inputHandle, outputHandle, errorHandle])
         {
-            start.numbers[10 + i] = truncate<uint64>(cast<int128>(handle));
+            start.handles[i] = handle;
             // A program without a console may have none of its own.
             if (!given[..givenCount].contains(handle) && unsafe SetHandleInformation(handle, 1, 1) != 0)
             {
@@ -634,7 +639,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
                 givenCount += 1;
             }
         }
-        start.numbers[7] = cast<uint64>(0x100) << 32; // Uses the three handles.
+        start.flags = 0x100; // Uses the three handles.
     }
     if (givenCount > 0)
     {
@@ -642,7 +647,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
         // Whoever reads from them would then wait until both programs have ended.
         var usize listSize = 128;
         if (unsafe InitializeProcThreadAttributeList(&var list, 1, 0, &var listSize) == 0
-            || unsafe UpdateProcThreadAttribute(&var list, 0, 0x20002, &given, givenCount * 8, null, null) == 0)
+            || unsafe UpdateProcThreadAttribute(&var list, 0, 0x20002, &given, givenCount * sizeOf<isize>(), null, null) == 0)
         {
             fail system.lastError();
         }
@@ -652,7 +657,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
     ?raw *void environment = if (options.environment.isEmpty) null else variables.view().pointer;
     if (givenCount > 0)
     {
-        start.numbers[0] = 112;
+        start.size = cast<uint32>(sizeOf<StartOnWindows>());
         flags |= 0x80000; // The list belongs to 'start'.
     }
     if (options.isSeparate)
@@ -664,7 +669,7 @@ ProcessError!Process startOnWindows([]str command, StartOptions options)
         flags |= 0x0800_0000; // Needs no window of a console, as all goes elsewhere.
     }
     ?raw *char16 startFolder = if (options.folder.length > 0) folder.pointer else null;
-    var [3]isize result = [0; 3];
+    var [4]isize result = [0; 4]; // Two handles and two numbers, which are shorter on some systems.
     if (unsafe CreateProcessW(null, wideCommand.varPointer(), null, null, if (givenCount > 0) 1 else 0, flags, environment,
         startFolder, &start, &var result) == 0)
     {

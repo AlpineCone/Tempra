@@ -1,12 +1,16 @@
-// The functions that programs for Linux need besides musl and compiler-rt.
-#ifdef __x86_64__
+// The functions that programs need besides compiler-rt.
 typedef unsigned __int128 UInt128;
+#if __LDBL_MANT_DIG__ == 113
+typedef long double Float128;
+#else
+typedef __float128 Float128;
+#endif
 
-/// The rest of a division of numbers with 128 bits. In musl for x86, `long
-/// double` has only 80 bits, so its `fmodl` cannot do this.
-__float128 __tempra_remainder128(__float128 a, __float128 b) {
+/// The rest of a division of numbers with 128 bits. On most systems, `long double` is
+/// shorter, so that `fmodl` cannot do this.
+Float128 __tempra_remainder128(Float128 a, Float128 b) {
     union Number {
-        __float128 value;
+        Float128 value;
         UInt128 bits;
     } x = {.value = a}, y = {.value = b};
     const UInt128 one = 1;
@@ -61,4 +65,3 @@ __float128 __tempra_remainder128(__float128 a, __float128 b) {
     }
     return x.value;
 }
-#endif

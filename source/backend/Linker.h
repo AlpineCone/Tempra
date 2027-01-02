@@ -13,6 +13,7 @@ struct LinkOptions
 {
     std::vector<std::string> objects;
     std::vector<std::string> wholeLibraries; ///< Static ones, whose object files count as if they stood in `objects`.
+    std::string numberLibrary; ///< From `findNumberLibrary`, or empty.
     std::vector<std::string> libraries; ///< Names, as in `-lm`.
     std::vector<std::string> frameworks; ///< Those of macOS, such as `Cocoa`.
     std::string output;
