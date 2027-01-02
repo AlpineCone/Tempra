@@ -1101,9 +1101,9 @@ void Generator::require(Code* good, std::string_view message, const TrapNumbers&
     builder.SetInsertPoint(after);
 }
 
-void Generator::trap(std::string_view problem, const TrapNumbers& numbers)
+void Generator::trap(std::string_view what, const TrapNumbers& numbers)
 {
-    const std::string message = sentence(problem);
+    const std::string message = sentence(what);
     const LineColumn place = file != nullptr ? file->lineColumn(here.begin) : LineColumn();
     const std::string path = file != nullptr ? file->path() : "";
     if (const Function* handler = program.trapHandler)
