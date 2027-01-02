@@ -353,7 +353,7 @@ public TextParts split(this str text, str separator) from text, separator
 {
     if (separator.length == 0)
     {
-        panic("a separator must not be empty");
+        panic("A separator must not be empty.");
     }
     return TextParts { rest = text, separator = separator };
 }
@@ -654,7 +654,7 @@ public NumberError!I parse<I : Integer>(this str text, uint32 radix)
 {
     if (radix < 2 || radix > 36)
     {
-        panic("the base of a number must be from 2 to 36");
+        panic("The base of a number must be from 2 to 36.");
     }
     return try parseDigits<I>(text, if (text.startsWith("-") || text.startsWith("+")) 1 else 0, radix, false);
 }
@@ -725,7 +725,7 @@ NumberError!R parseReal<R : Number>(str text)
 {
     comptime if (sizeOf<R>() > 8)
     {
-        compileError("reading a 'float128' is not supported yet");
+        compileError("Reading a 'float128' is not supported yet.");
     }
     val isNegative = text.startsWith("-");
     usize start = if (isNegative || text.startsWith("+")) 1 else 0;

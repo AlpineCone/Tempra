@@ -23,25 +23,25 @@ void show(int32 number)
 void names(Point point, str text, List<int32> numbers)
 {
     val length = 3;
-    show(lenght); //! there is nothing named 'lenght' here | did you mean 'length'?
-    show(point.wdith); //! 'Point' has no member named 'wdith' | did you mean 'width'?
-    show(point.sun()); //! 'Point' has no member named 'sun' | did you mean 'sum'?
-    show(cast<int32>(text.size)); //! 'str' has no member named 'size' | write 'length'
-    Color color = .Gren; //! 'Color' has no value named 'Gren' | did you mean 'Green'?
-    shwo(length); //! there is nothing named 'shwo' here | did you mean 'show'?
-    Pont other = point; //! there is no type named 'Pont' | did you mean 'Point'?
-    console.printline(text); //! has no 'printline' | did you mean 'printLine'?
-    ?int32 nothing = nullptr; //! there is nothing named 'nullptr' here | write 'null'
-    int number = 3; //! there is no type named 'int' | write 'int32'
-    numbers.push(3); //! 'List<int32>' has no member named 'push' | write 'add'
-    _ = zzzz; //! there is nothing named 'zzzz' here | check the spelling, or declare it first
+    show(lenght); //! There is nothing named 'lenght' here | Did you mean 'length'?
+    show(point.wdith); //! 'Point' has no member named 'wdith' | Did you mean 'width'?
+    show(point.sun()); //! 'Point' has no member named 'sun' | Did you mean 'sum'?
+    show(cast<int32>(text.size)); //! 'str' has no member named 'size' | Write 'length'
+    Color color = .Gren; //! 'Color' has no value named 'Gren' | Did you mean 'Green'?
+    shwo(length); //! There is nothing named 'shwo' here | Did you mean 'show'?
+    Pont other = point; //! There is no type named 'Pont' | Did you mean 'Point'?
+    console.printline(text); //! has no 'printline' | Did you mean 'printLine'?
+    ?int32 nothing = nullptr; //! There is nothing named 'nullptr' here | Write 'null'
+    int number = 3; //! There is no type named 'int' | Write 'int32'
+    numbers.push(3); //! 'List<int32>' has no member named 'push' | Write 'add'
+    _ = zzzz; //! There is nothing named 'zzzz' here | Check the spelling, or declare it first
 }
 
 void places()
 {
     val count = 1;
-    count = 2; //! cannot assign to 'count', because it is immutable [immutable] | 'count' is declared here without 'var' | declare 'count' with 'var' instead of 'val'
-    show("3"); //! expected 'int32' | [type-mismatch]
+    count = 2; //! Cannot assign to 'count', because it is immutable. [immutable] | 'count' is declared here without 'var' | Declare 'count' with 'var' instead of 'val'
+    show("3"); //! Expected 'int32' | [type-mismatch]
 }
 
 void main()

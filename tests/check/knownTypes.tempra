@@ -11,7 +11,7 @@ void take(Third p) {}
 T same<T : Copyable>(T a) { return a; }
 void main()
 {
-    val a = .{ x = 1 }; //! the type that this '.' stands for is not known here
+    val a = .{ x = 1 }; //! The type that this '.' stands for is not known here
     val b = .(1); //! is not known here
     val c = new .(1); //! is not known here
     Point d = .(1); //! 'Point' has no constructor
@@ -20,13 +20,13 @@ void main()
     int32 g = .{ x = 1 }; //! 'int32' is not a struct
     own *Drawn h = new .(); //! can point to more than one type
     own *Animal i = new .(); //! 'Animal' is abstract
-    own *Dog j = .(1); //! makes a value and no pointer | write 'new' in front
-    own *Dog k = new .{};  //! 'Dog' is a class | write 'new .(...)'
-    *Point l = .{ x = 1 }; //! makes a value and no pointer
-    Point m = new .{ x = 1 }; //! 'new' gives an owned pointer | remove 'new'
+    own *Dog j = .(1); //! creates a value, not a pointer | Write 'new' in front
+    own *Dog k = new .{};  //! 'Dog' is a class | Write 'new .(...)'
+    *Point l = .{ x = 1 }; //! creates a value, not a pointer
+    Point m = new .{ x = 1 }; //! 'new' creates an owned pointer | Remove 'new'
     take(.{ x = 1 }); //! is ambiguous | instead of the '.'
     take(.{ z = 1 });
-    take(.{ w = 1 }); //! no 'take' takes
+    take(.{ w = 1 }); //! No 'take' takes
     _ = same(.{ x = 1 }); //! cannot be inferred
     .(3); //! is not known here
     Dog o = .(3); //! through a pointer

@@ -348,7 +348,7 @@ private:
     llvm::Function* numberWriterFunction = nullptr;
     /// Stops the program with a message unless `good` is true.
     void require(Code* good, std::string_view message, const TrapNumbers& numbers = {});
-    void trap(std::string_view message, const TrapNumbers& numbers = {});
+    void trap(std::string_view what, const TrapNumbers& numbers = {});
     /// Writes a message with two numbers and stops.
     llvm::Function* numbersHandler();
     llvm::Function* numberWriter();

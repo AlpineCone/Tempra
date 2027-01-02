@@ -21,6 +21,6 @@ void main()
     console.printLine("{divide(7, zero)}");
 }
 
-// stops: 10: division by zero
+// stops: 10: Division by zero
 // prints:
 // 3

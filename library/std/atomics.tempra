@@ -38,7 +38,7 @@ public struct Atomic<T : Copyable + Equatable> : unsafe ThreadSafe
     {
         comptime if (!isSuitable(typeInfo<T>()))
         {
-            compileError("only integers, 'bool', characters, pointers and enums without data can be atomic, with 8, 16, 32 or 64 bits");
+            compileError("Only integers, 'bool', characters, pointers and enums without data can be atomic, with 8, 16, 32 or 64 bits.");
         }
         this.value = value;
     }

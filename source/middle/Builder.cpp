@@ -1669,7 +1669,7 @@ void Builder::switchInOrder(const Place& target, const Expr& expr, const Place& 
     text->kind = ExprKind::String;
     text->type = program.types.text;
     text->range = expr.range;
-    text->text = "no case of this 'switch' takes the value";
+    text->text = "No case of this 'switch' takes the value.";
     finish(ExitKind::Panic, {}, constant(*text));
 }
 
@@ -2150,7 +2150,7 @@ void Builder::countedLoop(const Stmt& stmt, const Type* type, const Place& count
             text->kind = ExprKind::String;
             text->type = program.types.text;
             text->range = here;
-            text->text = "a loop needs a step above 0";
+            text->text = "A loop needs a step above 0.";
             finish(ExitKind::Panic, {}, constant(*text));
             enter(good);
         }

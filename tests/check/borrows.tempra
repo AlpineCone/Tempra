@@ -8,7 +8,7 @@ ref struct Holder
 
     public *var List<int32> get() from this
     {
-        return list; //! 'list' can only be read here, because it is reached through a pointer that can only read
+        return list; //! 'list' can only be read here, because it is reached through a read-only pointer
     }
 }
 
@@ -85,7 +85,7 @@ enum View
 
 void push(Holder holder)
 {
-    val list = holder.list; //! 'holder.list' can only be read here, because it is reached through a pointer that can only read
+    val list = holder.list; //! 'holder.list' can only be read here, because it is reached through a read-only pointer
     list.add(1);
 }
 
@@ -235,8 +235,8 @@ int32 twoFromOne()
     val holder = Holder { list = &var numbers };
     val left = &holder;
     val right = &holder;
-    val a = left.list; //! 'left.list' can only be read here, because it is reached through a pointer that can only read
-    val b = right.list; //! 'right.list' can only be read here, because it is reached through a pointer that can only read
+    val a = left.list; //! 'left.list' can only be read here, because it is reached through a read-only pointer
+    val b = right.list; //! 'right.list' can only be read here, because it is reached through a read-only pointer
     val item = &a[0];
     b.clear();
     b.reserve(1000);
@@ -298,8 +298,8 @@ int32 twoLevels()
     val outer = Outer { holder = &var holder };
     val left = &outer;
     val right = &outer;
-    val a = left.holder.list; //! 'left.holder.list' can only be read here, because it is reached through a pointer that can only read
-    val b = right.holder.list; //! 'right.holder.list' can only be read here, because it is reached through a pointer that can only read
+    val a = left.holder.list; //! 'left.holder.list' can only be read here, because it is reached through a read-only pointer
+    val b = right.holder.list; //! 'right.holder.list' can only be read here, because it is reached through a read-only pointer
     val item = &a[0];
     b.clear();
     b.reserve(1000);
@@ -312,8 +312,8 @@ int32 optional()
     val holder = Maybe { list = &var numbers };
     val left = &holder;
     val right = &holder;
-    val a = left.list ?? return 0; //! 'left.list' can only be read here, because it is reached through a pointer that can only read
-    val b = right.list ?? return 0; //! 'right.list' can only be read here, because it is reached through a pointer that can only read
+    val a = left.list ?? return 0; //! 'left.list' can only be read here, because it is reached through a read-only pointer
+    val b = right.list ?? return 0; //! 'right.list' can only be read here, because it is reached through a read-only pointer
     val item = &a[0];
     b.clear();
     b.reserve(1000);
@@ -336,7 +336,7 @@ int32 capturedHolder()
 {
     var List<int32> numbers = [1, 2, 3];
     val holder = Holder { list = &var numbers };
-    val read = () => holder.list; //! the result of this short function would point to its own variables
+    val read = () => holder.list; //! The result of this short function would point to its own variables
     val a = read();
     val b = read();
     val item = &a[0];
@@ -348,7 +348,7 @@ int32 capturedHolder()
 int32 givenByFunction()
 {
     var List<int32> numbers = [1, 2, 3];
-    val more = () => &var numbers; //! the result of this short function would point to its own variables
+    val more = () => &var numbers; //! The result of this short function would point to its own variables
     val a = more();
     val b = more();
     val item = &a[0];
@@ -367,7 +367,7 @@ int32 resultOfClosure()
             numbers.clear();
             numbers.reserve(1000);
         }
-        return &numbers; //! the result of this short function would point to its own variables
+        return &numbers; //! The result of this short function would point to its own variables
     };
     val a = change(false);
     val item = &a[0];
@@ -379,7 +379,7 @@ int32 givenPointer()
 {
     var List<int32> numbers = [1, 2, 3];
     val p = &var numbers;
-    val more = () => p; //! the result of this short function would point to its own variables
+    val more = () => p; //! The result of this short function would point to its own variables
     val a = more();
     val b = more();
     val item = &a[0];
@@ -439,7 +439,7 @@ usize intoArgument()
     {
         val text = string("this text is on the heap");
         val view = text.view(); //! 'text' ends before the last use of a pointer to it
-        fillWith((place) => { place = view; }, var kept); //! this points to a value that ends with this statement
+        fillWith((place) => { place = view; }, var kept); //! This points to a value that ends with this statement
     }
     return code(kept);
 }
@@ -504,7 +504,7 @@ usize otherPlace()
     var str first = "static";
     var str second = "static";
     var cell = Cell { slot = &var first };
-    val change = () => { cell = Cell { slot = &var second }; }; //! a variable from outside may end before another one, which would keep a pointer to it
+    val change = () => { cell = Cell { slot = &var second }; }; //! A variable from outside may end before another one, which would keep a pointer to it
     change();
     {
         val text = string("this text is on the heap");
@@ -593,7 +593,7 @@ usize flushInClosure()
 usize intoItself()
 {
     var named = Named { name = string("this text is on the heap"), part = "static" };
-    val fill = (var Named other) => { other.part = other.name; }; //! an object cannot point into itself, because it may move
+    val fill = (var Named other) => { other.part = other.name; }; //! An object cannot point into itself, because it may move
     fill(var named);
     named.name = string("");
     return code(named.part);
@@ -651,7 +651,7 @@ usize neverCalled()
     {
         val text = string("this text is on the heap");
         val view = text.view();
-        val outer = own () => //! this would hide that 'own (void())' points to something that may end
+        val outer = own () => //! This would hide that 'own (void())' points to something that may end
         {
             kept = view;
         };

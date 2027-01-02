@@ -2,15 +2,15 @@ import std.console;
 
 void main()
 {
-    for (i in 10..0) //! this range ends before it starts
+    for (i in 10..0) //! This range ends before it starts
     {
         console.printLine("{i}");
     }
-    for (i in 0..10 by 0) //! a step must be greater than 0
+    for (i in 0..10 by 0) //! A step must be greater than 0
     {
         console.printLine("{i}");
     }
-    for (i in 0..10 by -1) //! a step must be greater than 0
+    for (i in 0..10 by -1) //! A step must be greater than 0
     {
         console.printLine("{i}");
     }
@@ -18,11 +18,11 @@ void main()
     {
         console.printLine("{i}");
     }
-    for (letter in 'a'..'z' by 2) //! a loop over characters cannot have a step
+    for (letter in 'a'..'z' by 2) //! A loop over characters cannot have a step
     {
         console.printLine("{letter}");
     }
-    for (word in "a b".words() reversed) //! gives one item after the other
+    for (word in "a b".words() reversed) //! gives its items one by one
     {
         console.printLine("{word}");
     }

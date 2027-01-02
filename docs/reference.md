@@ -112,7 +112,7 @@ for (i in 0..5) {}     // The first 'i' is gone.
 val count = 1;
 if (count == 1)
 {
-    val count = 2; // Error: 'count' is already declared in this function
+    val count = 2; // Error: 'count' is already declared in this function.
 }
 ```
 
@@ -145,7 +145,7 @@ uint8 small = 200;
 float32 half = 0.5;
 float64 three = 3;
 val number = 7;
-uint8 large = 300; // Error: 300 does not fit in 'uint8'
+uint8 large = 300; // Error: 300 does not fit in 'uint8'.
 ```
 
 "Needed" is what the other side says: the type of the variable, the parameter, or the other operand. So `size * 2` works for a `size` of any number type. If nothing says it, write the type at the variable. The number is checked while compiling, so a literal that compiles is never cut off.
@@ -286,7 +286,7 @@ All items have one type, which comes from what is needed or from the first item.
 
 ```tempra
 val fixed = [1, 2, 3];
-fixed.add(4); // Error: has no member named 'add'
+fixed.add(4); // Error: '[3]int32' has no member named 'add'.
 var List<int32> growing = [1, 2, 3];
 growing.add(4);
 ```
@@ -408,7 +408,7 @@ int32 count = 3;
 int64 wide = count;
 float64 share = cast<float64>(count) / 2;
 char8 letter = cast<char8>(65);
-uint32 other = count; // Error: expected 'uint32', found 'int32'
+uint32 other = count; // Error: Expected 'uint32', found 'int32'.
 ```
 
 If two types meet in a calculation, the result has the one that holds all values of both. If neither does, it is an error, and you say with a `cast` what you mean. Comparisons follow the same rule, so nobody compares an `int32` with a `uint32` by accident:
@@ -418,7 +418,7 @@ int8 small = 1;
 int16 medium = 2;
 int16 sum = small + medium;
 uint8 positive = 3;
-val mixed = small + positive; // Error: 'int8' and 'uint8' cannot be combined
+val mixed = small + positive; // Error: 'int8' and 'uint8' cannot be combined.
 ```
 
 The four ways to convert differ when the value does not fit:
@@ -544,7 +544,7 @@ own []int32 many = new [0; 1000];
 
 ```tempra
 val row = [1, 2, 3];
-val last = row[3]; // Error: this index is outside the array, which has 3 elements
+val last = row[3]; // Error: This index is outside the array, which has 3 elements.
 ```
 
 An index is a `usize`. A literal fits, and other numbers need a `cast`.
@@ -651,7 +651,7 @@ void show(?int32 age, ?string name)
     }
     val length = name.length; // Here it is a string.
     val years = age ?? 0;
-    val sum = age + 1; // Error: '+' does not work on '?int32'
+    val sum = age + 1; // Error: '+' does not work on '?int32'.
 }
 ```
 
@@ -864,7 +864,7 @@ void main()
     var List<int32> numbers = [1, 2];
     numbers.add(3);
     List<int32> fixed = [1, 2];
-    fixed.add(3); // Error: cannot call 'add' on 'fixed', because it is immutable
+    fixed.add(3); // Error: Cannot call 'add' on 'fixed', because it is immutable.
 }
 ```
 
@@ -893,7 +893,7 @@ void count()
 
 void wrong()
 {
-    plain += 1; // Error: using 'plain' is unsafe, because all threads can change it at once
+    plain += 1; // Error: Using 'plain' is unsafe, because all threads can change it at once.
 }
 ```
 
@@ -1621,7 +1621,7 @@ void main()
     console.printLine("{countOf(basket)}");
     val things = empty(basket);
     console.printLine("{things.join(", ")}");
-    val count = countOf(basket); // Error: 'basket' was moved
+    val count = countOf(basket); // Error: 'basket' was moved.
 }
 ```
 
@@ -2314,7 +2314,7 @@ ref struct View
 
 struct Wrong
 {
-    str text; // Error: 'Wrong' would keep a pointer to something that it does not own
+    str text; // Error: 'Wrong' would keep a pointer to something that it does not own.
 }
 ```
 
@@ -2776,7 +2776,7 @@ void use()
             .Wrong(position) => return,
         }
     };
-    digitOf("5"); // Error: this call can fail, but its error is not handled
+    digitOf("5"); // Error: This call can fail, but its error is not handled.
 }
 ```
 
@@ -2864,7 +2864,7 @@ Some types are copied instead: numbers, `bool`, characters, enums and structs th
 val first = string("Ada");
 val second = first;          // Moved.
 val third = second.clone();  // Copied.
-val length = first.length;   // Error: 'first' was moved
+val length = first.length;   // Error: 'first' was moved.
 ```
 
 A `List`, a `Map` and your own types have no `clone()`. A copy of a list whose items can be copied is `items.toList()`, also for a slice. For a list of texts, or for a struct with such parts, write a loop or a method that says what a copy is. That is seldom needed: most functions only read, and borrow.
@@ -2887,7 +2887,7 @@ A pointer, a slice, a `str` or a `ref struct` borrows what it points to. A borro
 var List<int32> numbers = [1, 2, 3];
 val first = &numbers[0];
 val sum = *first + numbers[1];
-numbers.clear(); // Error: 'numbers' cannot be changed here, because it is borrowed
+numbers.clear(); // Error: 'numbers' cannot be changed here, because it is borrowed.
 val again = *first;
 ```
 
@@ -3516,7 +3516,7 @@ If the first `expect` had a mistake in it, `tempra test` would show both sides:
 source/boxes.tempra:9:12: expected boxesFor(10, 5) == 3
     left:  2
     right: 3
-failed: boxes that are full, and one that is not
+Failed: boxes that are full, and one that is not
 
 2 tests, 1 failed
 ```
@@ -3606,14 +3606,14 @@ The folder [`benchmarks`](https://github.com/AlpineCone/Tempra/tree/main/benchma
 An error names the file, the line and the column, says what is wrong, and often how to put it right:
 
 ```text
-main.tempra:12:9: error: cannot assign to 'count', because it is immutable [immutable]
+main.tempra:12:9: error: Cannot assign to 'count', because it is immutable. [immutable]
    9 |     val count = 0;
-     |         ----- 'count' is declared here without 'var'
+     |         ----- 'count' is declared here without 'var'.
   ...
   12 |         count += 1;
      |         ^^^^^
-     = help: declare 'count' with 'var' instead of 'val'
-1 error; 'tempra explain immutable' says more
+     = help: Declare 'count' with 'var' instead of 'val'.
+1 error. Run 'tempra explain immutable' to learn more.
 ```
 
 `^^^` is under the place of the error, and `---` under others that have to do with it. A line with `note` tells the rule behind it, and one with `help` what to do. If a name looks like a mistake in typing, the help has the one that you may have meant.
@@ -3656,6 +3656,6 @@ Some mistakes show up only while the program runs:
 - no memory left for a `new`
 - a call of `panic`
 
-Then the program writes the file, the line and the reason, such as `main.tempra:8:18: the program stopped: the index is out of range`, and ends at once. Destructors do not run, and nothing can catch it. In a debugger, it stops at that place. A test that ends this way has failed, and the next one runs.
+Then the program writes the file, the line and the reason, such as `main.tempra:8:18: The program stopped: The index is out of range.`, and ends at once. Destructors do not run, and nothing can catch it. In a debugger, it stops at that place. A test that ends this way has failed, and the next one runs.
 
 These checks are also there in optimized programs, except for the one for large numbers. They are for mistakes in the program, so the way to deal with them is to correct it. What can go wrong in a correct program needs an answer in the code instead: a file that is not there is an [error](#errors), and an entry that is not in a map is [`null`](#optionals). Where an index comes from outside, compare it with `length` first.

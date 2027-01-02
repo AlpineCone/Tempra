@@ -164,7 +164,7 @@ bool Checker::isDeep(const GenericArguments& arguments, SourceRange range, std::
     {
         return false;
     }
-    error(range, "'{}' needs itself with ever larger type arguments", name)
+    error(range, "'{}' uses itself with ever larger type arguments", name)
         .help("end the recursion, or use the same arguments again")
         .explain("generic-arguments");
     return true;
@@ -439,7 +439,7 @@ bool Checker::checkBounds(
                         ? "write 'try' before it to pass the error on, or 'catch (e) ...' after it to handle the error"
                         : given->is(TypeKind::Parameter)
                         ? std::format("write '{} : {}' where the parameter is declared", name, interface->name)
-                        : isCore(*interface->info, "Owned") ? "use a type that owns its value, such as 'string' instead of 'str'; this one "
+                        : isCore(*interface->info, "Owned") ? "use a type that owns its value, such as 'string' instead of 'str'. This one "
                                                               "points to something that can change or end"
                         : isOwn ? std::format("declare it, as in 'struct {} : {}', and add its methods", name, interface->name)
                                 : "")
@@ -462,7 +462,7 @@ const Type* Checker::resolveBound(const Node* node)
     if (!type->isError())
     {
         error(rangeOf(node), "{} is not an interface", quoted(type))
-            .help("write the name of an interface behind ':'")
+            .help("write the name of an interface after ':'")
             .explain("missing-interface");
     }
     return nullptr;

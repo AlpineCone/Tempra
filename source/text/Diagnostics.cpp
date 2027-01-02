@@ -6,6 +6,27 @@
 namespace tempra
 {
 
+std::string sentence(std::string_view text)
+{
+    const size_t lineEnd = text.find('\n');
+    std::string line(text.substr(0, lineEnd));
+    if (line.empty())
+    {
+        return std::string(text);
+    }
+    const std::string_view word = std::string_view(line).substr(0, line.find(' '));
+    if (word.find_first_of("./\\:_") == std::string_view::npos && line[0] >= 'a' && line[0] <= 'z')
+    {
+        line[0] = static_cast<char>(line[0] - 'a' + 'A');
+    }
+    const bool hasMore = lineEnd != std::string_view::npos && lineEnd + 1 < text.size();
+    if (std::string_view(".!?:").find(line.back()) == std::string_view::npos)
+    {
+        line += hasMore ? ':' : '.';
+    }
+    return lineEnd == std::string_view::npos ? line : line + std::string(text.substr(lineEnd));
+}
+
 Report Diagnostics::error(SourceRange range, std::string message, std::string hint)
 {
     // Code may be looked at more than once.
@@ -17,7 +38,7 @@ Report Diagnostics::error(SourceRange range, std::string message, std::string hi
     {
         return Report();
     }
-    items.push_back({Severity::Error, range, std::move(message), std::move(hint), {}, {}, {}});
+    items.push_back({Severity::Error, range, std::move(message), std::move(hint), {}, {}, {}, false});
     return Report(&items.back());
 }
 
@@ -33,7 +54,7 @@ Report Diagnostics::warning(SourceRange range, std::string message, std::string 
     {
         return Report();
     }
-    items.push_back({Severity::Warning, range, std::move(message), std::move(hint), {}, {}, {}});
+    items.push_back({Severity::Warning, range, std::move(message), std::move(hint), {}, {}, {}, false});
     return Report(&items.back());
 }
 
@@ -52,7 +73,7 @@ public:
         const char* const color = isError ? Red : Yellow;
         writePlace(file, item.range);
         paint(color, isError ? "error: " : "warning: ");
-        paint(Bold, item.message);
+        paint(Bold, item.shownMessage());
         if (!item.topic.empty())
         {
             paint(Gray, std::format(" [{}]", item.topic));
@@ -65,7 +86,7 @@ public:
         {
             if (label.file == nullptr || label.file == &file)
             {
-                marks.push_back({label.range, label.text, Blue, '-'});
+                marks.push_back({label.range, sentence(label.text), Blue, '-'});
             }
         }
         const int width = writeExcerpt(file, std::move(marks));
@@ -77,7 +98,7 @@ public:
             {
                 writePlace(*label.file, label.range);
                 paint(Blue, "note: ");
-                out += label.text + '\n';
+                out += sentence(label.text) + '\n';
                 writeExcerpt(*label.file, {{label.range, "", Blue, '-'}});
             }
         }
@@ -187,7 +208,7 @@ private:
         {
             out += std::format("  {:{}} = ", "", width);
             paint(kind == "help" ? Green : Blue, std::format("{}:", kind));
-            out += std::format(" {}\n", text);
+            out += std::format(" {}\n", sentence(text));
         }
     }
 
@@ -214,7 +235,7 @@ std::string Diagnostics::render(const SourceFile& file, bool hasColors) const
     }
     if (errorCount > maxErrors)
     {
-        out += std::format("{}: there are {} more errors, which are not shown\n", file.path(), errorCount - maxErrors);
+        out += std::format("{}: {} more errors are not shown.\n", file.path(), errorCount - maxErrors);
     }
     return out;
 }

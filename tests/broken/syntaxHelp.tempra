@@ -8,21 +8,21 @@ struct Point
 
     void move(str text) var
     {
-        val part = string(text[..text.find(",") ?? 3]); //! expected ']', found '??' | put the value with '??' in parentheses
+        val part = string(text[..text.find(",") ?? 3]); //! Expected ']', found '??' | Put the value with '??' in parentheses
         x += 1;
     }
 
     void reset() var { x = 0; }
 }
 
-void show(Point point) var {} //! 'var' behind the parameters is only for methods
+void show(Point point) var {} //! 'var' after the parameters is only for methods
 
 void main()
 {
-    show(Point { x = 1 y = 2 }); //! expected ',' or '}', found 'y' | separate the fields with ','
-    console.printLine("one")); //! expected ';', found ')' | remove ')', because it closes nothing
-    if (1 2) { console.printLine("two"); } //! expected ')', found a number
+    show(Point { x = 1 y = 2 }); //! Expected ',' or '}', found 'y' | Separate the fields with ','
+    console.printLine("one")); //! Expected ';', found ')' | Remove ')', because it closes nothing
+    if (1 2) { console.printLine("two"); } //! Expected ')', found a number
 }
-} //! this '}' closes nothing | remove it, or add the '{' that is missing before it
+} //! This '}' closes nothing | Remove it, or add the '{' that is missing before it
 
-int32 last() { return 1 } //! expected ';', found '}' | end the statement with ';'
+int32 last() { return 1 } //! Expected ';', found '}' | End the statement with ';'

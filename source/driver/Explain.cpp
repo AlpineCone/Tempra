@@ -162,8 +162,7 @@ int explainError(const std::vector<std::string>& arguments)
     }
     if (arguments.size() > 1)
     {
-        fail(
-            "'tempra explain' takes one name", "write the name that stands in brackets behind the error, as in 'tempra explain immutable'");
+        fail("'tempra explain' takes one name", "write the name that stands in brackets after the error, as in 'tempra explain immutable'");
         return 2;
     }
     const std::string name = llvm::StringRef(arguments[0]).trim("[]").lower();

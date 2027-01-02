@@ -14,7 +14,7 @@ Make a project:
 
 ```console
 $ tempra new weblog
-made 'weblog'; go there and use 'tempra run'
+Made 'weblog'. Go there and use 'tempra run'.
 $ cd weblog
 ```
 
@@ -217,7 +217,7 @@ public struct Request
 ```
 ```console
 $ tempra check
-…error: 'Request' would keep a pointer to something that it does not own [borrowed-field]
+…error: 'Request' would keep a pointer to something that it does not own. [borrowed-field]
 …
 ```
 
@@ -329,12 +329,12 @@ void main()
 ```
 ```console
 $ tempra check source/wrong.tempra
-source/wrong.tempra:6:31: error: the result would point to 'clean', which ends with the function [dangling-pointer]
+source/wrong.tempra:6:31: error: The result would point to 'clean', which ends with the function. [dangling-pointer]
   6 |     return requests.parseLine(clean);
     |                               ^^^^^
-    = note: a variable of a function is released when the function returns, so nothing can point to it afterwards
-    = help: return the value itself instead of a pointer to it
-1 error; 'tempra explain dangling-pointer' says more
+    = note: A variable of a function is released when the function returns, so nothing can point to it afterwards.
+    = help: Return the value itself instead of a pointer to it.
+1 error. Run 'tempra explain dangling-pointer' to learn more.
 ```
 
 `replace` makes a new text, and `clean` owns it. At the end of the function, `clean` ends, and its memory with it. The request would look at nothing. The compiler follows every view back to its owner, also through `parseLine` and into the struct. Delete the file `wrong.tempra` again. The right way would be to let the caller own the clean line.
@@ -412,16 +412,16 @@ There is one more rule, and it is the last one: while somebody looks at a value,
 
 ```console
 $ tempra check source/reports.tempra
-source/reports.tempra:11:9: error: 'counts' cannot be changed here, because it is borrowed with 'var' in line 10 [borrow-conflict]
+source/reports.tempra:11:9: error: 'counts' cannot be changed here, because it is borrowed with 'var' in line 10. [borrow-conflict]
   10 |         val count = counts.getVar(name) ?? return;
-     |                     ------------------- 'count' borrows it here
+     |                     ------------------- 'count' borrows it here.
   11 |         counts.set(string("total"), 0);
      |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   12 |         *count += 1;
-     |         ------------ 'count' is still used here
-     = note: while a pointer can change a value, nothing else can use the value
-     = help: do this after the last use of 'count', or use a copy there
-1 error; 'tempra explain borrow-conflict' says more
+     |         ------------ 'count' is still used here.
+     = note: While a pointer can change a value, nothing else can use the value.
+     = help: Do this after the last use of 'count', or use a copy there.
+1 error. Run 'tempra explain borrow-conflict' to learn more.
 ```
 
 Setting a new key can move the whole map to a larger place in memory. `count` would point to where it was. The compiler sees that `count` is used after the change, and refuses. In the real `add`, only one of the two happens, and that is fine.

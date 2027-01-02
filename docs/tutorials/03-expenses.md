@@ -21,7 +21,7 @@ A project is a folder with everything that belongs to a program. Tempra makes on
 
 ```console
 $ tempra new expenses
-made 'expenses'; go there and use 'tempra run'
+Made 'expenses'. Go there and use 'tempra run'.
 $ cd expenses
 $ tempra run
 Hello, world

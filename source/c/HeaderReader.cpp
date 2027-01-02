@@ -1293,7 +1293,7 @@ void HeaderReader::read(ModuleSet& set)
         {
             report(header, std::format("there is no {} header '{}'", language, header->name),
                 llvm::Triple(options.triple).isOSDarwin() && findMacSdk().empty() && options.sysroot.empty()
-                    ? "the headers of macOS come with Xcode; name the folder of its SDK with '--sysroot <folder>'"
+                    ? "the headers of macOS come with Xcode. Name the folder of its SDK with '--sysroot <folder>'"
                     : "check the name, or name the folder that it is in with '-I<folder>', or with 'includeFolders' in 'project.tempra'");
         }
     }

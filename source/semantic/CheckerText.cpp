@@ -79,7 +79,7 @@ const Checker::TextPieces& Checker::piecesOf(const LiteralExpr& node)
             else
             {
                 fail({at + 1, static_cast<uint32_t>(next)}, "this line starts further left than the closing quotes",
-                    "indent the line, or move the closing '\"\"\"' to the left; what stands in front of it is not part of the text");
+                    "indent the line, or move the closing '\"\"\"' to the left. What stands in front of it is not part of the text");
             }
             continue;
         }

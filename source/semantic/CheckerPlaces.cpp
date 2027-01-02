@@ -149,9 +149,9 @@ std::string Checker::whyImmutable(const Expr* place)
             const Expr* owner = ownerBehind(place->a);
             return owner != nullptr         ? whyImmutable(owner)
                 : type->is(TypeKind::Slice) ? "this slice can only be read"
-                                            : "this pointer can only read";
+                                            : "this pointer is read-only";
         }
-        return isExclusive(place->a) ? "" : "it is reached through a pointer that can only read";
+        return isExclusive(place->a) ? "" : "it is reached through a read-only pointer";
     }
     case ExprKind::Field:
     case ExprKind::Element: return whyImmutable(place->a);
@@ -267,13 +267,13 @@ bool Checker::requireMutable(Expr* place, std::string_view action)
         const auto before = std::ranges::lower_bound(
             module->tree.source.tokens, local.range.begin, {}, [](const Token& token) { return token.range.begin; });
         const bool isVal = before != module->tree.source.tokens.begin() && std::prev(before)->kind == TokenKind::Val;
-        hint = local.isOfGuard             ? "change it behind the '=>', where the case has matched"
-            : local.isThis                 ? "write 'var' after the parameters of the method, which allows it to change its object"
+        hint = local.isOfGuard                ? "change it after the '=>', where the case has matched"
+            : local.isThis                    ? "write 'var' after the parameters of the method, which allows it to change its object"
             : local.isAlias || local.isOfCase ? std::format("write 'var {}' where it gets its name", name)
-            : !local.isParameter           ? (isVal ? std::format("declare '{}' with 'var' instead of 'val'", name)
-                                                    : std::format("declare '{}' with 'var', as in 'var {} {}'", name, toString(local.type), name))
-            : local.mode == PassMode::Take ? std::format("move it into a variable that can change, as in 'var changed = {};'", name)
-                                           : std::format("write 'var' before the type of '{}'; the caller then sees the change", name);
+            : !local.isParameter              ? (isVal ? std::format("declare '{}' with 'var' instead of 'val'", name)
+                                                       : std::format("declare '{}' with 'var', as in 'var {} {}'", name, toString(local.type), name))
+            : local.mode == PassMode::Take    ? std::format("move it into a variable that can change, as in 'var changed = {};'", name)
+                                              : std::format("write 'var' before the type of '{}'. The caller then sees the change", name);
         declared = local.range;
         about = local.isThis ? "" : local.isOfGuard ? std::format("the condition of a case can only read '{}'", name) : std::format("'{}' is declared here without 'var'", name);
     }
@@ -287,7 +287,7 @@ bool Checker::requireMutable(Expr* place, std::string_view action)
         const Type* type = root->a->type;
         if (root->a->kind == ExprKind::Local && root->a->local->isOfGuard)
         {
-            hint = "change it behind the '=>', where the case has matched";
+            hint = "change it after the '=>', where the case has matched";
         }
         else if (!type->isMutable)
         {

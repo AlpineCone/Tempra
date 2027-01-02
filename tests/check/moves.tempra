@@ -46,7 +46,7 @@ struct Half
         {
             b = "b";
         }
-    } //! the constructor does not always give 'b' a value
+    } //! The constructor does not always give 'b' a value
 
     public this(int32 number)
     {
@@ -197,7 +197,7 @@ void swapped(own *Node node)
 
 void lists([]string texts, own Handle handle)
 {
-    take(texts[0]); //! an element cannot be moved out of its list, because that would leave a gap
+    take(texts[0]); //! An element cannot be moved out of its list, because that would leave a gap
     take(handle.release());
     use(handle.release()); //! 'handle' was moved in line 201
 }

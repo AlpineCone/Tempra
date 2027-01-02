@@ -50,7 +50,7 @@ public I maxValue<I : Integer>()
 {
     comptime if (typeInfo<I>().bits > 128)
     {
-        compileError("this works for numbers with up to 128 bits");
+        compileError("This works for numbers with up to 128 bits.");
     }
     uint32 signBits = if (isSigned<I>()) 1 else 0;
     return cast<I>(~cast<uint128>(0) >> (128 - typeInfo<I>().bits + signBits));

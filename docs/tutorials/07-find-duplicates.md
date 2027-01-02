@@ -12,7 +12,7 @@ A program that deletes files should not learn on your real photos. Make the proj
 
 ```console
 $ tempra new twins
-made 'twins'; go there and use 'tempra run'
+Made 'twins'. Go there and use 'tempra run'.
 $ cd twins
 ```
 
@@ -288,14 +288,14 @@ void readChecksums(var List<FoundFile> files)
 ```
 ```console
 $ tempra check
-/home/ada/twins/source/search.tempra:96:9: warning: the value of 'done' is never read [unused]
+/home/ada/twins/source/search.tempra:96:9: warning: The value of 'done' is never read. [unused]
 …
-/home/ada/twins/source/search.tempra:97:35: error: several threads run this function at once, but it changes 'done' [thread-safety]
+/home/ada/twins/source/search.tempra:97:35: error: Several threads run this function at once, but it changes 'done'. [thread-safety]
   97 |     threads.changeEach(var files, (file) =>
      |                                   ^^^^^^^^^
-     = note: two threads that change the same value at the same time would destroy it
-     = help: declare 'done' as an 'Atomic' or a 'Locked', which several threads can change
-1 error and 1 warning; 'tempra explain thread-safety' says more
+     = note: Two threads that change the same value at the same time would destroy it.
+     = help: Declare 'done' as an 'Atomic' or a 'Locked', which several threads can change.
+1 error and 1 warning. Run 'tempra explain thread-safety' to learn more.
 ```
 
 What is wrong with `done += 1`? It is three steps: read the number, add 1, write it back. If two threads do that at the same moment, both read 5, and both write 6. One file is lost. It happens rarely, and only sometimes, and never when you look for it. Such a *data race* is one of the worst bugs that there are. Tempra does not compile a program that has one.

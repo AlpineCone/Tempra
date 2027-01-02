@@ -31,7 +31,7 @@ Such a thing is called a *tree*, although it grows downwards. Make the project, 
 
 ```console
 $ tempra new sheet
-made 'sheet'; go there and use 'tempra run'
+Made 'sheet'. Go there and use 'tempra run'.
 $ cd sheet
 ```
 

@@ -51,7 +51,7 @@ std::optional<std::string> formatText(const std::string& path, const std::string
     if (!isSame(tree.source, file, lex(result, others), result) || others.hasErrors())
     {
         fail("'" + path + "' was not formatted, because the result would mean something else",
-            "this is a mistake in the compiler; please report it with the file");
+            "this is a mistake in the compiler. Please report it with the file");
         return std::nullopt;
     }
     return made;

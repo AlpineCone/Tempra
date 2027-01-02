@@ -234,7 +234,7 @@ void checkProgram(Analysis& analysis, Index* index)
 namespace
 {
 
-/// The last line after errors, such as "2 errors and 1 warning; 'tempra explain immutable' says more".
+/// The last line after errors, such as "2 errors and 1 warning. Run 'tempra explain immutable' to learn more.".
 std::string summaryOf(const ModuleSet& set, size_t errors)
 {
     const size_t warnings = set.countWarnings();
@@ -260,7 +260,7 @@ std::string summaryOf(const ModuleSet& set, size_t errors)
     };
     look(set.core.diagnostics);
     std::ranges::for_each(set.modules, look, &Module::diagnostics);
-    return text + (topic.empty() ? "\n" : std::format("; 'tempra explain {}' says more\n", topic));
+    return text + (topic.empty() ? ".\n" : std::format(". Run 'tempra explain {}' to learn more.\n", topic));
 }
 
 } // namespace
@@ -285,7 +285,7 @@ bool analyze(const Options& options, Analysis& analysis)
     }
     if (const size_t count = analysis.set.countWarnings(); count != 0 && options.warningsAreErrors && !analysis.set.hasErrors())
     {
-        return fail(count == 1 ? "stopped because of a warning" : std::format("stopped because of {} warnings", count),
+        return fail(count == 1 ? "the build stopped because of a warning" : std::format("the build stopped because of {} warnings", count),
             "fix them, or leave out '--warnings-as-errors'");
     }
     return !analysis.set.hasErrors();
@@ -616,7 +616,7 @@ std::optional<TestCount> runTests(Options& options, TestedModules& tested)
             }
             return count;
         }
-        std::cerr << "the test stopped the program\n\n";
+        std::cerr << "The test stopped the program.\n\n";
         first = *count.running + 1;
     }
 }
@@ -729,7 +729,7 @@ bool buildProgram(Options& options)
         }
         return programs.empty() ? fail("the project builds only libraries, so there is no program to run",
                                       "add an 'Output' with 'source' to 'project.tempra', or use 'tempra test'")
-                                : fail("the project builds several programs", "write the name of one behind the command: " + names);
+                                : fail("the project builds several programs", "write the name of one after the command: " + names);
     }
     options = optionsFor(options, graph, *programs[0]);
     return buildOutput(options, graph, *programs[0]);

@@ -1,5 +1,5 @@
 // Mistakes with names from headers of C.
-import c "nowhere/missing.h" as missing; //! there is no C header 'nowhere/missing.h'
+import c "nowhere/missing.h" as missing; //! There is no C header 'nowhere/missing.h'
 
 void main()
 {

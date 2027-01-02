@@ -10,9 +10,9 @@ void main()
 {
     val first = string("a");
     val second = first;
-    console.printLine("{first}{second}"); //! 'first' was moved in line 12 [moved-value] | 'first' is moved here | note: a value has one owner
+    console.printLine("{first}{second}"); //! 'first' was moved in line 12. [moved-value] | 'first' is moved here | note: A value has one owner
     var List<int32> list = [1];
     val item = &list[0];
-    list.add(2); //! 'list' cannot be changed here, because it is borrowed in line 15 [borrow-conflict] | 'item' borrows it here | 'item' is still used here
+    list.add(2); //! 'list' cannot be changed here, because it is borrowed in line 15. [borrow-conflict] | 'item' borrows it here | 'item' is still used here
     show(*item);
 }

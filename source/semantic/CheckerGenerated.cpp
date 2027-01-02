@@ -285,7 +285,7 @@ std::string Checker::whyNotCloned(const Type* type, std::set<const Type*>& visit
     case TypeKind::InterfacePointer:
         if (type->isRaw())
         {
-            return "has a raw pointer, and nobody knows who owns what it points to";
+            return "has a raw pointer, and the compiler cannot know who owns what it points to";
         }
         if (!type->isOwned())
         {

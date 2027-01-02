@@ -179,7 +179,7 @@ Expr* Checker::checkFieldOf(const CallExpr& node, const Local* local)
     if (isRaw && !body.inUnsafe)
     {
         errorWithHint(range, "using a field through a raw pointer is unsafe", "write 'unsafe' before it")
-            .note("nobody checks whether it still points to a value")
+            .note("the compiler cannot check whether it still points to a value")
             .explain("unsafe-code");
     }
     if (field.isShared && !body.inUnsafe)

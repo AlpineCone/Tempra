@@ -1101,8 +1101,9 @@ void Generator::require(Code* good, std::string_view message, const TrapNumbers&
     builder.SetInsertPoint(after);
 }
 
-void Generator::trap(std::string_view message, const TrapNumbers& numbers)
+void Generator::trap(std::string_view what, const TrapNumbers& numbers)
 {
+    const std::string message = sentence(what);
     const LineColumn place = file != nullptr ? file->lineColumn(here.begin) : LineColumn();
     const std::string path = file != nullptr ? file->path() : "";
     if (const Function* handler = program.trapHandler)
@@ -1122,8 +1123,8 @@ void Generator::trap(std::string_view message, const TrapNumbers& numbers)
     // To keep the numbers for this can cost optimized code some of its speed.
     if (numbers.first != nullptr && file != nullptr && options.optimization == Optimization::None)
     {
-        const std::string start =
-            std::format("{}:{}:{}: the program stopped: {} ({} ", path, place.line, place.column, message, numbers.firstName);
+        const std::string start = std::format("{}:{}:{}: The program stopped: {} ({} ", path, place.line, place.column,
+            std::string_view(message).substr(0, message.size() - 1), numbers.firstName);
         const std::string between = std::format(", {} ", numbers.secondName);
         llvm::Type* wide = builder.getInt64Ty();
         builder
@@ -1134,8 +1135,8 @@ void Generator::trap(std::string_view message, const TrapNumbers& numbers)
         builder.CreateUnreachable();
         return;
     }
-    const std::string line = file != nullptr ? std::format("{}:{}:{}: the program stopped: {}\n", path, place.line, place.column, message)
-                                             : std::format("the program stopped: {}\n", message);
+    const std::string line = file != nullptr ? std::format("{}:{}:{}: The program stopped: {}\n", path, place.line, place.column, message)
+                                             : std::format("The program stopped: {}\n", message);
     builder.CreateCall(trapHandler(), {text(line), size(line.size())})->setDoesNotReturn();
     builder.CreateUnreachable();
 }
@@ -1156,7 +1157,7 @@ void Generator::panic(Code* message)
         builder.CreateUnreachable();
         return;
     }
-    const std::string start = std::format("{}:{}:{}: the program stopped: ", file->path(), place.line, place.column);
+    const std::string start = std::format("{}:{}:{}: The program stopped: ", file->path(), place.line, place.column);
     builder
         .CreateCall(panicHandler(),
             {text(start), size(start.size()), builder.CreateExtractValue(message, 0), builder.CreateExtractValue(message, 1)})
@@ -1232,7 +1233,7 @@ llvm::Function* Generator::numbersHandler()
         builder.CreateCall(writeNumber, {numbersFunction->getArg(2), numbersFunction->getArg(3)});
         writeText(4);
         builder.CreateCall(writeNumber, {numbersFunction->getArg(6), builder.getFalse()});
-        builder.CreateCall(last, {text(")\n"), size(2)})->setDoesNotReturn();
+        builder.CreateCall(last, {text(").\n"), size(3)})->setDoesNotReturn();
         builder.CreateUnreachable();
     }
     return numbersFunction;
