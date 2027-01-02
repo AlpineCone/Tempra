@@ -35,7 +35,7 @@ namespace
 
 /// Changes whenever the same sources are compiled in another way, so that old
 /// results are not used again.
-constexpr llvm::StringRef Recipe = "12 " LLVM_VERSION_STRING;
+constexpr llvm::StringRef Recipe = "13 " LLVM_VERSION_STRING;
 
 /// A file to compile, and its name in the end.
 struct Source
@@ -145,6 +145,11 @@ void addBuiltins(const llvm::Triple& triple, const std::vector<std::string>& com
     for (Source& source : all)
     {
         const llvm::StringRef name(source.object);
+        if (triple.isWasm() && (name.contains("extendhftf") || name.contains("trunctfhf")))
+        {
+            // There, a float16 is passed on as the whole number with its bits.
+            source.flags.insert(source.flags.end(), {"-DCOMPILER_RT_HAS_FLOAT16", "-D_Float16=__UINT16_TYPE__"});
+        }
         if (hasLong80 || !(name.contains("xf") || name.contains("xc3")))
         {
             sources.push_back(std::move(source));

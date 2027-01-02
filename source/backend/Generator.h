@@ -371,6 +371,8 @@ private:
     Code* remainder(Code* left, Code* right);
     Code* order(BinaryOperator op, const Type* type, Code* left, Code* right);
     Code* equal(const Type* type, Code* left, Code* right);
+    /// Changes the format of a number with a fraction.
+    Code* castReal(Code* value, llvm::Type* type);
     Code* widen(Code* value, const Type* from, const Type* to);
     Code* cast(Code* value, const Type* from, const Type* to);
     Code* integerToEnum(Code* value, const Type* from, const Type* to);
