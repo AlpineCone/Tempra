@@ -1,5 +1,6 @@
 #include "backend/Generator.h"
 
+#include <bit>
 #include <string_view>
 
 namespace tempra

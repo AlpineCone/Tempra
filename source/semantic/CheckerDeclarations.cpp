@@ -2,6 +2,8 @@
 #include "semantic/Checker.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <format>
 #include <utility>
 
