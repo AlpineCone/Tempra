@@ -7,21 +7,21 @@ picture buildChoices.png
 press Build options…
 expectSeen Android
 press Strip
-press Windows
+press Android
 press arm64
 press Such as: -DLIMIT=8 --warnings all
 type --warnings all
 wait 100
 picture buildOptions.png
 press Set
-expectSeen Build: Debug, arm64-windows
+expectSeen Build: Debug, arm64-android
 press Menu Run
 press Build
-expectOutput built build/arm64-windows/O0/sample.exe
+expectOutput built build/arm64-android/O0/libsample.so
 
-# That cannot start here, so Run makes a program for this computer.
+# No computer with the editor can start that, so Run makes a program for this computer.
 press Run
-expectOutput This is built for this computer, and not for arm64-windows
+expectOutput This is built for this computer, and not for arm64-android
 expectOutput Running: done
 picture buildForHere.png
 
@@ -30,7 +30,7 @@ press Menu Run
 press Build options…
 press Usual
 press Cancel
-expectSeen Build: Debug, arm64-windows
+expectSeen Build: Debug, arm64-android
 press Menu Run
 press Build options…
 press Usual
